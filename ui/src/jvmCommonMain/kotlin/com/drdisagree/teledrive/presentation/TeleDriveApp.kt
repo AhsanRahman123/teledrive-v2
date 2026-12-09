@@ -53,9 +53,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -88,6 +96,10 @@ import com.drdisagree.teledrive.presentation.components.UpdateDialog
 import com.drdisagree.teledrive.presentation.navigation.AppNavHost
 import com.drdisagree.teledrive.presentation.navigation.BottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
+import com.drdisagree.teledrive.core.publish.PublishScheduler
+import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.components.CommandPalette
+import com.drdisagree.teledrive.presentation.components.ShellCommand
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.tags.TagRailSection
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
@@ -97,9 +109,12 @@ import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
+import com.drdisagree.teledrive.resources.Res
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import com.drdisagree.teledrive.presentation.common.platformConfiguration
 import com.drdisagree.teledrive.presentation.navigation.navigateOnce
@@ -282,6 +297,61 @@ private fun MainScaffold(
         onDestinationHandled()
     }
 
+    // Command palette (spec Part 2): one registry under the Ctrl+K and
+    // Ctrl+Shift+P surfaces. Desktop only — the gate is the rail layout,
+    // and the shortcuts are keyboard-chord based. Commands are built
+    // here because this is where the NavController and the queue live.
+    var showPalette by remember { mutableStateOf(false) }
+    val transferRepository = koinInject<TransferRepository>()
+    val publishScheduler = koinInject<PublishScheduler>()
+    val paletteScope = rememberCoroutineScope()
+    val paletteCommands = buildList {
+        TopLevelDestination.entries.forEach { destination ->
+            add(
+                ShellCommand(
+                    id = "nav-${destination.name}",
+                    label = stringResource(destination.labelRes)
+                ) { navigateTopLevel(navController, destination) }
+            )
+        }
+        add(
+            ShellCommand(
+                id = "transfers-pause-all",
+                label = stringResource(Res.string.transfers_pause)
+            ) { paletteScope.launch { transferRepository.pauseAll() } }
+        )
+        add(
+            ShellCommand(
+                id = "transfers-resume-all",
+                label = stringResource(Res.string.transfers_resume)
+            ) { paletteScope.launch { transferRepository.resumeAll() } }
+        )
+        add(
+            ShellCommand(
+                id = "transfers-clear-finished",
+                label = stringResource(Res.string.transfers_clear_finished)
+            ) { paletteScope.launch { transferRepository.clearFinished() } }
+        )
+        add(
+            ShellCommand(
+                id = "transfers-publish-now",
+                label = stringResource(Res.string.transfers_publish_now)
+            ) { publishScheduler.kick() }
+        )
+    }
+
+    Box(
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (useRail && event.type == KeyEventType.KeyDown && event.isCtrlPressed &&
+                (event.key == Key.K || (event.key == Key.P && event.isShiftPressed))
+            ) {
+                showPalette = true
+                true
+            } else {
+                false
+            }
+        }
+    ) {
     if (useRail && isTopLevel) {
         Row(
             modifier = Modifier
@@ -371,6 +441,13 @@ private fun MainScaffold(
                     }
                 )
             }
+        }
+    }
+        if (showPalette) {
+            CommandPalette(
+                commands = paletteCommands,
+                onDismiss = { showPalette = false }
+            )
         }
     }
 }

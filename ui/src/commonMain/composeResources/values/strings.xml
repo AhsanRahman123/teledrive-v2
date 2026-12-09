@@ -316,6 +316,7 @@
     <string name="files_colour_tag">Colour tag</string>
     <string name="files_remove_tag">Remove tag</string>
     <string name="tags_heading">Tags</string>
+    <string name="palette_hint">Type a command</string>
     <string name="tags_empty">Nothing wears this colour yet. Tag files and folders from their menu.</string>
     <string name="tags_rename">Rename colour</string>
     <string name="files_back_import_appear">Files you back up or import appear here.</string>
