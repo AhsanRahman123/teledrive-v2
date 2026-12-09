@@ -48,7 +48,10 @@ data class LyricsDocument(
     val artist: String = "",
     val album: String = "",
     /** Offset declared inside the file itself ([offset:] in LRC). */
-    val fileOffsetMs: Long = 0L
+    val fileOffsetMs: Long = 0L,
+    /** Track length declared by the source, when it declares one —
+     *  matching is keyed on exact length (spec §7.2). */
+    val declaredLengthMs: Long = 0L
 ) {
     val isSynced: Boolean get() = kind != LyricsKind.PLAIN
 
@@ -93,6 +96,7 @@ object LyricsParser {
         var artist = ""
         var album = ""
         var offsetMs = 0L
+        var declaredLengthMs = 0L
         var instrumental = false
         val timed = mutableListOf<LyricLine>()
         val plain = mutableListOf<LyricLine>()
@@ -110,6 +114,7 @@ object LyricsParser {
                         "ar" -> artist = value
                         "al" -> album = value
                         "offset" -> offsetMs = value.toLongOrNull() ?: 0L
+                        "length" -> declaredLengthMs = parseClock(value) ?: 0L
                     }
                     continue
                 }
@@ -142,7 +147,8 @@ object LyricsParser {
                 lines = plain,
                 instrumental = instrumental && plain.isEmpty(),
                 title = title, artist = artist, album = album,
-                fileOffsetMs = offsetMs
+                fileOffsetMs = offsetMs,
+                declaredLengthMs = declaredLengthMs
             )
         }
         val sorted = timed.sortedBy { it.startMs }
@@ -164,7 +170,8 @@ object LyricsParser {
             lines = withEnds,
             instrumental = instrumental,
             title = title, artist = artist, album = album,
-            fileOffsetMs = offsetMs
+            fileOffsetMs = offsetMs,
+            declaredLengthMs = declaredLengthMs
         )
     }
 

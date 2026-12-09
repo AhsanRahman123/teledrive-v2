@@ -1,0 +1,628 @@
+package com.drdisagree.teledrive.desktop.media.player.audio
+
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.Base64
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * The lyrics source clients (spec §7.2). Every client speaks to a
+ * documented public endpoint and returns the one [LyricsDocument]
+ * shape; a source that answers nothing returns null — "not found" is
+ * a normal answer, never an error state.
+ *
+ * Two of the spec's eight sources have no documented public API a
+ * third-party app can call (Limusic Lyrics is filed by YouTube video
+ * id, which Telegram files do not have; Lrc.Red publishes no API).
+ * They are registered as [UnavailableLyricsClient] so the source
+ * order, the settings and the picker all show them — marked
+ * unavailable in this build, never silently dropped and never faked.
+ * Lyrics.ovh is not here at all: Pranto dropped it by name.
+ */
+
+data class LyricsSearchHit(
+    val sourceId: String,
+    val title: String,
+    val artist: String,
+    val album: String = "",
+    val durationMs: Long = 0L,
+    /** Source-specific fetch reference (an id, or a composite key). */
+    val ref: String = "",
+    /** Lyrics carried by the search response itself, when it has them. */
+    val payload: String? = null
+)
+
+interface LyricsClient {
+    val sourceId: String
+    val available: Boolean get() = true
+    suspend fun fetch(meta: TrackMetadata): LyricsDocument?
+    suspend fun search(query: String): List<LyricsSearchHit> = emptyList()
+    suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? =
+        hit.payload?.let { LyricsParser.parse(it, sourceId) }
+}
+
+class UnavailableLyricsClient(override val sourceId: String) : LyricsClient {
+    override val available: Boolean = false
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? = null
+}
+
+internal object LyricsHttp {
+
+    fun get(url: String, headers: Map<String, String> = emptyMap()): String? = runCatching {
+        val connection = URI(url).toURL().openConnection() as HttpURLConnection
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", USER_AGENT)
+        headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
+        if (connection.responseCode !in 200..299) return@runCatching null
+        connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    }.getOrNull()
+
+    fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
+
+    const val USER_AGENT = "PrantoDriveV2/2.0 (TeleDrive v2; lyrics)"
+}
+
+internal val lyricsJson = Json { ignoreUnknownKeys = true }
+
+internal fun JsonElement?.obj(): JsonObject? = this as? JsonObject
+internal fun JsonElement?.arr(): JsonArray? = this as? JsonArray
+internal fun JsonObject.str(key: String): String =
+    this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+
+internal fun JsonObject.long(key: String): Long =
+    this[key]?.jsonPrimitive?.longOrNull ?: this[key]?.jsonPrimitive?.doubleOrNull?.toLong() ?: 0L
+
+internal fun parseJson(text: String?): JsonElement? =
+    text?.let { runCatching { lyricsJson.parseToJsonElement(it) }.getOrNull() }
+
+/** Attaches translation / romanisation lines to a synced document by
+ *  nearest start time (Netease and QQ supply them as separate LRC). */
+internal fun attachCompanionLines(
+    document: LyricsDocument,
+    translation: LyricsDocument?,
+    romanisation: LyricsDocument?
+): LyricsDocument {
+    if (translation == null && romanisation == null) return document
+    fun nearest(doc: LyricsDocument?, atMs: Long): String? =
+        doc?.lines?.minByOrNull { kotlin.math.abs(it.startMs - atMs) }
+            ?.takeIf { kotlin.math.abs(it.startMs - atMs) <= 600 }
+            ?.text
+    return document.copy(
+        lines = document.lines.map { line ->
+            line.copy(
+                translation = nearest(translation, line.startMs) ?: line.translation,
+                romanisation = nearest(romanisation, line.startMs) ?: line.romanisation
+            )
+        }
+    )
+}
+
+// ---------------------------------------------------------------- LRCLIB
+
+class LrclibClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.LRCLIB
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val params = buildList {
+            add("track_name=${LyricsHttp.encode(meta.title)}")
+            add("artist_name=${LyricsHttp.encode(meta.artist)}")
+            if (meta.album.isNotBlank()) add("album_name=${LyricsHttp.encode(meta.album)}")
+            if (meta.durationMs > 0) add("duration=${meta.durationMs / 1000}")
+        }.joinToString("&")
+        val root = parseJson(LyricsHttp.get("https://lrclib.net/api/get?$params")).obj() ?: return null
+        return documentFromRecord(root)
+    }
+
+    override suspend fun search(query: String): List<LyricsSearchHit> {
+        val root = parseJson(
+            LyricsHttp.get("https://lrclib.net/api/search?q=${LyricsHttp.encode(query)}")
+        ).arr() ?: return emptyList()
+        return root.mapNotNull { element ->
+            val record = element.obj() ?: return@mapNotNull null
+            LyricsSearchHit(
+                sourceId = sourceId,
+                title = record.str("trackName").ifBlank { record.str("name") },
+                artist = record.str("artistName"),
+                album = record.str("albumName"),
+                durationMs = (record.long("duration") * 1000),
+                payload = record.str("syncedLyrics").ifBlank { record.str("plainLyrics") }
+                    .takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    private fun documentFromRecord(record: JsonObject): LyricsDocument? {
+        if (record["instrumental"]?.jsonPrimitive?.contentOrNull == "true") {
+            return LyricsDocument(
+                sourceId = sourceId, kind = LyricsKind.PLAIN,
+                lines = emptyList(), instrumental = true
+            )
+        }
+        val synced = record.str("syncedLyrics")
+        val plain = record.str("plainLyrics")
+        val raw = synced.ifBlank { plain }
+        if (raw.isBlank()) return null
+        val parsed = LyricsParser.parse(raw, sourceId)
+        return parsed.copy(
+            declaredLengthMs = record.long("duration") * 1000,
+            title = record.str("trackName").ifBlank { parsed.title },
+            artist = record.str("artistName").ifBlank { parsed.artist }
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Unison
+
+class UnisonClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.UNISON
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val params = buildList {
+            add("song=${LyricsHttp.encode(meta.title)}")
+            add("artist=${LyricsHttp.encode(meta.artist)}")
+            if (meta.album.isNotBlank()) add("album=${LyricsHttp.encode(meta.album)}")
+            if (meta.durationMs > 0) add("duration=${meta.durationMs / 1000}")
+        }.joinToString("&")
+        val root = parseJson(LyricsHttp.get("https://unison.betterlyrics.org/lyrics?$params")).obj()
+            ?: return null
+        return documentFromData(root["data"].obj())
+    }
+
+    override suspend fun search(query: String): List<LyricsSearchHit> {
+        val root = parseJson(
+            LyricsHttp.get("https://unison.betterlyrics.org/lyrics/search?q=${LyricsHttp.encode(query)}")
+        ).obj() ?: return emptyList()
+        val data = root["data"].arr() ?: return emptyList()
+        return data.mapNotNull { element ->
+            val item = element.obj() ?: return@mapNotNull null
+            LyricsSearchHit(
+                sourceId = sourceId,
+                title = item.str("song"),
+                artist = item.str("artist"),
+                album = item.str("album"),
+                durationMs = item.long("duration") * 1000,
+                ref = item.str("id").ifBlank { item.long("id").toString() }
+            )
+        }
+    }
+
+    override suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
+        if (hit.ref.isBlank()) return super.fetchHit(hit)
+        val root = parseJson(LyricsHttp.get("https://unison.betterlyrics.org/lyrics/${hit.ref}")).obj()
+            ?: return null
+        return documentFromData(root["data"].obj())
+    }
+
+    private fun documentFromData(data: JsonObject?): LyricsDocument? {
+        if (data == null) return null
+        val raw = data.str("lyrics")
+        if (raw.isBlank()) return null
+        // Unison stores TTML / LRC / plain; the parser auto-detects.
+        return LyricsParser.parse(raw, sourceId)
+    }
+}
+
+// ---------------------------------------------------------------- LyricsPlus
+
+class LyricsPlusClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.LYRICS_PLUS
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val params = buildList {
+            add("title=${LyricsHttp.encode(meta.title)}")
+            add("artist=${LyricsHttp.encode(meta.artist)}")
+            if (meta.album.isNotBlank()) add("album=${LyricsHttp.encode(meta.album)}")
+            if (meta.durationMs > 0) add("duration=${meta.durationMs / 1000}")
+        }.joinToString("&")
+        val root = parseJson(
+            LyricsHttp.get("https://lyricsplus.prjktla.my.id/v2/lyrics/get?$params")
+        ) ?: return null
+        // A raw LRC/TTML string anywhere in the payload wins; otherwise
+        // the structured line list is converted.
+        findStringLyrics(root)?.let { return LyricsParser.parse(it, sourceId) }
+        val linesArray = findLinesArray(root) ?: return null
+        return documentFromLines(linesArray)
+    }
+
+    private fun findStringLyrics(element: JsonElement, depth: Int = 0): String? {
+        if (depth > 4) return null
+        return when (element) {
+            is JsonObject -> {
+                val direct = element["lyrics"]?.jsonPrimitive?.contentOrNull
+                if (!direct.isNullOrBlank() && (direct.contains('[') || direct.contains('<'))) {
+                    direct
+                } else {
+                    element.values.firstNotNullOfOrNull { findStringLyrics(it, depth + 1) }
+                }
+            }
+            is JsonArray -> element.firstNotNullOfOrNull { findStringLyrics(it, depth + 1) }
+            else -> null
+        }
+    }
+
+    private fun findLinesArray(element: JsonElement, depth: Int = 0): JsonArray? {
+        if (depth > 4) return null
+        return when (element) {
+            is JsonObject -> {
+                (element["lyrics"] as? JsonArray) ?: (element["lines"] as? JsonArray)
+                ?: element.values.firstNotNullOfOrNull { findLinesArray(it, depth + 1) }
+            }
+            is JsonArray -> element.firstNotNullOfOrNull { findLinesArray(it, depth + 1) }
+            else -> null
+        }
+    }
+
+    private fun documentFromLines(array: JsonArray): LyricsDocument? {
+        val lines = array.mapNotNull { element ->
+            val line = element.obj() ?: return@mapNotNull null
+            val start = timeMs(line, "startTimeMs", "startMs", "startTime", "start")
+            val text = line.str("text").ifBlank { line.str("lyric") }
+            val wordArray = (line["syllabus"] as? JsonArray) ?: (line["words"] as? JsonArray)
+            val words = wordArray?.mapNotNull { wordElement ->
+                val word = wordElement.obj() ?: return@mapNotNull null
+                val wordText = word.str("text").ifBlank { word.str("word") }
+                if (wordText.isBlank()) return@mapNotNull null
+                LyricWord(
+                    text = wordText,
+                    startMs = timeMs(word, "startTimeMs", "startMs", "startTime", "start"),
+                    endMs = timeMs(word, "endTimeMs", "endMs", "endTime", "end")
+                )
+            }.orEmpty()
+            if (text.isBlank() && words.isEmpty()) return@mapNotNull null
+            LyricLine(
+                startMs = start,
+                endMs = timeMs(line, "endTimeMs", "endMs", "endTime", "end"),
+                text = if (text.isNotBlank()) text else words.joinToString(" ") { it.text },
+                words = words
+            )
+        }
+        if (lines.isEmpty()) return null
+        val kind = if (lines.any { it.words.isNotEmpty() }) LyricsKind.WORD else LyricsKind.LINE
+        return LyricsDocument(sourceId = sourceId, kind = kind, lines = lines.sortedBy { it.startMs })
+    }
+
+    /** Times arrive as milliseconds under *Ms keys; plain start/end may
+     *  be seconds — a value below 10_000 with a fraction is seconds. */
+    private fun timeMs(obj: JsonObject, vararg keys: String): Long {
+        for (key in keys) {
+            val primitive = obj[key]?.jsonPrimitive ?: continue
+            val value = primitive.doubleOrNull ?: continue
+            return when {
+                key.endsWith("Ms") -> value.toLong()
+                value < 10_000 && value % 1 != 0.0 -> (value * 1000).toLong()
+                value >= 100_000 -> value.toLong()
+                else -> (value * 1000).toLong()
+            }
+        }
+        return -1L
+    }
+}
+
+// ---------------------------------------------------------------- Netease
+
+class NeteaseClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.NETEASE
+
+    private val headers = mapOf("Referer" to "https://music.163.com")
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val hit = searchSongs(meta.searchQuery, meta.durationMs).firstOrNull() ?: return null
+        return fetchHit(hit)
+    }
+
+    override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query, 0L)
+
+    private fun searchSongs(query: String, durationMs: Long): List<LyricsSearchHit> {
+        val url = "https://music.163.com/api/search/get/web?csrf_token=&type=1" +
+                "&s=${LyricsHttp.encode(query)}&limit=8&offset=0"
+        val root = parseJson(LyricsHttp.get(url, headers)).obj() ?: return emptyList()
+        val songs = root["result"].obj()?.get("songs").arr() ?: return emptyList()
+        val hits = songs.mapNotNull { element ->
+            val song = element.obj() ?: return@mapNotNull null
+            val artists = song["artists"].arr()?.mapNotNull { it.obj()?.str("name") }
+                ?.joinToString(", ").orEmpty()
+            LyricsSearchHit(
+                sourceId = sourceId,
+                title = song.str("name"),
+                artist = artists,
+                album = song["album"].obj()?.str("name").orEmpty(),
+                durationMs = song.long("duration"),
+                ref = song.long("id").toString()
+            )
+        }
+        // Exact-length matching first (spec §7.2), then the rest.
+        return if (durationMs > 0) {
+            hits.sortedBy { kotlin.math.abs(it.durationMs - durationMs) }
+        } else {
+            hits
+        }
+    }
+
+    override suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
+        if (hit.ref.isBlank()) return null
+        val url = "https://music.163.com/api/song/lyric?id=${hit.ref}&lv=1&kv=1&tv=1&rv=1"
+        val root = parseJson(LyricsHttp.get(url, headers)).obj() ?: return null
+        // yrc carries per-word timings; lrc is the line fallback.
+        val yrc = root["yrc"].obj()?.str("lyric").orEmpty()
+        val lrc = root["lrc"].obj()?.str("lyric").orEmpty()
+        val translation = root["tlyric"].obj()?.str("lyric").takeIf { !it.isNullOrBlank() }
+            ?.let { LyricsParser.parse(it, sourceId) }
+        val romanisation = root["romalrc"].obj()?.str("lyric").takeIf { !it.isNullOrBlank() }
+            ?.let { LyricsParser.parse(it, sourceId) }
+        val document = when {
+            yrc.isNotBlank() -> parseYrc(yrc)
+            lrc.isNotBlank() -> LyricsParser.parse(lrc, sourceId)
+            else -> null
+        } ?: return null
+        return attachCompanionLines(document, translation, romanisation)
+    }
+
+    /** Netease YRC: `[startMs,durMs](absMs,durMs,0)word(absMs,...)word`. */
+    internal fun parseYrc(raw: String): LyricsDocument {
+        val linePattern = Regex("""^\[(\d+),(\d+)](.*)$""")
+        val wordPattern = Regex("""\((\d+),(\d+),\d+\)([^(]*)""")
+        val lines = raw.lineSequence().mapNotNull { rawLine ->
+            val match = linePattern.matchEntire(rawLine.trim()) ?: return@mapNotNull null
+            val start = match.groupValues[1].toLong()
+            val duration = match.groupValues[2].toLong()
+            val rest = match.groupValues[3]
+            val words = wordPattern.findAll(rest).map { wordMatch ->
+                val wordStart = wordMatch.groupValues[1].toLong()
+                val wordDuration = wordMatch.groupValues[2].toLong()
+                LyricWord(
+                    text = wordMatch.groupValues[3],
+                    startMs = wordStart,
+                    endMs = wordStart + wordDuration
+                )
+            }.filter { it.text.isNotEmpty() }.toList()
+            if (words.isEmpty()) return@mapNotNull null
+            LyricLine(
+                startMs = start,
+                endMs = start + duration,
+                text = words.joinToString("") { it.text },
+                words = words
+            )
+        }.toList()
+        return LyricsDocument(
+            sourceId = sourceId,
+            kind = if (lines.any { it.words.isNotEmpty() }) LyricsKind.WORD else LyricsKind.LINE,
+            lines = lines.sortedBy { it.startMs }
+        )
+    }
+}
+
+// ---------------------------------------------------------------- QQ Music
+
+class QqClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.QQ
+
+    private val headers = mapOf("Referer" to "https://y.qq.com")
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val hit = searchSongs(meta.searchQuery).firstOrNull() ?: return null
+        return fetchHit(hit)
+    }
+
+    override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query)
+
+    private fun searchSongs(query: String): List<LyricsSearchHit> {
+        val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=8" +
+                "&w=${LyricsHttp.encode(query)}"
+        val root = parseJson(LyricsHttp.get(url, headers)).obj() ?: return emptyList()
+        val list = root["data"].obj()?.get("song").obj()?.get("list").arr() ?: return emptyList()
+        return list.mapNotNull { element ->
+            val song = element.obj() ?: return@mapNotNull null
+            val singers = song["singer"].arr()?.mapNotNull { it.obj()?.str("name") }
+                ?.joinToString(", ").orEmpty()
+            LyricsSearchHit(
+                sourceId = sourceId,
+                title = song.str("songname"),
+                artist = singers,
+                album = song.str("albumname"),
+                durationMs = song.long("interval") * 1000,
+                ref = song.str("songmid")
+            )
+        }
+    }
+
+    override suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
+        if (hit.ref.isBlank()) return null
+        val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg" +
+                "?songmid=${hit.ref}&format=json&nobase64=1&g_tk=5381"
+        val root = parseJson(
+            LyricsHttp.get(url, headers + ("Referer" to "https://y.qq.com/portal/player.html"))
+        ).obj() ?: return null
+        val lyric = decodeEntities(root.str("lyric"))
+        if (lyric.isBlank()) return null
+        val document = LyricsParser.parse(lyric, sourceId)
+        val translation = decodeEntities(root.str("trans")).takeIf { it.isNotBlank() }
+            ?.let { LyricsParser.parse(it, sourceId) }
+        val romanisation = decodeEntities(root.str("roma")).takeIf { it.isNotBlank() }
+            ?.let { LyricsParser.parse(it, sourceId) }
+        return attachCompanionLines(document, translation, romanisation)
+    }
+
+    internal fun decodeEntities(text: String): String {
+        var result = text
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+        result = Regex("""&#(\d+);""").replace(result) { match ->
+            match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: match.value
+        }
+        result = Regex("""&#x([0-9a-fA-F]+);""").replace(result) { match ->
+            match.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: match.value
+        }
+        return result
+    }
+}
+
+// ---------------------------------------------------------------- Kugou
+
+class KugouClient : LyricsClient {
+
+    override val sourceId: String = LyricsSourceIds.KUGOU
+
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        val hit = searchCandidates(meta.searchQuery, meta.durationMs).firstOrNull() ?: return null
+        return fetchHit(hit)
+    }
+
+    override suspend fun search(query: String): List<LyricsSearchHit> = searchCandidates(query, 0L)
+
+    private fun searchCandidates(query: String, durationMs: Long): List<LyricsSearchHit> {
+        val url = "http://lyrics.kugou.com/search?ver=1&man=yes&client=pc" +
+                "&keyword=${LyricsHttp.encode(query)}"
+        val root = parseJson(LyricsHttp.get(url)).obj() ?: return emptyList()
+        val candidates = root["candidates"].arr() ?: return emptyList()
+        val hits = candidates.mapNotNull { element ->
+            val candidate = element.obj() ?: return@mapNotNull null
+            val id = candidate.str("id")
+            val accessKey = candidate.str("accesskey")
+            if (id.isBlank() || accessKey.isBlank()) return@mapNotNull null
+            LyricsSearchHit(
+                sourceId = sourceId,
+                title = candidate.str("song"),
+                artist = candidate.str("singer"),
+                durationMs = candidate.long("duration"),
+                ref = "$id|$accessKey"
+            )
+        }
+        return if (durationMs > 0) {
+            hits.sortedBy { kotlin.math.abs(it.durationMs - durationMs) }
+        } else {
+            hits
+        }
+    }
+
+    override suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
+        val (id, accessKey) = hit.ref.split('|', limit = 2).let {
+            if (it.size == 2) it[0] to it[1] else return null
+        }
+        val url = "http://lyrics.kugou.com/download?ver=1&client=pc" +
+                "&id=$id&accesskey=$accessKey&fmt=lrc&charset=utf8"
+        val root = parseJson(LyricsHttp.get(url)).obj() ?: return null
+        val content = root.str("content")
+        if (content.isBlank()) return null
+        val lrc = runCatching {
+            String(Base64.getDecoder().decode(content), StandardCharsets.UTF_8)
+        }.getOrNull() ?: return null
+        return LyricsParser.parse(lrc, sourceId)
+    }
+}
+
+// ---------------------------------------------------------------- Service
+
+enum class LyricsSourceStatus { FOUND, NOT_FOUND, UNAVAILABLE, DISABLED }
+
+data class LyricsResolution(
+    val document: LyricsDocument?,
+    val perSource: Map<String, LyricsDocument?>,
+    val statuses: Map<String, LyricsSourceStatus>
+)
+
+/**
+ * Asks the sources in the user's order and applies the selection rule.
+ * The user's own synced lyrics and a per-song source override both win
+ * over the automatic choice. Every fetched document is cached through
+ * the [LyricsStore], so a replay costs no network.
+ */
+class LyricsService(
+    private val store: LyricsStore,
+    private val clients: Map<String, LyricsClient> = defaultClients()
+) {
+
+    suspend fun resolve(fileId: String, meta: TrackMetadata): LyricsResolution {
+        store.loadLocal(fileId)?.let { local ->
+            return LyricsResolution(
+                document = local,
+                perSource = mapOf(LyricsSourceIds.LOCAL to local),
+                statuses = mapOf(LyricsSourceIds.LOCAL to LyricsSourceStatus.FOUND)
+            )
+        }
+        val order = store.sourceOrder()
+        val disabled = store.disabledSources()
+        val perSource = linkedMapOf<String, LyricsDocument?>()
+        val statuses = linkedMapOf<String, LyricsSourceStatus>()
+        for (sourceId in order) {
+            val client = clients[sourceId]
+            when {
+                sourceId in disabled -> statuses[sourceId] = LyricsSourceStatus.DISABLED
+                client == null || !client.available ->
+                    statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
+                else -> {
+                    val document = store.loadCached(fileId, sourceId)
+                        ?: runCatching { client.fetch(meta) }.getOrNull()
+                            ?.also { store.saveCached(fileId, it) }
+                    perSource[sourceId] = document
+                    statuses[sourceId] = if (document != null) {
+                        LyricsSourceStatus.FOUND
+                    } else {
+                        LyricsSourceStatus.NOT_FOUND
+                    }
+                }
+            }
+        }
+        val override = store.sourceOverride(fileId)
+        val chosen = when {
+            override != null && perSource[override] != null -> perSource[override]
+            else -> LyricsSelector.choose(
+                order.map { perSource[it] },
+                preferWord = store.preferWordByWord()
+            )
+        }
+        return LyricsResolution(document = chosen, perSource = perSource, statuses = statuses)
+    }
+
+    /** Wrong-song re-match: search by a typed title across the sources
+     *  that support search. */
+    suspend fun search(query: String): List<LyricsSearchHit> {
+        val disabled = store.disabledSources()
+        val hits = mutableListOf<LyricsSearchHit>()
+        for (sourceId in store.sourceOrder()) {
+            if (sourceId in disabled) continue
+            val client = clients[sourceId] ?: continue
+            if (!client.available) continue
+            hits += runCatching { client.search(query) }.getOrDefault(emptyList())
+        }
+        return hits
+    }
+
+    suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
+        val client = clients[hit.sourceId] ?: return null
+        return runCatching { client.fetchHit(hit) }.getOrNull()
+    }
+
+    companion object {
+        fun defaultClients(): Map<String, LyricsClient> = mapOf(
+            LyricsSourceIds.LIMUSIC to UnavailableLyricsClient(LyricsSourceIds.LIMUSIC),
+            LyricsSourceIds.UNISON to UnisonClient(),
+            LyricsSourceIds.LYRICS_PLUS to LyricsPlusClient(),
+            LyricsSourceIds.LRC_RED to UnavailableLyricsClient(LyricsSourceIds.LRC_RED),
+            LyricsSourceIds.LRCLIB to LrclibClient(),
+            LyricsSourceIds.NETEASE to NeteaseClient(),
+            LyricsSourceIds.QQ to QqClient(),
+            LyricsSourceIds.KUGOU to KugouClient()
+        )
+    }
+}
