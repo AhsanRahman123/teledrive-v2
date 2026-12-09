@@ -90,6 +90,54 @@
     <string name="image_info_location">Location</string>
     <string name="image_info_software">Software</string>
 
+    <!-- Documents (PDF viewer) -->
+    <string name="pdf_open_failed">This PDF could not be opened.</string>
+    <string name="pdf_previous_page">Previous page</string>
+    <string name="pdf_next_page">Next page</string>
+    <string name="pdf_page_of">of %1$d</string>
+    <string name="pdf_percent_read">%1$d%% read</string>
+    <string name="pdf_find">Find</string>
+    <string name="pdf_find_hint">Find in document</string>
+    <string name="pdf_find_matches">%1$d / %2$d</string>
+    <string name="pdf_find_none">No matches</string>
+    <string name="pdf_find_previous">Previous match</string>
+    <string name="pdf_find_next">Next match</string>
+    <string name="pdf_close">Close</string>
+    <string name="pdf_no_text_layer">This document has no text layer — its pages are scanned images, so find and text selection are not available.</string>
+    <string name="pdf_outline">Outline</string>
+    <string name="pdf_pages">Pages</string>
+    <string name="pdf_favorites">Favorites</string>
+    <string name="pdf_no_outline">No outline in this document</string>
+    <string name="pdf_no_favorites">No favorites yet. Add the current page with the button below.</string>
+    <string name="pdf_add_favorite">Add this page</string>
+    <string name="pdf_page_label">Page %1$d</string>
+    <string name="pdf_remove_favorite">Remove favorite</string>
+    <string name="pdf_layout">Layout</string>
+    <string name="pdf_layout_continuous">Continuous</string>
+    <string name="pdf_layout_single">Single page</string>
+    <string name="pdf_layout_facing">Two pages</string>
+    <string name="pdf_layout_book">Book view</string>
+    <string name="pdf_fit">Fit</string>
+    <string name="pdf_fit_page">Fit page</string>
+    <string name="pdf_fit_width">Fit width</string>
+    <string name="pdf_fit_height">Fit height</string>
+    <string name="pdf_fit_actual">Actual size</string>
+    <string name="pdf_fit_custom">Custom</string>
+    <string name="pdf_copy">Copy</string>
+    <string name="pdf_highlight">Highlight</string>
+    <string name="pdf_underline">Underline</string>
+    <string name="pdf_clear_selection">Clear selection</string>
+    <string name="pdf_invert_colours">Invert colours</string>
+    <string name="pdf_show_annotations">Show annotations</string>
+    <string name="pdf_hide_annotations">Hide annotations</string>
+    <string name="pdf_save_annotated_copy">Save annotated copy</string>
+    <string name="pdf_annotated_uploading">Annotated copy is being uploaded as a new file — the original is unchanged.</string>
+    <string name="pdf_annotated_save_failed">The annotated copy could not be saved.</string>
+    <string name="pdf_copy_upload_queued">Annotated copy added — its upload has been queued.</string>
+    <string name="pdf_copy_upload_failed">The annotated copy could not be added for upload.</string>
+    <string name="pdf_page_render_failed">Page %1$d could not be rendered</string>
+    <string name="pdf_retry">Retry</string>
+
     <!-- DirectLook -->
     <string name="directlook_open_full">Open full view</string>
     <string name="directlook_close">Close preview</string>

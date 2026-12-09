@@ -1,0 +1,1707 @@
+package com.drdisagree.teledrive.desktop.documents
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.InvertColors
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RotateLeft
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfAnnotationRecord
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfOutlineEntry
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRectF
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRenderRequest
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRenderedPage
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfSizeF
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfTextPage
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfiumDocument
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfiumLibrary
+import com.drdisagree.teledrive.desktop.ui.OpenExternallyState
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.presentation.components.LoadingState
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+
+private data class FindHit(val page: Int, val range: IntRange)
+
+private enum class PanelTab { OUTLINE, PAGES, FAVORITES }
+
+private val HIGHLIGHT_COLOR: Int = 0xFFFFFF00.toInt()
+private val UNDERLINE_COLOR: Int = 0xFFD32F2F.toInt()
+
+private val INVERT_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -1f, 0f, 0f, 0f, 255f,
+            0f, -1f, 0f, 0f, 255f,
+            0f, 0f, -1f, 0f, 255f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+)
+
+/**
+ * The in-app PDF viewer (Phase 7 Slice B) over the Slice A PDFium engine.
+ *
+ * When the engine is unavailable the viewer is the existing open-externally
+ * state — never a dead white page. All page bitmaps go through one
+ * [PdfRenderCache] per viewer instance; every render is a cancellable job
+ * whose cancellation flag reaches the engine's progressive renderer.
+ * Reading state (page, scroll, zoom, rotation, layout, fit, invert,
+ * favorites, annotations) is restored from and saved back to
+ * [DocumentStateStore], keyed by the file id.
+ *
+ * [showSaveAnnotatedCopy] is false in DirectLook: the overlay cannot import
+ * a catalogue file with its current injections, so the annotated-copy
+ * upload lives only in the full viewer — which is one Esc / open-full away.
+ */
+@Composable
+fun PdfViewer(
+    file: DriveFile,
+    path: String,
+    folderDocuments: List<DriveFile> = emptyList(),
+    onOpenDocument: (DriveFile) -> Unit = {},
+    onUploadCopy: (java.io.File) -> Unit = {},
+    showSaveAnnotatedCopy: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    if (!PdfiumLibrary.available) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        Box(modifier = modifier.fillMaxSize()) {
+            OpenExternallyState(
+                icon = Icons.Filled.PictureAsPdf,
+                file = file,
+                path = path,
+                snackbarHostState = snackbarHostState
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+        return
+    }
+    PdfViewerContent(
+        file = file,
+        path = path,
+        folderDocuments = folderDocuments,
+        onOpenDocument = onOpenDocument,
+        onUploadCopy = onUploadCopy,
+        showSaveAnnotatedCopy = showSaveAnnotatedCopy,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PdfViewerContent(
+    file: DriveFile,
+    path: String,
+    folderDocuments: List<DriveFile>,
+    onOpenDocument: (DriveFile) -> Unit,
+    onUploadCopy: (java.io.File) -> Unit,
+    showSaveAnnotatedCopy: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val stateStore = koinInject<DocumentStateStore>()
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val densityObj = LocalDensity.current
+    val dpiScale = densityObj.density * (96f / 72f)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val cache = remember(file.id) { PdfRenderCache() }
+    val initialState = remember(file.id) { stateStore.stateFor(file.id) }
+
+    var document by remember(file.id) { mutableStateOf<PdfiumDocument?>(null) }
+    var opening by remember(file.id) { mutableStateOf(true) }
+    var openFailed by remember(file.id) { mutableStateOf(false) }
+    var pageSizes by remember(file.id) { mutableStateOf<List<PdfSizeF>>(emptyList()) }
+    var outline by remember(file.id) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
+
+    var currentPage by remember(file.id) {
+        mutableIntStateOf(initialState.page.coerceAtLeast(0))
+    }
+    var zoom by remember(file.id) { mutableFloatStateOf(initialState.zoom) }
+    var fitMode by remember(file.id) {
+        mutableStateOf(
+            runCatching { PdfFitMode.valueOf(initialState.fitMode) }
+                .getOrDefault(PdfFitMode.WIDTH)
+        )
+    }
+    var rotationQuarter by remember(file.id) {
+        mutableIntStateOf(((initialState.rotationQuarter % 4) + 4) % 4)
+    }
+    var continuous by remember(file.id) { mutableStateOf(initialState.continuous) }
+    var spreadMode by remember(file.id) { mutableStateOf(PdfSpreadMode.SINGLE) }
+    var invertColours by remember(file.id) { mutableStateOf(initialState.invertColours) }
+    var showAnnotations by remember(file.id) { mutableStateOf(true) }
+    var favorites by remember(file.id) { mutableStateOf(initialState.favorites) }
+    var annotations by remember(file.id) { mutableStateOf(initialState.annotations) }
+    var annotationVersion by remember(file.id) { mutableIntStateOf(0) }
+
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+    var panX by remember(file.id) { mutableFloatStateOf(0f) }
+    var panY by remember(file.id) { mutableFloatStateOf(0f) }
+    var panelTab by remember(file.id) { mutableStateOf<PanelTab?>(null) }
+
+    // Find + selection.
+    var findOpen by remember(file.id) { mutableStateOf(false) }
+    var findQuery by remember(file.id) { mutableStateOf("") }
+    var findHits by remember(file.id) { mutableStateOf<List<FindHit>>(emptyList()) }
+    var currentHit by remember(file.id) { mutableIntStateOf(-1) }
+    var findSearched by remember(file.id) { mutableStateOf(false) }
+    var docHasText by remember(file.id) { mutableStateOf<Boolean?>(null) }
+    var findFieldFocused by remember { mutableStateOf(false) }
+    var pageFieldFocused by remember { mutableStateOf(false) }
+    var pageFieldText by remember(file.id) { mutableStateOf("") }
+    var selectionPage by remember(file.id) { mutableIntStateOf(-1) }
+    var selectionRange by remember(file.id) { mutableStateOf<IntRange?>(null) }
+
+    val textPages = remember(file.id) { mutableStateMapOf<Triple<Int, Int, Int>, PdfTextPage>() }
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialState.page.coerceAtLeast(0),
+        initialFirstVisibleItemScrollOffset = initialState.scrollOffsetPx.coerceAtLeast(0)
+    )
+    val focusRequester = remember { FocusRequester() }
+    val findFocusRequester = remember { FocusRequester() }
+
+    val pageCount = document?.pageCount ?: 0
+    val documentKey = "${file.id}|v$annotationVersion"
+
+    // ---- geometry helpers (composition-time, snapshot reads) ----
+
+    fun rotatedSize(page: Int): PdfSizeF {
+        val size = pageSizes.getOrNull(page) ?: return PdfSizeF(612f, 792f)
+        return if (rotationQuarter % 2 != 0) {
+            PdfSizeF(size.height, size.width)
+        } else {
+            size
+        }
+    }
+
+    fun scaleForPage(page: Int): Float {
+        val size = rotatedSize(page)
+        val fit = PdfGeometry.fitScale(
+            fitMode, size.width, size.height,
+            viewport.width.toFloat(), viewport.height.toFloat(), dpiScale
+        )
+        return (fit * zoom).coerceAtLeast(0.01f)
+    }
+
+    fun displayFor(page: Int): Triple<Float, Int, Int> {
+        val size = rotatedSize(page)
+        val scale = scaleForPage(page)
+        return Triple(
+            scale,
+            (size.width * scale).roundToInt().coerceAtLeast(1),
+            (size.height * scale).roundToInt().coerceAtLeast(1)
+        )
+    }
+
+    fun textKey(page: Int): Triple<Int, Int, Int> =
+        Triple(page, rotationQuarter, scaleForPage(page).toBits())
+
+    fun currentTextPage(page: Int): PdfTextPage? = textPages[textKey(page)]
+
+    fun ensureTextPage(page: Int) {
+        val doc = document ?: return
+        val key = textKey(page)
+        if (textPages.containsKey(key)) return
+        val scale = scaleForPage(page)
+        val rotation = rotationQuarter
+        scope.launch {
+            val extracted = withContext(Dispatchers.Default) {
+                doc.textPage(page, rotation, scale)
+            }
+            if (extracted != null) textPages[key] = extracted
+        }
+    }
+
+    // ---- state persistence ----
+
+    class SnapshotHolder {
+        var snapshot: DocumentViewState = DocumentViewState()
+    }
+
+    val holder = remember(file.id) { SnapshotHolder() }
+    holder.snapshot = initialState
+    SideEffect {
+        holder.snapshot = DocumentViewState(
+            page = currentPage,
+            firstVisiblePage = currentPage,
+            scrollOffsetPx = if (continuous) listState.firstVisibleItemScrollOffset else 0,
+            zoom = zoom,
+            rotationQuarter = rotationQuarter,
+            continuous = continuous,
+            fitMode = fitMode.name,
+            invertColours = invertColours,
+            favorites = favorites,
+            annotations = annotations
+        )
+    }
+    LaunchedEffect(file.id) {
+        snapshotFlow {
+            listOf<Any?>(
+                currentPage, zoom, rotationQuarter, continuous, fitMode.name,
+                invertColours, favorites, annotations
+            )
+        }.collectLatest {
+            delay(600)
+            stateStore.save(file.id, holder.snapshot)
+        }
+    }
+    val latestDocument by rememberUpdatedState(document)
+    DisposableEffect(file.id) {
+        onDispose {
+            stateStore.save(file.id, holder.snapshot)
+            runCatching { latestDocument?.close() }
+            cache.clear()
+        }
+    }
+
+    // ---- open the document ----
+
+    LaunchedEffect(file.id, path) {
+        focusRequester.requestFocus()
+        opening = true
+        openFailed = false
+        val opened = withContext(Dispatchers.IO) { PdfiumDocument.open(path) }
+        if (opened == null) {
+            openFailed = true
+            opening = false
+            return@LaunchedEffect
+        }
+        // Saved annotations go back onto the freshly opened engine document
+        // before the first render, so they show exactly as they were left.
+        if (initialState.annotations.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                initialState.annotations.forEach { opened.addAnnotation(it.toModel()) }
+            }
+        }
+        document = opened
+        currentPage = currentPage.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
+        opening = false
+        val sizes = withContext(Dispatchers.IO) {
+            (0 until opened.pageCount).map { opened.pageSizePoints(it) }
+        }
+        pageSizes = sizes
+        outline = withContext(Dispatchers.IO) { opened.outline() }
+    }
+
+    // Track the visible page in continuous mode.
+    LaunchedEffect(listState, continuous) {
+        if (!continuous) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { currentPage = it }
+    }
+
+    LaunchedEffect(currentPage) {
+        if (!pageFieldFocused) pageFieldText = (currentPage + 1).toString()
+    }
+    LaunchedEffect(findOpen) {
+        if (findOpen) runCatching { findFocusRequester.requestFocus() }
+    }
+    // Pan belongs to one framing: a new page, fit or rotation recentres.
+    LaunchedEffect(currentPage, fitMode, rotationQuarter, continuous) {
+        panX = 0f
+        panY = 0f
+    }
+
+    // ---- navigation / zoom actions ----
+
+    val spreads = remember(pageCount, spreadMode) {
+        PdfViewerMath.spreads(pageCount, spreadMode)
+    }
+    val spreadIndex = if (spreads.isEmpty()) 0 else {
+        PdfViewerMath.spreadIndexForPage(spreads, currentPage).coerceAtLeast(0)
+    }
+
+    fun goToPage(page: Int) {
+        if (pageCount <= 0) return
+        val target = page.coerceIn(0, pageCount - 1)
+        currentPage = target
+        if (continuous) {
+            scope.launch { listState.scrollToItem(target) }
+        }
+    }
+
+    fun stepSpread(delta: Int) {
+        if (continuous) {
+            scope.launch {
+                listState.animateScrollBy(delta * viewport.height * 0.9f)
+            }
+            return
+        }
+        if (spreads.isEmpty()) return
+        val next = (spreadIndex + delta).coerceIn(0, spreads.lastIndex)
+        spreads.getOrNull(next)?.firstOrNull()?.let { currentPage = it }
+    }
+
+    fun applyZoom(newScale: Float, cursor: Offset? = null) {
+        if (pageCount <= 0) return
+        val oldScale = scaleForPage(currentPage)
+        val clamped = newScale.coerceIn(0.05f, dpiScale * PdfGeometry.MAX_ZOOM)
+        if (clamped == oldScale) return
+        val ratio = clamped / oldScale
+        fitMode = PdfFitMode.CUSTOM
+        zoom = clamped / dpiScale
+        if (!continuous && cursor != null && viewport.width > 0) {
+            // Keep the page point under the cursor under the cursor.
+            val cx = cursor.x - viewport.width / 2f
+            val cy = cursor.y - viewport.height / 2f
+            panX = cx - (cx - panX) * ratio
+            panY = cy - (cy - panY) * ratio
+        }
+        if (continuous) {
+            val anchorPage = listState.firstVisibleItemIndex
+            val anchorOffset = listState.firstVisibleItemScrollOffset
+            scope.launch {
+                listState.scrollToItem(anchorPage, (anchorOffset * ratio).toInt())
+            }
+        }
+    }
+
+    fun zoomStep(factor: Float, cursor: Offset? = null) =
+        applyZoom(scaleForPage(currentPage) * factor, cursor)
+
+    fun resetZoomToFit() {
+        fitMode = PdfFitMode.PAGE
+        zoom = 1f
+    }
+
+    fun jumpToHit(index: Int) {
+        val hit = findHits.getOrNull(index) ?: return
+        currentHit = index
+        goToPage(hit.page)
+    }
+
+    fun cycleHit(delta: Int) {
+        if (findHits.isEmpty()) return
+        jumpToHit(PdfViewerMath.cycleIndex(currentHit, delta, findHits.size))
+    }
+
+    // ---- find ----
+
+    LaunchedEffect(findOpen, findQuery, document, rotationQuarter) {
+        if (!findOpen) return@LaunchedEffect
+        val doc = document ?: return@LaunchedEffect
+        if (findQuery.isEmpty()) {
+            findHits = emptyList()
+            currentHit = -1
+            findSearched = false
+            return@LaunchedEffect
+        }
+        delay(300)
+        findSearched = false
+        val hits = mutableListOf<FindHit>()
+        var anyText = false
+        for (page in 0 until doc.pageCount) {
+            val scale = scaleForPage(page)
+            val extracted = withContext(Dispatchers.Default) {
+                doc.textPage(page, rotationQuarter, scale)
+            } ?: continue
+            textPages[Triple(page, rotationQuarter, scale.toBits())] = extracted
+            if (extracted.text.isNotEmpty()) anyText = true
+            extracted.findAll(findQuery).forEach { hits += FindHit(page, it) }
+        }
+        docHasText = anyText
+        findHits = hits
+        findSearched = true
+        if (hits.isNotEmpty()) jumpToHit(0) else currentHit = -1
+    }
+
+    fun closeFind() {
+        findOpen = false
+        findHits = emptyList()
+        currentHit = -1
+        findSearched = false
+    }
+
+    // ---- selection actions ----
+
+    fun annotateSelection(underline: Boolean) {
+        val range = selectionRange ?: return
+        val page = selectionPage
+        val textPage = currentTextPage(page) ?: return
+        val size = pageSizes.getOrNull(page) ?: return
+        val scale = scaleForPage(page)
+        val rects = textPage.rectsFor(range).map {
+            PdfViewerMath.displayRectToPagePoints(
+                it, scale, rotationQuarter, size.width, size.height
+            )
+        }
+        if (rects.isEmpty()) return
+        val record = PdfAnnotationRecord(
+            pageIndex = page,
+            rects = rects,
+            underline = underline,
+            colorArgb = if (underline) UNDERLINE_COLOR else HIGHLIGHT_COLOR
+        )
+        val doc = document ?: return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { doc.addAnnotation(record) }
+            if (ok) {
+                annotations = annotations + SerializablePdfAnnotation.fromModel(record)
+                annotationVersion++
+                selectionRange = null
+            }
+        }
+    }
+
+    fun copySelection() {
+        val range = selectionRange ?: return
+        val textPage = currentTextPage(selectionPage) ?: return
+        val text = PdfTextPage.reflow(textPage.textFor(range))
+        if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
+    }
+
+    fun saveAnnotatedCopy() {
+        val doc = document ?: return
+        scope.launch {
+            val base = file.name.substringBeforeLast('.', file.name)
+            val target = File(
+                System.getProperty("java.io.tmpdir"),
+                "$base (annotated).pdf"
+            )
+            val ok = withContext(Dispatchers.IO) { doc.saveCopyTo(target) }
+            if (ok) {
+                onUploadCopy(target)
+                snackbarHostState.showSnackbar(
+                    getString(DesktopRes.string.pdf_annotated_uploading)
+                )
+            } else {
+                snackbarHostState.showSnackbar(
+                    getString(DesktopRes.string.pdf_annotated_save_failed)
+                )
+            }
+        }
+    }
+
+    // ---- root ----
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.isCtrlPressed && event.key == Key.F) {
+                    findOpen = true
+                    return@onPreviewKeyEvent true
+                }
+                if (event.key == Key.Escape && findOpen) {
+                    closeFind()
+                    return@onPreviewKeyEvent true
+                }
+                if (findFieldFocused || pageFieldFocused) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.PageDown -> {
+                        stepSpread(1)
+                        true
+                    }
+
+                    Key.PageUp -> {
+                        stepSpread(-1)
+                        true
+                    }
+
+                    Key.Spacebar -> {
+                        stepSpread(if (event.isShiftPressed) -1 else 1)
+                        true
+                    }
+
+                    Key.DirectionDown -> {
+                        if (continuous) {
+                            scope.launch { listState.animateScrollBy(120f) }
+                        } else {
+                            stepSpread(1)
+                        }
+                        true
+                    }
+
+                    Key.DirectionUp -> {
+                        if (continuous) {
+                            scope.launch { listState.animateScrollBy(-120f) }
+                        } else {
+                            stepSpread(-1)
+                        }
+                        true
+                    }
+
+                    Key.DirectionRight -> {
+                        if (!continuous) stepSpread(1)
+                        !continuous
+                    }
+
+                    Key.DirectionLeft -> {
+                        if (!continuous) stepSpread(-1)
+                        !continuous
+                    }
+
+                    Key.MoveHome -> {
+                        goToPage(0)
+                        true
+                    }
+
+                    Key.MoveEnd -> {
+                        goToPage(pageCount - 1)
+                        true
+                    }
+
+                    Key.Equals, Key.NumPadAdd -> {
+                        zoomStep(1.25f)
+                        true
+                    }
+
+                    Key.Minus, Key.NumPadSubtract -> {
+                        zoomStep(1f / 1.25f)
+                        true
+                    }
+
+                    Key.Zero -> {
+                        if (event.isCtrlPressed) {
+                            resetZoomToFit()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    else -> false
+                }
+            }
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (folderDocuments.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    folderDocuments.forEach { docFile ->
+                        FilterChip(
+                            selected = docFile.id == file.id,
+                            onClick = { onOpenDocument(docFile) },
+                            label = {
+                                Text(
+                                    text = docFile.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // ---- toolbar ----
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                TextButton(
+                    onClick = {
+                        panelTab = if (panelTab == PanelTab.OUTLINE) null else PanelTab.OUTLINE
+                    }
+                ) { Text(stringResource(DesktopRes.string.pdf_outline)) }
+                TextButton(
+                    onClick = {
+                        panelTab = if (panelTab == PanelTab.PAGES) null else PanelTab.PAGES
+                    }
+                ) { Text(stringResource(DesktopRes.string.pdf_pages)) }
+                TextButton(
+                    onClick = {
+                        panelTab =
+                            if (panelTab == PanelTab.FAVORITES) null else PanelTab.FAVORITES
+                    }
+                ) { Text(stringResource(DesktopRes.string.pdf_favorites)) }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = { stepSpread(-1) },
+                    enabled = if (continuous) true else spreadIndex > 0
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = stringResource(DesktopRes.string.pdf_previous_page)
+                    )
+                }
+                OutlinedTextField(
+                    value = pageFieldText,
+                    onValueChange = { pageFieldText = it.filter { ch -> ch.isDigit() }.take(6) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = {
+                        pageFieldText.toIntOrNull()?.let { goToPage(it - 1) }
+                    }),
+                    modifier = Modifier
+                        .width(64.dp)
+                        .onFocusChanged { pageFieldFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            ) {
+                                pageFieldText.toIntOrNull()?.let { goToPage(it - 1) }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                )
+                Text(
+                    text = if (pageCount > 0) {
+                        stringResource(DesktopRes.string.pdf_page_of, pageCount)
+                    } else {
+                        ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                IconButton(
+                    onClick = { stepSpread(1) },
+                    enabled = if (continuous) true else spreadIndex < spreads.lastIndex
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = stringResource(DesktopRes.string.pdf_next_page)
+                    )
+                }
+                if (pageCount > 0) {
+                    Text(
+                        text = stringResource(
+                            DesktopRes.string.pdf_percent_read,
+                            (currentPage + 1) * 100 / pageCount
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Box {
+                    var layoutMenuOpen by remember { mutableStateOf(false) }
+                    TextButton(onClick = { layoutMenuOpen = true }) {
+                        Text(stringResource(DesktopRes.string.pdf_layout))
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = layoutMenuOpen,
+                        onDismissRequest = { layoutMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(DesktopRes.string.pdf_layout_continuous))
+                            },
+                            onClick = {
+                                continuous = true
+                                layoutMenuOpen = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(DesktopRes.string.pdf_layout_single)) },
+                            onClick = {
+                                continuous = false
+                                spreadMode = PdfSpreadMode.SINGLE
+                                layoutMenuOpen = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(DesktopRes.string.pdf_layout_facing)) },
+                            onClick = {
+                                continuous = false
+                                spreadMode = PdfSpreadMode.FACING
+                                layoutMenuOpen = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(DesktopRes.string.pdf_layout_book)) },
+                            onClick = {
+                                continuous = false
+                                spreadMode = PdfSpreadMode.BOOK
+                                layoutMenuOpen = false
+                            }
+                        )
+                    }
+                }
+                Box {
+                    var fitMenuOpen by remember { mutableStateOf(false) }
+                    TextButton(onClick = { fitMenuOpen = true }) {
+                        Text(stringResource(DesktopRes.string.pdf_fit))
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = fitMenuOpen,
+                        onDismissRequest = { fitMenuOpen = false }
+                    ) {
+                        val modes = listOf(
+                            PdfFitMode.PAGE to DesktopRes.string.pdf_fit_page,
+                            PdfFitMode.WIDTH to DesktopRes.string.pdf_fit_width,
+                            PdfFitMode.HEIGHT to DesktopRes.string.pdf_fit_height,
+                            PdfFitMode.ACTUAL to DesktopRes.string.pdf_fit_actual
+                        )
+                        modes.forEach { (mode, label) ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(label)) },
+                                onClick = {
+                                    fitMode = mode
+                                    zoom = 1f
+                                    fitMenuOpen = false
+                                }
+                            )
+                        }
+                        if (fitMode == PdfFitMode.CUSTOM) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(stringResource(DesktopRes.string.pdf_fit_custom))
+                                },
+                                onClick = { fitMenuOpen = false }
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = { zoomStep(1f / 1.25f) }) {
+                    Icon(
+                        Icons.Filled.Remove,
+                        contentDescription = stringResource(DesktopRes.string.image_zoom_out)
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        DesktopRes.string.image_zoom_percent,
+                        (scaleForPage(currentPage) / dpiScale * 100).roundToInt()
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                IconButton(onClick = { zoomStep(1.25f) }) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = stringResource(DesktopRes.string.image_zoom_in)
+                    )
+                }
+                IconButton(onClick = { rotationQuarter = (rotationQuarter + 3) % 4 }) {
+                    Icon(
+                        Icons.Filled.RotateLeft,
+                        contentDescription = stringResource(DesktopRes.string.image_rotate_left)
+                    )
+                }
+                IconButton(onClick = { rotationQuarter = (rotationQuarter + 1) % 4 }) {
+                    Icon(
+                        Icons.Filled.RotateRight,
+                        contentDescription = stringResource(DesktopRes.string.image_rotate_right)
+                    )
+                }
+                IconButton(onClick = { invertColours = !invertColours }) {
+                    Icon(
+                        Icons.Filled.InvertColors,
+                        contentDescription = stringResource(DesktopRes.string.pdf_invert_colours),
+                        tint = if (invertColours) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                IconButton(onClick = { showAnnotations = !showAnnotations }) {
+                    Icon(
+                        if (showAnnotations) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        contentDescription = stringResource(
+                            if (showAnnotations) {
+                                DesktopRes.string.pdf_hide_annotations
+                            } else {
+                                DesktopRes.string.pdf_show_annotations
+                            }
+                        )
+                    )
+                }
+                IconButton(onClick = { findOpen = true }) {
+                    Icon(
+                        Icons.Filled.Search,
+                        contentDescription = stringResource(DesktopRes.string.pdf_find)
+                    )
+                }
+                if (showSaveAnnotatedCopy && annotations.isNotEmpty()) {
+                    TextButton(onClick = { saveAnnotatedCopy() }) {
+                        Icon(Icons.Filled.Save, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(DesktopRes.string.pdf_save_annotated_copy))
+                    }
+                }
+            }
+
+            // ---- find bar ----
+            if (findOpen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    OutlinedTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(stringResource(DesktopRes.string.pdf_find_hint))
+                        },
+                        modifier = Modifier
+                            .width(280.dp)
+                            .focusRequester(findFocusRequester)
+                            .onFocusChanged { findFieldFocused = it.isFocused }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) {
+                                    false
+                                } else if (event.key == Key.Enter ||
+                                    event.key == Key.NumPadEnter
+                                ) {
+                                    cycleHit(if (event.isShiftPressed) -1 else 1)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                    )
+                    if (docHasText == false && findSearched) {
+                        Text(
+                            text = stringResource(DesktopRes.string.pdf_no_text_layer),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Text(
+                            text = when {
+                                findHits.isNotEmpty() -> stringResource(
+                                    DesktopRes.string.pdf_find_matches,
+                                    currentHit + 1,
+                                    findHits.size
+                                )
+
+                                findSearched && findQuery.isNotEmpty() ->
+                                    stringResource(DesktopRes.string.pdf_find_none)
+
+                                else -> ""
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        IconButton(
+                            onClick = { cycleHit(-1) },
+                            enabled = findHits.isNotEmpty()
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.pdf_find_previous
+                                )
+                            )
+                        }
+                        IconButton(
+                            onClick = { cycleHit(1) },
+                            enabled = findHits.isNotEmpty()
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.pdf_find_next
+                                )
+                            )
+                        }
+                    }
+                    IconButton(onClick = { closeFind() }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(DesktopRes.string.pdf_close)
+                        )
+                    }
+                }
+            }
+
+            // ---- selection action row ----
+            if (selectionRange != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(onClick = { copySelection() }) {
+                        Text(stringResource(DesktopRes.string.pdf_copy))
+                    }
+                    TextButton(onClick = { annotateSelection(underline = false) }) {
+                        Text(stringResource(DesktopRes.string.pdf_highlight))
+                    }
+                    TextButton(onClick = { annotateSelection(underline = true) }) {
+                        Text(stringResource(DesktopRes.string.pdf_underline))
+                    }
+                    IconButton(onClick = { selectionRange = null }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(
+                                DesktopRes.string.pdf_clear_selection
+                            )
+                        )
+                    }
+                }
+            }
+
+            // A scanned page cannot be searched or selected; say so plainly
+            // instead of letting selection silently do nothing.
+            val currentText = currentTextPage(currentPage)
+            if (document != null && currentText != null && currentText.text.isEmpty()) {
+                Text(
+                    text = stringResource(DesktopRes.string.pdf_no_text_layer),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+
+            // ---- body: pages + optional side panel ----
+            Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .onSizeChanged { viewport = it }
+                        .pointerInput(continuous, spreadMode) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type != PointerEventType.Scroll) continue
+                                    val change = event.changes.firstOrNull() ?: continue
+                                    if (event.keyboardModifiers.isCtrlPressed) {
+                                        change.consume()
+                                        val factor = if (change.scrollDelta.y < 0) {
+                                            1.1f
+                                        } else {
+                                            1f / 1.1f
+                                        }
+                                        zoomStep(factor, change.position)
+                                    } else if (!continuous) {
+                                        // Paged mode: the wheel pans the
+                                        // oversized page; consumed only when
+                                        // there is somewhere to pan to.
+                                        val dy = -change.scrollDelta.y * 60f
+                                        if (dy != 0f) {
+                                            val old = panY
+                                            panY = (panY + dy)
+                                            if (panY != old) change.consume()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                ) {
+                    when {
+                        opening -> LoadingState()
+                        openFailed -> {
+                            OpenExternallyState(
+                                icon = Icons.Filled.PictureAsPdf,
+                                file = file,
+                                path = path,
+                                snackbarHostState = snackbarHostState
+                            )
+                            Text(
+                                text = stringResource(DesktopRes.string.pdf_open_failed),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)
+                            )
+                        }
+
+                        document == null || pageCount == 0 -> LoadingState()
+                        continuous -> {
+                            val displays = (0 until pageCount).map { displayFor(it) }
+                            val widest = displays.maxOfOrNull { it.second } ?: 0
+                            val contentWidthPx = max(viewport.width, widest)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .width(with(densityObj) { contentWidthPx.toDp() })
+                                        .fillMaxHeight(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    contentPadding = androidx.compose.foundation.layout
+                                        .PaddingValues(vertical = 12.dp)
+                                ) {
+                                    items(pageCount, key = { it }) { page ->
+                                        val (scale, pixelW, pixelH) = displays[page]
+                                        PdfPage(
+                                            document = document!!,
+                                            cache = cache,
+                                            documentKey = documentKey,
+                                            pageIndex = page,
+                                            pixelWidth = pixelW,
+                                            pixelHeight = pixelH,
+                                            scale = scale,
+                                            rotationQuarter = rotationQuarter,
+                                            showAnnotations = showAnnotations,
+                                            invertColours = invertColours,
+                                            textPage = currentTextPage(page),
+                                            highlightRects = findHits
+                                                .filter { it.page == page }
+                                                .flatMap { hit ->
+                                                    currentTextPage(page)
+                                                        ?.rectsFor(hit.range)
+                                                        ?: emptyList()
+                                                },
+                                            currentHighlightRects = findHits
+                                                .getOrNull(currentHit)
+                                                ?.takeIf { it.page == page }
+                                                ?.let { hit ->
+                                                    currentTextPage(page)?.rectsFor(hit.range)
+                                                } ?: emptyList(),
+                                            selectionRects = if (selectionPage == page) {
+                                                selectionRange?.let { range ->
+                                                    currentTextPage(page)?.rectsFor(range)
+                                                } ?: emptyList()
+                                            } else {
+                                                emptyList()
+                                            },
+                                            onEnsureTextPage = { ensureTextPage(page) },
+                                            onSelectionChange = { range ->
+                                                selectionPage = page
+                                                selectionRange = range
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+                            val spreadDisplays = spread.map { displayFor(it) }
+                            val spreadWidth = spreadDisplays.sumOf { it.second } +
+                                    (spread.size - 1).coerceAtLeast(0) * 16
+                            val spreadHeight = spreadDisplays.maxOfOrNull { it.third } ?: 0
+                            val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
+                            val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(spreadIndex) {
+                                        detectDragGestures { _, drag ->
+                                            panX = (panX + drag.x).coerceIn(-maxPanX, maxPanX)
+                                            panY = (panY + drag.y).coerceIn(-maxPanY, maxPanY)
+                                        }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .offset {
+                                            IntOffset(panX.roundToInt(), panY.roundToInt())
+                                        },
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    spread.forEachIndexed { i, page ->
+                                        val (scale, pixelW, pixelH) = spreadDisplays[i]
+                                        PdfPage(
+                                            document = document!!,
+                                            cache = cache,
+                                            documentKey = documentKey,
+                                            pageIndex = page,
+                                            pixelWidth = pixelW,
+                                            pixelHeight = pixelH,
+                                            scale = scale,
+                                            rotationQuarter = rotationQuarter,
+                                            showAnnotations = showAnnotations,
+                                            invertColours = invertColours,
+                                            textPage = currentTextPage(page),
+                                            highlightRects = findHits
+                                                .filter { it.page == page }
+                                                .flatMap { hit ->
+                                                    currentTextPage(page)
+                                                        ?.rectsFor(hit.range)
+                                                        ?: emptyList()
+                                                },
+                                            currentHighlightRects = findHits
+                                                .getOrNull(currentHit)
+                                                ?.takeIf { it.page == page }
+                                                ?.let { hit ->
+                                                    currentTextPage(page)?.rectsFor(hit.range)
+                                                } ?: emptyList(),
+                                            selectionRects = if (selectionPage == page) {
+                                                selectionRange?.let { range ->
+                                                    currentTextPage(page)?.rectsFor(range)
+                                                } ?: emptyList()
+                                            } else {
+                                                emptyList()
+                                            },
+                                            onEnsureTextPage = { ensureTextPage(page) },
+                                            onSelectionChange = { range ->
+                                                selectionPage = page
+                                                selectionRange = range
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- side panel ----
+                val tab = panelTab
+                if (tab != null && document != null) {
+                    Column(
+                        modifier = Modifier
+                            .width(264.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    when (tab) {
+                                        PanelTab.OUTLINE -> DesktopRes.string.pdf_outline
+                                        PanelTab.PAGES -> DesktopRes.string.pdf_pages
+                                        PanelTab.FAVORITES -> DesktopRes.string.pdf_favorites
+                                    }
+                                ),
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { panelTab = null }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(
+                                        DesktopRes.string.pdf_close
+                                    )
+                                )
+                            }
+                        }
+                        when (tab) {
+                            PanelTab.OUTLINE -> {
+                                val flat = remember(outline) { flattenOutline(outline) }
+                                if (flat.isEmpty()) {
+                                    Text(
+                                        text = stringResource(
+                                            DesktopRes.string.pdf_no_outline
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                        items(flat) { (entry, level) ->
+                                            Text(
+                                                text = entry.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(enabled = entry.pageIndex >= 0) {
+                                                        goToPage(entry.pageIndex)
+                                                    }
+                                                    .padding(
+                                                        start = (8 + level * 16).dp,
+                                                        top = 6.dp,
+                                                        bottom = 6.dp,
+                                                        end = 8.dp
+                                                    )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            PanelTab.PAGES -> {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(pageCount, key = { it }) { page ->
+                                        val size = rotatedSize(page)
+                                        val thumbScale = 132f / size.width.coerceAtLeast(1f)
+                                        val thumbW = 132
+                                        val thumbH = (size.height * thumbScale)
+                                            .roundToInt().coerceAtLeast(1)
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .then(
+                                                    if (page == currentPage) {
+                                                        Modifier.border(
+                                                            2.dp,
+                                                            MaterialTheme.colorScheme.primary,
+                                                            RoundedCornerShape(4.dp)
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .clickable { goToPage(page) }
+                                                .padding(4.dp)
+                                        ) {
+                                            PdfPage(
+                                                document = document!!,
+                                                cache = cache,
+                                                documentKey = documentKey,
+                                                pageIndex = page,
+                                                pixelWidth = thumbW,
+                                                pixelHeight = thumbH,
+                                                scale = thumbScale,
+                                                rotationQuarter = rotationQuarter,
+                                                showAnnotations = showAnnotations,
+                                                invertColours = false,
+                                                textPage = null,
+                                                highlightRects = emptyList(),
+                                                currentHighlightRects = emptyList(),
+                                                selectionRects = emptyList(),
+                                                onEnsureTextPage = {},
+                                                onSelectionChange = {}
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    DesktopRes.string.pdf_page_label,
+                                                    page + 1
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            PanelTab.FAVORITES -> {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    LazyColumn(modifier = Modifier.weight(1f)) {
+                                        items(favorites) { favorite ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { goToPage(favorite.page) }
+                                                    .padding(
+                                                        horizontal = 8.dp,
+                                                        vertical = 6.dp
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Star,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = favorite.label,
+                                                    style = MaterialTheme
+                                                        .typography.bodyMedium,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(horizontal = 8.dp)
+                                                )
+                                                IconButton(
+                                                    onClick = {
+                                                        favorites = favorites - favorite
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled.Close,
+                                                        contentDescription = stringResource(
+                                                            DesktopRes.string
+                                                                .pdf_remove_favorite
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (favorites.isEmpty()) {
+                                        Text(
+                                            text = stringResource(
+                                                DesktopRes.string.pdf_no_favorites
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
+                                    val addFavoriteLabel = stringResource(
+                                        DesktopRes.string.pdf_page_label,
+                                        currentPage + 1
+                                    )
+                                    Button(
+                                        onClick = {
+                                            favorites = favorites + DocumentFavorite(
+                                                page = currentPage,
+                                                label = addFavoriteLabel
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string.pdf_add_favorite
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+        )
+    }
+}
+
+private fun flattenOutline(
+    entries: List<PdfOutlineEntry>
+): List<Pair<PdfOutlineEntry, Int>> {
+    val result = mutableListOf<Pair<PdfOutlineEntry, Int>>()
+    fun walk(list: List<PdfOutlineEntry>, level: Int) {
+        for (entry in list) {
+            result += entry to level
+            walk(entry.children, level + 1)
+        }
+    }
+    walk(entries, 0)
+    return result
+}
+
+/**
+ * One page bitmap with its overlays. Renders go through [cache]; a pending
+ * render shows a numbered placeholder and a failed render a plain message
+ * with Retry — never a silent white box. The render coroutine is cancelled
+ * when the page leaves composition or its key changes, and the cancellation
+ * flag reaches the engine's progressive renderer.
+ */
+@Composable
+private fun PdfPage(
+    document: PdfiumDocument,
+    cache: PdfRenderCache,
+    documentKey: String,
+    pageIndex: Int,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    scale: Float,
+    rotationQuarter: Int,
+    showAnnotations: Boolean,
+    invertColours: Boolean,
+    textPage: PdfTextPage?,
+    highlightRects: List<PdfRectF>,
+    currentHighlightRects: List<PdfRectF>,
+    selectionRects: List<PdfRectF>,
+    onEnsureTextPage: () -> Unit,
+    onSelectionChange: (IntRange?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val densityObj = LocalDensity.current
+    val cacheKey = remember(
+        documentKey, pageIndex, pixelWidth, pixelHeight, rotationQuarter, showAnnotations
+    ) {
+        PdfCacheKey(
+            documentKey = documentKey,
+            pageIndex = pageIndex,
+            pixelWidth = pixelWidth,
+            pixelHeight = pixelHeight,
+            startX = 0,
+            startY = 0,
+            rotationQuarter = ((rotationQuarter % 4) + 4) % 4,
+            annotations = showAnnotations
+        )
+    }
+    var rendered by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
+    var failed by remember(cacheKey) { mutableStateOf(false) }
+    var retry by remember(cacheKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(cacheKey, retry) {
+        val cached = cache.get(cacheKey)
+        if (cached != null) {
+            rendered = cached
+            failed = false
+            return@LaunchedEffect
+        }
+        rendered = null
+        failed = false
+        val cancelled = AtomicBoolean(false)
+        val request = PdfRenderRequest(
+            pageIndex = pageIndex,
+            pixelWidth = pixelWidth,
+            pixelHeight = pixelHeight,
+            rotationQuarter = rotationQuarter,
+            renderAnnotations = showAnnotations
+        )
+        try {
+            val deferred = async(Dispatchers.Default) {
+                document.render(request) { cancelled.get() }
+            }
+            // A null result here is a genuine render failure. Cancellation
+            // (page left composition / key changed) surfaces as a
+            // CancellationException out of await instead, and the finally
+            // below flips the flag the engine's progressive renderer polls,
+            // so the abandoned native render stops promptly.
+            val result: PdfRenderedPage? = deferred.await()
+            if (result != null) {
+                cache.put(cacheKey, result)
+                rendered = result
+            } else {
+                failed = true
+            }
+        } finally {
+            cancelled.set(true)
+        }
+    }
+    LaunchedEffect(pageIndex, rotationQuarter, scale) { onEnsureTextPage() }
+
+    val bitmap = remember(rendered) { rendered?.toImageBitmap() }
+    val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val hitColor = Color(0xFFFFEB3B).copy(alpha = 0.45f)
+    val currentHitColor = Color(0xFFFF9800).copy(alpha = 0.6f)
+
+    Box(
+        modifier = modifier
+            .width(with(densityObj) { pixelWidth.toDp() })
+            .height(with(densityObj) { pixelHeight.toDp() })
+            .background(Color.White)
+            .then(
+                if (textPage != null && textPage.chars.isNotEmpty()) {
+                    Modifier.pointerInput(textPage) {
+                        // Pointer positions inside this page box are already
+                        // page display pixels (the box is laid out at exactly
+                        // the bitmap's pixel size); PdfViewerMath states and
+                        // clamps that conversion.
+                        var anchor: Offset? = null
+                        detectDragGestures(
+                            onDragStart = { start ->
+                                anchor = start
+                                onSelectionChange(
+                                    rangeForDrag(
+                                        textPage, start, start, pixelWidth, pixelHeight
+                                    )
+                                )
+                            },
+                            onDrag = { change, _ ->
+                                anchor?.let { start ->
+                                    onSelectionChange(
+                                        rangeForDrag(
+                                            textPage, start, change.position,
+                                            pixelWidth, pixelHeight
+                                        )
+                                    )
+                                }
+                            },
+                            onDragEnd = { anchor = null },
+                            onDragCancel = { anchor = null }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        when {
+            bitmap != null -> Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                colorFilter = if (invertColours) INVERT_FILTER else null
+            )
+
+            failed -> Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(DesktopRes.string.pdf_page_render_failed, pageIndex + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { retry++ }) {
+                    Text(stringResource(DesktopRes.string.pdf_retry))
+                }
+            }
+
+            else -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(DesktopRes.string.pdf_page_label, pageIndex + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+            }
+        }
+        if (highlightRects.isNotEmpty() || currentHighlightRects.isNotEmpty() ||
+            selectionRects.isNotEmpty()
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                highlightRects.forEach { rect ->
+                    drawRect(
+                        color = hitColor,
+                        topLeft = Offset(rect.left, rect.top),
+                        size = Size(rect.width, rect.height)
+                    )
+                }
+                currentHighlightRects.forEach { rect ->
+                    drawRect(
+                        color = currentHitColor,
+                        topLeft = Offset(rect.left, rect.top),
+                        size = Size(rect.width, rect.height)
+                    )
+                }
+                selectionRects.forEach { rect ->
+                    drawRect(
+                        color = selectionColor,
+                        topLeft = Offset(rect.left, rect.top),
+                        size = Size(rect.width, rect.height)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun rangeForDrag(
+    textPage: PdfTextPage,
+    start: Offset,
+    end: Offset,
+    pixelWidth: Int,
+    pixelHeight: Int
+): IntRange? {
+    val (sx, sy) = PdfViewerMath.pointerToPageDisplayPx(
+        start.x, start.y, pixelWidth.toFloat(), pixelHeight.toFloat()
+    )
+    val (ex, ey) = PdfViewerMath.pointerToPageDisplayPx(
+        end.x, end.y, pixelWidth.toFloat(), pixelHeight.toFloat()
+    )
+    return textPage.charsInRect(PdfViewerMath.dragRect(sx, sy, ex, ey))
+}
