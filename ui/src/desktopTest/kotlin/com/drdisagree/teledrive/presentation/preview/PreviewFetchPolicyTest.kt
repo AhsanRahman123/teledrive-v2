@@ -27,7 +27,18 @@ class PreviewFetchPolicyTest {
         val policy = PreviewFetchPolicy.DEFAULT
         assertFalse(isAutoFetchable("application/zip", "a.zip", 1 * mb, policy))
         assertFalse(isAutoFetchable("video/mp4", "a.mp4", 1 * mb, policy))
-        assertFalse(isAutoFetchable("application/pdf", "a.pdf", 1 * mb, policy))
+    }
+
+    @Test
+    fun `default policy fetches documents whole on open within the cap`() {
+        val policy = PreviewFetchPolicy.DEFAULT
+        assertTrue(isAutoFetchable("application/pdf", "a.pdf", 1 * mb, policy))
+        assertTrue(isAutoFetchable("application/epub+zip", "a.epub", 1 * mb, policy))
+        assertTrue(isAutoFetchable("application/x-fictionbook+xml", "a.fb2", 1 * mb, policy))
+        assertTrue(isAutoFetchable("application/x-cbz", "a.cbz", 1 * mb, policy))
+        assertTrue(isAutoFetchable("application/x-mobipocket-ebook", "a.mobi", 1 * mb, policy))
+        assertTrue(isAutoFetchable("application/octet-stream", "a.epub", 1 * mb, policy))
+        assertFalse(isAutoFetchable("application/epub+zip", "a.epub", 10 * mb + 1, policy))
     }
 
     @Test

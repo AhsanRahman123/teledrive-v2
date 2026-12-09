@@ -1,7 +1,11 @@
 package com.drdisagree.teledrive.presentation.preview
 
 import org.jetbrains.compose.resources.StringResource
+import com.drdisagree.teledrive.core.files.DocumentKind
 import com.drdisagree.teledrive.core.media.MediaPart
+
+/** Alias so the document family is reachable from the preview package too. */
+typealias PreviewDocumentKind = DocumentKind
 
 sealed interface PreviewContent {
 
@@ -22,6 +26,8 @@ sealed interface PreviewContent {
     ) : PreviewContent
 
     data class Pdf(val path: String) : PreviewContent
+
+    data class Document(val path: String, val kind: DocumentKind) : PreviewContent
 
     data class PlainText(val text: String, val truncated: Boolean) : PreviewContent
 

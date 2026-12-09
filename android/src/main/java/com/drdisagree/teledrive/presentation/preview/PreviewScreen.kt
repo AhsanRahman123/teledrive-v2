@@ -146,6 +146,7 @@ import com.drdisagree.teledrive.resources.preview_extraction_supported_yet_downl
 import com.drdisagree.teledrive.resources.preview_file_info
 import com.drdisagree.teledrive.resources.preview_move_to_trash
 import com.drdisagree.teledrive.resources.preview_no_preview
+import com.drdisagree.teledrive.resources.preview_no_preview_for_type
 import com.drdisagree.teledrive.resources.preview_preparing
 import com.drdisagree.teledrive.resources.preview_progress_bytes
 import com.drdisagree.teledrive.resources.preview_remove_favorites
@@ -659,6 +660,14 @@ private fun PreviewPage(
             ),
             actionLabel = stringResource(Res.string.common_download),
             onAction = onDownload
+        )
+
+        is PreviewContent.Document -> EmptyState(
+            icon = Icons.Outlined.Description,
+            title = stringResource(Res.string.preview_no_preview),
+            description = stringResource(Res.string.preview_no_preview_for_type),
+            actionLabel = if (file.hasLocalCopy) null else stringResource(Res.string.common_download),
+            onAction = if (file.hasLocalCopy) null else onDownload
         )
 
         is PreviewContent.Unsupported -> EmptyState(

@@ -38,8 +38,15 @@ internal fun isAutoFetchable(
     policy: PreviewFetchPolicy
 ): Boolean {
     if (sizeBytes > policy.autoFetchLimitBytes) return false
+    // Documents are fetched whole on open (spec Part 8.5): PDF plus the
+    // whole document family, still size-gated by the policy cap above.
+    // documentKindOf checks the file-name extension first, so a document
+    // Telegram labelled octet-stream is still fetched; isDocument covers
+    // the mime-alone case (and PDF).
     return MimeTypes.isImage(mimeType) ||
             MimeTypes.isText(mimeType) ||
             MimeTypes.isApk(mimeType, fileName) ||
+            MimeTypes.isDocument(mimeType) ||
+            MimeTypes.documentKindOf(mimeType, fileName) != null ||
             (policy.autoFetchArchives && MimeTypes.isArchive(mimeType))
 }

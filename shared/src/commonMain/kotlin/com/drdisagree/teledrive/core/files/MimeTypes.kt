@@ -19,6 +19,17 @@ object MimeTypes {
             "heic" -> "image/heic"
             "heif" -> "image/heif"
             "apk" -> "application/vnd.android.package-archive"
+            "epub" -> "application/epub+zip"
+            "fb2" -> "application/x-fictionbook+xml"
+            "cbz" -> "application/x-cbz"
+            "cbr" -> "application/x-cbr"
+            "cbt" -> "application/x-cbt"
+            "cb7" -> "application/x-cb7"
+            "mobi" -> "application/x-mobipocket-ebook"
+            "djvu" -> "image/vnd.djvu"
+            "djv" -> "image/vnd.djvu"
+            "xps" -> "application/oxps"
+            "chm" -> "application/vnd.ms-htmlhelp"
             else -> GENERIC
         }
     }
@@ -43,6 +54,66 @@ object MimeTypes {
                 mimeType == "application/xml" ||
                 mimeType == "application/yaml"
 
+    fun isEpub(mimeType: String): Boolean = mimeType == "application/epub+zip"
+
+    fun isFb2(mimeType: String): Boolean = mimeType == "application/x-fictionbook+xml"
+
+    fun isComic(mimeType: String): Boolean = mimeType in setOf(
+        "application/x-cbz",
+        "application/x-cbr",
+        "application/x-cbt",
+        "application/x-cb7"
+    )
+
+    /** Engine-less (for now) document mimes: MOBI, CHM, DjVu, XPS. */
+    fun isEngineLessDocument(mimeType: String): Boolean = mimeType in setOf(
+        "application/x-mobipocket-ebook",
+        "application/vnd.ms-htmlhelp",
+        "image/vnd.djvu",
+        "application/oxps",
+        "application/vnd.ms-xpsdocument"
+    )
+
+    /** Any document-family mime (PDF included), judged from the mime alone. */
+    fun isDocument(mimeType: String): Boolean =
+        isPdf(mimeType) || isEpub(mimeType) || isFb2(mimeType) ||
+                isComic(mimeType) || isEngineLessDocument(mimeType)
+
+    /**
+     * The document kind for a file, or null when it is not in the document
+     * family. The file-name extension wins when the mime is generic
+     * (Telegram files often carry octet-stream), so the extension is
+     * checked first, then the mime.
+     */
+    fun documentKindOf(mimeType: String, fileName: String?): DocumentKind? {
+        val extension = fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+        when (extension) {
+            "epub" -> return DocumentKind.EPUB
+            "fb2" -> return DocumentKind.FB2
+            "cbz" -> return DocumentKind.CBZ
+            "cbr" -> return DocumentKind.CBR
+            "cbt" -> return DocumentKind.CBT
+            "cb7" -> return DocumentKind.CB7
+            "mobi" -> return DocumentKind.MOBI
+            "chm" -> return DocumentKind.CHM
+            "djvu", "djv" -> return DocumentKind.DJVU
+            "xps" -> return DocumentKind.XPS
+        }
+        return when (mimeType) {
+            "application/epub+zip" -> DocumentKind.EPUB
+            "application/x-fictionbook+xml" -> DocumentKind.FB2
+            "application/x-cbz" -> DocumentKind.CBZ
+            "application/x-cbr" -> DocumentKind.CBR
+            "application/x-cbt" -> DocumentKind.CBT
+            "application/x-cb7" -> DocumentKind.CB7
+            "application/x-mobipocket-ebook" -> DocumentKind.MOBI
+            "application/vnd.ms-htmlhelp" -> DocumentKind.CHM
+            "image/vnd.djvu" -> DocumentKind.DJVU
+            "application/oxps", "application/vnd.ms-xpsdocument" -> DocumentKind.XPS
+            else -> null
+        }
+    }
+
     fun isArchive(mimeType: String): Boolean = mimeType in setOf(
         "application/zip",
         "application/x-7z-compressed",
@@ -51,3 +122,6 @@ object MimeTypes {
         "application/gzip"
     )
 }
+
+/** The document family (spec Part 8.1), shared by routing and viewers. */
+enum class DocumentKind { EPUB, FB2, CBZ, CBR, CBT, CB7, MOBI, CHM, DJVU, XPS }

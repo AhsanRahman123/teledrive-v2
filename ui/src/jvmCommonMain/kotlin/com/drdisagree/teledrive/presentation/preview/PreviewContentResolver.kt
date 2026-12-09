@@ -152,7 +152,13 @@ class PreviewContentResolver(
         }
     }
 
-    private fun fromLocal(file: DriveFile, path: String): PreviewContent = when {
+    private fun fromLocal(file: DriveFile, path: String): PreviewContent {
+        // Documents route before archives: a .cbz is a zip on disk but a
+        // comic in the document family, never the zip-listing branch.
+        MimeTypes.documentKindOf(file.mimeType, file.name)?.let { kind ->
+            return PreviewContent.Document(path, kind)
+        }
+        return when {
         MimeTypes.isImage(file.mimeType) -> PreviewContent.Image(File(path))
         MimeTypes.isVideo(file.mimeType) -> PreviewContent.LocalMedia(path, isAudio = false)
         MimeTypes.isAudio(file.mimeType) -> PreviewContent.LocalMedia(path, isAudio = true)
@@ -161,6 +167,7 @@ class PreviewContentResolver(
         MimeTypes.isArchive(file.mimeType) -> readArchive(file, path)
         MimeTypes.isApk(file.mimeType, file.name) -> readApk(path)
         else -> PreviewContent.Unsupported(Res.string.preview_no_preview_for_type)
+        }
     }
 
     private fun readApk(path: String): PreviewContent = runCatching {
