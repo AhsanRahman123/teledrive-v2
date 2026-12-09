@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -85,6 +86,9 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.viewer.ViewerKind
+import com.drdisagree.teledrive.desktop.viewer.ViewerSession
+import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
@@ -264,6 +268,7 @@ fun DesktopPreviewScreen(
                     PreviewPane(
                         viewModel = viewModel,
                         file = pageFile,
+                        isCurrent = pageFile.id == file?.id,
                         snackbarHostState = snackbarHostState,
                         onPlayerControlsVisibilityChange = { playerChromeVisible = it }
                     )
@@ -455,6 +460,7 @@ private fun PreviewPagerButton(
 private fun PreviewPane(
     viewModel: PreviewViewModel,
     file: DriveFile,
+    isCurrent: Boolean,
     snackbarHostState: SnackbarHostState,
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
@@ -462,6 +468,39 @@ private fun PreviewPane(
     val urlOpener = LocalUrlOpener.current
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
+
+    // Spec §0.7 resource handover: this pane's heavy content (player, image,
+    // document hand-off, text, archive) may only live while the pane owns the
+    // shell's one viewer session. Acquiring the session first completes the
+    // previous viewer's release (see ViewerSessionManager); losing the
+    // session drops the heavy content in the same recomposition, which is
+    // what triggers the outgoing viewer's own dispose-time teardown.
+    val sessionManager = koinInject<ViewerSessionManager>()
+    val streamServer = koinInject<MediaStreamServer>()
+    val kind = content.viewerKind()
+    var session by remember(file.id) { mutableStateOf<ViewerSession?>(null) }
+    LaunchedEffect(file.id, kind, isCurrent) {
+        if (!isCurrent) return@LaunchedEffect
+        if (kind == null) {
+            sessionManager.releaseCurrent()
+            session = null
+        } else {
+            val acquired = sessionManager.acquire(kind, file.id)
+            if (kind == ViewerKind.VIDEO || kind == ViewerKind.AUDIO) {
+                // No suspension between acquire and this registration, so the
+                // release step cannot be missed: a switched-away stream stops
+                // pulling from Telegram the moment its session is released.
+                acquired.onRelease { streamServer.shutdownActive() }
+            }
+            session = acquired
+        }
+    }
+    DisposableEffect(file.id, session) {
+        val held = session
+        onDispose { held?.close() }
+    }
+    val activeSession by sessionManager.active.collectAsState()
+    val heavyReady = kind == null || (session != null && activeSession === session)
 
     val edgeToEdge = when (content) {
         is PreviewContent.Image,
@@ -475,7 +514,11 @@ private fun PreviewPane(
             .fillMaxSize()
             .padding(top = if (edgeToEdge) 0.dp else TOP_BAR_INSET)
     ) {
-        when (val current = content) {
+        if (!heavyReady) {
+            // Handover in progress: the previous viewer's release is
+            // completing before this pane's heavy content may compose.
+            Box(modifier = Modifier.fillMaxSize())
+        } else when (val current = content) {
             is PreviewContent.Loading -> LoadingState()
 
             is PreviewContent.DownloadProgress -> Column(
@@ -828,6 +871,23 @@ private fun DownloadState(sizeBytes: Long, onDownload: () -> Unit) {
         actionLabel = stringResource(Res.string.common_download),
         onAction = onDownload
     )
+}
+
+/**
+ * The viewer family a resolved content belongs to, for the §0.7 handover.
+ * Transient states (loading, download progress, prompts, errors) own no
+ * pipeline and return null — a pane showing one releases the session instead.
+ * HTML and Markdown both arrive as [PreviewContent.PlainText] today and are
+ * the TEXT family; PDF is the DOCUMENT family (system hand-off for now).
+ */
+private fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
+    is PreviewContent.LocalMedia -> if (isAudio) ViewerKind.AUDIO else ViewerKind.VIDEO
+    is PreviewContent.StreamedMedia -> if (isAudio) ViewerKind.AUDIO else ViewerKind.VIDEO
+    is PreviewContent.Image -> ViewerKind.IMAGE
+    is PreviewContent.Pdf -> ViewerKind.DOCUMENT
+    is PreviewContent.PlainText -> ViewerKind.TEXT
+    is PreviewContent.Archive -> ViewerKind.ARCHIVE
+    else -> null
 }
 
 private fun openExternally(path: String): Boolean = runCatching {
