@@ -26,7 +26,7 @@ class FolderImageScopeTest {
         messageId = 1L,
         remoteFileId = null,
         remoteUniqueId = null,
-        backupState = BackupState.SYNCED,
+        backupState = BackupState.BACKED_UP,
         isHidden = false,
         isArchived = false,
         isFavorite = false,
