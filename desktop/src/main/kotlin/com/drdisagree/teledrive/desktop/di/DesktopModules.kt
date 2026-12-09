@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import com.drdisagree.teledrive.core.crypto.FileWrappedKeyRepository
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
@@ -92,12 +93,16 @@ import com.drdisagree.teledrive.desktop.transfer.DesktopBackupResumeScheduler
 import com.drdisagree.teledrive.desktop.transfer.DesktopMaintenanceScheduler
 import com.drdisagree.teledrive.desktop.transfer.DesktopTransferErrorMessages
 import com.drdisagree.teledrive.desktop.transfer.DesktopTransferScheduler
+import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
+import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
 import com.drdisagree.teledrive.domain.usecase.useCaseModule
 import com.drdisagree.teledrive.presentation.di.sharedUiModule
 import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.StandardFolderPaths
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okio.Path.Companion.toOkioPath
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -139,6 +144,15 @@ val desktopModule = module {
     singleOf(::DesktopTransferErrorMessages) bind TransferErrorMessages::class
     singleOf(::DesktopDownloadWriter) bind DownloadWriter::class
     singleOf(::MediaStreamServer)
+    // Spec §0.7 resource handover: the one owner of the heavy viewer pipeline.
+    single { ViewerSessionManager(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+    // Spec Part 1 frame-budget instrumentation; very long frames go to the log
+    // as they happen, the full counters live in the monitor's snapshot.
+    single {
+        FrameBudgetMonitor(onVeryLongFrame = { nanos ->
+            SafeLog.w("FrameBudget", "very long frame: ${nanos / 1_000_000} ms")
+        })
+    }
     singleOf(::ExternalMediaPlayer)
     singleOf(::DesktopFileImporter) bind FileImporter::class
     singleOf(::DesktopPendingShare) bind PendingShare::class

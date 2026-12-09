@@ -40,6 +40,18 @@ class MediaStreamServer {
         return url
     }
 
+    /**
+     * Shuts down the active stream only (the HTTP server stays up for the next
+     * serve). Called by the viewer-session handover when a streamed viewer is
+     * released, so a switched-away stream stops pulling from Telegram at once
+     * instead of lingering until the next serve replaces it.
+     */
+    @Synchronized
+    fun shutdownActive() {
+        active?.shutdown()
+        active = null
+    }
+
     @Synchronized
     fun stop() {
         active?.shutdown()
