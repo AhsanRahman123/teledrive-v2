@@ -74,7 +74,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
-        run: ./gradlew :desktop:test
+        run: ./gradlew :desktop:test :shared:desktopTest
 
       # Room writes the exported schema JSONs into the source tree
       # during compilation; surface them so new migrations can commit
@@ -116,7 +116,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
-        run: ./gradlew :desktop:test
+        run: ./gradlew :desktop:test :shared:desktopTest
 
       - name: Package .deb
         run: ./gradlew :desktop:packageDebUser
@@ -194,7 +194,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
-        run: ./gradlew :desktop:test
+        run: ./gradlew :desktop:test :shared:desktopTest
 
       - name: Package .dmg
         run: ./gradlew :desktop:packageDmg
