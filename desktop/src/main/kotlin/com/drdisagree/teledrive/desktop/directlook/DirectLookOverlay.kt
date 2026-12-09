@@ -285,9 +285,7 @@ private fun DirectLookOverlay(
                         zoomFactor = state.zoomFactor,
                         onWheelZoom = { steps -> state.zoomBySteps(steps) },
                         snackbarHostState = snackbarHostState,
-                        audioQueueFiles = remember(files) {
-                            files.filter { MimeTypes.isAudio(it.mimeType) }
-                        }
+                        folderFiles = files
                     )
                 }
             }
@@ -374,8 +372,14 @@ private fun DirectLookPane(
     zoomFactor: Float,
     onWheelZoom: (Float) -> Unit,
     snackbarHostState: SnackbarHostState,
-    audioQueueFiles: List<DriveFile> = emptyList()
+    folderFiles: List<DriveFile> = emptyList()
 ) {
+    val audioQueueFiles = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
+    }
+    val localVideoPaths = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
+    }
     val resolver = koinInject<PreviewContentResolver>()
     val content by remember(file.id) { resolver.resolve(file, DIRECT_LOOK_POLICY) }
         .collectAsState(PreviewContent.Loading)
@@ -546,7 +550,17 @@ private fun DirectLookPane(
                     fileId = file.id,
                     queueItems = if (current.isAudio) audioQueueItems else emptyList(),
                     startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null
+                    mrlResolver = if (current.isAudio) audioResolver else null,
+                    videoPlaylist = if (!current.isAudio && current.path in localVideoPaths) {
+                        localVideoPaths
+                    } else {
+                        emptyList()
+                    },
+                    videoStartIndex = if (!current.isAudio) {
+                        localVideoPaths.indexOf(current.path).coerceAtLeast(0)
+                    } else {
+                        0
+                    }
                 )
             } else {
                 OpenExternallyState(
@@ -750,7 +764,9 @@ private fun TrackLanguagePlayer(
     fileId: String = "",
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    videoPlaylist: List<String> = emptyList(),
+    videoStartIndex: Int = 0
 ) {
     val languages = rememberTrackLanguages()
     DesktopMediaPlayer(
@@ -765,7 +781,9 @@ private fun TrackLanguagePlayer(
         fileId = fileId,
         queueItems = queueItems,
         startIndex = startIndex,
-        mrlResolver = mrlResolver
+        mrlResolver = mrlResolver,
+        videoPlaylist = videoPlaylist,
+        videoStartIndex = videoStartIndex
     )
 }
 

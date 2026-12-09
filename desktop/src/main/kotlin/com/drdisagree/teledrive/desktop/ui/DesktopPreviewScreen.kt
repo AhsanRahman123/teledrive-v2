@@ -165,12 +165,6 @@ fun DesktopPreviewScreen(
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
-    // The folder's audio sequence (workstream A remainder): opening a
-    // song hands the audio player every song in this folder, in order,
-    // so shuffle / repeat / auto-next work across the folder.
-    val audioQueueFiles = remember(state.files) {
-        state.files.filter { MimeTypes.isAudio(it.mimeType) }
-    }
     val infoTarget by viewModel.infoTarget.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -282,7 +276,7 @@ fun DesktopPreviewScreen(
                         file = pageFile,
                         isCurrent = pageFile.id == file?.id,
                         snackbarHostState = snackbarHostState,
-                        audioQueueFiles = audioQueueFiles,
+                        folderFiles = state.files,
                         onPlayerControlsVisibilityChange = { playerChromeVisible = it }
                     )
                 }
@@ -475,7 +469,7 @@ private fun PreviewPane(
     file: DriveFile,
     isCurrent: Boolean,
     snackbarHostState: SnackbarHostState,
-    audioQueueFiles: List<DriveFile> = emptyList(),
+    folderFiles: List<DriveFile> = emptyList(),
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file).collectAsState()
@@ -484,6 +478,18 @@ private fun PreviewPane(
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
 
+    // The folder's media sequences (workstream A remainder): opening a
+    // song hands the audio player every song in this folder, in order,
+    // and opening a local video hands the video player the folder's
+    // local videos — so shuffle / repeat / auto-next work across the
+    // folder for both players. Streamed videos keep the single served
+    // address: the stream server serves one file at a time.
+    val audioQueueFiles = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
+    }
+    val localVideoPaths = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
+    }
     // The audio queue for this folder + the resolver the background
     // audio service uses to address any queued song (see
     // AudioPlaybackService.mrlResolver). Streamed preloads answer null:
@@ -653,7 +659,17 @@ private fun PreviewPane(
                     fileId = file.id,
                     queueItems = if (current.isAudio) audioQueueItems else emptyList(),
                     startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null
+                    mrlResolver = if (current.isAudio) audioResolver else null,
+                    videoPlaylist = if (!current.isAudio && current.path in localVideoPaths) {
+                        localVideoPaths
+                    } else {
+                        emptyList()
+                    },
+                    videoStartIndex = if (!current.isAudio) {
+                        localVideoPaths.indexOf(current.path).coerceAtLeast(0)
+                    } else {
+                        0
+                    }
                 )
             } else {
                 OpenExternallyState(

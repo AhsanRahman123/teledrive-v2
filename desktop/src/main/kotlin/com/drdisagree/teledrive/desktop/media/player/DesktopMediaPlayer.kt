@@ -110,7 +110,9 @@ fun DesktopMediaPlayer(
     fileId: String = "",
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    videoPlaylist: List<String> = emptyList(),
+    videoStartIndex: Int = 0
 ) {
     // Phase 5 engine decision (Option A): video plays on libmpv's native
     // GPU surface, and audio plays on the headless libmpv engine owned
@@ -143,6 +145,8 @@ fun DesktopMediaPlayer(
             mrl = mrl,
             title = title,
             modifier = modifier,
+            playlist = videoPlaylist.ifEmpty { listOf(mrl) },
+            startIndex = videoStartIndex,
             preferredAudioLanguage = preferredAudioLanguage,
             preferredSubtitleLanguage = preferredSubtitleLanguage,
             onPreferredAudioLanguage = onPreferredAudioLanguage,

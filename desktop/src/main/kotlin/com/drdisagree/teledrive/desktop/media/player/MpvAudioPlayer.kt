@@ -144,7 +144,7 @@ internal fun MpvAudioPlayer(
     val settingsRepository = koinInject<SettingsRepository>()
     val scope = rememberCoroutineScope()
 
-    val lyricsStore = remember { LyricsStore(File(storagePaths.filesDir)) }
+    val lyricsStore = remember { LyricsStore(storagePaths.filesDir) }
     val lyricsService = remember { LyricsService(lyricsStore) }
     val presetStore = remember { AudioPresetStore() }
     val playlistStore = remember { AudioPlaylistStore() }
