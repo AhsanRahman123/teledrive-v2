@@ -100,9 +100,7 @@ import com.drdisagree.teledrive.presentation.di.sharedUiModule
 import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.StandardFolderPaths
 import java.io.File
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import okio.Path.Companion.toOkioPath
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
@@ -145,7 +143,7 @@ val desktopModule = module {
     singleOf(::DesktopDownloadWriter) bind DownloadWriter::class
     singleOf(::MediaStreamServer)
     // Spec §0.7 resource handover: the one owner of the heavy viewer pipeline.
-    single { ViewerSessionManager(CoroutineScope(SupervisorJob() + Dispatchers.Default)) }
+    singleOf(::ViewerSessionManager)
     // Spec Part 1 frame-budget instrumentation; very long frames go to the log
     // as they happen, the full counters live in the monitor's snapshot.
     single {
