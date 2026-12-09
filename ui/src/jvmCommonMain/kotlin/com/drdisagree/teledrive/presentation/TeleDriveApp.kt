@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -117,6 +119,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_storage_channels
+import com.drdisagree.teledrive.resources.files_search
 import com.drdisagree.teledrive.resources.transfers_clear_finished
 import com.drdisagree.teledrive.resources.transfers_pause
 import com.drdisagree.teledrive.resources.transfers_publish_now
@@ -126,6 +130,20 @@ import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import com.drdisagree.teledrive.presentation.common.platformConfiguration
 import com.drdisagree.teledrive.presentation.navigation.navigateOnce
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.mutableLongStateOf
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.presentation.tabs.ShellRouteKeys
+import com.drdisagree.teledrive.presentation.tabs.ShellSession
+import com.drdisagree.teledrive.presentation.tabs.ShellSessionCodec
+import com.drdisagree.teledrive.presentation.tabs.ShellTab
+import com.drdisagree.teledrive.resources.shell_new_tab
+import com.drdisagree.teledrive.resources.shell_split_view
 
 @Composable
 fun TeleDriveApp(
@@ -353,6 +371,175 @@ private fun MainScaffold(
         )
     }
 
+    // Tabs, split view and session restore (Part 2; desktop rail shell
+    // only — Android keeps its single-stack shell). A tab is a place:
+    // landing on a place another tab holds activates that tab, and the
+    // active tab follows its own navigation, so there is never more
+    // than one tab per folder. The session (tabs, active tab, closed
+    // stack, split state) is persisted and restored on relaunch;
+    // per-folder view/sort/scroll state rides the per-folder view
+    // memory, keyed by the same folder ids.
+    val fileRepository = koinInject<FileRepository>()
+    var shellTabs by remember { mutableStateOf<List<ShellTab>>(emptyList()) }
+    var activeTabId by remember { mutableStateOf<Long?>(null) }
+    var closedTabKeys by remember { mutableStateOf<List<String>>(emptyList()) }
+    var splitOpen by remember { mutableStateOf(false) }
+    val paneController = rememberNavController()
+    val paneEntry by paneController.currentBackStackEntryAsState()
+    var tabsReady by remember { mutableStateOf(false) }
+    var nextTabId by remember { mutableLongStateOf(1L) }
+    var folderNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+
+    fun tabRouteOf(entry: NavBackStackEntry?): Route? {
+        val destination = entry?.destination ?: return null
+        return when {
+            destination.hasRoute(Route.Files::class) -> entry.toRoute<Route.Files>()
+            destination.hasRoute(Route.Home::class) -> Route.Home
+            destination.hasRoute(Route.Gallery::class) -> Route.Gallery
+            destination.hasRoute(Route.Trash::class) -> Route.Trash
+            destination.hasRoute(Route.Channels::class) -> Route.Channels
+            destination.hasRoute(Route.Transfers::class) -> Route.Transfers
+            destination.hasRoute(Route.Settings::class) -> Route.Settings
+            destination.hasRoute(Route.Collection::class) -> entry.toRoute<Route.Collection>()
+            destination.hasRoute(Route.TaggedItems::class) -> entry.toRoute<Route.TaggedItems>()
+            destination.hasRoute(Route.Search::class) -> entry.toRoute<Route.Search>()
+            else -> null
+        }
+    }
+    val currentTabRoute = tabRouteOf(backStackEntry)
+    val paneTabRoute = tabRouteOf(paneEntry)
+
+    fun activateTab(tab: ShellTab) {
+        activeTabId = tab.id
+        navController.navigateOnce(tab.route) { launchSingleTop = true }
+    }
+
+    fun openNewTab() {
+        val tab = ShellTab(nextTabId++, Route.Files())
+        shellTabs = shellTabs + tab
+        activeTabId = tab.id
+        navController.navigateOnce(Route.Files()) { launchSingleTop = true }
+    }
+
+    fun closeTab(tab: ShellTab) {
+        if (shellTabs.size <= 1) return
+        val wasActive = tab.id == activeTabId
+        ShellRouteKeys.key(tab.route)?.let { closedTabKeys = closedTabKeys + it }
+        shellTabs = shellTabs.filterNot { it.id == tab.id }
+        if (wasActive) {
+            val next = shellTabs.lastOrNull()
+            activeTabId = next?.id
+            next?.let { navController.navigateOnce(it.route) { launchSingleTop = true } }
+        }
+    }
+
+    fun reopenClosedTab() {
+        val key = closedTabKeys.lastOrNull() ?: return
+        closedTabKeys = closedTabKeys.dropLast(1)
+        val route = ShellRouteKeys.route(key) ?: return
+        val existing = shellTabs.firstOrNull { ShellRouteKeys.key(it.route) == key }
+        if (existing != null) {
+            activateTab(existing)
+            return
+        }
+        val tab = ShellTab(nextTabId++, route)
+        shellTabs = shellTabs + tab
+        activeTabId = tab.id
+        navController.navigateOnce(route) { launchSingleTop = true }
+    }
+
+    var pendingPaneKey by remember { mutableStateOf<String?>(null) }
+    var paneRestored by remember { mutableStateOf(false) }
+
+    LaunchedEffect(useRail, onboardingComplete) {
+        if (!useRail || !onboardingComplete || tabsReady) return@LaunchedEffect
+        val session = ShellSessionCodec.decode(appPreferences.shellSession)
+        if (session != null) {
+            shellTabs = session.tabs.map { ShellTab(nextTabId++, it) }
+            activeTabId = shellTabs.firstOrNull {
+                ShellRouteKeys.key(it.route) == session.activeKey
+            }?.id ?: shellTabs.firstOrNull()?.id
+            closedTabKeys = session.closedKeys
+            splitOpen = session.splitOpen
+            pendingPaneKey = session.paneKey
+            val active = shellTabs.firstOrNull { it.id == activeTabId }
+            if (active != null && active.route != Route.Home) {
+                val graphReady = withTimeoutOrNull(NAV_READY_TIMEOUT_MS.milliseconds) {
+                    while (navController.currentBackStackEntry == null) {
+                        delay(NAV_READY_POLL_MS.milliseconds)
+                    }
+                    true
+                } == true
+                if (graphReady) {
+                    navController.navigateOnce(active.route) { launchSingleTop = true }
+                }
+            }
+        }
+        tabsReady = true
+    }
+
+    // The pane's NavHost only exists once split view composes, so the
+    // restored pane place is applied when its first entry appears.
+    LaunchedEffect(splitOpen, paneEntry) {
+        if (!splitOpen || paneRestored || paneEntry == null) return@LaunchedEffect
+        paneRestored = true
+        val key = pendingPaneKey
+        pendingPaneKey = null
+        key?.let { ShellRouteKeys.route(it) }?.let { paneRoute ->
+            if (paneRoute != Route.Files()) {
+                paneController.navigateOnce(paneRoute) { launchSingleTop = true }
+            }
+        }
+    }
+
+    LaunchedEffect(currentTabRoute, tabsReady) {
+        if (!useRail || !tabsReady) return@LaunchedEffect
+        val route = currentTabRoute ?: return@LaunchedEffect
+        val key = ShellRouteKeys.key(route) ?: return@LaunchedEffect
+        val existing = shellTabs.firstOrNull { ShellRouteKeys.key(it.route) == key }
+        when {
+            existing != null -> activeTabId = existing.id
+            shellTabs.isEmpty() -> {
+                val tab = ShellTab(nextTabId++, route)
+                shellTabs = listOf(tab)
+                activeTabId = tab.id
+            }
+            else -> shellTabs = shellTabs.map {
+                if (it.id == activeTabId) it.copy(route = route) else it
+            }
+        }
+    }
+
+    LaunchedEffect(shellTabs) {
+        val missing = shellTabs.mapNotNull { (it.route as? Route.Files)?.folderId }
+            .filter { it !in folderNames }
+            .distinct()
+        for (id in missing) {
+            fileRepository.getFolder(id)?.let { folder ->
+                folderNames = folderNames + (id to folder.name)
+            }
+        }
+    }
+
+    LaunchedEffect(shellTabs, activeTabId, closedTabKeys, splitOpen, paneTabRoute) {
+        if (!useRail || !tabsReady || shellTabs.isEmpty()) return@LaunchedEffect
+        delay(350)
+        val session = ShellSession(
+            tabs = shellTabs.map { it.route },
+            activeKey = shellTabs.firstOrNull { it.id == activeTabId }
+                ?.let { ShellRouteKeys.key(it.route) },
+            closedKeys = closedTabKeys,
+            splitOpen = splitOpen,
+            paneKey = paneTabRoute?.let { ShellRouteKeys.key(it) }
+        )
+        val encoded = ShellSessionCodec.encode(session)
+        if (encoded != appPreferences.shellSession) {
+            paletteScope.launch {
+                settingsRepository.update { it.copy(shellSession = encoded) }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (!useRail || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -362,6 +549,18 @@ private fun MainScaffold(
             when (shortcutMap.entries.firstOrNull { it.value == chord }?.key) {
                 ShortcutCatalog.OPEN_PALETTE -> {
                     showPalette = true
+                    true
+                }
+                ShortcutCatalog.NEW_TAB -> {
+                    openNewTab()
+                    true
+                }
+                ShortcutCatalog.CLOSE_TAB -> {
+                    shellTabs.firstOrNull { it.id == activeTabId }?.let { closeTab(it) }
+                    true
+                }
+                ShortcutCatalog.REOPEN_CLOSED_TAB -> {
+                    reopenClosedTab()
                     true
                 }
                 else -> if (chord == PALETTE_ALIAS_CHORD) {
@@ -409,14 +608,49 @@ private fun MainScaffold(
                     )
                 }
             }
-            AppNavHost(
-                navController = navController,
-                startDestination = startDestination,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .consumeWindowInsets(WindowInsets.systemBars.only(WindowInsetsSides.Start)),
-                verticalTabMotion = true
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (tabsReady && shellTabs.isNotEmpty()) {
+                    ShellTabStrip(
+                        tabs = shellTabs,
+                        activeTabId = activeTabId,
+                        folderNames = folderNames,
+                        splitOpen = splitOpen,
+                        onActivate = ::activateTab,
+                        onClose = ::closeTab,
+                        onNew = ::openNewTab,
+                        onToggleSplit = { splitOpen = !splitOpen }
+                    )
+                }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    AppNavHost(
+                        navController = navController,
+                        startDestination = startDestination,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .consumeWindowInsets(
+                                WindowInsets.systemBars.only(WindowInsetsSides.Start)
+                            ),
+                        verticalTabMotion = true
+                    )
+                    if (splitOpen) {
+                        // Split view (Part 2): a second, independent
+                        // navigation stack beside the main one — its own
+                        // Files view models, its own place — so two
+                        // folders can be worked side by side (drag and
+                        // drop between panes rides the shared drag
+                        // payload, as between windows).
+                        VerticalDivider()
+                        AppNavHost(
+                            navController = paneController,
+                            startDestination = Route.Files(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                        )
+                    }
+                }
+            }
         }
     } else {
         Box(
@@ -645,6 +879,101 @@ private fun navigateTopLevel(
 
 /** The command palette's second named surface (spec Part 2), beside its remappable binding. */
 private val PALETTE_ALIAS_CHORD = KeyChord("P", ctrl = true, shift = true)
+
+/**
+ * The desktop tab strip (Part 2): one chip per open place, the active
+ * place highlighted, a close button per tab (never on the last tab),
+ * a new-tab button, and the split-view toggle.
+ */
+@Composable
+private fun ShellTabStrip(
+    tabs: List<ShellTab>,
+    activeTabId: Long?,
+    folderNames: Map<String, String>,
+    splitOpen: Boolean,
+    onActivate: (ShellTab) -> Unit,
+    onClose: (ShellTab) -> Unit,
+    onNew: () -> Unit,
+    onToggleSplit: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        tabs.forEach { tab ->
+            val active = tab.id == activeTabId
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = if (active) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .clickable { onActivate(tab) }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                ) {
+                    Text(
+                        text = shellTabLabel(tab, folderNames),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    if (tabs.size > 1) {
+                        IconButton(
+                            onClick = { onClose(tab) },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        IconButton(onClick = onNew) {
+            Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.shell_new_tab))
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onToggleSplit) {
+            Text(
+                text = stringResource(Res.string.shell_split_view),
+                color = if (splitOpen) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun shellTabLabel(tab: ShellTab, folderNames: Map<String, String>): String =
+    when (val route = tab.route) {
+        is Route.Files -> route.folderId?.let { folderNames[it] }
+            ?: stringResource(TopLevelDestination.FILES.labelRes)
+        Route.Home -> stringResource(TopLevelDestination.HOME.labelRes)
+        Route.Gallery -> stringResource(TopLevelDestination.GALLERY.labelRes)
+        Route.Trash -> stringResource(TopLevelDestination.TRASH.labelRes)
+        Route.Transfers -> stringResource(TopLevelDestination.TRANSFERS.labelRes)
+        Route.Settings -> stringResource(TopLevelDestination.SETTINGS.labelRes)
+        Route.Channels -> stringResource(Res.string.common_storage_channels)
+        is Route.Collection -> TopLevelDestination.entries
+            .firstOrNull { it.name == route.type }
+            ?.let { stringResource(it.labelRes) } ?: route.type
+        is Route.TaggedItems -> route.colourKey
+        is Route.Search -> stringResource(Res.string.files_search)
+        else -> "Tab"
+    }
 
 private const val BAR_SLIDE_MS = 450
 

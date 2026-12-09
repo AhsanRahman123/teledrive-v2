@@ -683,6 +683,8 @@
     <string name="files_undone">Undone</string>
     <string name="files_redone">Redone</string>
     <string name="settings_section_keyboard_title">Keyboard shortcuts</string>
+    <string name="shell_new_tab">New tab</string>
+    <string name="shell_split_view">Split view</string>
     <string name="settings_section_keyboard_subtitle">Remap the shell's shortcuts</string>
     <string name="keyboard_search_hint">Search commands</string>
     <string name="keyboard_reset_all">Reset all to defaults</string>
