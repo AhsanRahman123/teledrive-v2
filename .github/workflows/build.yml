@@ -76,6 +76,17 @@ jobs:
       - name: Desktop tests
         run: ./gradlew :desktop:test
 
+      # Room writes the exported schema JSONs into the source tree
+      # during compilation; surface them so new migrations can commit
+      # their generated schema back (Phase 1 schema-train hygiene).
+      - name: Upload exported Room schemas
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: room-schemas-windows
+          path: shared/schemas/**
+          if-no-files-found: ignore
+
       - name: Cache VLC natives
         uses: actions/cache@v6
         with:
