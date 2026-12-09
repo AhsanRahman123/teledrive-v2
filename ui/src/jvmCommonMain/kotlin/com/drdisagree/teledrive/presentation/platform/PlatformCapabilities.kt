@@ -15,6 +15,9 @@ interface PlatformCapabilities {
     val supportsScreenCaptureBlocking: Boolean
 
     val supportsDynamicColor: Boolean
+
+    /** Android file manager exposes a fixed touch-first bulk-selection action bar. */
+    val supportsTouchSelectionActionBar: Boolean get() = false
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {
