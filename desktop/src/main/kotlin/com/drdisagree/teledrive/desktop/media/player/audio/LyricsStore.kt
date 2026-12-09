@@ -1,0 +1,179 @@
+package com.drdisagree.teledrive.desktop.media.player.audio
+
+import java.io.File
+import java.util.Properties
+
+/**
+ * Local lyrics persistence (spec §7.2): fetched lyrics are cached
+ * locally so replaying a track is instant; the per-song timing nudge
+ * and the per-song source override are remembered per song; lyrics
+ * the user syncs or edits in the built-in editor are kept as that
+ * song's local lyrics and win over every network source.
+ *
+ * Plain files under the app's own data directory — no schema change,
+ * nothing shared with Android. All reads are failure-tolerant: a
+ * corrupt entry reads as "not stored", never as a crash.
+ */
+class LyricsStore(root: File) {
+
+    private val dir = File(root, "lyrics").apply { mkdirs() }
+    private val cacheDir = File(dir, "cache").apply { mkdirs() }
+    private val propsFile = File(dir, "lyrics.properties")
+
+    private fun safe(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    // -- The user's own synced/edited lyrics for a song. --
+
+    fun loadLocal(fileId: String): LyricsDocument? =
+        read(File(dir, "${safe(fileId)}.lrc"))?.let { LyricsParser.parse(it, LyricsSourceIds.LOCAL) }
+
+    fun saveLocal(fileId: String, document: LyricsDocument) {
+        write(File(dir, "${safe(fileId)}.lrc"), LyricsParser.toLrc(document))
+    }
+
+    fun saveLocalRaw(fileId: String, rawText: String) {
+        write(File(dir, "${safe(fileId)}.lrc"), rawText)
+    }
+
+    fun localRaw(fileId: String): String? = read(File(dir, "${safe(fileId)}.lrc"))
+
+    // -- Fetched-lyrics cache, per song per source. --
+
+    fun loadCached(fileId: String, sourceId: String): LyricsDocument? =
+        read(File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.lrc"))
+            ?.let { LyricsParser.parse(it, sourceId) }
+
+    fun saveCached(fileId: String, document: LyricsDocument) {
+        write(
+            File(cacheDir, "${safe(fileId)}__${safe(document.sourceId)}.lrc"),
+            LyricsParser.toLrc(document)
+        )
+    }
+
+    // -- Per-song memory: timing nudge + chosen source. --
+
+    fun timingOffsetMs(fileId: String): Long =
+        props().getProperty("offset.${safe(fileId)}")?.toLongOrNull() ?: 0L
+
+    fun setTimingOffsetMs(fileId: String, offsetMs: Long) {
+        mutateProps { it.setProperty("offset.${safe(fileId)}", offsetMs.toString()) }
+    }
+
+    fun sourceOverride(fileId: String): String? =
+        props().getProperty("source.${safe(fileId)}")?.takeIf { it.isNotBlank() }
+
+    fun setSourceOverride(fileId: String, sourceId: String?) {
+        mutateProps {
+            if (sourceId.isNullOrBlank()) it.remove("source.${safe(fileId)}")
+            else it.setProperty("source.${safe(fileId)}", sourceId)
+        }
+    }
+
+    fun isInstrumental(fileId: String): Boolean =
+        props().getProperty("instrumental.${safe(fileId)}") == "true"
+
+    fun setInstrumental(fileId: String, instrumental: Boolean) {
+        mutateProps { it.setProperty("instrumental.${safe(fileId)}", instrumental.toString()) }
+    }
+
+    // -- Global lyrics settings: source order, disabled sources,
+    //    word-by-word preference. --
+
+    fun sourceOrder(): List<String> {
+        val stored = props().getProperty("order")
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val known = LyricsSourceIds.DEFAULT_ORDER
+        // Stored order first (known ids only), then any source the
+        // stored order predates, in the default order.
+        return (stored.filter { it in known } + known.filter { it !in stored }).distinct()
+    }
+
+    fun setSourceOrder(order: List<String>) {
+        mutateProps { it.setProperty("order", order.joinToString(",")) }
+    }
+
+    fun disabledSources(): Set<String> =
+        props().getProperty("disabled")?.split(',')?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+
+    fun setSourceEnabled(sourceId: String, enabled: Boolean) {
+        val current = disabledSources().toMutableSet()
+        if (enabled) current.remove(sourceId) else current.add(sourceId)
+        mutateProps { it.setProperty("disabled", current.joinToString(",")) }
+    }
+
+    fun preferWordByWord(): Boolean = props().getProperty("preferWord") != "false"
+
+    fun setPreferWordByWord(prefer: Boolean) {
+        mutateProps { it.setProperty("preferWord", prefer.toString()) }
+    }
+
+    // -- Plumbing. --
+
+    private fun read(file: File): String? =
+        runCatching { if (file.exists()) file.readText(Charsets.UTF_8) else null }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+
+    private fun write(file: File, text: String) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(text, Charsets.UTF_8)
+                tmp.delete()
+            }
+        }
+    }
+
+    @Synchronized
+    private fun props(): Properties {
+        val properties = Properties()
+        if (propsFile.exists()) {
+            runCatching { propsFile.inputStream().use { properties.load(it) } }
+        }
+        return properties
+    }
+
+    @Synchronized
+    private fun mutateProps(block: (Properties) -> Unit) {
+        val properties = props()
+        block(properties)
+        runCatching {
+            propsFile.outputStream().use { properties.store(it, "teledrive lyrics") }
+        }
+    }
+}
+
+/** The source registry (spec §7.2's eight transferable sources plus the
+ *  local file). YouTube Music's own source is excluded by the spec. */
+object LyricsSourceIds {
+    const val LOCAL = "local"
+    const val LIMUSIC = "limusic"
+    const val UNISON = "unison"
+    const val LYRICS_PLUS = "lyricsplus"
+    const val LRC_RED = "lrcred"
+    const val LRCLIB = "lrclib"
+    const val NETEASE = "netease"
+    const val QQ = "qq"
+    const val KUGOU = "kugou"
+
+    val DEFAULT_ORDER: List<String> = listOf(
+        LIMUSIC, UNISON, LYRICS_PLUS, LRC_RED, LRCLIB, NETEASE, QQ, KUGOU
+    )
+
+    val LABELS: Map<String, String> = mapOf(
+        LOCAL to "Your synced lyrics",
+        LIMUSIC to "Limusic Lyrics",
+        UNISON to "Unison",
+        LYRICS_PLUS to "LyricsPlus",
+        LRC_RED to "Lrc.Red",
+        LRCLIB to "LRCLIB",
+        NETEASE to "Netease",
+        QQ to "QQ Music",
+        KUGOU to "Kugou"
+    )
+
+    fun label(sourceId: String): String = LABELS[sourceId] ?: sourceId
+}
