@@ -95,6 +95,7 @@ import com.drdisagree.teledrive.resources.files_conflict_file
 import com.drdisagree.teledrive.resources.files_conflict_folder
 import com.drdisagree.teledrive.resources.files_conflict_intro
 import com.drdisagree.teledrive.resources.files_conflict_keep_both
+import com.drdisagree.teledrive.resources.files_conflict_proceed
 import com.drdisagree.teledrive.resources.files_conflict_replace
 import com.drdisagree.teledrive.resources.files_conflict_skip
 import com.drdisagree.teledrive.resources.files_conflict_title
