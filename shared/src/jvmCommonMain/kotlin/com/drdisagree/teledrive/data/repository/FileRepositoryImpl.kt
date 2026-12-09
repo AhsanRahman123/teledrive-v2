@@ -33,6 +33,9 @@ import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.CategoryShare
+import com.drdisagree.teledrive.domain.model.ConflictChoice
+import com.drdisagree.teledrive.domain.model.SettledCopy
+import com.drdisagree.teledrive.domain.model.SettledMove
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
@@ -293,6 +296,9 @@ class FileRepositoryImpl(
     override suspend fun folderNamesIn(parentId: String?): List<String> =
         folderDao.namesIn(parentId, activeChannel.id())
 
+    override suspend fun fileNamesIn(folderId: String?): List<String> =
+        fileDao.namesInFolder(folderId)
+
     override suspend fun createFolder(parentId: String?, name: String): AppResult<DriveFolder> {
         val sanitized = FileNameUtils.sanitize(name)
         val siblings = folderDao.namesIn(parentId, activeChannel.id())
@@ -365,20 +371,99 @@ class FileRepositoryImpl(
         return AppResult.Success(Unit)
     }
 
-    override suspend fun copyFiles(
+    override suspend fun moveFilesWithConflicts(
         ids: List<String>,
-        targetFolderId: String?
-    ): AppResult<Int> {
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ): AppResult<SettledMove> {
         if (targetFolderId != null && folderDao.byId(targetFolderId) == null) {
             return AppResult.Failure(AppError.NotFound)
         }
         val existingNames = fileDao.namesInFolder(targetFolderId).toMutableList()
-        var copied = 0
+        val toMove = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
+        for (source in fileDao.byIds(ids)) {
+            if (source.folderId == targetFolderId) {
+                // Already in the target: not a conflict and not a move.
+                skipped += source.id
+                continue
+            }
+            val conflicts = existingNames.any { it.equals(source.name, ignoreCase = true) }
+            when (if (conflicts) choices[source.id] ?: ConflictChoice.KEEP_BOTH else null) {
+                ConflictChoice.SKIP -> skipped += source.id
+
+                ConflictChoice.REPLACE -> {
+                    trashSameNameIn(targetFolderId, source.name, excluding = source.id)
+                    toMove += source.id
+                    existingNames.add(source.name)
+                }
+
+                ConflictChoice.KEEP_BOTH -> {
+                    val name = FileNameUtils.uniqueName(source.name) { candidate ->
+                        existingNames.any { it.equals(candidate, ignoreCase = true) }
+                    }
+                    if (name != source.name) fileDao.upsert(source.copy(name = name))
+                    toMove += source.id
+                    existingNames.add(name)
+                }
+
+                null -> {
+                    toMove += source.id
+                    existingNames.add(source.name)
+                }
+            }
+        }
+        if (toMove.isNotEmpty()) {
+            fileDao.move(toMove, targetFolderId, System.currentTimeMillis())
+            markFilesDirty(toMove)
+        }
+        return AppResult.Success(SettledMove(movedIds = toMove, skippedIds = skipped))
+    }
+
+    /** Replace semantics (§3.3): live items in [folderId] already wearing [name] go to Trash. */
+    private suspend fun trashSameNameIn(folderId: String?, name: String, excluding: String) {
+        val victims = fileDao.liveInFolderByName(folderId, name, excluding)
+        if (victims.isEmpty()) return
+        val victimIds = victims.map { it.id }
+        fileDao.moveToTrash(victimIds, System.currentTimeMillis())
+        markFilesDirty(victimIds)
+    }
+
+    override suspend fun copyFiles(
+        ids: List<String>,
+        targetFolderId: String?
+    ): AppResult<Int> =
+        when (val result = copyFilesWithConflicts(ids, targetFolderId, emptyMap())) {
+            is AppResult.Success -> AppResult.Success(result.value.copiedIds.size)
+            is AppResult.Failure -> result
+        }
+
+    override suspend fun copyFilesWithConflicts(
+        ids: List<String>,
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ): AppResult<SettledCopy> {
+        if (targetFolderId != null && folderDao.byId(targetFolderId) == null) {
+            return AppResult.Failure(AppError.NotFound)
+        }
+        val existingNames = fileDao.namesInFolder(targetFolderId).toMutableList()
+        val copiedIds = mutableListOf<String>()
+        val skippedIds = mutableListOf<String>()
         var lastError: AppError? = null
 
         for (source in fileDao.byIds(ids)) {
-            val name = FileNameUtils.uniqueName(source.name) { candidate ->
-                existingNames.any { it.equals(candidate, ignoreCase = true) }
+            val choice = choices[source.id]
+            if (choice == ConflictChoice.SKIP) {
+                skippedIds += source.id
+                continue
+            }
+            val name = if (choice == ConflictChoice.REPLACE) {
+                trashSameNameIn(targetFolderId, source.name, excluding = source.id)
+                source.name
+            } else {
+                FileNameUtils.uniqueName(source.name) { candidate ->
+                    existingNames.any { it.equals(candidate, ignoreCase = true) }
+                }
             }
             val now = System.currentTimeMillis()
             val copy = source.copy(
@@ -404,7 +489,7 @@ class FileRepositoryImpl(
                     is AppResult.Success -> {
                         fileDao.upsert(result.value)
                         existingNames.add(name)
-                        copied++
+                        copiedIds += copy.id
                     }
 
                     is AppResult.Failure -> lastError = result.error
@@ -412,13 +497,13 @@ class FileRepositoryImpl(
             } else {
                 fileDao.upsert(copy)
                 existingNames.add(name)
-                copied++
+                copiedIds += copy.id
             }
         }
-        return if (copied == 0 && lastError != null) {
+        return if (copiedIds.isEmpty() && skippedIds.isEmpty() && lastError != null) {
             AppResult.Failure(lastError)
         } else {
-            AppResult.Success(copied)
+            AppResult.Success(SettledCopy(copiedIds = copiedIds, skippedIds = skippedIds))
         }
     }
 

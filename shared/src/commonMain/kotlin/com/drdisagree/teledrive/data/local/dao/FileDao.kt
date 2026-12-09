@@ -591,4 +591,16 @@ interface FileDao {
            WHERE folderId IS :folderId AND trashedAt IS NULL AND id != :excludeId"""
     )
     suspend fun namesInFolderExcluding(folderId: String?, excludeId: String): List<String>
+
+    /** Live items in a folder already wearing [name] (case-insensitive), minus one id. */
+    @Query(
+        """SELECT * FROM files
+           WHERE folderId IS :folderId AND trashedAt IS NULL
+             AND name = :name COLLATE NOCASE AND id != :excludeId"""
+    )
+    suspend fun liveInFolderByName(
+        folderId: String?,
+        name: String,
+        excludeId: String
+    ): List<FileEntity>
 }

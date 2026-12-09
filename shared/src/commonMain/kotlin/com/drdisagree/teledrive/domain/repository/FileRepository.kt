@@ -5,7 +5,10 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.LocalCleanup
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.ConflictChoice
 import com.drdisagree.teledrive.domain.model.FileHashInfo
+import com.drdisagree.teledrive.domain.model.SettledCopy
+import com.drdisagree.teledrive.domain.model.SettledMove
 import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
@@ -82,6 +85,30 @@ interface FileRepository {
     suspend fun createFolder(parentId: String?, name: String): AppResult<DriveFolder>
 
     suspend fun folderNamesIn(parentId: String?): List<String>
+
+    /** Live file names directly inside [folderId] (the root when null). */
+    suspend fun fileNamesIn(folderId: String?): List<String>
+
+    /**
+     * Move with per-item name-conflict decisions (§3.3). [choices] holds
+     * a decision for each conflicting id; non-conflicting ids just move.
+     * Replace sends the existing target item to Trash first.
+     */
+    suspend fun moveFilesWithConflicts(
+        ids: List<String>,
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ): AppResult<SettledMove>
+
+    /**
+     * Copy with per-item name-conflict decisions (§3.3). With no choices
+     * this is exactly [copyFiles]' keep-both behaviour.
+     */
+    suspend fun copyFilesWithConflicts(
+        ids: List<String>,
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ): AppResult<SettledCopy>
 
     suspend fun renameFile(id: String, newName: String): AppResult<Unit>
 
