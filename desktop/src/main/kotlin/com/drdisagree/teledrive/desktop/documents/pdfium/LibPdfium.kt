@@ -171,28 +171,31 @@ class FsQuadPointsF : Structure() {
  * IFSDK_PAUSE (fpdf_progressive.h), exactly as the P6 probe proved it, plus
  * the header's trailing `user` pointer field.
  */
+/** The NeedToPauseNow callback of [IfsdkPause] (top-level: a nested type
+ *  named like the field is a conflicting declaration in Kotlin). */
+interface IfsdkPauseCallback : Callback {
+    /** Non-zero = pause now. */
+    fun invoke(pause: Pointer?): Int
+}
+
 class IfsdkPause : Structure() {
     @JvmField var version: Int = 1
-    @JvmField var NeedToPauseNow: NeedToPauseNow? = null
+    @JvmField var NeedToPauseNow: IfsdkPauseCallback? = null
     @JvmField var user: Pointer? = null
 
     override fun getFieldOrder() = listOf("version", "NeedToPauseNow", "user")
+}
 
-    interface NeedToPauseNow : Callback {
-        /** Non-zero = pause now. */
-        fun invoke(pause: Pointer?): Int
-    }
+/** The WriteBlock callback of [FpdfFileWrite]. */
+interface FpdfWriteBlockCallback : Callback {
+    /** Non-zero on success, zero on error. */
+    fun invoke(self: Pointer?, data: Pointer?, size: Long): Int
 }
 
 /** FPDF_FILEWRITE (fpdf_save.h): version + WriteBlock callback. */
 class FpdfFileWrite : Structure() {
     @JvmField var version: Int = 1
-    @JvmField var WriteBlock: WriteBlockCallback? = null
+    @JvmField var WriteBlock: FpdfWriteBlockCallback? = null
 
     override fun getFieldOrder() = listOf("version", "WriteBlock")
-
-    interface WriteBlockCallback : Callback {
-        /** Non-zero on success, zero on error. */
-        fun invoke(self: Pointer?, data: Pointer?, size: Long): Int
-    }
 }

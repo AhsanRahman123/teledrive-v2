@@ -123,7 +123,7 @@ class PdfiumDocument private constructor(
                     bitmap, 0, 0, request.pixelWidth, request.pixelHeight, WHITE
                 )
                 val pause = IfsdkPause()
-                pause.NeedToPauseNow = object : IfsdkPause.NeedToPauseNow {
+                pause.NeedToPauseNow = object : IfsdkPauseCallback {
                     override fun invoke(p: Pointer?): Int = if (isCancelled()) 1 else 0
                 }
                 pause.write()
@@ -414,7 +414,7 @@ class PdfiumDocument private constructor(
                 ?: return@onNative false
             var ioFailed = false
             val fileWrite = FpdfFileWrite()
-            fileWrite.WriteBlock = object : FpdfFileWrite.WriteBlockCallback {
+            fileWrite.WriteBlock = object : FpdfWriteBlockCallback {
                 override fun invoke(self: Pointer?, data: Pointer?, size: Long): Int {
                     if (data == null || size <= 0) return 1
                     return runCatching {
