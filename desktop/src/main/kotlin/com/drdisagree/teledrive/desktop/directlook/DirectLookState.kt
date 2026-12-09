@@ -146,9 +146,9 @@ object DirectLookKeys {
         return when {
             event.key == DirectLookKey.ESCAPE && plain -> DirectLookAction.CLOSE
             event.key == DirectLookKey.SPACE && plain && !event.shift -> DirectLookAction.CLOSE
-            event.key == DirectLookKey.LEFT && plain -> DirectLookAction.PREVIOUS
-            event.key == DirectLookKey.RIGHT && plain -> DirectLookAction.NEXT
-            event.key == DirectLookKey.ENTER && plain -> DirectLookAction.OPEN_FULL
+            event.key == DirectLookKey.LEFT && plain && !event.shift -> DirectLookAction.PREVIOUS
+            event.key == DirectLookKey.RIGHT && plain && !event.shift -> DirectLookAction.NEXT
+            event.key == DirectLookKey.ENTER && plain && !event.shift -> DirectLookAction.OPEN_FULL
             event.ctrl && !event.alt && !event.meta && event.key == DirectLookKey.EQUALS ->
                 DirectLookAction.ZOOM_IN
 
