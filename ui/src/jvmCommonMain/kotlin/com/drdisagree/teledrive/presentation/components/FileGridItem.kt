@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -33,7 +32,6 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_content_description_favorite
-import com.drdisagree.teledrive.resources.common_content_description_selected
 import com.drdisagree.teledrive.resources.common_select
 import org.jetbrains.compose.resources.stringResource
 
@@ -46,7 +44,11 @@ fun FileGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    showSelectionCheckbox: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
+    prominentSelectionCheckbox: Boolean = false,
+    selectionMode: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -70,15 +72,16 @@ fun FileGridItem(
                     .fillMaxWidth()
                     .aspectRatio(1f)
             )
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = stringResource(Res.string.common_content_description_selected),
+            // Phase 1 item 5 (from the modified line): a real selection
+            // checkbox replaces the thumbnail check badge.
+            if (showSelectionCheckbox && (selectionMode || selected)) {
+                SelectionCheckbox(
+                    checked = selected,
+                    onClick = onToggleSelection ?: onClick,
+                    highContrast = prominentSelectionCheckbox,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(6.dp)
-                        .size(22.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                        .padding(2.dp)
                 )
             }
             if (file.backupState != BackupState.BACKED_UP) {

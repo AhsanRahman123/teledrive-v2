@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -30,7 +29,6 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_content_description_favorite
-import com.drdisagree.teledrive.resources.common_content_description_selected
 import com.drdisagree.teledrive.resources.common_file_size_and_date
 import com.drdisagree.teledrive.resources.common_open
 import com.drdisagree.teledrive.resources.common_select
@@ -47,7 +45,10 @@ fun FileListItem(
     modifier: Modifier = Modifier,
     showFavorite: Boolean = true,
     showAvailableOffline: Boolean = true,
-    status: (@Composable () -> Unit)? = null
+    status: (@Composable () -> Unit)? = null,
+    onToggleSelection: (() -> Unit)? = null,
+    showSelectionCheckbox: Boolean = true,
+    prominentSelectionCheckbox: Boolean = false
 ) {
     val compact = LocalCompactLayout.current
     val background = if (selected) {
@@ -71,6 +72,17 @@ fun FileListItem(
             .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Phase 1 item 5 (from the modified line): a real selection checkbox
+        // replaces the thumbnail check badge; it is visible whenever
+        // selection mode is on or the row is selected.
+        if (showSelectionCheckbox && (selectionMode || selected)) {
+            SelectionCheckbox(
+                checked = selected,
+                onClick = onToggleSelection ?: onClick,
+                highContrast = prominentSelectionCheckbox,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
         Box {
             FileThumbnail(
                 file = file,
@@ -79,16 +91,6 @@ fun FileListItem(
                     .size(if (compact) 38.dp else 48.dp)
                     .clip(MaterialTheme.shapes.medium)
             )
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = stringResource(Res.string.common_content_description_selected),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(18.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
         }
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f)) {

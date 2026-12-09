@@ -41,7 +41,11 @@ fun FolderRow(
     selected: Boolean = false,
     showFavorite: Boolean = true,
     showAvailableOffline: Boolean = true,
-    onLongClick: () -> Unit = {}
+    onLongClick: () -> Unit = {},
+    showSelectionCheckbox: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
+    prominentSelectionCheckbox: Boolean = false,
+    selectionMode: Boolean = false
 ) {
     val compact = LocalCompactLayout.current
     Row(
@@ -61,6 +65,16 @@ fun FolderRow(
             .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Phase 1 item 5 (from the modified line): selection checkbox,
+        // visible whenever selection mode is on or the row is selected.
+        if (showSelectionCheckbox && (selectionMode || selected)) {
+            SelectionCheckbox(
+                checked = selected,
+                onClick = onToggleSelection ?: onClick,
+                highContrast = prominentSelectionCheckbox,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
         Box(
             modifier = Modifier
                 .size(if (compact) 38.dp else 48.dp)

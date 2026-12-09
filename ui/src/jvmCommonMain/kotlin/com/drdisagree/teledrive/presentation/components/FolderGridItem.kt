@@ -41,7 +41,11 @@ fun FolderGridItem(
     selected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSelectionCheckbox: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
+    prominentSelectionCheckbox: Boolean = false,
+    selectionMode: Boolean = false
 ) {
     Column(
         modifier = modifier
@@ -69,6 +73,18 @@ fun FolderGridItem(
                 modifier = Modifier.size(48.dp),
                 tint = MaterialTheme.colorScheme.primary
             )
+            // Phase 1 item 5 (from the modified line): selection checkbox,
+            // visible whenever selection mode is on or the item is selected.
+            if (showSelectionCheckbox && (selectionMode || selected)) {
+                SelectionCheckbox(
+                    checked = selected,
+                    onClick = onToggleSelection ?: onClick,
+                    highContrast = prominentSelectionCheckbox,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                )
+            }
         }
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

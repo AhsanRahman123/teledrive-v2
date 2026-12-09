@@ -88,6 +88,22 @@ import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
+internal data class FilesSelectionSnapshot(
+    val fileIds: Set<String> = emptySet(),
+    val folderIds: Set<String> = emptySet(),
+    val selectionModeEnabled: Boolean = false,
+    val allSelected: Boolean = false
+) {
+    val count: Int get() = fileIds.size + folderIds.size
+}
+
+/** Selection mode remains visible throughout a range gesture, even when its range is empty. */
+internal fun keepFilesSelectionMode(
+    rangeSelectionActive: Boolean,
+    selectedFileCount: Int,
+    selectedFolderCount: Int
+): Boolean = rangeSelectionActive || selectedFileCount > 0 || selectedFolderCount > 0
+
 class FilesViewModel(
     savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
@@ -107,6 +123,36 @@ class FilesViewModel(
 
     private val selection = MutableStateFlow<Set<String>>(emptySet())
     private val folderSelection = MutableStateFlow<Set<String>>(emptySet())
+
+    // Phase 1 item 5 (from the modified line): selection mode is a state of
+    // its own, not just "selection is non-empty" — a right-click, the
+    // toolbar's Select action or a range gesture turns it on even before
+    // anything is selected, and it stays on for the whole range gesture.
+    private val _selectionModeEnabled = MutableStateFlow(false)
+    val selectionModeEnabled: StateFlow<Boolean> = _selectionModeEnabled.asStateFlow()
+
+    private var rangeSelectionActive = false
+
+    private val _selectionSnapshot = MutableStateFlow(FilesSelectionSnapshot())
+    internal val selectionSnapshot: StateFlow<FilesSelectionSnapshot> = _selectionSnapshot.asStateFlow()
+
+    private fun publishSelectionSnapshot() {
+        _selectionSnapshot.value = FilesSelectionSnapshot(
+            fileIds = selection.value,
+            folderIds = folderSelection.value,
+            selectionModeEnabled = _selectionModeEnabled.value,
+            allSelected = _allSelected.value
+        )
+    }
+
+    private fun refreshSelectionMode() {
+        _selectionModeEnabled.value = keepFilesSelectionMode(
+            rangeSelectionActive,
+            selection.value.size,
+            folderSelection.value.size
+        )
+        publishSelectionSnapshot()
+    }
 
     private val _working = MutableStateFlow<UiText?>(null)
     val working: StateFlow<UiText?> = _working.asStateFlow()
@@ -257,6 +303,7 @@ class FilesViewModel(
         selection.update { current ->
             if (fileId in current) current - fileId else current + fileId
         }
+        refreshSelectionMode()
     }
 
     fun toggleFolderSelection(folderId: String) {
@@ -264,12 +311,17 @@ class FilesViewModel(
         folderSelection.update { current ->
             if (folderId in current) current - folderId else current + folderId
         }
+        refreshSelectionMode()
     }
 
     fun clearSelection() {
+        rangeBase = null
+        rangeSelectionActive = false
+        _selectionModeEnabled.update { false }
         _allSelected.update { false }
         selection.update { emptySet() }
         folderSelection.update { emptySet() }
+        publishSelectionSnapshot()
     }
 
     fun selectAll() {
@@ -278,11 +330,90 @@ class FilesViewModel(
             folderSelection.update { uiState.value.folders.map { folder -> folder.id }.toSet() }
             selection.update { ids.toSet() }
             _allSelected.update { true }
+            refreshSelectionMode()
         }
+    }
+
+    fun toggleSelectAll() {
+        if (_allSelected.value) {
+            clearSelection()
+        } else {
+            // Flip the flag before the async select lands, so a rapid
+            // second Ctrl+A reads "all selected" and deselects instead
+            // of queueing a second select-all.
+            _allSelected.update { true }
+            selectAll()
+        }
+    }
+
+    fun invertSelection() {
+        viewModelScope.launch {
+            val allFileIds = fileRepository.fileIds(querySpec.first()).toSet()
+            val allFolderIds = uiState.value.folders.map { it.id }.toSet()
+            val nextFileIds = allFileIds - selection.value
+            val nextFolderIds = allFolderIds - folderSelection.value
+
+            selection.value = nextFileIds
+            folderSelection.value = nextFolderIds
+            _allSelected.value =
+                (allFileIds.isNotEmpty() || allFolderIds.isNotEmpty()) &&
+                        nextFileIds.size == allFileIds.size &&
+                        nextFolderIds.size == allFolderIds.size
+            refreshSelectionMode()
+        }
+    }
+
+    /** Phase 1 item 5: turn selection mode on without selecting anything yet. */
+    fun startSelectionMode() {
+        _selectionModeEnabled.update { true }
+        publishSelectionSnapshot()
+    }
+
+    /**
+     * Phase 1 item 5 (from the modified line): a right-click selects the
+     * clicked item for the context menu — if it is not already part of the
+     * selection, it becomes the whole selection; an existing multi-selection
+     * that contains it is left untouched.
+     */
+    fun selectFileForContext(fileId: String) {
+        _selectionModeEnabled.update { true }
+        _allSelected.update { false }
+        if (fileId !in selection.value) {
+            selection.update { setOf(fileId) }
+            folderSelection.update { emptySet() }
+        }
+        publishSelectionSnapshot()
+    }
+
+    fun selectFolderForContext(folderId: String) {
+        _selectionModeEnabled.update { true }
+        _allSelected.update { false }
+        if (folderId !in folderSelection.value) {
+            selection.update { emptySet() }
+            folderSelection.update { setOf(folderId) }
+        }
+        publishSelectionSnapshot()
+    }
+
+    fun selectFileForMultiTouch(fileId: String) {
+        _allSelected.value = false
+        selection.update { it + fileId }
+        _selectionModeEnabled.value = true
+        publishSelectionSnapshot()
+    }
+
+    fun selectFolderForMultiTouch(folderId: String) {
+        _allSelected.value = false
+        folderSelection.update { it + folderId }
+        _selectionModeEnabled.value = true
+        publishSelectionSnapshot()
     }
 
     fun startRangeSelection() {
         rangeBase = selection.value to folderSelection.value
+        rangeSelectionActive = true
+        _selectionModeEnabled.value = true
+        publishSelectionSnapshot()
     }
 
     fun extendRangeSelection(fileIds: List<String>, folderIds: List<String>) {
@@ -290,10 +421,13 @@ class FilesViewModel(
         _allSelected.update { false }
         selection.update { base.first + fileIds }
         folderSelection.update { base.second + folderIds }
+        refreshSelectionMode()
     }
 
     fun endRangeSelection() {
         rangeBase = null
+        rangeSelectionActive = false
+        refreshSelectionMode()
     }
 
     fun zoomIn() = applyZoom(GridZoomLevel::zoomedIn)

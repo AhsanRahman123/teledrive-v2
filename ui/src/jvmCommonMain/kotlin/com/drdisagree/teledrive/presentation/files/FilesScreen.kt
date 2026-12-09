@@ -124,6 +124,7 @@ import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
@@ -1100,6 +1101,8 @@ private fun FilesContent(
                 FolderGridItem(
                     folder = folder,
                     selected = folderSelected,
+                    selectionMode = state.selectionMode,
+                    onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
                         else onOpenFolder(folder.id)
@@ -1108,11 +1111,14 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             } else {
                 FolderRow(
                     folder = folder,
                     selected = folderSelected,
+                    selectionMode = state.selectionMode,
+                    onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
                         else onOpenFolder(folder.id)
@@ -1121,6 +1127,7 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             }
         }
@@ -1136,6 +1143,8 @@ private fun FilesContent(
                 FileGridItem(
                     file = file,
                     selected = selected,
+                    selectionMode = state.selectionMode,
+                    onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleSelection(file.id)
                         else onOpenFile(
@@ -1153,12 +1162,14 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
+                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             } else {
                 FileListItem(
                     file = file,
                     selected = selected,
                     selectionMode = state.selectionMode,
+                    onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleSelection(file.id)
                         else onOpenFile(
@@ -1176,6 +1187,7 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
+                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             }
         }
