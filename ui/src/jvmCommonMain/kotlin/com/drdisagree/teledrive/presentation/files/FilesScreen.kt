@@ -196,6 +196,8 @@ import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
+import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
+import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
@@ -1305,8 +1307,44 @@ private fun FilesContent(
         }
     }
     val selectIfNone: (Int) -> Unit = { index -> if (!state.selectionMode) toggleAt(index) }
+    // DirectLook (spec Part 4): where the shell provides an opener
+    // (desktop), Space on a file opens the instant preview over this
+    // folder instead of toggling the selection. Folders are not
+    // previewed; Space on a folder keeps its toggle-select meaning.
+    val directLookOpener = LocalDirectLookOpener.current
+    val previewAt: ((Int) -> Unit)? = directLookOpener?.let { opener ->
+        { index: Int ->
+            if (index >= state.folders.size) {
+                files.peek(index - state.folders.size)?.let { file ->
+                    opener(
+                        DirectLookRequest(
+                            file = file,
+                            folderId = state.folderId,
+                            sortField = state.sortField,
+                            sortDirection = state.sortDirection,
+                            onOpenFull = { target ->
+                                onOpenFile(
+                                    target.id,
+                                    PreviewSequence(
+                                        folderId = state.folderId,
+                                        filterByFolder = true,
+                                        sortField = state.sortField,
+                                        sortDirection = state.sortDirection
+                                    )
+                                )
+                            },
+                            onClosed = { keyboard.refocusCurrent() }
+                        )
+                    )
+                }
+            } else {
+                toggleAt(index)
+            }
+        }
+    }
     val shortcuts = CollectionShortcuts(
         onToggleSelect = toggleAt,
+        onPreview = previewAt,
         onSelectAll = viewModel::selectAll,
         onProperties = { index ->
             selectIfNone(index)

@@ -2,6 +2,12 @@ package com.drdisagree.teledrive.presentation.components
 
 class CollectionShortcuts(
     val onToggleSelect: ((Int) -> Unit)? = null,
+    /**
+     * Space on an item, when a preview surface claims it (DirectLook,
+     * spec Part 4). When set, Space previews instead of toggling the
+     * selection; when null, Space keeps its toggle-select meaning.
+     */
+    val onPreview: ((Int) -> Unit)? = null,
     val onSelectAll: (() -> Unit)? = null,
     val onDelete: ((Int) -> Unit)? = null,
     val onRename: ((Int) -> Unit)? = null,

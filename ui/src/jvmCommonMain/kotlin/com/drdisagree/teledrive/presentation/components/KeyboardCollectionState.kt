@@ -65,6 +65,14 @@ class KeyboardCollectionState internal constructor(
     internal fun requester(index: Int): FocusRequester =
         requesters.getOrPut(index) { FocusRequester() }
 
+    /**
+     * Take keyboard focus back onto the current item — used when an
+     * overlay that borrowed focus (DirectLook) closes over this list.
+     */
+    internal fun refocusCurrent() {
+        focusIndex(current)
+    }
+
     internal fun canFocus(index: Int): Boolean {
         if (containerTabStop && !itemFocusAllowed) return false
         val visible = cells()
@@ -124,7 +132,12 @@ class KeyboardCollectionState internal constructor(
             plain && event.key == Key.MoveEnd -> focusIndex(lastItem()).let { true }
             vertical && event.key == Key.PageDown -> page(1).let { true }
             vertical && event.key == Key.PageUp -> page(-1).let { true }
-            onItem && event.key == Key.Spacebar -> shortcuts.onToggleSelect.fire(index)
+            onItem && event.key == Key.Spacebar ->
+                if (shortcuts.onPreview != null) {
+                    shortcuts.onPreview.fire(index)
+                } else {
+                    shortcuts.onToggleSelect.fire(index)
+                }
             onItem && event.key == Key.Delete -> shortcuts.onDelete.fire(index).also {
                 restorePending = it
             }
