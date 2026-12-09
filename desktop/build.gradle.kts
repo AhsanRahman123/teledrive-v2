@@ -140,6 +140,151 @@ if (System.getProperty("os.name").lowercase().contains("win")) {
     }.configureEach { dependsOn(prepareVlcNatives) }
 }
 
+// Phase 5 (Option A): the libmpv engine. The bundled payload is the same
+// shinchiro dev build the P1 probe measured on Pranto's PC
+// (mpv-dev-x86_64-20261209, non-v3) — only libmpv-2.dll is needed; the P1
+// harness proved it runs standalone. Windows-only, like the VLC payload
+// above. The dev archive is a .7z, so extraction shells out to 7-Zip
+// (present on the GitHub Windows runners and on Pranto's PC).
+if (System.getProperty("os.name").lowercase().contains("win")) {
+    val mpvRelease = "20261209"
+    val mpvArchiveName = "mpv-dev-x86_64-20261209-git-afd386480c.7z"
+    val mpvArchive = layout.buildDirectory.file("mpv/$mpvArchiveName")
+    val mpvOutDir = layout.buildDirectory.dir("appResources/windows-x64/mpv")
+
+    val downloadMpv = tasks.register("downloadMpv") {
+        description = "Downloads the shinchiro libmpv dev archive for bundling"
+        group = "build"
+        val archiveFile = mpvArchive
+        val attempts = 3
+        val connectTimeoutMs = 30_000
+        val readTimeoutMs = 120_000
+        val retryBackoffMs = 5_000L
+        val url = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$mpvRelease/$mpvArchiveName"
+        outputs.file(archiveFile)
+        doLast {
+            val target = archiveFile.get().asFile
+            if (target.length() > 0) return@doLast
+            target.parentFile.mkdirs()
+            var lastFailure: Exception? = null
+            repeat(attempts) { attempt ->
+                try {
+                    val connection = URI(url).toURL().openConnection().apply {
+                        connectTimeout = connectTimeoutMs
+                        readTimeout = readTimeoutMs
+                    }
+                    connection.getInputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (target.length() > 0) return@doLast
+                } catch (e: Exception) {
+                    lastFailure = e
+                    logger.warn("libmpv download failed: ${e.message}")
+                    target.delete()
+                }
+                if (attempt < attempts - 1) {
+                    Thread.sleep((attempt + 1) * retryBackoffMs)
+                }
+            }
+            throw GradleException("Could not download $mpvArchiveName", lastFailure)
+        }
+    }
+
+    val prepareMpvNatives = tasks.register("prepareMpvNatives") {
+        description = "Extracts libmpv-2.dll from the shinchiro archive into the app resources"
+        group = "build"
+        dependsOn(downloadMpv)
+        notCompatibleWithConfigurationCache("runs 7z from a doLast closure")
+        val archive = mpvArchive
+        val outDir = mpvOutDir
+        inputs.file(archive)
+        outputs.dir(outDir)
+        doLast {
+            val out = outDir.get().asFile
+            out.mkdirs()
+            val dll = File(out, "libmpv-2.dll")
+            if (dll.exists() && dll.length() > 0) return@doLast
+            val sevenZip = listOf("7z", "7za", "C:\\Program Files\\7-Zip\\7z.exe")
+                .firstOrNull { candidate ->
+                    runCatching {
+                        ProcessBuilder(candidate, "--help").start().waitFor() == 0
+                    }.getOrDefault(false)
+                }
+                ?: throw GradleException(
+                    "7-Zip is required to unpack $mpvArchiveName but was not found on PATH"
+                )
+            val exit = ProcessBuilder(
+                sevenZip, "x", "-y",
+                archive.get().asFile.absolutePath,
+                "libmpv-2.dll",
+                "-o${out.absolutePath}"
+            ).inheritIO().start().waitFor()
+            check(exit == 0 && dll.exists()) { "7z extraction of libmpv-2.dll failed (exit $exit)" }
+        }
+    }
+
+    // The built-in Anime4K presets (spec Part 6.1 Custom Filters): the
+    // bloc97 Anime4K v4.0.1 release zip carries the .glsl files; the four
+    // the player's presets name are bundled into mpv/shaders. FSR and any
+    // user shaders resolve from the user's own shaders folder instead.
+    val anime4kZip = layout.buildDirectory.file("mpv/Anime4K_v4.0.zip")
+    val downloadAnime4k = tasks.register("downloadAnime4k") {
+        description = "Downloads the Anime4K shader release for bundling"
+        group = "build"
+        val archiveFile = anime4kZip
+        val url = "https://github.com/bloc97/Anime4K/releases/download/v4.0.1/Anime4K_v4.0.zip"
+        outputs.file(archiveFile)
+        doLast {
+            val target = archiveFile.get().asFile
+            if (target.length() > 0) return@doLast
+            target.parentFile.mkdirs()
+            runCatching {
+                val connection = URI(url).toURL().openConnection().apply {
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                }
+                connection.getInputStream().use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }.onFailure {
+                // Shaders are an enhancement: a failed download must not
+                // fail the build — the presets then report themselves
+                // not installed in the player's Custom Filters tab.
+                logger.warn("Anime4K download failed: ${it.message}")
+                target.delete()
+            }
+        }
+    }
+
+    val prepareAnimeShaders = tasks.register<Copy>("prepareAnimeShaders") {
+        description = "Unpacks the bundled Anime4K preset shaders"
+        group = "build"
+        dependsOn(downloadAnime4k)
+        onlyIf { anime4kZip.get().asFile.length() > 0 }
+        from(zipTree(anime4kZip)) {
+            include("**/Anime4K_Restore_CNN_M.glsl")
+            include("**/Anime4K_Restore_CNN_VL.glsl")
+            include("**/Anime4K_Upscale_CNN_x2_M.glsl")
+            include("**/Anime4K_Upscale_CNN_x2_VL.glsl")
+            eachFile { relativePath = RelativePath(true, name) }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("appResources/windows-x64/mpv/shaders"))
+    }
+
+    tasks.matching {
+        it.name in setOf(
+            "run",
+            "hotRun",
+            "packageMsi",
+            "packageDeb",
+            "packageDmg",
+            "createDistributable",
+            "packageDistributionForCurrentOS"
+        ) || it.name.startsWith("prepareAppResources")
+    }.configureEach { dependsOn(prepareMpvNatives, prepareAnimeShaders) }
+}
+
 if (System.getProperty("os.name").lowercase().contains("mac")) {
     val vlcVersion = "3.0.21"
     val vlcDmg = layout.buildDirectory.file("vlc/vlc-$vlcVersion-arm64.dmg")
