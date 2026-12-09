@@ -5,6 +5,8 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.LocalCleanup
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.FileHashInfo
+import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
@@ -29,6 +31,18 @@ interface FileRepository {
     suspend fun getFile(id: String): DriveFile?
 
     suspend fun getFiles(ids: List<String>): List<DriveFile>
+
+    /** Records one open of the file (spec §3.2 frequent-first search ranking). */
+    suspend fun recordFileOpened(id: String)
+
+    /** Clears all recorded open history (the ranking setting's clear action, §3.2). */
+    suspend fun resetOpenHistory()
+
+    /** The catalogue's honest hash knowledge for one file (spec §3.5). */
+    suspend fun hashInfo(fileId: String): FileHashInfo
+
+    /** Where a folder's space goes, from catalogue metadata alone (spec §3.5). */
+    suspend fun folderSpaceBreakdown(folderId: String): FolderSpaceBreakdown
 
     fun observeRecent(limit: Int): Flow<List<DriveFile>>
 

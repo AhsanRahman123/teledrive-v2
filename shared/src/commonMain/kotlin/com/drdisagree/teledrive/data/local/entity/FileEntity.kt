@@ -69,5 +69,13 @@ data class FileEntity(
     val modifiedAt: Long,
     val addedAt: Long,
     val manifestExtra: String? = null,
-    val remoteBase: String? = null
+    val remoteBase: String? = null,
+    /**
+     * Search ranking (spec §3.2): how often the user has opened this
+     * file, and when most recently. Local-only usage data — it is never
+     * published; the search surface ranks frequently opened items first
+     * (a setting, and clearable, which resets both columns).
+     */
+    val openCount: Int = 0,
+    val lastOpenedAt: Long = 0
 )

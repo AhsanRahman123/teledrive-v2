@@ -95,6 +95,22 @@ val MIGRATION_20_21 = object : Migration(20, 21) {
     }
 }
 
+// Search ranking + Shelf (Phase 3, spec §3.2/§3.4): files gain the two
+// local-only open-history columns the frequent-first ranking reads
+// (existing rows start at zero — no history is invented for them), and
+// shelf_items holds the Shelf's file references. Purely additive.
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE `files` ADD COLUMN `openCount` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("ALTER TABLE `files` ADD COLUMN `lastOpenedAt` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS shelf_items (" +
+                "fileId TEXT NOT NULL PRIMARY KEY, " +
+                "addedAt INTEGER NOT NULL)"
+        )
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")

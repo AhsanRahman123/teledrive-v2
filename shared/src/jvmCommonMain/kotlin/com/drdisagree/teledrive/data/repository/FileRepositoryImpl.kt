@@ -30,12 +30,16 @@ import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
 import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.data.remote.telegram.RemoteFileManifest
+import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.domain.model.BackupState
+import com.drdisagree.teledrive.domain.model.CategoryShare
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -56,6 +60,7 @@ import java.util.UUID
 class FileRepositoryImpl(
     private val fileDao: FileDao,
     private val folderDao: FolderDao,
+    private val filePartDao: FilePartDao,
     private val publishScheduler: PublishScheduler,
     private val localCopyDeleter: LocalCopyDeleter,
     private val telegramClient: TelegramClient,
@@ -134,6 +139,60 @@ class FileRepositoryImpl(
 
     override suspend fun getFiles(ids: List<String>): List<DriveFile> =
         fileDao.byIds(ids).map { it.toDomain() }
+
+    override suspend fun recordFileOpened(id: String) {
+        fileDao.recordOpened(id, System.currentTimeMillis())
+    }
+
+    override suspend fun resetOpenHistory() {
+        fileDao.resetOpenHistory()
+    }
+
+    override suspend fun hashInfo(fileId: String): FileHashInfo {
+        val parts = filePartDao.partsOf(fileId)
+        return FileHashInfo(
+            wholeFileHash = fileDao.byId(fileId)?.contentHash,
+            totalParts = parts.size,
+            hashedParts = parts.count { it.plainHash != null }
+        )
+    }
+
+    override suspend fun folderSpaceBreakdown(folderId: String): FolderSpaceBreakdown {
+        val chatId = activeChannel.id()
+        var folderCount = 0
+        var fileCount = 0
+        var totalBytes = 0L
+        val byCategory = mutableMapOf<FileCategory, Pair<Int, Long>>()
+        var frontier = listOf(folderId)
+        var guard = 0
+        while (frontier.isNotEmpty() && guard++ < MAX_FOLDER_DEPTH) {
+            for (id in frontier) {
+                for (file in fileDao.filesInFolder(id, chatId)) {
+                    if (file.trashedAt != null) continue
+                    fileCount++
+                    totalBytes += file.sizeBytes
+                    val (count, bytes) = byCategory[file.category] ?: (0 to 0L)
+                    byCategory[file.category] = (count + 1) to (bytes + file.sizeBytes)
+                }
+            }
+            val children = frontier.flatMap { parent ->
+                folderDao.childrenOf(parent, chatId).map { it.id }
+            }
+            folderCount += children.size
+            frontier = children
+        }
+        return FolderSpaceBreakdown(
+            folderId = folderId,
+            fileCount = fileCount,
+            folderCount = folderCount,
+            totalBytes = totalBytes,
+            byCategory = byCategory.entries
+                .map { (category, tally) ->
+                    CategoryShare(category, tally.first, tally.second)
+                }
+                .sortedByDescending { it.totalBytes }
+        )
+    }
 
     override fun observeRecent(limit: Int): Flow<List<DriveFile>> =
         activeChannel.observe().flatMapLatest { chatId ->

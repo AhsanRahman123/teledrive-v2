@@ -57,6 +57,8 @@ data class UserPreferences(
     val transferRetryCount: Int = 3,
     val allowMeteredTransfers: Boolean = true,
     val debugLogging: Boolean = false,
+    /** Search (§3.2): rank frequently opened items first; clearable in Search. */
+    val searchRankFrequentFirst: Boolean = true,
 
     val updateCheckEnabled: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,

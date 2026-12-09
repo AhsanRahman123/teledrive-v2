@@ -29,7 +29,9 @@ fun FileEntity.toDomain(): DriveFile = DriveFile(
     iconFileId = iconFileId,
     createdAt = createdAt,
     modifiedAt = modifiedAt,
-    addedAt = addedAt
+    addedAt = addedAt,
+    openCount = openCount,
+    lastOpenedAt = lastOpenedAt
 )
 
 fun DriveFile.toEntity(preTrashFolderId: String? = null): FileEntity = FileEntity(
@@ -59,5 +61,7 @@ fun DriveFile.toEntity(preTrashFolderId: String? = null): FileEntity = FileEntit
     iconFileId = iconFileId,
     createdAt = createdAt,
     modifiedAt = modifiedAt,
-    addedAt = addedAt
+    addedAt = addedAt,
+    openCount = openCount,
+    lastOpenedAt = lastOpenedAt
 )

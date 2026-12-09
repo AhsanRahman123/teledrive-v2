@@ -26,7 +26,10 @@ data class DriveFile(
     val iconFileId: String? = null,
     val createdAt: Long,
     val modifiedAt: Long,
-    val addedAt: Long
+    val addedAt: Long,
+    /** Local-only open history (spec §3.2 frequent-first search ranking). */
+    val openCount: Int = 0,
+    val lastOpenedAt: Long = 0
 ) {
     val hasLocalCopy: Boolean get() = localPath != null
     val hasRemoteCopy: Boolean get() = messageId != null && chatId != null

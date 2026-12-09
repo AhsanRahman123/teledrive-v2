@@ -53,6 +53,14 @@ interface FileDao {
     @Query("UPDATE files SET partCount = :partCount WHERE id = :id")
     suspend fun setPartCount(id: String, partCount: Int)
 
+    /** Search ranking (§3.2): one more recorded open of this file. */
+    @Query("UPDATE files SET openCount = openCount + 1, lastOpenedAt = :openedAt WHERE id = :id")
+    suspend fun recordOpened(id: String, openedAt: Long)
+
+    /** The clearable half of the ranking setting (§3.2): forget all open history. */
+    @Query("UPDATE files SET openCount = 0, lastOpenedAt = 0")
+    suspend fun resetOpenHistory()
+
     @Query("UPDATE files SET pendingPublish = 0 WHERE id = :id")
     suspend fun clearPendingPublish(id: String)
 

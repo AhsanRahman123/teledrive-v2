@@ -10,6 +10,7 @@ import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.dao.ItemTagDao
 import com.drdisagree.teledrive.data.local.dao.ProxyDao
+import com.drdisagree.teledrive.data.local.dao.ShelfDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.FolderTombstoneDao
 import com.drdisagree.teledrive.data.local.dao.PendingDeleteDao
@@ -26,6 +27,7 @@ import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FilePartEntity
 import com.drdisagree.teledrive.data.local.entity.ItemTagEntity
 import com.drdisagree.teledrive.data.local.entity.ProxyEntity
+import com.drdisagree.teledrive.data.local.entity.ShelfItemEntity
 import com.drdisagree.teledrive.data.local.entity.TagColourEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.local.entity.FolderTombstoneEntity
@@ -54,9 +56,10 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
         ThumbnailPolicyEntity::class,
         ThumbnailJobEntity::class,
         ItemTagEntity::class,
-        TagColourEntity::class
+        TagColourEntity::class,
+        ShelfItemEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = true
 )
 @ConstructedBy(TeleDriveDatabaseConstructor::class)
@@ -76,6 +79,7 @@ abstract class TeleDriveDatabase : RoomDatabase() {
     abstract fun proxyDao(): ProxyDao
     abstract fun folderTombstoneDao(): FolderTombstoneDao
     abstract fun itemTagDao(): ItemTagDao
+    abstract fun shelfDao(): ShelfDao
 
     companion object {
         const val NAME = "teledrive.db"
