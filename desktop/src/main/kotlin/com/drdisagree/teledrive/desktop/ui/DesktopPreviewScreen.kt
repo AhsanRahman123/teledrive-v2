@@ -80,12 +80,16 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.files.DocumentKind
+import com.drdisagree.teledrive.desktop.archive.ArchiveEntryInfo
+import com.drdisagree.teledrive.desktop.archive.ArchiveExtractionQueue
+import com.drdisagree.teledrive.desktop.archive.ArchiveFormats
 import com.drdisagree.teledrive.desktop.documents.BookViewer
 import com.drdisagree.teledrive.desktop.documents.ComicViewer
 import com.drdisagree.teledrive.desktop.documents.DocumentUnavailableState
@@ -110,7 +114,9 @@ import com.drdisagree.teledrive.desktop.resources.pdf_copy_upload_queued
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
+import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
@@ -126,6 +132,7 @@ import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
+import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
@@ -555,6 +562,102 @@ private fun PreviewPane(
     val fileRepository = koinInject<FileRepository>()
     val transferRepository = koinInject<TransferRepository>()
     val paneScope = rememberCoroutineScope()
+
+    // Phase 8 (Archives): an archive opens as a virtual folder in this
+    // pane, and an entry opened from inside it becomes the pane's file —
+    // a stack, so Back walks out one archive at a time. Entry files are
+    // synthetic DriveFiles over the extracted temp copy; they resolve
+    // through the same PreviewContentResolver, so an entry gets exactly
+    // the viewer it would get standalone (Gate G7 host parity), and the
+    // session seam below keys on the effective file, so switching from
+    // the archive to an entry (or between entries) is an ordinary
+    // release-then-acquire handover.
+    val storagePaths = koinInject<AppStoragePaths>()
+    val contentResolver = koinInject<PreviewContentResolver>()
+    val extractionQueue = koinInject<ArchiveExtractionQueue>()
+    var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
+    val entryFile = entryStack.lastOrNull()
+    val effectiveFile = entryFile ?: file
+    var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
+    LaunchedEffect(entryFile?.id) {
+        entryContent = null
+        val target = entryFile ?: return@LaunchedEffect
+        contentResolver.resolve(target).collect { entryContent = it }
+    }
+    val effectiveContent: PreviewContent =
+        if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
+
+    // The local bytes of the archive the pane should browse, if any: the
+    // file's own local copy, else the preview-cache copy the resolver
+    // fetched. A file only counts as an archive when it is not a document
+    // in disguise (a .cbz is a comic, never the archive browser).
+    val effectiveArchivePath = remember(effectiveFile.id, effectiveFile.localPath) {
+        val candidate = effectiveFile.localPath?.takeIf { File(it).exists() }
+            ?: if (entryFile == null) {
+                File(File(storagePaths.cacheDir, "previews"), "${file.id}-${file.name}")
+                    .takeIf { it.exists() }?.absolutePath
+            } else {
+                null
+            }
+        val isArchive = candidate != null &&
+            MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
+            (ArchiveFormats.detectName(effectiveFile.name) != null ||
+                MimeTypes.isArchive(effectiveFile.mimeType))
+        if (isArchive) candidate else null
+    }
+    val showArchiveBrowser = effectiveArchivePath != null &&
+        (effectiveContent is PreviewContent.Archive || effectiveContent is PreviewContent.Unsupported)
+    val archiveState = remember(effectiveArchivePath) {
+        effectiveArchivePath?.let { path ->
+            ArchiveBrowserState(
+                archivePath = path,
+                tempRoot = File(
+                    storagePaths.cacheDir,
+                    "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
+                ),
+                queue = extractionQueue,
+                scope = paneScope
+            )
+        }
+    }
+    LaunchedEffect(archiveState, showArchiveBrowser) {
+        if (showArchiveBrowser) archiveState?.start()
+    }
+    DisposableEffect(archiveState) {
+        val held = archiveState
+        onDispose { held?.dispose() }
+    }
+
+    fun pushEntry(entry: ArchiveEntryInfo, extracted: File) {
+        val entryName = entry.path.substringAfterLast('/')
+        val mime = MimeTypes.fromFileName(entryName)
+        entryStack = entryStack + DriveFile(
+            id = "archive-entry:${file.id}:${entry.path}",
+            folderId = null,
+            name = entryName,
+            sizeBytes = entry.sizeBytes,
+            mimeType = mime,
+            category = FileCategory.fromMimeType(mime),
+            localPath = extracted.absolutePath,
+            contentHash = null,
+            chatId = null,
+            messageId = null,
+            remoteFileId = null,
+            remoteUniqueId = null,
+            backupState = BackupState.NONE,
+            isHidden = false,
+            isArchived = false,
+            isFavorite = false,
+            isEncrypted = false,
+            width = null,
+            height = null,
+            durationMs = null,
+            trashedAt = null,
+            createdAt = 0,
+            modifiedAt = entry.modifiedAtMillis ?: 0,
+            addedAt = 0
+        )
+    }
     val localVideoPaths = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
     }
@@ -627,30 +730,56 @@ private fun PreviewPane(
             session = acquired
         }
     }
-    DisposableEffect(file.id, session) {
+    DisposableEffect(effectiveFile.id, session) {
         val held = session
         onDispose { held?.close() }
     }
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
-    val edgeToEdge = when (content) {
+    val edgeToEdge = when (effectiveContent) {
         is PreviewContent.Image,
         is PreviewContent.LocalMedia,
         is PreviewContent.StreamedMedia -> true
 
         else -> false
     }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = if (edgeToEdge) 0.dp else TOP_BAR_INSET)
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (entryFile != null) {
+            // Viewing an entry from inside an archive: the way back sits
+            // in its own row above the viewer, never over it.
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+            ) {
+                ArchiveEntryBackChip(
+                    archiveName = file.name,
+                    onBack = { entryStack = entryStack.dropLast(1) }
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(top = if (edgeToEdge) 0.dp else TOP_BAR_INSET)
+        ) {
         if (!heavyReady) {
             // Handover in progress: the previous viewer's release is
             // completing before this pane's heavy content may compose.
             Box(modifier = Modifier.fillMaxSize())
-        } else when (val current = content) {
+        } else if (showArchiveBrowser && archiveState != null) {
+            // The archive as a virtual folder; opening an entry pushes it
+            // onto the entry stack and this pane re-renders as that
+            // entry's viewer (through the session seam above).
+            ArchiveBrowserPane(
+                archiveName = effectiveFile.name,
+                state = archiveState,
+                queue = extractionQueue,
+                onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else when (val current = effectiveContent) {
             is PreviewContent.Loading -> LoadingState()
 
             is PreviewContent.DownloadProgress -> Column(
@@ -661,7 +790,7 @@ private fun PreviewPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(Res.string.preview_preparing, file.name),
+                    text = stringResource(Res.string.preview_preparing, effectiveFile.name),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
@@ -693,11 +822,13 @@ private fun PreviewPane(
             }
 
             is PreviewContent.Image -> ImageViewer(
-                file = file,
+                file = effectiveFile,
                 model = current.model,
-                scopeImages = imageScope,
+                // An archive entry stands alone: its scope is itself, and
+                // opening another image from it has nowhere to go.
+                scopeImages = if (entryFile == null) imageScope else listOf(effectiveFile),
                 slideshow = slideshow ?: remember { SlideshowState() },
-                onOpenImage = onOpenImage,
+                onOpenImage = if (entryFile == null) onOpenImage else { _ -> },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -705,7 +836,7 @@ private fun PreviewPane(
                 DesktopMediaPlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
-                    title = file.name,
+                    title = effectiveFile.name,
                     preferredAudioLanguage = preferredAudioLanguage,
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
@@ -713,10 +844,20 @@ private fun PreviewPane(
                     backgroundPlayback = backgroundPlayback,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onControlsVisibilityChange = onPlayerControlsVisibilityChange,
-                    fileId = file.id,
-                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
-                    startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null,
+                    fileId = effectiveFile.id,
+                    // An archive entry plays alone: no folder queue is
+                    // built for it, the archive is not a folder.
+                    queueItems = if (current.isAudio && entryFile == null) {
+                        audioQueueItems
+                    } else {
+                        emptyList()
+                    },
+                    startIndex = if (entryFile == null) audioStartIndex else 0,
+                    mrlResolver = if (current.isAudio && entryFile == null) {
+                        audioResolver
+                    } else {
+                        null
+                    },
                     videoPlaylist = if (!current.isAudio && current.path in localVideoPaths) {
                         localVideoPaths
                     } else {
@@ -731,17 +872,21 @@ private fun PreviewPane(
             } else {
                 OpenExternallyState(
                     icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     snackbarHostState = snackbarHostState
                 )
             }
 
             is PreviewContent.Pdf -> PdfViewer(
-                file = file,
+                file = effectiveFile,
                 path = current.path,
-                folderDocuments = folderPdfFiles,
-                onOpenDocument = { onOpenImage(it.id) },
+                folderDocuments = if (entryFile == null) folderPdfFiles else emptyList(),
+                onOpenDocument = if (entryFile == null) {
+                    { opened -> onOpenImage(opened.id) }
+                } else {
+                    { }
+                },
                 onUploadCopy = { copy ->
                     paneScope.launch {
                         val imported = fileRepository.importLocalFile(
@@ -772,20 +917,20 @@ private fun PreviewPane(
 
             is PreviewContent.Document -> when (current.kind) {
                 DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     kind = current.kind,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 DocumentKind.CBZ -> ComicViewer(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 else -> DocumentUnavailableState(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     kind = current.kind,
                     snackbarHostState = snackbarHostState,
@@ -821,7 +966,7 @@ private fun PreviewPane(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(file.id) {
+                        .pointerInput(effectiveFile.id) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -840,10 +985,10 @@ private fun PreviewPane(
                         .verticalScroll(rememberScrollState())
                         .padding(24.dp)
                 ) {
-                    val isHtml = file.mimeType == "text/html" ||
-                            file.name.endsWith(".html", ignoreCase = true) ||
-                            file.name.endsWith(".htm", ignoreCase = true)
-                    if (MimeTypes.isMarkdown(file.mimeType)) {
+                    val isHtml = effectiveFile.mimeType == "text/html" ||
+                            effectiveFile.name.endsWith(".html", ignoreCase = true) ||
+                            effectiveFile.name.endsWith(".htm", ignoreCase = true)
+                    if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
                         MarkdownText(
                             text = current.text,
                             onOpenUrl = { url -> urlOpener.open(url) }
@@ -926,6 +1071,7 @@ private fun PreviewPane(
             )
 
             is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+        }
         }
     }
 }

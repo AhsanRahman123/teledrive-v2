@@ -57,6 +57,31 @@
     <string name="preview_stream">Play in the system player</string>
     <string name="preview_open_failed">Could not open the file with a system app</string>
 
+    <!-- Archive browser -->
+    <string name="archive_entries_count">%1$d entries</string>
+    <string name="archive_extract_all">Extract all</string>
+    <string name="archive_extract_selected">Extract selected (%1$d)</string>
+    <string name="archive_extract_entry">Extract this entry</string>
+    <string name="archive_password_title">Password needed</string>
+    <string name="archive_password_message">This archive is password-protected. Enter its password to open it.</string>
+    <string name="archive_password_wrong">That password did not work. Try again.</string>
+    <string name="archive_password_label">Password</string>
+    <string name="archive_open_button">Open</string>
+    <string name="archive_cancel_button">Cancel</string>
+    <string name="archive_open_failed_title">This archive could not be opened</string>
+    <string name="archive_open_with_default">Open with the default app</string>
+    <string name="archive_try_again">Try again</string>
+    <string name="archive_back_to_archive">Back to %1$s</string>
+    <string name="archive_extracting_entry">Preparing %1$s…</string>
+    <string name="archive_job_extracting">Extracting %1$s</string>
+    <string name="archive_job_done">Extracted %1$s</string>
+    <string name="archive_job_failed">Extraction failed: %1$s</string>
+    <string name="archive_job_failures">%1$d entries could not be extracted</string>
+    <string name="archive_pause">Pause</string>
+    <string name="archive_resume">Resume</string>
+    <string name="archive_cancel_job">Cancel</string>
+    <string name="archive_root">Archive root</string>
+
     <!-- Image viewer -->
     <string name="image_zoom_in">Zoom in</string>
     <string name="image_zoom_out">Zoom out</string>

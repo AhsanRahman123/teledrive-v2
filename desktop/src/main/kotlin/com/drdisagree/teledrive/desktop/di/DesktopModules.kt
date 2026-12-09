@@ -97,6 +97,7 @@ import com.drdisagree.teledrive.desktop.transfer.DesktopBackupResumeScheduler
 import com.drdisagree.teledrive.desktop.transfer.DesktopMaintenanceScheduler
 import com.drdisagree.teledrive.desktop.transfer.DesktopTransferErrorMessages
 import com.drdisagree.teledrive.desktop.transfer.DesktopTransferScheduler
+import com.drdisagree.teledrive.desktop.archive.ArchiveExtractionQueue
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
 import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSource
@@ -149,6 +150,9 @@ val desktopModule = module {
     singleOf(::MediaStreamServer)
     // Spec §0.7 resource handover: the one owner of the heavy viewer pipeline.
     singleOf(::ViewerSessionManager)
+    // Phase 8 (Archives): extraction jobs run on their own queue with the
+    // operation centre's named-failure discipline (spec §9.2).
+    singleOf(::ArchiveExtractionQueue)
     // Spec Part 1 frame-budget instrumentation; very long frames go to the log
     // as they happen, the full counters live in the monitor's snapshot.
     single {
