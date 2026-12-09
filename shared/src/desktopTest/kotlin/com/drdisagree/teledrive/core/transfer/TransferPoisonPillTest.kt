@@ -98,12 +98,12 @@ class TransferPoisonPillTest {
         queue("behind", fileId = null, createdAt = 2)
 
         val result = withTimeout(30.seconds) { drain(retryCount = 0) }
+        directory.delete()
 
         assertEquals(TransferDrainResult.COMPLETED, result)
         assertEquals(TransferState.FAILED, transfers.byId("poison")!!.state)
         assertEquals(TransferState.FAILED, transfers.byId("behind")!!.state)
         assertTrue(terminalFailures.containsAll(listOf("poison", "behind")))
-        directory.delete()
     }
 
     @Test
