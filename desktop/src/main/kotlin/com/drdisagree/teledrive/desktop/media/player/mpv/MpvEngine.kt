@@ -1,0 +1,421 @@
+package com.drdisagree.teledrive.desktop.media.player.mpv
+
+import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.desktop.media.player.SubtitleAppearance
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import java.awt.Canvas
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal data class MpvTrack(
+    val id: Int,
+    val type: String,
+    val title: String,
+    val language: String,
+    val selected: Boolean
+) {
+    val label: String
+        get() = when {
+            title.isNotBlank() && language.isNotBlank() -> "$title ($language)"
+            title.isNotBlank() -> title
+            language.isNotBlank() -> language
+            else -> "Track $id"
+        }
+}
+
+internal data class MpvPlaybackState(
+    val ready: Boolean = false,
+    val failed: Boolean = false,
+    val playing: Boolean = false,
+    val pausedForCache: Boolean = false,
+    val seeking: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val volume: Int = 100,
+    val muted: Boolean = false,
+    val rate: Float = 1f,
+    val brightness: Int = 0,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoCodec: String = "",
+    val hwdec: String = "",
+    val hwdecEngaged: Boolean = false,
+    val framesPresented: Long = 0L,
+    val framesDropped: Long = 0L,
+    val audioTracks: List<MpvTrack> = emptyList(),
+    val subtitleTracks: List<MpvTrack> = emptyList(),
+    val ended: Boolean = false,
+    val recoveries: Int = 0
+)
+
+/**
+ * The single embedded libmpv pipeline (Phase 5, Option A).
+ *
+ * Rendering: libmpv draws into a heavyweight AWT [Canvas] through the
+ * `wid` option — a native GPU surface (vo=gpu, hwdec=auto-safe, the exact
+ * configuration the P1 probe measured on Pranto's PC). No frame ever
+ * crosses into the JVM: the CPU callback copy that made the libVLC path
+ * heavy does not exist here.
+ *
+ * Threading: every native call runs on one executor thread. The UI sends
+ * commands (fire-and-forget submits — a control acts the moment it is
+ * moved, Part 1 instant-controls rule) and reads [state], which a 250 ms
+ * poll refreshes from mpv properties.
+ *
+ * Lifecycle: one engine per player composable. [destroy] stops playback
+ * and terminates the mpv context; the preview/DirectLook session seam
+ * disposes the composable on handover, so the pipeline is fully released
+ * before the next viewer acquires — the §0.7 rule, same as the VLC path.
+ *
+ * Self-recovery: the poll feeds [WedgeWatchdog]; on its RECOVER decision
+ * the engine reopens the same stream at the frozen position by itself
+ * (P3's binding rule — the user never quits a video to unstick it).
+ */
+internal class MpvEngine(
+    private val lib: LibMpv,
+    private val watchdog: WedgeWatchdog = WedgeWatchdog()
+) {
+
+    private val executor: ScheduledExecutorService =
+        Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "MpvEngine").apply { isDaemon = true }
+        }
+
+    private val _state = MutableStateFlow(MpvPlaybackState())
+    val state: StateFlow<MpvPlaybackState> = _state.asStateFlow()
+
+    /** Invoked (on the engine thread) when playback reaches the end. */
+    @Volatile
+    var onEnded: (() -> Unit)? = null
+
+    private var ctx: Pointer? = null
+    private var destroyed = false
+    private var pendingMrl: String? = null
+    private var pendingStartMs: Long = 0L
+    private var currentMrl: String? = null
+    private var wasEnded = false
+    private var lastPollAtMs = 0L
+    private var presentedAccum = 0.0
+
+    /** Creates the mpv context bound to [canvas]'s native window. */
+    fun start(canvas: Canvas) {
+        executor.execute {
+            if (destroyed || ctx != null) return@execute
+            val wid = awaitWid(canvas)
+            if (wid == 0L) {
+                SafeLog.w(TAG, "Canvas never produced a native handle")
+                _state.value = _state.value.copy(failed = true)
+                return@execute
+            }
+            val created = lib.mpv_create()
+            if (created == null) {
+                _state.value = _state.value.copy(failed = true)
+                return@execute
+            }
+            lib.mpv_set_option_string(created, "wid", wid.toString())
+            lib.mpv_set_option_string(created, "hwdec", "auto-safe")
+            lib.mpv_set_option_string(created, "vo", "gpu")
+            lib.mpv_set_option_string(created, "msg-level", "all=warn")
+            lib.mpv_set_option_string(created, "osd-level", "0")
+            lib.mpv_set_option_string(created, "input-default-bindings", "no")
+            lib.mpv_set_option_string(created, "input-vo-keyboard", "no")
+            lib.mpv_set_option_string(created, "cache", "yes")
+            lib.mpv_set_option_string(created, "volume-max", "150")
+            lib.mpv_set_option_string(created, "keep-open", "no")
+            if (lib.mpv_initialize(created) != 0) {
+                SafeLog.w(TAG, "mpv_initialize failed")
+                _state.value = _state.value.copy(failed = true)
+                return@execute
+            }
+            ctx = created
+            _state.value = _state.value.copy(ready = true)
+            pendingMrl?.let { mrl ->
+                loadNow(mrl, pendingStartMs)
+                pendingMrl = null
+                pendingStartMs = 0L
+            }
+            executor.scheduleAtFixedRate(
+                { runCatching { poll() } },
+                POLL_MS, POLL_MS, TimeUnit.MILLISECONDS
+            )
+        }
+    }
+
+    private fun awaitWid(canvas: Canvas): Long {
+        val deadline = System.currentTimeMillis() + WID_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (canvas.isShowing) {
+                val pointer = runCatching { Native.getComponentPointer(canvas) }.getOrNull()
+                val value = pointer?.let { Pointer.nativeValue(it) } ?: 0L
+                if (value != 0L) return value
+            }
+            Thread.sleep(50)
+        }
+        return 0L
+    }
+
+    fun load(mrl: String, startMs: Long = 0L) {
+        executor.execute {
+            if (destroyed) return@execute
+            if (ctx == null) {
+                pendingMrl = mrl
+                pendingStartMs = startMs
+            } else {
+                loadNow(mrl, startMs)
+            }
+        }
+    }
+
+    private fun loadNow(mrl: String, startMs: Long) {
+        val context = ctx ?: return
+        currentMrl = mrl
+        wasEnded = false
+        presentedAccum = 0.0
+        watchdog.onLoadStarted()
+        command(context, "loadfile", mrl, "replace")
+        if (startMs > 0) {
+            command(context, "seek", (startMs / 1000.0).toString(), "absolute")
+        }
+        _state.value = _state.value.copy(ended = false, recoveries = 0)
+    }
+
+    // -- Instant controls: each submits its native call immediately. --
+
+    fun setPaused(paused: Boolean) = submit { context ->
+        setProperty(context, "pause", if (paused) "yes" else "no")
+    }
+
+    fun seekTo(positionMs: Long) = submit { context ->
+        command(context, "seek", (positionMs / 1000.0).toString(), "absolute")
+    }
+
+    fun seekBy(deltaMs: Long) = submit { context ->
+        command(context, "seek", (deltaMs / 1000.0).toString(), "relative")
+    }
+
+    fun setVolume(volume: Int) = submit { context ->
+        setProperty(context, "volume", volume.coerceIn(0, 150).toString())
+    }
+
+    fun setMuted(muted: Boolean) = submit { context ->
+        setProperty(context, "mute", if (muted) "yes" else "no")
+    }
+
+    fun setRate(rate: Float) = submit { context ->
+        setProperty(context, "speed", rate.toString())
+    }
+
+    fun setBrightness(brightness: Int) = submit { context ->
+        setProperty(context, "brightness", brightness.coerceIn(-100, 100).toString())
+    }
+
+    fun setLoopFile(loop: Boolean) = submit { context ->
+        setProperty(context, "loop-file", if (loop) "inf" else "no")
+    }
+
+    /** Aspect & zoom popup: override is a ratio string ("16:9") or "-1"
+     *  for the source's own; zoom is log2 scale (0 = 1x, 1 = 2x). */
+    fun setAspectZoom(aspectOverride: String, zoomLog2: Double, panscan: Double) = submit { context ->
+        setProperty(context, "video-aspect-override", aspectOverride)
+        setProperty(context, "video-zoom", zoomLog2.toString())
+        setProperty(context, "panscan", panscan.toString())
+    }
+
+    fun setAudioTrack(id: Int) = submit { context ->
+        setProperty(context, "aid", if (id < 0) "no" else id.toString())
+    }
+
+    fun setSubtitleTrack(id: Int?) = submit { context ->
+        setProperty(context, "sid", id?.toString() ?: "no")
+    }
+
+    fun addExternalSubtitle(path: String) = submit { context ->
+        command(context, "sub-add", path, "select")
+    }
+
+    fun setSubtitleDelay(seconds: Double) = submit { context ->
+        setProperty(context, "sub-delay", seconds.toString())
+    }
+
+    fun setAudioDelay(seconds: Double) = submit { context ->
+        setProperty(context, "audio-delay", seconds.toString())
+    }
+
+    /** Volume leveling (loudnorm) as an audio-filter toggle. */
+    fun setLoudnessNormalization(on: Boolean) = submit { context ->
+        if (on) {
+            command(context, "af", "add", "loudnorm")
+        } else {
+            command(context, "af", "remove", "loudnorm")
+        }
+    }
+
+    fun toggleStats() = submit { context ->
+        command(context, "script-binding", "stats/display-stats-toggle")
+    }
+
+    fun applyAppearance(appearance: SubtitleAppearance) = submit { context ->
+        appearance.toMpvProperties().forEach { (name, value) ->
+            setProperty(context, name, value)
+        }
+    }
+
+    /** One transaction on the engine thread: clear, then append in plan
+     *  order — the UI never observes a half-applied shader set. */
+    fun applyShaders(plan: ShaderPlan) = submit { context ->
+        command(context, "change-list", "glsl-shaders", "clr")
+        plan.files.forEach { file ->
+            command(context, "change-list", "glsl-shaders", "append", file.path)
+        }
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        executor.execute {
+            val context = ctx ?: return@execute
+            runCatching { command(context, "stop") }
+            runCatching { lib.mpv_terminate_destroy(context) }
+            ctx = null
+        }
+        executor.shutdown()
+    }
+
+    // -- Poll / state / watchdog. --
+
+    private fun poll() {
+        val context = ctx ?: return
+        val now = System.currentTimeMillis()
+        val positionSec = property(context, "time-pos")?.toDoubleOrNull()
+        val durationSec = property(context, "duration")?.toDoubleOrNull() ?: 0.0
+        val paused = property(context, "pause") == "yes"
+        val pausedForCache = property(context, "paused-for-cache") == "yes"
+        val seeking = property(context, "seeking") == "yes"
+        val eof = property(context, "eof-reached") == "yes"
+        val fps = property(context, "estimated-vf-fps")?.toDoubleOrNull() ?: 0.0
+        val dropped = property(context, "frame-drop-count")?.toLongOrNull() ?: 0L
+        val cacheSpeed = property(context, "cache-speed")?.toLongOrNull() ?: 0L
+        val cacheSeconds = property(context, "demuxer-cache-duration")?.toDoubleOrNull() ?: 0.0
+        val hwdec = property(context, "hwdec-current").orEmpty()
+
+        val playing = !paused && !eof && positionSec != null
+        if (playing && fps > 0 && lastPollAtMs > 0) {
+            presentedAccum += fps * ((now - lastPollAtMs) / 1000.0)
+        }
+        lastPollAtMs = now
+
+        val positionMs = ((positionSec ?: 0.0) * 1000).toLong()
+        val decision = watchdog.onSample(
+            WedgeWatchdog.Sample(
+                positionMs = positionMs,
+                playing = playing && !seeking,
+                pausedForCache = pausedForCache,
+                cacheSpeedBytesPerSec = cacheSpeed,
+                demuxerCacheSeconds = cacheSeconds,
+                atMs = now
+            )
+        )
+        if (decision == WedgeWatchdog.Decision.RECOVER) {
+            recover(context, positionMs)
+        }
+
+        val tracks = readTracks(context)
+        _state.value = MpvPlaybackState(
+            ready = true,
+            failed = false,
+            playing = playing,
+            pausedForCache = pausedForCache,
+            seeking = seeking,
+            positionMs = positionMs,
+            durationMs = (durationSec * 1000).toLong(),
+            volume = property(context, "volume")?.toDoubleOrNull()?.toInt() ?: 100,
+            muted = property(context, "mute") == "yes",
+            rate = property(context, "speed")?.toFloatOrNull() ?: 1f,
+            brightness = property(context, "brightness")?.toIntOrNull() ?: 0,
+            videoWidth = property(context, "video-params/w")?.toIntOrNull() ?: 0,
+            videoHeight = property(context, "video-params/h")?.toIntOrNull() ?: 0,
+            videoCodec = property(context, "video-codec").orEmpty(),
+            hwdec = hwdec,
+            hwdecEngaged = hwdec.isNotBlank() && hwdec != "no",
+            framesPresented = presentedAccum.toLong(),
+            framesDropped = dropped,
+            audioTracks = tracks.filter { it.type == "audio" },
+            subtitleTracks = tracks.filter { it.type == "sub" },
+            ended = eof,
+            recoveries = watchdog.recoveriesUsed()
+        )
+
+        if (eof && !wasEnded) {
+            wasEnded = true
+            onEnded?.invoke()
+        } else if (!eof) {
+            wasEnded = false
+        }
+    }
+
+    /** The P3 self-recovery: reopen the same stream at the frozen
+     *  position. The stream server serves the file again from that
+     *  offset; playback continues without the user leaving the video. */
+    private fun recover(context: Pointer, positionMs: Long) {
+        val mrl = currentMrl ?: return
+        SafeLog.w(TAG, "Wedged stream detected at ${positionMs}ms; reopening")
+        watchdog.onRecoveryStarted()
+        command(context, "stop")
+        command(context, "loadfile", mrl, "replace")
+        if (positionMs > 0) {
+            command(context, "seek", (positionMs / 1000.0).toString(), "absolute")
+        }
+        _state.value = _state.value.copy(recoveries = watchdog.recoveriesUsed())
+    }
+
+    private fun readTracks(context: Pointer): List<MpvTrack> {
+        val count = property(context, "track-list/count")?.toIntOrNull() ?: return emptyList()
+        return (0 until count).mapNotNull { index ->
+            val type = property(context, "track-list/$index/type") ?: return@mapNotNull null
+            MpvTrack(
+                id = property(context, "track-list/$index/id")?.toIntOrNull() ?: return@mapNotNull null,
+                type = type,
+                title = property(context, "track-list/$index/title").orEmpty(),
+                language = property(context, "track-list/$index/lang").orEmpty(),
+                selected = property(context, "track-list/$index/selected") == "yes"
+            )
+        }
+    }
+
+    // -- Native helpers (engine thread only, except submit itself). --
+
+    private fun submit(action: (Pointer) -> Unit) {
+        if (destroyed) return
+        executor.execute {
+            val context = ctx ?: return@execute
+            runCatching { action(context) }
+                .onFailure { SafeLog.w(TAG, "mpv call failed: ${it.message}") }
+        }
+    }
+
+    private fun command(context: Pointer, vararg args: String) {
+        lib.mpv_command(context, mpvArgs(*args))
+    }
+
+    private fun setProperty(context: Pointer, name: String, value: String) {
+        lib.mpv_set_property_string(context, name, value)
+    }
+
+    private fun property(context: Pointer, name: String): String? {
+        val pointer = lib.mpv_get_property_string(context, name) ?: return null
+        val value = pointer.getString(0, "UTF-8")
+        lib.mpv_free(pointer)
+        return value
+    }
+
+    private companion object {
+        const val POLL_MS = 250L
+        const val WID_TIMEOUT_MS = 5_000L
+        const val TAG = "MpvEngine"
+    }
+}
