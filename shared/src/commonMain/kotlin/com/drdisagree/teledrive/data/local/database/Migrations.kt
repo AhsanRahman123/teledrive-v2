@@ -68,6 +68,33 @@ val MIGRATION_19_20 = object : Migration(19, 20) {
     }
 }
 
+// Colour tags (Phase 3, spec §3.6 final form): one colour tag per item,
+// held in TeleDrive's own catalogue. item_tags' composite primary key
+// (kind, itemId) is the one-tag rule at the storage level; tag_colours
+// holds only the colours the user has renamed. Purely additive — no
+// existing table is touched.
+val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS item_tags (" +
+                "kind TEXT NOT NULL, " +
+                "itemId TEXT NOT NULL, " +
+                "colourKey TEXT NOT NULL, " +
+                "updatedAt INTEGER NOT NULL, " +
+                "PRIMARY KEY(kind, itemId))"
+        )
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_item_tags_colourKey " +
+                "ON item_tags(colourKey)"
+        )
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS tag_colours (" +
+                "colourKey TEXT NOT NULL PRIMARY KEY, " +
+                "name TEXT NOT NULL)"
+        )
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")
