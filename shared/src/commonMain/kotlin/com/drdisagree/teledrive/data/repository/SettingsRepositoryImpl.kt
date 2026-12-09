@@ -185,7 +185,9 @@ class SettingsRepositoryImpl(
                 ?: defaults.allowMeteredTransfers,
             debugLogging = this[PreferenceKeys.DEBUG_LOGGING] ?: defaults.debugLogging,
             searchRankFrequentFirst = this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST]
-                ?: defaults.searchRankFrequentFirst
+                ?: defaults.searchRankFrequentFirst,
+            folderViewMemory = this[PreferenceKeys.FOLDER_VIEW_MEMORY]
+                ?: defaults.folderViewMemory
         )
     }
 
@@ -247,6 +249,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.ALLOW_METERED_TRANSFERS] = prefs.allowMeteredTransfers
         this[PreferenceKeys.DEBUG_LOGGING] = prefs.debugLogging
         this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST] = prefs.searchRankFrequentFirst
+        this[PreferenceKeys.FOLDER_VIEW_MEMORY] = prefs.folderViewMemory
     }
 
     override suspend fun exportSettingsBackup(): String {

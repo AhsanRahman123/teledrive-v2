@@ -20,9 +20,17 @@ class ListPosition(private val state: SavedStateHandle) {
     val index: Int get() = state[KEY_INDEX] ?: 0
     val offset: Int get() = state[KEY_OFFSET] ?: 0
 
+    /**
+     * Optional sink for position changes, set by an owner that persists
+     * positions beyond saved state (Files uses it for the per-folder view
+     * memory, so a folder reopens where it was left even after relaunch).
+     */
+    var onChange: ((index: Int, offset: Int) -> Unit)? = null
+
     fun remember(index: Int, offset: Int) {
         state[KEY_INDEX] = index
         state[KEY_OFFSET] = offset
+        onChange?.invoke(index, offset)
     }
 
     private companion object {

@@ -25,6 +25,8 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TagColour
 import com.drdisagree.teledrive.domain.model.TagItemKind
 import com.drdisagree.teledrive.domain.model.TagItemRef
+import com.drdisagree.teledrive.domain.model.FolderViewMemory
+import com.drdisagree.teledrive.domain.model.FolderViewState
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -78,6 +80,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -139,6 +142,21 @@ class FilesViewModel(
     private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
 
     val listPosition = ListPosition(savedStateHandle)
+
+    init {
+        // Seed the scroll position from the per-folder memory when saved
+        // state has none (a fresh relaunch), and persist later movements.
+        listPosition.onChange = { index, offset -> onScrollChanged(index, offset) }
+        viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            val remembered = FolderViewMemory.entry(prefs.folderViewMemory, folderId)
+            if (remembered != null && listPosition.index == 0 && listPosition.offset == 0 &&
+                (remembered.scrollIndex != 0 || remembered.scrollOffset != 0)
+            ) {
+                listPosition.remember(remembered.scrollIndex, remembered.scrollOffset)
+            }
+        }
+    }
 
     private val selection = MutableStateFlow<Set<String>>(emptySet())
     private val folderSelection = MutableStateFlow<Set<String>>(emptySet())
@@ -247,15 +265,20 @@ class FilesViewModel(
 
     private val currentFolder: Flow<DriveFolder?> = folderFlow()
 
+    /** This folder's remembered view state, falling back to the global default. */
+    private fun effectiveView(prefs: UserPreferences): FolderViewState =
+        FolderViewMemory.resolve(prefs.folderViewMemory, folderId, prefs)
+
     private val querySpec: Flow<FileQuerySpec> =
         combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
+            val view = effectiveView(prefs)
             FileQuerySpec(
                 folderId = folderId,
                 filterByFolder = true,
                 showHidden = folder?.isHidden == true,
                 showArchived = folder?.isArchived == true,
-                sortField = prefs.sortField,
-                sortDirection = prefs.sortDirection
+                sortField = view.sortField,
+                sortDirection = view.sortDirection
             )
         }.distinctUntilChanged()
 
@@ -290,16 +313,18 @@ class FilesViewModel(
         combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
             prefs to folder
         }.flatMapLatest { (prefs, folder) ->
+            val view = effectiveView(prefs)
             fileRepository.observeFolders(
                 parentId = folderId,
                 showHidden = folder?.isHidden == true,
                 showArchived = folder?.isArchived == true,
-                sortField = prefs.sortField,
-                sortDirection = prefs.sortDirection
+                sortField = view.sortField,
+                sortDirection = view.sortDirection
             )
         }
     ) { prefs: UserPreferences, selectionState, selectedFolders, folder, folders ->
         val (selected, capabilities) = selectionState
+        val view = effectiveView(prefs)
         FilesUiState(
             folderId = folderId,
             folderName = folder?.name?.let(UiText::Plain)
@@ -308,10 +333,10 @@ class FilesViewModel(
             folders = folders,
             selection = selected,
             folderSelection = selectedFolders,
-            viewMode = prefs.viewMode,
-            gridSize = prefs.gridSize,
-            sortField = prefs.sortField,
-            sortDirection = prefs.sortDirection,
+            viewMode = view.viewMode,
+            gridSize = view.gridSize,
+            sortField = view.sortField,
+            sortDirection = view.sortDirection,
             showHidden = prefs.showHiddenFiles,
             loaded = true,
             capabilities = capabilities
@@ -471,12 +496,50 @@ class FilesViewModel(
     fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
 
     private fun applyZoom(transform: (GridZoomLevel) -> GridZoomLevel) = updatePrefs { prefs ->
-        val next = transform(GridZoomLevel(prefs.viewMode, prefs.gridSize))
-        prefs.copy(viewMode = next.viewMode, gridSize = next.gridSize)
+        // Zoom/view changes are remembered per folder now (Part 2); the
+        // global preference stays the default for unremembered folders.
+        val current = effectiveView(prefs)
+        val next = transform(GridZoomLevel(current.viewMode, current.gridSize))
+        prefs.copy(
+            folderViewMemory = FolderViewMemory.withEntry(
+                prefs.folderViewMemory,
+                folderId,
+                current.copy(viewMode = next.viewMode, gridSize = next.gridSize)
+            )
+        )
     }
 
     fun setSort(field: FileSortField, direction: SortDirection) =
-        updatePrefs { it.copy(sortField = field, sortDirection = direction) }
+        updatePrefs { prefs ->
+            val current = effectiveView(prefs)
+            prefs.copy(
+                folderViewMemory = FolderViewMemory.withEntry(
+                    prefs.folderViewMemory,
+                    folderId,
+                    current.copy(sortField = field, sortDirection = direction)
+                )
+            )
+        }
+
+    // Scroll memory (Part 2 session restore): the list position is seeded
+    // from this folder's remembered state, and later movements are written
+    // back debounced, so a folder reopens where it was left — including
+    // after a full relaunch, which saved state alone does not survive.
+    private var scrollPersistJob: Job? = null
+
+    private fun onScrollChanged(index: Int, offset: Int) {
+        scrollPersistJob?.cancel()
+        scrollPersistJob = viewModelScope.launch {
+            delay(SCROLL_PERSIST_DEBOUNCE_MS)
+            updatePrefs { prefs ->
+                prefs.copy(
+                    folderViewMemory = FolderViewMemory.withScroll(
+                        prefs.folderViewMemory, folderId, index, offset, prefs
+                    )
+                )
+            }
+        }
+    }
 
     suspend fun createFolderIn(parentId: String?, name: String): Boolean =
         when (val result = fileRepository.createFolder(parentId, name)) {
@@ -1221,5 +1284,6 @@ class FilesViewModel(
     companion object {
         private const val MIN_REFRESH_VISIBLE_MS = 700L
         private const val MAX_BREADCRUMB_DEPTH = 64
+        private const val SCROLL_PERSIST_DEBOUNCE_MS = 600L
     }
 }

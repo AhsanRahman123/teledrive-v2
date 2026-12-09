@@ -60,6 +60,9 @@ data class UserPreferences(
     /** Search (§3.2): rank frequently opened items first; clearable in Search. */
     val searchRankFrequentFirst: Boolean = true,
 
+    /** Per-folder view/sort/scroll memory (Part 2), encoded by [FolderViewMemory]. */
+    val folderViewMemory: String = "",
+
     val updateCheckEnabled: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
     val notifiedUpdateVersion: String = "",
