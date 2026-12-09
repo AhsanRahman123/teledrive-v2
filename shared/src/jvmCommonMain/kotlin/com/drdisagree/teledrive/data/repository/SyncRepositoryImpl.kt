@@ -613,6 +613,11 @@ class SyncRepositoryImpl(
         }
 
     private suspend fun recordPart(document: RemoteDocument, manifest: RemoteFileManifest) {
+        val existing = filePartDao.byPart(manifest.fileId, manifest.partIndex)
+        val sameRemotePart = existing != null &&
+                existing.chatId == document.chatId &&
+                existing.messageId == document.messageId &&
+                existing.remoteUniqueId == document.uniqueFileId
         filePartDao.upsert(
             FilePartEntity(
                 fileId = manifest.fileId,
@@ -624,7 +629,13 @@ class SyncRepositoryImpl(
                 plainOffset = manifest.partOffset,
                 plainSize = manifest.partSize,
                 storedSize = document.sizeBytes,
-                uploadedAt = document.dateSeconds * 1000L
+                uploadedAt = document.dateSeconds * 1000L,
+                // Gate G10 heal leg: a hash carried by the remote manifest is
+                // written into the local row, so a hash-less row gains its
+                // hash the first time sync sees the part's manifest. An
+                // existing hash is kept only when the row still describes
+                // the same remote part — otherwise it described other bytes.
+                plainHash = manifest.partHash ?: existing?.plainHash?.takeIf { sameRemotePart }
             )
         )
     }
