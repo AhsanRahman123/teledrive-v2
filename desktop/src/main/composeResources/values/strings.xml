@@ -57,6 +57,39 @@
     <string name="preview_stream">Play in the system player</string>
     <string name="preview_open_failed">Could not open the file with a system app</string>
 
+    <!-- Image viewer -->
+    <string name="image_zoom_in">Zoom in</string>
+    <string name="image_zoom_out">Zoom out</string>
+    <string name="image_zoom_percent">%1$d%%</string>
+    <string name="image_fit">Fit</string>
+    <string name="image_fill">Fill</string>
+    <string name="image_actual_size">100%</string>
+    <string name="image_rotate_left">Rotate left</string>
+    <string name="image_rotate_right">Rotate right</string>
+    <string name="image_flip_horizontal">Flip horizontal</string>
+    <string name="image_flip_vertical">Flip vertical</string>
+    <string name="image_fullscreen">Fullscreen</string>
+    <string name="image_slideshow_start">Start slideshow</string>
+    <string name="image_slideshow_stop">Stop slideshow</string>
+    <string name="image_slideshow_interval">Interval</string>
+    <string name="image_slideshow_seconds">%1$d s</string>
+    <string name="image_slideshow_loop">Loop</string>
+    <string name="image_slideshow_shuffle">Shuffle</string>
+    <string name="image_info_title">Image info</string>
+    <string name="image_info_dimensions">Dimensions</string>
+    <string name="image_info_dimensions_value">%1$d × %2$d</string>
+    <string name="image_info_size">Size</string>
+    <string name="image_info_type">Type</string>
+    <string name="image_info_camera">Camera</string>
+    <string name="image_info_lens">Lens</string>
+    <string name="image_info_taken">Taken</string>
+    <string name="image_info_exposure">Exposure</string>
+    <string name="image_info_aperture">Aperture</string>
+    <string name="image_info_iso">ISO</string>
+    <string name="image_info_focal_length">Focal length</string>
+    <string name="image_info_location">Location</string>
+    <string name="image_info_software">Software</string>
+
     <!-- DirectLook -->
     <string name="directlook_open_full">Open full view</string>
     <string name="directlook_close">Close preview</string>

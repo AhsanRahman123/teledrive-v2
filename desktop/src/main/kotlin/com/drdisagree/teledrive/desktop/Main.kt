@@ -154,6 +154,11 @@ fun main() {
             setSingletonImageLoaderFactory { context ->
                 ImageLoader.Builder(context)
                     .components {
+                        // SVG joins the decoder set (spec Part 5 format
+                        // breadth); formats with no decoder (camera RAW,
+                        // AVIF, JXL) honestly land in the viewer's
+                        // cannot-display state instead of a fake preview.
+                        add(coil3.svg.SvgDecoder.Factory())
                         add(ThumbnailFetcherFactory(getKoin().get<ThumbnailStore>()))
                         add(Keyer<ThumbnailModel> { data, _: Options ->
                             thumbnailCacheKey(data.fileId)

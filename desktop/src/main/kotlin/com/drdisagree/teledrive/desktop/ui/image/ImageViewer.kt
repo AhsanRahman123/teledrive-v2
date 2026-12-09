@@ -1,0 +1,949 @@
+package com.drdisagree.teledrive.desktop.ui.image
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RotateLeft
+import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import com.drdisagree.teledrive.core.media.ThumbnailModel
+import com.drdisagree.teledrive.desktop.resources.image_actual_size
+import com.drdisagree.teledrive.desktop.resources.image_fill
+import com.drdisagree.teledrive.desktop.resources.image_fit
+import com.drdisagree.teledrive.desktop.resources.image_flip_horizontal
+import com.drdisagree.teledrive.desktop.resources.image_flip_vertical
+import com.drdisagree.teledrive.desktop.resources.image_fullscreen
+import com.drdisagree.teledrive.desktop.resources.image_info_aperture
+import com.drdisagree.teledrive.desktop.resources.image_info_camera
+import com.drdisagree.teledrive.desktop.resources.image_info_dimensions
+import com.drdisagree.teledrive.desktop.resources.image_info_dimensions_value
+import com.drdisagree.teledrive.desktop.resources.image_info_exposure
+import com.drdisagree.teledrive.desktop.resources.image_info_focal_length
+import com.drdisagree.teledrive.desktop.resources.image_info_iso
+import com.drdisagree.teledrive.desktop.resources.image_info_lens
+import com.drdisagree.teledrive.desktop.resources.image_info_location
+import com.drdisagree.teledrive.desktop.resources.image_info_size
+import com.drdisagree.teledrive.desktop.resources.image_info_software
+import com.drdisagree.teledrive.desktop.resources.image_info_taken
+import com.drdisagree.teledrive.desktop.resources.image_info_title
+import com.drdisagree.teledrive.desktop.resources.image_info_type
+import com.drdisagree.teledrive.desktop.resources.image_rotate_left
+import com.drdisagree.teledrive.desktop.resources.image_rotate_right
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_interval
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_loop
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_seconds
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_shuffle
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_start
+import com.drdisagree.teledrive.desktop.resources.image_slideshow_stop
+import com.drdisagree.teledrive.desktop.resources.image_zoom_in
+import com.drdisagree.teledrive.desktop.resources.image_zoom_out
+import com.drdisagree.teledrive.desktop.resources.image_zoom_percent
+import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.preview_image_undecodable
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+
+/** The image area's current size in pixels, shared with the toolbar and the key handler. */
+private class ViewportTracker {
+    var width: Float by mutableFloatStateOf(0f)
+    var height: Float by mutableFloatStateOf(0f)
+}
+
+/**
+ * The full image viewer (spec Part 5, on the ImageGlass model): smooth
+ * zoom to the cursor (wheel, Ctrl+wheel, keys, double-click), pan when
+ * zoomed, rotate, mirror, fit/fill/actual-size modes, a labelled toolbar
+ * on top, the folder-scoped filmstrip along the bottom, a slideshow that
+ * pauses on any interaction, neighbouring images pre-decoded, and an info
+ * panel with the file facts and whatever EXIF the file really carries.
+ *
+ * The viewer's whole world is [scopeImages] — the images of the folder /
+ * channel / album it was opened from (see FolderImageScope). It composes
+ * only while its pane owns the shell's viewer session, like every viewer.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun ImageViewer(
+    file: DriveFile,
+    model: Any,
+    scopeImages: List<DriveFile>,
+    slideshow: SlideshowState,
+    onOpenImage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val transform = remember(file.id) { ImageTransformState() }
+    val viewport = remember { ViewportTracker() }
+    var undecodable by remember(file.id) { mutableStateOf(false) }
+    var infoOpen by remember(file.id) { mutableStateOf(false) }
+    var exif by remember(file.id) { mutableStateOf<List<ImageInfoEntry>?>(null) }
+
+    // Pixel dimensions: the catalogue's recorded size first, then the
+    // format header. Transforms stay off until a real size is known.
+    var dims by remember(file.id) {
+        mutableStateOf(
+            if (file.width != null && file.height != null) {
+                file.width to file.height
+            } else {
+                null
+            }
+        )
+    }
+    LaunchedEffect(model) {
+        if (dims == null) {
+            dims = withContext(Dispatchers.IO) { ImageSizeReader.read(model) }
+        }
+    }
+    LaunchedEffect(file.id, infoOpen) {
+        if (infoOpen && exif == null) {
+            exif = withContext(Dispatchers.IO) {
+                when (model) {
+                    is File -> ImageExifReader.read(model)
+                    is ByteArray -> ImageExifReader.read(model)
+                    is String -> ImageExifReader.read(File(model))
+                    else -> emptyList()
+                }
+            }
+        }
+    }
+
+    // Neighbouring images pre-decoded (spec Part 5 speed method): the two
+    // scope neighbours warm the capped Coil caches, full-size when a local
+    // copy exists, thumbnail-only otherwise.
+    val context = LocalPlatformContext.current
+    LaunchedEffect(scopeImages, file.id) {
+        val index = scopeImages.indexOfFirst { it.id == file.id }
+        if (index < 0) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        for (neighbourIndex in listOf(index - 1, index + 1)) {
+            val neighbour = scopeImages.getOrNull(neighbourIndex) ?: continue
+            loader.enqueue(
+                ImageRequest.Builder(context).data(ThumbnailModel(neighbour.id)).build()
+            )
+            neighbour.localPath?.let { path ->
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(File(path))
+                        .size(DECODE_BOUND, DECODE_BOUND)
+                        .build()
+                )
+            }
+        }
+    }
+
+    if (undecodable) {
+        EmptyState(
+            icon = Icons.Filled.BrokenImage,
+            title = stringResource(Res.string.preview_image_undecodable),
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(file.id) { focusRequester.requestFocus() }
+    val fullscreen = LocalFullscreenController.current
+    val density = LocalDensity.current
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val size = dims
+                when (event.key) {
+                    Key.Plus, Key.Equals -> {
+                        slideshow.onUserInteraction()
+                        if (size != null) {
+                            transform.zoomInCentre(
+                                viewport.width, viewport.height, size.first, size.second
+                            )
+                        }
+                        true
+                    }
+
+                    Key.Minus -> {
+                        slideshow.onUserInteraction()
+                        if (size != null) {
+                            transform.zoomOutCentre(
+                                viewport.width, viewport.height, size.first, size.second
+                            )
+                        }
+                        true
+                    }
+
+                    Key.Zero -> {
+                        slideshow.onUserInteraction()
+                        transform.reset()
+                        true
+                    }
+
+                    Key.One -> {
+                        slideshow.onUserInteraction()
+                        if (size != null) {
+                            transform.setMode(
+                                ImageFitMode.ACTUAL,
+                                viewport.width, viewport.height, size.first, size.second
+                            )
+                        }
+                        true
+                    }
+
+                    Key.R -> {
+                        slideshow.onUserInteraction()
+                        transform.rotate(clockwise = !event.isShiftPressed)
+                        true
+                    }
+
+                    Key.H -> {
+                        slideshow.onUserInteraction()
+                        transform.flipHorizontal()
+                        true
+                    }
+
+                    Key.V -> {
+                        slideshow.onUserInteraction()
+                        transform.flipVertical()
+                        true
+                    }
+
+                    Key.I -> {
+                        infoOpen = !infoOpen
+                        true
+                    }
+
+                    Key.F -> {
+                        fullscreen?.toggle()
+                        fullscreen != null
+                    }
+
+                    else -> false
+                }
+            }
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val viewportWidth = constraints.maxWidth.toFloat()
+            val viewportHeight = constraints.maxHeight.toFloat()
+            viewport.width = viewportWidth
+            viewport.height = viewportHeight
+            val size = dims
+            val request = remember(model, context) {
+                ImageRequest.Builder(context)
+                    .data(model)
+                    .size(DECODE_BOUND, DECODE_BOUND)
+                    .build()
+            }
+            if (size == null) {
+                // No trustworthy dimensions yet: plain fit, exactly the old
+                // behaviour, until the header probe lands.
+                AsyncImage(
+                    model = request,
+                    contentDescription = file.name,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    onState = { state ->
+                        if (state is AsyncImagePainter.State.Error) undecodable = true
+                    }
+                )
+            } else {
+                val (imageWidth, imageHeight) = size
+                val fit = transform.fitScale(viewportWidth, viewportHeight, imageWidth, imageHeight)
+                val (rotatedWidth, rotatedHeight) = transform.rotatedDims(imageWidth, imageHeight)
+                val total = transform.totalScale(viewportWidth, viewportHeight, imageWidth, imageHeight)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPointerEvent(PointerEventType.Scroll) { event ->
+                            val change = event.changes.firstOrNull()
+                                ?: return@onPointerEvent
+                            slideshow.onUserInteraction()
+                            transform.zoomByWheelSteps(
+                                steps = -change.scrollDelta.y,
+                                cursorX = change.position.x - viewportWidth / 2f,
+                                cursorY = change.position.y - viewportHeight / 2f,
+                                viewportWidth = viewportWidth,
+                                viewportHeight = viewportHeight,
+                                imageWidth = imageWidth,
+                                imageHeight = imageHeight
+                            )
+                            change.consume()
+                        }
+                        .pointerInput(file.id, imageWidth, imageHeight) {
+                            detectDragGestures(
+                                onDragStart = { slideshow.onUserInteraction() },
+                                onDrag = { change, dragAmount ->
+                                    transform.panBy(
+                                        dragAmount.x, dragAmount.y,
+                                        viewportWidth, viewportHeight,
+                                        imageWidth, imageHeight
+                                    )
+                                    change.consume()
+                                }
+                            )
+                        }
+                        .pointerInput(file.id, imageWidth, imageHeight) {
+                            detectTapGestures(
+                                onTap = { slideshow.onUserInteraction() },
+                                onDoubleTap = { offset ->
+                                    slideshow.onUserInteraction()
+                                    if (transform.zoom > DOUBLE_TAP_THRESHOLD ||
+                                        transform.mode != ImageFitMode.FIT
+                                    ) {
+                                        transform.reset()
+                                    } else {
+                                        transform.zoomAt(
+                                            cursorX = offset.x - viewportWidth / 2f,
+                                            cursorY = offset.y - viewportHeight / 2f,
+                                            factor = DOUBLE_TAP_ZOOM / transform.zoom,
+                                            viewportWidth = viewportWidth,
+                                            viewportHeight = viewportHeight,
+                                            imageWidth = imageWidth,
+                                            imageHeight = imageHeight
+                                        )
+                                    }
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(
+                                with(density) { (rotatedWidth * fit).toDp() },
+                                with(density) { (rotatedHeight * fit).toDp() }
+                            )
+                            .graphicsLayer {
+                                scaleX = total
+                                scaleY = total
+                                translationX = transform.offsetX
+                                translationY = transform.offsetY
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = request,
+                            contentDescription = file.name,
+                            modifier = Modifier
+                                .requiredSize(
+                                    with(density) { (imageWidth * fit).toDp() },
+                                    with(density) { (imageHeight * fit).toDp() }
+                                )
+                                .graphicsLayer {
+                                    rotationZ = transform.rotationDegrees
+                                    scaleX = if (transform.flippedHorizontally) -1f else 1f
+                                    scaleY = if (transform.flippedVertically) -1f else 1f
+                                },
+                            contentScale = ContentScale.Fit,
+                            onState = { state ->
+                                if (state is AsyncImagePainter.State.Error) undecodable = true
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        ImageToolbar(
+            transform = transform,
+            viewport = viewport,
+            dims = dims,
+            slideshow = slideshow,
+            infoOpen = infoOpen,
+            onToggleInfo = { infoOpen = !infoOpen },
+            onRefocus = { focusRequester.requestFocus() },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = TOOLBAR_TOP_PADDING)
+        )
+
+        if (scopeImages.size > 1) {
+            Filmstrip(
+                images = scopeImages,
+                currentId = file.id,
+                onOpenImage = { id ->
+                    slideshow.onUserInteraction()
+                    onOpenImage(id)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = infoOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 16.dp, top = TOOLBAR_TOP_PADDING, bottom = 96.dp)
+        ) {
+            ImageInfoPanel(file = file, dims = dims, exif = exif) { infoOpen = false }
+        }
+    }
+}
+
+@Composable
+private fun ImageToolbar(
+    transform: ImageTransformState,
+    viewport: ViewportTracker,
+    dims: Pair<Int, Int>?,
+    slideshow: SlideshowState,
+    infoOpen: Boolean,
+    onToggleInfo: () -> Unit,
+    onRefocus: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var showSlideshowMenu by remember { mutableStateOf(false) }
+    val fullscreen = LocalFullscreenController.current
+    fun act(action: () -> Unit) {
+        action()
+        onRefocus()
+    }
+    fun setMode(mode: ImageFitMode) {
+        act {
+            slideshow.onUserInteraction()
+            dims?.let { (w, h) -> transform.setMode(mode, viewport.width, viewport.height, w, h) }
+        }
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        ToolButton(
+            icon = Icons.Filled.ZoomOut,
+            label = stringResource(DesktopRes.string.image_zoom_out),
+            enabled = dims != null,
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    dims?.let { (w, h) ->
+                        transform.zoomOutCentre(viewport.width, viewport.height, w, h)
+                    }
+                }
+            }
+        )
+        val percent = dims?.let { (w, h) ->
+            transform.zoomPercent(viewport.width, viewport.height, w, h)
+        }
+        if (percent != null) {
+            Text(
+                text = stringResource(DesktopRes.string.image_zoom_percent, percent),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clickable {
+                        act {
+                            slideshow.onUserInteraction()
+                            transform.reset()
+                        }
+                    }
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+            )
+        } else {
+            Box(modifier = Modifier.width(48.dp))
+        }
+        ToolButton(
+            icon = Icons.Filled.ZoomIn,
+            label = stringResource(DesktopRes.string.image_zoom_in),
+            enabled = dims != null,
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    dims?.let { (w, h) ->
+                        transform.zoomInCentre(viewport.width, viewport.height, w, h)
+                    }
+                }
+            }
+        )
+        ToolbarDivider()
+        ModeButton(
+            label = stringResource(DesktopRes.string.image_fit),
+            selected = transform.mode == ImageFitMode.FIT,
+            enabled = dims != null,
+            onClick = { setMode(ImageFitMode.FIT) }
+        )
+        ModeButton(
+            label = stringResource(DesktopRes.string.image_fill),
+            selected = transform.mode == ImageFitMode.FILL,
+            enabled = dims != null,
+            onClick = { setMode(ImageFitMode.FILL) }
+        )
+        ModeButton(
+            label = stringResource(DesktopRes.string.image_actual_size),
+            selected = transform.mode == ImageFitMode.ACTUAL,
+            enabled = dims != null,
+            onClick = { setMode(ImageFitMode.ACTUAL) }
+        )
+        ToolbarDivider()
+        ToolButton(
+            icon = Icons.Filled.RotateLeft,
+            label = stringResource(DesktopRes.string.image_rotate_left),
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    transform.rotate(clockwise = false)
+                }
+            }
+        )
+        ToolButton(
+            icon = Icons.Filled.RotateRight,
+            label = stringResource(DesktopRes.string.image_rotate_right),
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    transform.rotate(clockwise = true)
+                }
+            }
+        )
+        ToolButton(
+            icon = Icons.Filled.Flip,
+            label = stringResource(DesktopRes.string.image_flip_horizontal),
+            selected = transform.flippedHorizontally,
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    transform.flipHorizontal()
+                }
+            }
+        )
+        ToolButton(
+            icon = Icons.Filled.Flip,
+            label = stringResource(DesktopRes.string.image_flip_vertical),
+            selected = transform.flippedVertically,
+            iconModifier = Modifier.rotate(90f),
+            onClick = {
+                act {
+                    slideshow.onUserInteraction()
+                    transform.flipVertical()
+                }
+            }
+        )
+        ToolbarDivider()
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ToolButton(
+                    icon = if (slideshow.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    label = stringResource(
+                        if (slideshow.playing) {
+                            DesktopRes.string.image_slideshow_stop
+                        } else {
+                            DesktopRes.string.image_slideshow_start
+                        }
+                    ),
+                    selected = slideshow.playing,
+                    onClick = { act { slideshow.toggle() } }
+                )
+                IconButton(onClick = { showSlideshowMenu = true }) {
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = stringResource(DesktopRes.string.image_slideshow_interval)
+                    )
+                }
+            }
+            DropdownMenu(
+                expanded = showSlideshowMenu,
+                onDismissRequest = { showSlideshowMenu = false }
+            ) {
+                SlideshowState.INTERVAL_CHOICES_MS.forEach { interval ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    DesktopRes.string.image_slideshow_seconds,
+                                    (interval / 1000).toInt()
+                                )
+                            )
+                        },
+                        leadingIcon = if (slideshow.intervalMs == interval) {
+                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            slideshow.setIntervalMs(interval)
+                            showSlideshowMenu = false
+                            onRefocus()
+                        }
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text(stringResource(DesktopRes.string.image_slideshow_loop)) },
+                    leadingIcon = if (slideshow.loop) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        slideshow.loop = !slideshow.loop
+                        onRefocus()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(DesktopRes.string.image_slideshow_shuffle)) },
+                    leadingIcon = if (slideshow.shuffle) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        slideshow.shuffle = !slideshow.shuffle
+                        onRefocus()
+                    }
+                )
+            }
+        }
+        ToolButton(
+            icon = Icons.Filled.Info,
+            label = stringResource(DesktopRes.string.image_info_title),
+            selected = infoOpen,
+            onClick = { act { onToggleInfo() } }
+        )
+        if (fullscreen != null) {
+            ToolButton(
+                icon = Icons.Filled.Fullscreen,
+                label = stringResource(DesktopRes.string.image_fullscreen),
+                onClick = { act { fullscreen.toggle() } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    iconModifier: Modifier = Modifier
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0f)
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            modifier = iconModifier.size(20.dp),
+            tint = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+            }
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ModeButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (selected) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0f)
+                }
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun ToolbarDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 4.dp)
+            .size(width = 1.dp, height = 32.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
+}
+
+@Composable
+private fun Filmstrip(
+    images: List<DriveFile>,
+    currentId: String,
+    onOpenImage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    val currentIndex = images.indexOfFirst { it.id == currentId }
+    LaunchedEffect(currentIndex) {
+        if (currentIndex >= 0) listState.animateScrollToItem(currentIndex)
+    }
+    LazyRow(
+        state = listState,
+        modifier = modifier
+            .padding(bottom = 12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        itemsIndexed(images, key = { _, image -> image.id }) { _, image ->
+            val isCurrent = image.id == currentId
+            AsyncImage(
+                model = ThumbnailModel(image.id),
+                contentDescription = image.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (isCurrent) {
+                            Modifier.border(
+                                2.dp,
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(8.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable { onOpenImage(image.id) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageInfoPanel(
+    file: DriveFile,
+    dims: Pair<Int, Int>?,
+    exif: List<ImageInfoEntry>?,
+    onClose: () -> Unit
+) {
+    Card(
+        modifier = Modifier.width(300.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.97f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(DesktopRes.string.image_info_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onClose) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(DesktopRes.string.image_info_title)
+                    )
+                }
+            }
+            Text(
+                text = file.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            val shownDims = dims ?: if (file.width != null && file.height != null) {
+                file.width to file.height
+            } else {
+                null
+            }
+            shownDims?.let { (width, height) ->
+                InfoRow(
+                    label = stringResource(DesktopRes.string.image_info_dimensions),
+                    value = stringResource(
+                        DesktopRes.string.image_info_dimensions_value,
+                        width,
+                        height
+                    )
+                )
+            }
+            InfoRow(
+                label = stringResource(DesktopRes.string.image_info_size),
+                value = Formatters.bytes(file.sizeBytes)
+            )
+            InfoRow(
+                label = stringResource(DesktopRes.string.image_info_type),
+                value = file.mimeType
+            )
+            if (!exif.isNullOrEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                exif.forEach { entry ->
+                    InfoRow(label = infoLabel(entry.kind), value = entry.value)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(96.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun infoLabel(kind: ImageInfoKind): String = stringResource(
+    when (kind) {
+        ImageInfoKind.CAMERA -> DesktopRes.string.image_info_camera
+        ImageInfoKind.LENS -> DesktopRes.string.image_info_lens
+        ImageInfoKind.TAKEN -> DesktopRes.string.image_info_taken
+        ImageInfoKind.EXPOSURE -> DesktopRes.string.image_info_exposure
+        ImageInfoKind.APERTURE -> DesktopRes.string.image_info_aperture
+        ImageInfoKind.ISO -> DesktopRes.string.image_info_iso
+        ImageInfoKind.FOCAL_LENGTH -> DesktopRes.string.image_info_focal_length
+        ImageInfoKind.LOCATION -> DesktopRes.string.image_info_location
+        ImageInfoKind.SOFTWARE -> DesktopRes.string.image_info_software
+    }
+)
+
+/** Decode bound for the shown image and pre-decoded neighbours: sharp to ~2x on a 1080p screen. */
+private const val DECODE_BOUND = 2048
+private const val DOUBLE_TAP_ZOOM = 2f
+private const val DOUBLE_TAP_THRESHOLD = 1.05f
+private val TOOLBAR_TOP_PADDING = 84.dp

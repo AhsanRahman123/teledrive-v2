@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
-import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
@@ -69,13 +68,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
@@ -89,6 +85,9 @@ import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.ui.image.FolderImageScope
+import com.drdisagree.teledrive.desktop.ui.image.ImageViewer
+import com.drdisagree.teledrive.desktop.ui.image.SlideshowState
 import com.drdisagree.teledrive.desktop.viewer.ViewerKind
 import com.drdisagree.teledrive.desktop.viewer.ViewerSession
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
@@ -129,7 +128,6 @@ import com.drdisagree.teledrive.resources.preview_archive
 import com.drdisagree.teledrive.resources.preview_confirm_trash_file_message
 import com.drdisagree.teledrive.resources.preview_download_view
 import com.drdisagree.teledrive.resources.preview_file_info
-import com.drdisagree.teledrive.resources.preview_image_undecodable
 import com.drdisagree.teledrive.resources.preview_move_to_trash
 import com.drdisagree.teledrive.resources.preview_next
 import com.drdisagree.teledrive.resources.preview_no_preview
@@ -148,6 +146,7 @@ import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import java.awt.Desktop
 import java.io.File
+import kotlinx.coroutines.delay
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 
 /**
@@ -165,6 +164,32 @@ fun DesktopPreviewScreen(
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
+
+    // The image viewer's slideshow (spec Part 5) lives here, above the
+    // per-file panes, so it survives page changes. Its whole world is the
+    // folder-scoped image scope of the opened sequence.
+    val slideshow = remember { SlideshowState() }
+    val imageScope = remember(state.files) { FolderImageScope.imagesIn(state.files) }
+    val currentImageIndex = imageScope.indexOfFirst { it.id == file?.id }
+    LaunchedEffect(slideshow.playing, file?.id, slideshow.intervalMs) {
+        if (!slideshow.playing) return@LaunchedEffect
+        if (currentImageIndex < 0) {
+            slideshow.pause()
+            return@LaunchedEffect
+        }
+        delay(slideshow.intervalMs)
+        val next = slideshow.nextIndex(currentImageIndex, imageScope.size)
+        if (next == null) {
+            slideshow.pause()
+        } else {
+            val targetId = imageScope[next].id
+            index = state.files.indexOfFirst { it.id == targetId }.coerceAtLeast(0)
+        }
+    }
+    LaunchedEffect(file?.id) {
+        val current = file
+        if (current != null && !MimeTypes.isImage(current.mimeType)) slideshow.pause()
+    }
     val infoTarget by viewModel.infoTarget.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -241,11 +266,13 @@ fun DesktopPreviewScreen(
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.DirectionLeft -> {
+                            slideshow.onUserInteraction()
                             if (index > 0) index--
                             true
                         }
 
                         Key.DirectionRight -> {
+                            slideshow.onUserInteraction()
                             if (index < state.files.lastIndex) index++
                             true
                         }
@@ -277,6 +304,12 @@ fun DesktopPreviewScreen(
                         isCurrent = pageFile.id == file?.id,
                         snackbarHostState = snackbarHostState,
                         folderFiles = state.files,
+                        imageScope = imageScope,
+                        slideshow = slideshow,
+                        onOpenImage = { targetId ->
+                            index = state.files.indexOfFirst { it.id == targetId }
+                                .coerceAtLeast(0)
+                        },
                         onPlayerControlsVisibilityChange = { playerChromeVisible = it }
                     )
                 }
@@ -294,14 +327,20 @@ fun DesktopPreviewScreen(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = stringResource(Res.string.preview_previous),
                     enabled = index > 0,
-                    onClick = { index-- },
+                    onClick = {
+                        slideshow.onUserInteraction()
+                        index--
+                    },
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
                 )
                 PreviewPagerButton(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = stringResource(Res.string.preview_next),
                     enabled = index < state.files.lastIndex,
-                    onClick = { index++ },
+                    onClick = {
+                        slideshow.onUserInteraction()
+                        index++
+                    },
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
                 )
             }
@@ -470,6 +509,9 @@ private fun PreviewPane(
     isCurrent: Boolean,
     snackbarHostState: SnackbarHostState,
     folderFiles: List<DriveFile> = emptyList(),
+    imageScope: List<DriveFile> = emptyList(),
+    slideshow: SlideshowState? = null,
+    onOpenImage: (String) -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file).collectAsState()
@@ -624,25 +666,14 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.Image -> {
-                var undecodable by remember(current.model) { mutableStateOf(false) }
-                if (undecodable) {
-                    EmptyState(
-                        icon = Icons.Filled.BrokenImage,
-                        title = stringResource(Res.string.preview_image_undecodable)
-                    )
-                } else {
-                    AsyncImage(
-                        model = current.model,
-                        contentDescription = file.name,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit,
-                        onState = { state ->
-                            if (state is AsyncImagePainter.State.Error) undecodable = true
-                        }
-                    )
-                }
-            }
+            is PreviewContent.Image -> ImageViewer(
+                file = file,
+                model = current.model,
+                scopeImages = imageScope,
+                slideshow = slideshow ?: remember { SlideshowState() },
+                onOpenImage = onOpenImage,
+                modifier = Modifier.fillMaxSize()
+            )
 
             is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 DesktopMediaPlayer(

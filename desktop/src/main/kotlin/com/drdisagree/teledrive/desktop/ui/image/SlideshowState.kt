@@ -1,5 +1,9 @@
 package com.drdisagree.teledrive.desktop.ui.image
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.random.Random
 
 /**
@@ -12,15 +16,15 @@ class SlideshowState(
     private val randomIndex: (boundExclusive: Int) -> Int = { bound -> Random.nextInt(bound) }
 ) {
 
-    var playing: Boolean = false
+    var playing: Boolean by mutableStateOf(false)
         private set
 
-    var intervalMs: Long = DEFAULT_INTERVAL_MS
+    var intervalMs: Long by mutableLongStateOf(DEFAULT_INTERVAL_MS)
         private set
 
-    var loop: Boolean = true
+    var loop: Boolean by mutableStateOf(true)
 
-    var shuffle: Boolean = false
+    var shuffle: Boolean by mutableStateOf(false)
 
     fun setIntervalMs(value: Long) {
         intervalMs = value.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)

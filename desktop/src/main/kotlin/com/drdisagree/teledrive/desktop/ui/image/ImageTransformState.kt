@@ -1,5 +1,10 @@
 package com.drdisagree.teledrive.desktop.ui.image
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -33,27 +38,27 @@ enum class ImageFitMode {
  */
 class ImageTransformState {
 
-    var mode: ImageFitMode = ImageFitMode.FIT
+    var mode: ImageFitMode by mutableStateOf(ImageFitMode.FIT)
         private set
 
     /** Zoom multiplier over the fit rendering; the mode factor multiplies this. */
-    var zoom: Float = 1f
+    var zoom: Float by mutableFloatStateOf(1f)
         private set
 
-    var offsetX: Float = 0f
+    var offsetX: Float by mutableFloatStateOf(0f)
         private set
 
-    var offsetY: Float = 0f
+    var offsetY: Float by mutableFloatStateOf(0f)
         private set
 
     /** Clockwise quarter turns, 0..3. */
-    var rotationQuarter: Int = 0
+    var rotationQuarter: Int by mutableIntStateOf(0)
         private set
 
-    var flippedHorizontally: Boolean = false
+    var flippedHorizontally: Boolean by mutableStateOf(false)
         private set
 
-    var flippedVertically: Boolean = false
+    var flippedVertically: Boolean by mutableStateOf(false)
         private set
 
     val rotationDegrees: Float get() = rotationQuarter * 90f
