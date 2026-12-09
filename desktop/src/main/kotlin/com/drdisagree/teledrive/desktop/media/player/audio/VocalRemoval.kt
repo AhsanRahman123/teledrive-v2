@@ -106,10 +106,15 @@ object ModelDownloader {
 
     fun download(url: String, dest: File, onProgress: (downloaded: Long, total: Long) -> Unit): Boolean {
         return runCatching {
-            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            // URLConnection, not HttpURLConnection: the model URL is
+            // https in production, but file: URLs (mirrors, tests)
+            // must work through the same path.
+            val connection = URI(url).toURL().openConnection()
             connection.connectTimeout = 15_000
             connection.readTimeout = 60_000
-            connection.setRequestProperty("User-Agent", "PrantoDriveV2/2.0")
+            if (connection is HttpURLConnection) {
+                connection.setRequestProperty("User-Agent", "PrantoDriveV2/2.0")
+            }
             connection.inputStream.use { input ->
                 val total = connection.contentLengthLong
                 dest.parentFile?.mkdirs()
