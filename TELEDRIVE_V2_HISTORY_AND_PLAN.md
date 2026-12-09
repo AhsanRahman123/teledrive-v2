@@ -13,6 +13,12 @@ home** (a separate branch/repo line) so it can never touch what you use today.
 
 - **The app you use right now stays exactly as it is.** It is your fallback.
   If anything in v2.0 ever goes wrong, you go back to it and nothing is lost.
+- **v2.0 installs as a separate app, never over the current one** (Pranto's
+  rule, 2026-12-09): its own name, its own install place, and its own data
+  folder, so the two apps can sit side by side on the same PC and never
+  touch each other's files or settings. Installing v2.0 over the current
+  app would destroy the whole point of the fallback, so it is built as a
+  separate app from the start.
 - v2.0 keeps everything TeleDrive already does with Telegram — channels,
   trash, restore, indexing, uploads, all the sections, all the viewers — and
   rebuilds how the app feels and performs on a PC: faster, smoother, easier
