@@ -86,7 +86,7 @@ fun keyName(key: Key): String? = when (key) {
     Key.DirectionRight -> "Right"
     Key.DirectionUp -> "Up"
     Key.DirectionDown -> "Down"
-    Key.Home -> "Home"
+    Key.MoveHome -> "Home"
     Key.MoveEnd -> "End"
     Key.PageUp -> "PageUp"
     Key.PageDown -> "PageDown"

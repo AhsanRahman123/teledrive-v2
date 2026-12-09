@@ -943,7 +943,7 @@ class FilesViewModel(
     // removal are never recorded — they cannot be undone truthfully.
 
     private val _nameConflicts = MutableStateFlow<PendingNameConflicts?>(null)
-    val nameConflicts: StateFlow<PendingNameConflicts?> = _nameConflicts.asStateFlow()
+    internal val nameConflicts: StateFlow<PendingNameConflicts?> = _nameConflicts.asStateFlow()
     private var pendingTransfer: (suspend (Map<String, ConflictChoice>) -> Unit)? = null
 
     fun resolveNameConflicts(choices: Map<String, ConflictChoice>) {

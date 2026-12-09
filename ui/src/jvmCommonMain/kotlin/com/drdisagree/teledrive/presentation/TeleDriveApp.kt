@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +101,7 @@ import com.drdisagree.teledrive.presentation.navigation.BottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.domain.model.KeyChord
+import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -329,7 +331,8 @@ private fun MainScaffold(
     // here because this is where the NavController and the queue live.
     var showPalette by remember { mutableStateOf(false) }
     val settingsRepository = koinInject<SettingsRepository>()
-    val appPreferences by settingsRepository.preferences.collectAsStateWithLifecycle()
+    val appPreferences by settingsRepository.preferences
+        .collectAsState(initialValue = UserPreferences())
     val shortcutMap = remember(appPreferences.shortcutOverrides) {
         ShortcutCatalog.effective(appPreferences.shortcutOverrides)
     }
