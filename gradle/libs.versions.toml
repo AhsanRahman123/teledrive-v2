@@ -49,6 +49,7 @@ cmpMaterial3 = "1.12.0-alpha03"
 cmpMaterialIcons = "1.7.3"
 jna = "5.19.1"
 vlcj = "4.12.1"
+metadataExtractor = "2.19.0"
 turbine = "1.2.1"
 coroutinesTest = "1.11.0"
 
@@ -133,6 +134,8 @@ cmp-ui = { group = "org.jetbrains.compose.ui", name = "ui", version.ref = "compo
 cmp-ui-backhandler = { group = "org.jetbrains.compose.ui", name = "ui-backhandler", version.ref = "composeMultiplatform" }
 cmp-ui-test-junit4 = { group = "org.jetbrains.compose.ui", name = "ui-test-junit4", version.ref = "composeMultiplatform" }
 jna-platform = { group = "net.java.dev.jna", name = "jna-platform", version.ref = "jna" }
+metadata-extractor = { group = "com.drewnoakes", name = "metadata-extractor", version.ref = "metadataExtractor" }
+coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
 vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }

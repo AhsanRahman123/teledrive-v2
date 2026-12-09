@@ -55,6 +55,8 @@ dependencies {
     implementation(libs.koin.compose)
     implementation(libs.jna.platform)
     implementation(libs.vlcj)
+    implementation(libs.metadata.extractor)
+    implementation(libs.coil.svg)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.koin.test)
