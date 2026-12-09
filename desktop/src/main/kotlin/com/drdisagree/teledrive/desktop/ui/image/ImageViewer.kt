@@ -652,7 +652,7 @@ private fun ImageToolbar(
                             null
                         },
                         onClick = {
-                            slideshow.setIntervalMs(interval)
+                            slideshow.setInterval(interval)
                             showSlideshowMenu = false
                             onRefocus()
                         }

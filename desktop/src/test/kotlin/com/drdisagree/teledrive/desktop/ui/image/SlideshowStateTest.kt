@@ -60,11 +60,11 @@ class SlideshowStateTest {
     fun intervalIsClampedToSaneBounds() {
         val show = SlideshowState()
         assertEquals(SlideshowState.DEFAULT_INTERVAL_MS, show.intervalMs)
-        show.setIntervalMs(50)
+        show.setInterval(50)
         assertEquals(SlideshowState.MIN_INTERVAL_MS, show.intervalMs)
-        show.setIntervalMs(10 * 60_000)
+        show.setInterval(10 * 60_000)
         assertEquals(SlideshowState.MAX_INTERVAL_MS, show.intervalMs)
-        show.setIntervalMs(5_000)
+        show.setInterval(5_000)
         assertEquals(5_000L, show.intervalMs)
     }
 }

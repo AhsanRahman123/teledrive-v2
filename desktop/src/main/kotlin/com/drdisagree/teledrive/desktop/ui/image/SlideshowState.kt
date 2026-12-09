@@ -26,8 +26,8 @@ class SlideshowState(
 
     var shuffle: Boolean by mutableStateOf(false)
 
-    fun setIntervalMs(value: Long) {
-        intervalMs = value.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+    fun setInterval(valueMs: Long) {
+        intervalMs = valueMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
     }
 
     fun play() {
