@@ -97,12 +97,34 @@ fun DesktopMediaPlayer(
     mrl: String,
     isAudio: Boolean,
     modifier: Modifier = Modifier,
+    title: String = "",
     preferredAudioLanguage: String = "",
     preferredSubtitleLanguage: String = "",
     onPreferredAudioLanguage: (String) -> Unit = {},
     onPreferredSubtitleLanguage: (String) -> Unit = {},
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit = {}
 ) {
+    // Phase 5 engine decision (Option A): video plays on libmpv's native
+    // GPU surface. Audio stays on the libVLC path in this workstream — its
+    // rebuild is the next one — and video falls back to libVLC wherever
+    // libmpv is unavailable (e.g. macOS, which has no wid path).
+    if (!isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available) {
+        MpvVideoPlayer(
+            mrl = mrl,
+            title = title,
+            modifier = modifier,
+            preferredAudioLanguage = preferredAudioLanguage,
+            preferredSubtitleLanguage = preferredSubtitleLanguage,
+            onPreferredAudioLanguage = onPreferredAudioLanguage,
+            onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
+            backgroundPlayback = backgroundPlayback,
+            onBackgroundPlaybackChange = onBackgroundPlaybackChange,
+            onControlsVisibilityChange = onControlsVisibilityChange
+        )
+        return
+    }
     val factory = VlcPlayback.factory ?: return
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
     var playing by remember { mutableStateOf(false) }

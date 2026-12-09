@@ -77,6 +77,7 @@ import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.resources.directlook_close
 import com.drdisagree.teledrive.desktop.resources.directlook_download_failed
 import com.drdisagree.teledrive.desktop.resources.directlook_open_full
@@ -467,8 +468,8 @@ private fun DirectLookPane(
                 zoomFactor = zoomFactor
             )
 
-            is PreviewContent.LocalMedia -> if (VlcPlayback.available) {
-                TrackLanguagePlayer(mrl = current.path, isAudio = current.isAudio)
+            is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
+                TrackLanguagePlayer(mrl = current.path, isAudio = current.isAudio, title = file.name)
             } else {
                 OpenExternallyState(
                     icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
@@ -478,7 +479,7 @@ private fun DirectLookPane(
                 )
             }
 
-            is PreviewContent.StreamedMedia -> if (VlcPlayback.available) {
+            is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 TrackLanguageStreamPlayer(file = file, content = current)
             } else {
                 StreamState(
@@ -658,11 +659,12 @@ private class TrackLanguages(
 )
 
 @Composable
-private fun TrackLanguagePlayer(mrl: String, isAudio: Boolean) {
+private fun TrackLanguagePlayer(mrl: String, isAudio: Boolean, title: String = "") {
     val languages = rememberTrackLanguages()
     DesktopMediaPlayer(
         mrl = mrl,
         isAudio = isAudio,
+        title = title,
         preferredAudioLanguage = languages.audio,
         preferredSubtitleLanguage = languages.subtitle,
         onPreferredAudioLanguage = languages.onAudio,

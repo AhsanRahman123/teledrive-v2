@@ -15,7 +15,7 @@ class ShaderPlanTest {
 
     @Test
     fun `none preset resolves to an empty plan`() {
-        val plan = buildShaderPlan(ShaderPreset.NONE, emptyList(), temp.root)
+        val plan = buildShaderPlan(ShaderPreset.NONE, emptyList(), listOf(temp.root))
         assertTrue(plan.isEmpty)
         assertTrue(plan.missing.isEmpty())
     }
@@ -23,7 +23,7 @@ class ShaderPlanTest {
     @Test
     fun `installed preset files resolve in order, missing ones are named`() {
         File(temp.root, "Anime4K_Restore_CNN_M.glsl").writeText("// shader")
-        val plan = buildShaderPlan(ShaderPreset.RESTORE_UPSCALE_M, emptyList(), temp.root)
+        val plan = buildShaderPlan(ShaderPreset.RESTORE_UPSCALE_M, emptyList(), listOf(temp.root))
         assertEquals(listOf("Anime4K_Restore_CNN_M.glsl"), plan.files.map { it.name })
         assertEquals(listOf("Anime4K_Upscale_CNN_x2_M.glsl"), plan.missing)
         assertTrue(plan.files.single().path.endsWith("Anime4K_Restore_CNN_M.glsl"))

@@ -76,15 +76,15 @@ internal data class ShaderPlan(
 internal fun buildShaderPlan(
     preset: ShaderPreset,
     customFiles: List<String>,
-    shadersDir: File
+    shadersDirs: List<File>
 ): ShaderPlan {
     val wanted = preset.shaderFiles + customFiles
     val files = mutableListOf<ShaderFile>()
     val missing = mutableListOf<String>()
     for (name in wanted) {
-        val file = File(shadersDir, name)
-        if (file.isFile) {
-            files += ShaderFile(name = name, path = file.absolutePath)
+        val found = shadersDirs.map { File(it, name) }.firstOrNull { it.isFile }
+        if (found != null) {
+            files += ShaderFile(name = name, path = found.absolutePath)
         } else {
             missing += name
         }

@@ -90,6 +90,7 @@ import com.drdisagree.teledrive.desktop.viewer.ViewerKind
 import com.drdisagree.teledrive.desktop.viewer.ViewerSession
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
@@ -468,6 +469,7 @@ private fun PreviewPane(
     val urlOpener = LocalUrlOpener.current
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
+    val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
 
     // Spec §0.7 resource handover: this pane's heavy content (player, image,
     // document hand-off, text, archive) may only live while the pane owns the
@@ -580,14 +582,17 @@ private fun PreviewPane(
                 }
             }
 
-            is PreviewContent.LocalMedia -> if (VlcPlayback.available) {
+            is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 DesktopMediaPlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
+                    title = file.name,
                     preferredAudioLanguage = preferredAudioLanguage,
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
+                    backgroundPlayback = backgroundPlayback,
+                    onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onControlsVisibilityChange = onPlayerControlsVisibilityChange
                 )
             } else {
@@ -606,7 +611,7 @@ private fun PreviewPane(
                 snackbarHostState = snackbarHostState
             )
 
-            is PreviewContent.StreamedMedia -> if (VlcPlayback.available) {
+            is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 InlineStreamPlayer(
                     file = file,
                     content = current,
@@ -614,6 +619,8 @@ private fun PreviewPane(
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
+                    backgroundPlayback = backgroundPlayback,
+                    onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onControlsVisibilityChange = onPlayerControlsVisibilityChange
                 )
             } else {
@@ -758,6 +765,8 @@ internal fun InlineStreamPlayer(
     preferredSubtitleLanguage: String,
     onPreferredAudioLanguage: (String) -> Unit,
     onPreferredSubtitleLanguage: (String) -> Unit,
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val streamServer = koinInject<MediaStreamServer>()
@@ -786,10 +795,13 @@ internal fun InlineStreamPlayer(
     DesktopMediaPlayer(
         mrl = url,
         isAudio = content.isAudio,
+        title = file.name,
         preferredAudioLanguage = preferredAudioLanguage,
         preferredSubtitleLanguage = preferredSubtitleLanguage,
         onPreferredAudioLanguage = onPreferredAudioLanguage,
         onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
+        backgroundPlayback = backgroundPlayback,
+        onBackgroundPlaybackChange = onBackgroundPlaybackChange,
         onControlsVisibilityChange = onControlsVisibilityChange
     )
 }
