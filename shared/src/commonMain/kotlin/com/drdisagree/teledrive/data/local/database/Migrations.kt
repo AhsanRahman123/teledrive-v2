@@ -33,6 +33,41 @@ val MIGRATION_18_19 = object : Migration(18, 19) {
     }
 }
 
+// Thumbnail policy/job substrate (Phase 1 item 3, ported from the
+// modified line). Numbering note: in the modified line these CREATE
+// TABLEs were its MIGRATION_18_19, because thumbnails ran before the
+// remote-missing mark there. The v2 train runs integrity ->
+// remoteMissing -> thumbnails, so here they are MIGRATION_19_20.
+// Contents are the modified line's verbatim; only the number
+// differs. Do not "correct" the number back.
+val MIGRATION_19_20 = object : Migration(19, 20) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS thumbnail_policies (" +
+                "targetType TEXT NOT NULL, " +
+                "targetId TEXT NOT NULL, " +
+                "policy TEXT NOT NULL, " +
+                "changedAt INTEGER NOT NULL, " +
+                "PRIMARY KEY(targetType, targetId))"
+        )
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_thumbnail_policies_targetId " +
+                "ON thumbnail_policies(targetId)"
+        )
+        connection.execSQL(
+            "CREATE TABLE IF NOT EXISTS thumbnail_jobs (" +
+                "fileId TEXT NOT NULL PRIMARY KEY, " +
+                "queuedAt INTEGER NOT NULL, " +
+                "attempts INTEGER NOT NULL, " +
+                "force INTEGER NOT NULL)"
+        )
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_thumbnail_jobs_queuedAt " +
+                "ON thumbnail_jobs(queuedAt)"
+        )
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")
