@@ -14,7 +14,7 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v5
       - name: Generate resource accessors
-        run: ./gradlew :ui:generateResourceAccessorsForCommonMain --console=plain
+        run: ./gradlew :ui:compileKotlinDesktop --console=plain
       - name: Upload generated sources
         uses: actions/upload-artifact@v7
         with:
