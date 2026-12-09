@@ -73,4 +73,5 @@ object PreferenceKeys {
     val DEBUG_LOGGING = booleanPreferencesKey("debug_logging")
     val SEARCH_RANK_FREQUENT_FIRST = booleanPreferencesKey("search_rank_frequent_first")
     val FOLDER_VIEW_MEMORY = stringPreferencesKey("folder_view_memory")
+    val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
 }

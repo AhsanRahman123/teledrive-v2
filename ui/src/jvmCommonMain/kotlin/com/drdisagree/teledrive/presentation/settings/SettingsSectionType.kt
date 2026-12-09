@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -23,6 +24,8 @@ import com.drdisagree.teledrive.resources.settings_section_advanced_subtitle
 import com.drdisagree.teledrive.resources.settings_section_advanced_title
 import com.drdisagree.teledrive.resources.settings_section_diagnostics_subtitle
 import com.drdisagree.teledrive.resources.settings_section_diagnostics_title
+import com.drdisagree.teledrive.resources.settings_section_keyboard_subtitle
+import com.drdisagree.teledrive.resources.settings_section_keyboard_title
 import com.drdisagree.teledrive.resources.settings_section_appearance_subtitle
 import com.drdisagree.teledrive.resources.settings_section_appearance_title
 import com.drdisagree.teledrive.resources.settings_section_backup_subtitle
@@ -77,6 +80,11 @@ enum class SettingsSectionType(
         Res.string.settings_section_playback_title,
         Res.string.settings_section_playback_subtitle,
         Icons.Filled.PlayCircle
+    ),
+    KEYBOARD(
+        Res.string.settings_section_keyboard_title,
+        Res.string.settings_section_keyboard_subtitle,
+        Icons.Filled.Keyboard
     ),
     NOTIFICATIONS(
         Res.string.settings_section_notifications_title,

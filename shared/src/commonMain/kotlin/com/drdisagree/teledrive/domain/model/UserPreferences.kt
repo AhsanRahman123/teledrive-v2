@@ -63,6 +63,9 @@ data class UserPreferences(
     /** Per-folder view/sort/scroll memory (Part 2), encoded by [FolderViewMemory]. */
     val folderViewMemory: String = "",
 
+    /** Shortcut overrides (Part 2), encoded by [ShortcutCatalog]. */
+    val shortcutOverrides: String = "",
+
     val updateCheckEnabled: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
     val notifiedUpdateVersion: String = "",

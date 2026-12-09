@@ -97,7 +97,11 @@ import com.drdisagree.teledrive.presentation.navigation.AppNavHost
 import com.drdisagree.teledrive.presentation.navigation.BottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
 import com.drdisagree.teledrive.core.publish.PublishScheduler
+import com.drdisagree.teledrive.domain.model.KeyChord
+import com.drdisagree.teledrive.domain.model.ShortcutCatalog
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.presentation.components.CommandPalette
 import com.drdisagree.teledrive.presentation.components.ShellCommand
 import com.drdisagree.teledrive.presentation.navigation.Route
@@ -306,6 +310,11 @@ private fun MainScaffold(
     // and the shortcuts are keyboard-chord based. Commands are built
     // here because this is where the NavController and the queue live.
     var showPalette by remember { mutableStateOf(false) }
+    val settingsRepository = koinInject<SettingsRepository>()
+    val appPreferences by settingsRepository.preferences.collectAsStateWithLifecycle()
+    val shortcutMap = remember(appPreferences.shortcutOverrides) {
+        ShortcutCatalog.effective(appPreferences.shortcutOverrides)
+    }
     val transferRepository = koinInject<TransferRepository>()
     val publishScheduler = koinInject<PublishScheduler>()
     val paletteScope = rememberCoroutineScope()
@@ -346,13 +355,21 @@ private fun MainScaffold(
 
     Box(
         modifier = Modifier.onPreviewKeyEvent { event ->
-            if (useRail && event.type == KeyEventType.KeyDown && event.isCtrlPressed &&
-                (event.key == Key.K || (event.key == Key.P && event.isShiftPressed))
-            ) {
-                showPalette = true
-                true
-            } else {
-                false
+            if (!useRail || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val chord = event.toChord() ?: return@onPreviewKeyEvent false
+            // Dispatch through the remappable registry (Part 2). The
+            // palette also keeps its second named surface, Ctrl+Shift+P.
+            when (shortcutMap.entries.firstOrNull { it.value == chord }?.key) {
+                ShortcutCatalog.OPEN_PALETTE -> {
+                    showPalette = true
+                    true
+                }
+                else -> if (chord == PALETTE_ALIAS_CHORD) {
+                    showPalette = true
+                    true
+                } else {
+                    false
+                }
             }
         }
     ) {
@@ -625,6 +642,9 @@ private fun navigateTopLevel(
         launchSingleTop = true
     }
 }
+
+/** The command palette's second named surface (spec Part 2), beside its remappable binding. */
+private val PALETTE_ALIAS_CHORD = KeyChord("P", ctrl = true, shift = true)
 
 private const val BAR_SLIDE_MS = 450
 

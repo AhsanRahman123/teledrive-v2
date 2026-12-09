@@ -21,6 +21,32 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.drdisagree.teledrive.domain.model.ShortcutCatalog
+import com.drdisagree.teledrive.presentation.keyboard.toChord
+import com.drdisagree.teledrive.resources.keyboard_clear
+import com.drdisagree.teledrive.resources.keyboard_command_close_tab
+import com.drdisagree.teledrive.resources.keyboard_command_new_tab
+import com.drdisagree.teledrive.resources.keyboard_command_open_palette
+import com.drdisagree.teledrive.resources.keyboard_command_redo
+import com.drdisagree.teledrive.resources.keyboard_command_reopen_closed_tab
+import com.drdisagree.teledrive.resources.keyboard_command_undo
+import com.drdisagree.teledrive.resources.keyboard_conflict
+import com.drdisagree.teledrive.resources.keyboard_press_key
+import com.drdisagree.teledrive.resources.keyboard_reset_all
+import com.drdisagree.teledrive.resources.keyboard_search_hint
+import com.drdisagree.teledrive.resources.keyboard_unassigned
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -314,6 +340,8 @@ fun SettingsSectionScreen(
                     onOpenProxy = onOpenProxy
                 )
                 SettingsSectionType.DIAGNOSTICS -> DiagnosticsSection(viewModel)
+
+                SettingsSectionType.KEYBOARD -> KeyboardShortcutsSection(state, viewModel)
 
                 SettingsSectionType.ABOUT -> AboutSection(state, viewModel)
             }
@@ -1262,6 +1290,151 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
                 }
             )
         }
+    }
+}
+
+/**
+ * Settings > Keyboard shortcuts (spec Part 2): every shell command in
+ * the one registry, searchable, each binding recordable, clearable, and
+ * resettable; chords claimed by two commands are shown as conflicts.
+ */
+@Composable
+private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+    val prefs = state.preferences
+    val effective = remember(prefs.shortcutOverrides) {
+        ShortcutCatalog.effective(prefs.shortcutOverrides)
+    }
+    val conflicts = remember(effective) { ShortcutCatalog.conflicts(effective) }
+    val labels = mapOf(
+        ShortcutCatalog.OPEN_PALETTE to stringResource(Res.string.keyboard_command_open_palette),
+        ShortcutCatalog.NEW_TAB to stringResource(Res.string.keyboard_command_new_tab),
+        ShortcutCatalog.CLOSE_TAB to stringResource(Res.string.keyboard_command_close_tab),
+        ShortcutCatalog.REOPEN_CLOSED_TAB to
+            stringResource(Res.string.keyboard_command_reopen_closed_tab),
+        ShortcutCatalog.UNDO_FILE_OPERATION to stringResource(Res.string.keyboard_command_undo),
+        ShortcutCatalog.REDO_FILE_OPERATION to stringResource(Res.string.keyboard_command_redo)
+    )
+    var query by remember { mutableStateOf("") }
+    var recordingId by remember { mutableStateOf<String?>(null) }
+    val visible = ShortcutCatalog.commands.filter { command ->
+        query.isBlank() || labels[command.id]?.contains(query, ignoreCase = true) == true
+    }
+
+    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(stringResource(Res.string.keyboard_search_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+        SettingsGroup {
+            visible.forEach { command ->
+                add {
+                    val chord = effective[command.id]
+                    val conflictNames = chord?.let { conflicts[it] }
+                        ?.filter { it != command.id }
+                        ?.mapNotNull { labels[it] }
+                        .orEmpty()
+                    val recording = recordingId == command.id
+                    val focusRequester = remember(command.id) { FocusRequester() }
+                    LaunchedEffect(recording) {
+                        if (recording) focusRequester.requestFocus()
+                    }
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = labels[command.id] ?: command.id,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .focusRequester(focusRequester)
+                                    .focusable()
+                                    .onPreviewKeyEvent { event ->
+                                        if (!recording || event.type != KeyEventType.KeyDown) {
+                                            false
+                                        } else if (event.key == Key.Escape) {
+                                            recordingId = null
+                                            true
+                                        } else {
+                                            val captured = event.toChord()
+                                            if (captured == null) {
+                                                false
+                                            } else {
+                                                viewModel.update { current ->
+                                                    current.copy(
+                                                        shortcutOverrides =
+                                                        ShortcutCatalog.withOverride(
+                                                            current.shortcutOverrides,
+                                                            command.id,
+                                                            captured
+                                                        )
+                                                    )
+                                                }
+                                                recordingId = null
+                                                true
+                                            }
+                                        }
+                                    }
+                                    .border(
+                                        1.dp,
+                                        if (conflictNames.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.outline
+                                        },
+                                        MaterialTheme.shapes.small
+                                    )
+                                    .clickable { recordingId = command.id }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        recording -> stringResource(Res.string.keyboard_press_key)
+                                        chord != null -> chord.display()
+                                        else -> stringResource(Res.string.keyboard_unassigned)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            if (chord != null) {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.update { current ->
+                                            current.copy(
+                                                shortcutOverrides = ShortcutCatalog.withOverride(
+                                                    current.shortcutOverrides, command.id, null
+                                                )
+                                            )
+                                        }
+                                    }
+                                ) { Text(stringResource(Res.string.keyboard_clear)) }
+                            }
+                        }
+                        if (conflictNames.isNotEmpty()) {
+                            Text(
+                                text = stringResource(
+                                    Res.string.keyboard_conflict,
+                                    conflictNames.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        TextButton(
+            onClick = { viewModel.update { it.copy(shortcutOverrides = "") } }
+        ) { Text(stringResource(Res.string.keyboard_reset_all)) }
     }
 }
 
