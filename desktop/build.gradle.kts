@@ -56,6 +56,15 @@ dependencies {
     implementation(libs.koin.compose)
     implementation(libs.jna.platform)
     implementation(libs.vlcj)
+    // Phase 8 (Archives): the P7-proven engine set — SevenZipJBinding for
+    // unencrypted formats + split volumes, Commons Compress for encrypted
+    // 7z and two-stage tar.*, zip4j for encrypted ZIP.
+    implementation(libs.sevenzipjbinding)
+    implementation(libs.sevenzipjbinding.all.platforms)
+    implementation(libs.commons.compress)
+    implementation(libs.xz)
+    implementation(libs.zstd.jni)
+    implementation(libs.zip4j)
     implementation(libs.metadata.extractor)
     implementation(libs.coil.svg)
     implementation(libs.kotlinx.serialization.json)

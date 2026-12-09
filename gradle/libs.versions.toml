@@ -36,6 +36,14 @@ biometric = "1.1.0"
 documentfile = "1.1.0"
 exifinterface = "1.4.2"
 zip4j = "2.11.6"
+# Phase 8 (Archives): the P7-proven engine set. SevenZipJBinding is pinned to
+# the exact build the P7 probe proved on Pranto's PC (16.02-2.01); Commons
+# Compress to the probe's 1.27.1. xz/zstd-jni are Commons Compress's optional
+# codec backends for the two-stage tar.xz / tar.zst opens.
+sevenzipjbinding = "16.02-2.01"
+commonsCompress = "1.27.1"
+xz = "1.10"
+zstdJni = "1.5.7-29"
 tdlib = "1.8.56"
 tdlight = "3.5.5+td.1.8.66"
 #noinspection UnusedVersionCatalogEntry
@@ -123,6 +131,11 @@ androidx-biometric = { group = "androidx.biometric", name = "biometric", version
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
+sevenzipjbinding = { group = "net.sf.sevenzipjbinding", name = "sevenzipjbinding", version.ref = "sevenzipjbinding" }
+sevenzipjbinding-all-platforms = { group = "net.sf.sevenzipjbinding", name = "sevenzipjbinding-all-platforms", version.ref = "sevenzipjbinding" }
+commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
+xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
+zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJni" }
 tdlib = { group = "com.github.tdlibx", name = "td", version.ref = "tdlib" }
 tdlight-java = { group = "it.tdlight", name = "tdlight-java", version.ref = "tdlight" }
 cmp-material3 = { group = "org.jetbrains.compose.material3", name = "material3", version.ref = "cmpMaterial3" }
