@@ -4,6 +4,8 @@ data class FileQuerySpec(
     val chatId: Long? = null,
     val folderId: String? = null,
     val filterByFolder: Boolean = false,
+    /** With [filterByFolder], widen the folder test to the folder's whole subtree (§3.2 scopes). */
+    val includeSubfolders: Boolean = false,
     val categories: List<FileCategory> = emptyList(),
     val nameQuery: String? = null,
     val extension: String? = null,

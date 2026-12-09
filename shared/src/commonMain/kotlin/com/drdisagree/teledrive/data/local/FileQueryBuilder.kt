@@ -34,6 +34,9 @@ object FileQueryBuilder {
     private fun query(projection: String, spec: FileQuerySpec): RoomRawQuery {
         val where = StringBuilder("trashedAt IS NULL")
         val args = mutableListOf<Any>()
+        // Arguments bound by the WITH prefix come first in the SQL, so
+        // they are collected separately and prepended at the end.
+        val prefixArgs = mutableListOf<Any>()
         val trees = mutableListOf<String>()
 
         val chatId = spec.chatId
@@ -46,6 +49,14 @@ object FileQueryBuilder {
         if (spec.filterByFolder) {
             if (folderId == null) {
                 where.append(" AND folderId IS NULL")
+            } else if (spec.includeSubfolders) {
+                trees += "scope_folders(id) AS (" +
+                        "SELECT id FROM folders WHERE id = ? " +
+                        "UNION " +
+                        "SELECT folders.id FROM folders " +
+                        "JOIN scope_folders ON folders.parentId = scope_folders.id)"
+                prefixArgs.add(folderId)
+                where.append(" AND folderId IN (SELECT id FROM scope_folders)")
             } else {
                 where.append(" AND folderId = ?")
                 args.add(folderId)
@@ -117,7 +128,7 @@ object FileQueryBuilder {
         val sql = prefix + "SELECT $projection FROM files WHERE $where " +
                 "ORDER BY $orderColumn $direction, id ASC"
         return RoomRawQuery(sql) { statement ->
-            args.forEachIndexed { index, value ->
+            (prefixArgs + args).forEachIndexed { index, value ->
                 when (value) {
                     is String -> statement.bindText(index + 1, value)
                     is Long -> statement.bindLong(index + 1, value)
