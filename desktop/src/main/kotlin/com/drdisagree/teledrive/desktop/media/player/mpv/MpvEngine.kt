@@ -50,7 +50,17 @@ internal data class MpvPlaybackState(
     val audioTracks: List<MpvTrack> = emptyList(),
     val subtitleTracks: List<MpvTrack> = emptyList(),
     val ended: Boolean = false,
-    val recoveries: Int = 0
+    val recoveries: Int = 0,
+    /** Position inside the mpv playlist (-1 when no playlist is loaded).
+     *  The audio service keeps a two-entry playlist — current + the
+     *  PlaybackOrder-chosen next — so the advance is gapless and a move
+     *  to position 1 is the service's cue to refill the tail. */
+    val playlistPos: Int = -1,
+    val playlistCount: Int = 0,
+    /** Embedded tag metadata of the playing file, when the file has any. */
+    val mediaTitle: String = "",
+    val mediaArtist: String = "",
+    val mediaAlbum: String = ""
 )
 
 /**
@@ -102,6 +112,29 @@ internal class MpvEngine(
     private var lastPollAtMs = 0L
     private var presentedAccum = 0.0
 
+    /**
+     * Creates the mpv context with no video output at all — the audio
+     * player's form (Phase 5 workstream B). No window handle is needed:
+     * the engine lives in the process-lifetime audio service, so playback
+     * survives the player surface being closed (background playback).
+     * `gapless-audio` is on: with the two-entry playlist the service
+     * maintains, track changes are gapless (spec §7.1).
+     */
+    fun startHeadless() {
+        executor.execute {
+            if (destroyed || ctx != null) return@execute
+            val created = lib.mpv_create()
+            if (created == null) {
+                _state.value = _state.value.copy(failed = true)
+                return@execute
+            }
+            lib.mpv_set_option_string(created, "vo", "null")
+            lib.mpv_set_option_string(created, "vid", "no")
+            lib.mpv_set_option_string(created, "gapless-audio", "yes")
+            finishInit(created)
+        }
+    }
+
     /** Creates the mpv context bound to [canvas]'s native window. */
     fun start(canvas: Canvas) {
         executor.execute {
@@ -120,30 +153,39 @@ internal class MpvEngine(
             lib.mpv_set_option_string(created, "wid", wid.toString())
             lib.mpv_set_option_string(created, "hwdec", "auto-safe")
             lib.mpv_set_option_string(created, "vo", "gpu")
-            lib.mpv_set_option_string(created, "msg-level", "all=warn")
-            lib.mpv_set_option_string(created, "osd-level", "0")
-            lib.mpv_set_option_string(created, "input-default-bindings", "no")
-            lib.mpv_set_option_string(created, "input-vo-keyboard", "no")
-            lib.mpv_set_option_string(created, "cache", "yes")
-            lib.mpv_set_option_string(created, "volume-max", "150")
-            lib.mpv_set_option_string(created, "keep-open", "no")
-            if (lib.mpv_initialize(created) != 0) {
-                SafeLog.w(TAG, "mpv_initialize failed")
-                _state.value = _state.value.copy(failed = true)
-                return@execute
-            }
-            ctx = created
-            _state.value = _state.value.copy(ready = true)
-            pendingMrl?.let { mrl ->
-                loadNow(mrl, pendingStartMs)
-                pendingMrl = null
-                pendingStartMs = 0L
-            }
-            executor.scheduleAtFixedRate(
-                { runCatching { poll() } },
-                POLL_MS, POLL_MS, TimeUnit.MILLISECONDS
-            )
+            finishInit(created)
         }
+    }
+
+    /** Shared tail of [start] / [startHeadless]: options that must be set
+     *  before initialise, then the pending-load drain and the poll loop. */
+    private fun finishInit(created: Pointer) {
+        lib.mpv_set_option_string(created, "msg-level", "all=warn")
+        lib.mpv_set_option_string(created, "osd-level", "0")
+        lib.mpv_set_option_string(created, "input-default-bindings", "no")
+        lib.mpv_set_option_string(created, "input-vo-keyboard", "no")
+        lib.mpv_set_option_string(created, "cache", "yes")
+        // 200, not 150: the audio player boosts above 100% (spec
+        // §7.1, Pranto's demonstration video). The video UI still
+        // caps its own slider at 150.
+        lib.mpv_set_option_string(created, "volume-max", "200")
+        lib.mpv_set_option_string(created, "keep-open", "no")
+        if (lib.mpv_initialize(created) != 0) {
+            SafeLog.w(TAG, "mpv_initialize failed")
+            _state.value = _state.value.copy(failed = true)
+            return
+        }
+        ctx = created
+        _state.value = _state.value.copy(ready = true)
+        pendingMrl?.let { mrl ->
+            loadNow(mrl, pendingStartMs)
+            pendingMrl = null
+            pendingStartMs = 0L
+        }
+        executor.scheduleAtFixedRate(
+            { runCatching { poll() } },
+            POLL_MS, POLL_MS, TimeUnit.MILLISECONDS
+        )
     }
 
     private fun awaitWid(canvas: Canvas): Long {
@@ -199,7 +241,61 @@ internal class MpvEngine(
     }
 
     fun setVolume(volume: Int) = submit { context ->
-        setProperty(context, "volume", volume.coerceIn(0, 150).toString())
+        setProperty(context, "volume", volume.coerceIn(0, 200).toString())
+    }
+
+    // -- Playlist (audio service): the service keeps [current, next] in
+    //    the mpv playlist so the advance between them is gapless, while
+    //    PlaybackOrder — not mpv — decides what "next" is. --
+
+    /** Replaces the whole playlist with [mrls] and starts at [startPos]. */
+    fun loadPlaylist(mrls: List<String>, startPos: Int = 0) {
+        executor.execute {
+            if (destroyed) return@execute
+            val context = ctx ?: run {
+                // Headless engines initialise fast; if a load raced the
+                // init, keep the first entry as the pending single load.
+                pendingMrl = mrls.getOrNull(startPos) ?: mrls.firstOrNull()
+                return@execute
+            }
+            if (mrls.isEmpty()) return@execute
+            currentMrl = mrls.getOrElse(startPos) { mrls.first() }
+            wasEnded = false
+            presentedAccum = 0.0
+            watchdog.onLoadStarted()
+            mrls.forEachIndexed { index, mrl ->
+                command(context, "loadfile", mrl, if (index == 0) "replace" else "append")
+            }
+            if (startPos > 0) {
+                setProperty(context, "playlist-pos", startPos.toString())
+            }
+            setProperty(context, "pause", "no")
+            _state.value = _state.value.copy(ended = false, recoveries = 0)
+        }
+    }
+
+    /** Appends one entry to the playlist tail (the gapless refill). */
+    fun playlistAppend(mrl: String) = submit { context ->
+        command(context, "loadfile", mrl, "append")
+    }
+
+    /** Removes the playlist entry at [index] (the finished head entry,
+     *  after a gapless advance shifted the window forward). */
+    fun playlistRemove(index: Int) = submit { context ->
+        command(context, "playlist-remove", index.toString())
+    }
+
+    /** Jumps to the playlist entry at [index] and plays it. */
+    fun playlistPlayIndex(index: Int) = submit { context ->
+        setProperty(context, "playlist-pos", index.toString())
+        setProperty(context, "pause", "no")
+    }
+
+    /** Replaces the whole audio-filter chain in one property write —
+     *  effects, loudness and the karaoke reducer compose into one chain
+     *  (see AudioFilterChain). An empty chain clears all filters. */
+    fun setAudioFilterChain(chain: String) = submit { context ->
+        setProperty(context, "af", chain)
     }
 
     fun setMuted(muted: Boolean) = submit { context ->
@@ -347,7 +443,12 @@ internal class MpvEngine(
             audioTracks = tracks.filter { it.type == "audio" },
             subtitleTracks = tracks.filter { it.type == "sub" },
             ended = eof,
-            recoveries = watchdog.recoveriesUsed()
+            recoveries = watchdog.recoveriesUsed(),
+            playlistPos = property(context, "playlist-pos")?.toIntOrNull() ?: -1,
+            playlistCount = property(context, "playlist-count")?.toIntOrNull() ?: 0,
+            mediaTitle = property(context, "metadata/title").orEmpty(),
+            mediaArtist = property(context, "metadata/artist").orEmpty(),
+            mediaAlbum = property(context, "metadata/album").orEmpty()
         )
 
         if (eof && !wasEnded) {
