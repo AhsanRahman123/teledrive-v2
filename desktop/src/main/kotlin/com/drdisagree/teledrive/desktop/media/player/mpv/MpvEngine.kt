@@ -291,6 +291,12 @@ internal class MpvEngine(
         setProperty(context, "pause", "no")
     }
 
+    /** Stops playback and clears the playlist (explicit close from the
+     *  mini player — the engine itself stays alive for the next song). */
+    fun stopPlayback() = submit { context ->
+        command(context, "stop")
+    }
+
     /** Replaces the whole audio-filter chain in one property write —
      *  effects, loudness and the karaoke reducer compose into one chain
      *  (see AudioFilterChain). An empty chain clears all filters. */

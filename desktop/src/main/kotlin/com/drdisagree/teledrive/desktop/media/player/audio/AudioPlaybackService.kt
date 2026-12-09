@@ -1,0 +1,407 @@
+package com.drdisagree.teledrive.desktop.media.player.audio
+
+import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlaybackState
+import com.drdisagree.teledrive.desktop.media.player.mpv.PlaybackOrder
+import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** One playable entry of the audio queue: a TeleDrive file. The actual
+ *  stream/local address is resolved lazily through [AudioPlaybackService
+ *  .mrlResolver] — the stream server serves one file at a time, so
+ *  addresses are only minted for the current and the next track. */
+data class AudioQueueItem(
+    val fileId: String,
+    val title: String,
+    val durationMs: Long = 0L
+)
+
+data class AudioSessionState(
+    val queue: List<AudioQueueItem> = emptyList(),
+    val currentIndex: Int = -1,
+    val shuffle: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val finished: Boolean = false,
+    /** Effects (spec §7.1), composed into one filter chain. */
+    val effectPreset: AudioEffectPreset = AudioEffectPreset.FLAT,
+    val savedPresetName: String? = null,
+    val loudnessNormalization: Boolean = false,
+    val karaokeQuick: Boolean = false,
+    val pitchPercent: Int = 100,
+    val podcastMode: Boolean = false
+) {
+    val currentItem: AudioQueueItem? get() = queue.getOrNull(currentIndex)
+    val hasSession: Boolean get() = queue.isNotEmpty() && currentIndex >= 0
+}
+
+/**
+ * The desktop audio player session (Phase 5 workstream B).
+ *
+ * This service — not a composable — owns the headless libmpv engine,
+ * so the song keeps playing when the player surface closes
+ * (background playback, spec §7.1) and the mini player in the shell
+ * can always reach it again. It is a process-lifetime singleton: the
+ * §0.7 viewer-session seam still governs the *preview surface*, but
+ * the audio pipeline's owner is this service, and a surface closing
+ * never destroys it. Only an explicit stop (the mini player's close
+ * button) ends the session.
+ *
+ * Gapless: the engine's playlist always holds [current, next], where
+ * "next" is chosen by the same [PlaybackOrder] the video player uses
+ * (queue order reuse). When mpv advances to position 1 by itself, the
+ * service shifts the window: the finished head is removed and the
+ * following track is appended — the advance itself never reloads.
+ */
+class AudioPlaybackService internal constructor(
+    private val engineFactory: () -> MpvEngine?
+) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _session = MutableStateFlow(AudioSessionState())
+    val session: StateFlow<AudioSessionState> = _session.asStateFlow()
+
+    private val _engineState = MutableStateFlow(MpvPlaybackState())
+    val engineState: StateFlow<MpvPlaybackState> = _engineState.asStateFlow()
+
+    private var engine: MpvEngine? = null
+    private var order: PlaybackOrder = PlaybackOrder(0)
+    private var pendingNextIndex: Int? = null
+    private var watchersStarted = false
+
+    /**
+     * Resolves a queued file's playable address. The host (preview /
+     * DirectLook) registers this: local files resolve to their path,
+     * streamed files to a freshly served stream-server URL. Kept after
+     * the host surface closes — that is what lets a background queue
+     * advance to its next track.
+     */
+    @Volatile
+    var mrlResolver: (suspend (fileId: String) -> String?)? = null
+
+    val available: Boolean get() = MpvPlayback.available
+
+    private fun ensureEngine(): MpvEngine? {
+        engine?.let { return it }
+        val created = engineFactory() ?: return null
+        engine = created
+        created.onEnded = { onEngineEnded() }
+        created.startHeadless()
+        if (!watchersStarted) {
+            watchersStarted = true
+            scope.launch {
+                created.state.collect { state -> _engineState.value = state }
+            }
+            scope.launch {
+                created.state.map { it.playlistPos }.distinctUntilChanged()
+                    .collect { pos -> if (pos == 1) onGaplessAdvance() }
+            }
+            scope.launch {
+                created.state.map { it.recoveries }.distinctUntilChanged()
+                    .collect { count -> if (count > 0) onEngineRecovered() }
+            }
+        }
+        return created
+    }
+
+    // -- Queue control. --
+
+    fun playQueue(items: List<AudioQueueItem>, startIndex: Int) {
+        if (items.isEmpty()) return
+        val start = startIndex.coerceIn(0, items.lastIndex)
+        val previous = _session.value
+        order = PlaybackOrder(items.size).also {
+            it.shuffle = previous.shuffle
+            it.repeatMode = previous.repeatMode
+        }
+        _session.value = previous.copy(
+            queue = items,
+            currentIndex = start,
+            finished = false
+        )
+        scope.launch { loadWindow(start) }
+    }
+
+    /** Keeps the session (same queue) but restarts at [index] — a
+     *  click on a queue row. */
+    fun jumpTo(index: Int) {
+        val state = _session.value
+        if (index !in state.queue.indices) return
+        order.resetShuffleHistory()
+        _session.value = state.copy(currentIndex = index, finished = false)
+        scope.launch { loadWindow(index) }
+    }
+
+    fun next() {
+        val state = _session.value
+        if (!state.hasSession) return
+        val target = order.onNext(state.currentIndex) ?: return
+        if (target == pendingNextIndex) {
+            // Already loaded behind the current track: just advance.
+            ensureEngine()?.playlistPlayIndex(1)
+        } else {
+            jumpTo(target)
+        }
+    }
+
+    fun previous() {
+        val state = _session.value
+        if (!state.hasSession) return
+        // Past the first few seconds, "previous" restarts the song —
+        // the standard player behaviour.
+        if (_engineState.value.positionMs > 3_000) {
+            ensureEngine()?.seekTo(0)
+            return
+        }
+        val target = order.onPrevious(state.currentIndex) ?: run {
+            ensureEngine()?.seekTo(0)
+            return
+        }
+        jumpTo(target)
+    }
+
+    fun moveItem(from: Int, to: Int) {
+        val state = _session.value
+        if (from !in state.queue.indices || to !in state.queue.indices || from == to) return
+        val queue = state.queue.toMutableList()
+        val item = queue.removeAt(from)
+        queue.add(to, item)
+        val newCurrent = when {
+            state.currentIndex == from -> to
+            from < state.currentIndex && to >= state.currentIndex -> state.currentIndex - 1
+            from > state.currentIndex && to <= state.currentIndex -> state.currentIndex + 1
+            else -> state.currentIndex
+        }
+        order = PlaybackOrder(queue.size).also {
+            it.shuffle = state.shuffle
+            it.repeatMode = state.repeatMode
+        }
+        _session.value = state.copy(queue = queue, currentIndex = newCurrent)
+        // Reordering never restarts the playing track: only the
+        // preloaded next entry is rebuilt.
+        resyncNext()
+    }
+
+    fun removeItem(index: Int) {
+        val state = _session.value
+        if (index !in state.queue.indices) return
+        val queue = state.queue.filterIndexed { i, _ -> i != index }
+        if (queue.isEmpty()) {
+            stop()
+            return
+        }
+        val newCurrent = when {
+            index < state.currentIndex -> state.currentIndex - 1
+            index == state.currentIndex -> minOf(index, queue.lastIndex)
+            else -> state.currentIndex
+        }
+        order = PlaybackOrder(queue.size).also {
+            it.shuffle = state.shuffle
+            it.repeatMode = state.repeatMode
+        }
+        _session.value = state.copy(queue = queue, currentIndex = newCurrent)
+        if (index == state.currentIndex) {
+            scope.launch { loadWindow(newCurrent) }
+        } else {
+            resyncNext()
+        }
+    }
+
+    /** Drops the preloaded next entry (it may no longer be the right
+     *  one after a queue edit) and preloads the correct one. */
+    private fun resyncNext() {
+        val engine = engine ?: return
+        if (_engineState.value.playlistCount > 1 && _engineState.value.playlistPos == 0) {
+            engine.playlistRemove(1)
+            pendingNextIndex = null
+        }
+        scope.launch { refreshNext() }
+    }
+
+    fun appendItem(item: AudioQueueItem) {
+        val state = _session.value
+        val queue = state.queue + item
+        order = PlaybackOrder(queue.size).also {
+            it.shuffle = state.shuffle
+            it.repeatMode = state.repeatMode
+        }
+        _session.value = state.copy(queue = queue)
+        scope.launch { refreshNext() }
+    }
+
+    fun setShuffle(shuffle: Boolean) {
+        order.shuffle = shuffle
+        _session.value = _session.value.copy(shuffle = shuffle)
+        scope.launch { refreshNext() }
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        order.repeatMode = mode
+        _session.value = _session.value.copy(repeatMode = mode)
+        ensureEngine()?.setLoopFile(mode == RepeatMode.ONE)
+        scope.launch { refreshNext() }
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_session.value.repeatMode) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        setRepeatMode(next)
+    }
+
+    /** Explicit close: stops the engine and clears the session. */
+    fun stop() {
+        ensureEngine()?.stopPlayback()
+        pendingNextIndex = null
+        _session.value = AudioSessionState(
+            shuffle = _session.value.shuffle,
+            repeatMode = _session.value.repeatMode
+        )
+    }
+
+    fun isPlayingFile(fileId: String): Boolean =
+        _session.value.currentItem?.fileId == fileId && !_session.value.finished
+
+    // -- Transport (instant controls: every call submits at once). --
+
+    fun togglePlay() {
+        val engine = ensureEngine() ?: return
+        if (_session.value.finished) {
+            val index = _session.value.currentIndex
+            _session.value = _session.value.copy(finished = false)
+            scope.launch { loadWindow(index) }
+        } else {
+            engine.setPaused(_engineState.value.playing)
+        }
+    }
+
+    fun setPaused(paused: Boolean) = ensureEngine()?.setPaused(paused)
+    fun seekTo(positionMs: Long) = ensureEngine()?.seekTo(positionMs)
+    fun seekBy(deltaMs: Long) = ensureEngine()?.seekBy(deltaMs)
+    fun setVolume(volume: Int) = ensureEngine()?.setVolume(volume)
+    fun setMuted(muted: Boolean) = ensureEngine()?.setMuted(muted)
+    fun setRate(rate: Float) = ensureEngine()?.setRate(rate)
+
+    // -- Effects. --
+
+    fun updateEffects(transform: (AudioSessionState) -> AudioSessionState) {
+        _session.value = transform(_session.value)
+        applyEffects()
+    }
+
+    fun applyEffects(savedChain: String? = null) {
+        val state = _session.value
+        ensureEngine()?.setAudioFilterChain(
+            AudioFilterChain.build(
+                preset = state.effectPreset,
+                savedChain = savedChain,
+                loudnessNormalization = state.loudnessNormalization,
+                karaokeQuick = state.karaokeQuick,
+                pitchPercent = state.pitchPercent
+            )
+        )
+    }
+
+    // -- The gapless window. --
+
+    private suspend fun loadWindow(index: Int) {
+        val engine = ensureEngine() ?: return
+        val resolver = mrlResolver ?: run {
+            SafeLog.w(TAG, "No MRL resolver registered; cannot play index $index")
+            return
+        }
+        val state = _session.value
+        val item = state.queue.getOrNull(index) ?: return
+        val mrl = resolver(item.fileId) ?: run {
+            // Unresolvable track: skip forward rather than wedging.
+            val fallback = order.onNext(index)
+            if (fallback != null && fallback != index) {
+                _session.value = _session.value.copy(currentIndex = fallback)
+                loadWindow(fallback)
+            }
+            return
+        }
+        engine.setLoopFile(state.repeatMode == RepeatMode.ONE)
+        val nextIndex = computeNext(index)
+        val nextMrl = nextIndex?.let { next ->
+            state.queue.getOrNull(next)?.let { resolver(it.fileId) }
+        }
+        pendingNextIndex = if (nextMrl != null) nextIndex else null
+        if (nextMrl != null) {
+            engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
+        } else {
+            engine.load(mrl)
+        }
+        applyEffects()
+    }
+
+    /** Recomputes only the preloaded next entry after a queue edit. */
+    private suspend fun refreshNext() {
+        val engine = engine ?: return
+        val state = _session.value
+        if (!state.hasSession || state.repeatMode == RepeatMode.ONE) return
+        if (_engineState.value.playlistCount > 1) return // window already full
+        val resolver = mrlResolver ?: return
+        val nextIndex = computeNext(state.currentIndex) ?: return
+        val nextMrl = state.queue.getOrNull(nextIndex)?.let { resolver(it.fileId) } ?: return
+        pendingNextIndex = nextIndex
+        engine.playlistAppend(nextMrl)
+    }
+
+    private fun computeNext(index: Int): Int? {
+        if (_session.value.repeatMode == RepeatMode.ONE) return null
+        return order.onEnded(index)
+    }
+
+    private fun onGaplessAdvance() {
+        val next = pendingNextIndex ?: return
+        val state = _session.value
+        _session.value = state.copy(currentIndex = next, finished = false)
+        pendingNextIndex = null
+        val engine = engine ?: return
+        engine.playlistRemove(0)
+        scope.launch {
+            val following = computeNext(next)
+            val resolver = mrlResolver ?: return@launch
+            val nextItem = following?.let { _session.value.queue.getOrNull(it) } ?: return@launch
+            val mrl = resolver(nextItem.fileId) ?: return@launch
+            pendingNextIndex = following
+            engine.playlistAppend(mrl)
+        }
+    }
+
+    private fun onEngineEnded() {
+        // The playlist ran out: there was no next track to preload.
+        if (pendingNextIndex != null) return
+        _session.value = _session.value.copy(finished = true)
+    }
+
+    private fun onEngineRecovered() {
+        // The watchdog reloaded the current file as a single load; the
+        // preloaded next entry is gone, so refill the window.
+        scope.launch { refreshNext() }
+    }
+
+    companion object {
+        private const val TAG = "AudioPlayback"
+
+        /** The one process-lifetime instance. */
+        val instance: AudioPlaybackService by lazy {
+            AudioPlaybackService(engineFactory = {
+                MpvPlayback.library()?.let { lib -> MpvEngine(lib) }
+            })
+        }
+    }
+}
