@@ -11,9 +11,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1606,7 +1609,7 @@ private fun ShelfBar(
  * apply-to-all choice for the items not decided individually.
  */
 @Composable
-private fun NameConflictDialog(
+internal fun NameConflictDialog(
     pending: PendingNameConflicts,
     onResolve: (Map<String, ConflictChoice>) -> Unit,
     onCancel: () -> Unit
@@ -1617,7 +1620,14 @@ private fun NameConflictDialog(
         onDismissRequest = onCancel,
         title = { Text(stringResource(Res.string.files_conflict_title)) },
         text = {
-            Column {
+            // Bounded and scrollable, like BatchRenameDialog: a paste of
+            // many colliding items must never push the dialog's buttons
+            // off the window.
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     stringResource(Res.string.files_conflict_intro, pending.conflicts.size)
                 )
