@@ -84,6 +84,7 @@ import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.files_sort_ascending
+import com.drdisagree.teledrive.resources.files_sort_name
 import com.drdisagree.teledrive.resources.files_sort_date_modified
 import com.drdisagree.teledrive.resources.files_sort_descending
 import com.drdisagree.teledrive.resources.files_sort_size

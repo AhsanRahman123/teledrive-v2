@@ -332,7 +332,7 @@ class SettingsRepositoryImpl(
 
             is Set<*> -> {
                 put("t", JsonPrimitive("ss"))
-                put("v", buildJsonArray { value.forEach { add(JsonPrimitive(it.toString())) })
+                put("v", buildJsonArray { value.forEach { add(JsonPrimitive(it.toString())) } })
             }
 
             else -> {
