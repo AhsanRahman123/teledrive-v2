@@ -25,8 +25,14 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TagColour
 import com.drdisagree.teledrive.domain.model.TagItemKind
 import com.drdisagree.teledrive.domain.model.TagItemRef
+import com.drdisagree.teledrive.core.files.FileNameUtils
+import com.drdisagree.teledrive.domain.model.ConflictChoice
+import com.drdisagree.teledrive.domain.model.ConflictingItem
 import com.drdisagree.teledrive.domain.model.FolderViewMemory
 import com.drdisagree.teledrive.domain.model.FolderViewState
+import com.drdisagree.teledrive.domain.model.KeyChord
+import com.drdisagree.teledrive.domain.model.NameConflicts
+import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -116,7 +122,10 @@ internal data class FilesSelectionSnapshot(
     val count: Int get() = fileIds.size + folderIds.size
 }
 
-/** Selection mode remains visible throughout a range gesture, even when its range is empty. */
+/** A copy/move waiting on the user's per-item name-conflict decisions (§3.3). */
+internal data class PendingNameConflicts(
+    val conflicts: List<ConflictingItem>
+)
 internal fun keepFilesSelectionMode(
     rangeSelectionActive: Boolean,
     selectedFileCount: Int,
@@ -770,9 +779,9 @@ class FilesViewModel(
         viewModelScope.launch {
             val ids = shelfRepository.fileIds()
             if (ids.isEmpty()) return@launch
-            when (val result = fileRepository.moveFiles(ids, targetFolderId)) {
-                is AppResult.Success -> shelfRepository.remove(ids)
-                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            beginTransfer(ids, emptyList(), targetFolderId, moving = true) { choices ->
+                val moved = executeMove(ids, emptyList(), targetFolderId, choices)
+                if (moved.isNotEmpty()) shelfRepository.remove(moved)
             }
         }
     }
@@ -781,12 +790,8 @@ class FilesViewModel(
         viewModelScope.launch {
             val ids = shelfRepository.fileIds()
             if (ids.isEmpty()) return@launch
-            when (val result = fileRepository.copyFiles(ids, targetFolderId)) {
-                is AppResult.Success -> _messages.tryEmit(
-                    UiText.Resource(Res.string.files_copied_all, result.value)
-                )
-
-                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            beginTransfer(ids, emptyList(), targetFolderId, moving = false) { choices ->
+                executeCopy(ids, targetFolderId, choices)
             }
         }
     }
@@ -826,7 +831,19 @@ class FilesViewModel(
                 folderIds.forEach { trashRepository.moveFolderToTrash(it) }
             }
             _working.value = null
-            _messages.tryEmit(UiText.Resource(Res.string.message_moved_to_trash_count, total))
+            recordHistory(
+                HistoryEntry(
+                    label = UiText.Resource(Res.string.message_moved_to_trash_count, total),
+                    undo = {
+                        if (ids.isNotEmpty()) trashRepository.restoreFiles(ids)
+                        folderIds.forEach { trashRepository.restoreFolder(it) }
+                    },
+                    redo = {
+                        if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
+                        folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+                    }
+                )
+            )
         }
     }
 
@@ -916,6 +933,221 @@ class FilesViewModel(
         }
     }
 
+    // -- Name conflicts and undo/redo (§3.3) --------------------------------
+    //
+    // Copy/move first check the target for name collisions. Collisions
+    // are decided per item in a dialog (Keep both / Replace / Skip,
+    // apply-to-all) instead of copy's old silent renaming or move's old
+    // silent duplication. Completed moves, copies and trash actions are
+    // recorded with their inverses; permanent deletes and local-copy
+    // removal are never recorded — they cannot be undone truthfully.
+
+    private val _nameConflicts = MutableStateFlow<PendingNameConflicts?>(null)
+    val nameConflicts: StateFlow<PendingNameConflicts?> = _nameConflicts.asStateFlow()
+    private var pendingTransfer: (suspend (Map<String, ConflictChoice>) -> Unit)? = null
+
+    fun resolveNameConflicts(choices: Map<String, ConflictChoice>) {
+        val pending = pendingTransfer ?: return
+        pendingTransfer = null
+        _nameConflicts.value = null
+        viewModelScope.launch { pending(choices) }
+    }
+
+    fun cancelNameConflicts() {
+        pendingTransfer = null
+        _nameConflicts.value = null
+    }
+
+    private fun beginTransfer(
+        fileIds: List<String>,
+        folderIds: List<String>,
+        targetFolderId: String?,
+        moving: Boolean,
+        execute: suspend (Map<String, ConflictChoice>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val files = if (fileIds.isEmpty()) {
+                emptyList()
+            } else {
+                fileRepository.getFiles(fileIds)
+            }.filter { !moving || it.folderId != targetFolderId }
+            val folders = folderIds.mapNotNull { fileRepository.getFolder(it) }
+                .filter { !moving || it.parentId != targetFolderId }
+            val conflicts = NameConflicts.find(
+                files.map { Triple(it.id, it.name, false) },
+                fileRepository.fileNamesIn(targetFolderId)
+            ) + NameConflicts.find(
+                folders.map { Triple(it.id, it.name, true) },
+                fileRepository.folderNamesIn(targetFolderId)
+            )
+            if (conflicts.isEmpty()) {
+                execute(emptyMap())
+            } else {
+                pendingTransfer = execute
+                _nameConflicts.value = PendingNameConflicts(conflicts)
+            }
+        }
+    }
+
+    private class HistoryEntry(
+        val label: UiText,
+        val undo: suspend () -> Unit,
+        val redo: suspend () -> Unit
+    )
+
+    private val undoStack = ArrayDeque<HistoryEntry>()
+    private val redoStack = ArrayDeque<HistoryEntry>()
+
+    private val _undoPrompt = MutableStateFlow<UiText?>(null)
+    val undoPrompt: StateFlow<UiText?> = _undoPrompt.asStateFlow()
+
+    private fun recordHistory(entry: HistoryEntry) {
+        undoStack.addLast(entry)
+        redoStack.clear()
+        _undoPrompt.value = entry.label
+    }
+
+    fun dismissUndoPrompt() {
+        _undoPrompt.value = null
+    }
+
+    fun undo() {
+        val entry = undoStack.removeLastOrNull() ?: return
+        _undoPrompt.value = null
+        viewModelScope.launch {
+            entry.undo()
+            redoStack.addLast(entry)
+            _messages.tryEmit(UiText.Resource(Res.string.files_undone))
+        }
+    }
+
+    fun redo() {
+        val entry = redoStack.removeLastOrNull() ?: return
+        _undoPrompt.value = null
+        viewModelScope.launch {
+            entry.redo()
+            undoStack.addLast(entry)
+            _messages.tryEmit(UiText.Resource(Res.string.files_redone))
+        }
+    }
+
+    /** The shortcut registry in force, for the Files key dispatch (Part 2). */
+    val shortcutBindings: StateFlow<Map<String, KeyChord?>> =
+        settingsRepository.preferences
+            .map { ShortcutCatalog.effective(it.shortcutOverrides) }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                ShortcutCatalog.effective("")
+            )
+
+    private suspend fun executeMove(
+        ids: List<String>,
+        folderIds: List<String>,
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ): List<String> {
+        var movedIds: List<String> = emptyList()
+        var origins: Map<String, String?> = emptyMap()
+        if (ids.isNotEmpty()) {
+            origins = fileRepository.getFiles(ids).associate { it.id to it.folderId }
+            when (val result = fileRepository.moveFilesWithConflicts(ids, targetFolderId, choices)) {
+                is AppResult.Success -> movedIds = result.value.movedIds
+                is AppResult.Failure -> {
+                    _messages.tryEmit(result.error.toUiText())
+                    return emptyList()
+                }
+            }
+        }
+        val targetFolderNames = fileRepository.folderNamesIn(targetFolderId)
+        val movedFolders = mutableListOf<Pair<String, String?>>()
+        for (id in folderIds) {
+            val folder = fileRepository.getFolder(id) ?: continue
+            if (folder.parentId == targetFolderId) continue
+            val choice = NameConflicts.effectiveChoice(
+                ConflictingItem(id, folder.name, isFolder = true),
+                choices[id] ?: ConflictChoice.KEEP_BOTH
+            )
+            if (choice == ConflictChoice.SKIP) continue
+            if (choice == ConflictChoice.KEEP_BOTH &&
+                targetFolderNames.any { it.equals(folder.name, ignoreCase = true) }
+            ) {
+                val unique = FileNameUtils.uniqueName(folder.name) { candidate ->
+                    targetFolderNames.any { it.equals(candidate, ignoreCase = true) }
+                }
+                if (fileRepository.renameFolder(id, unique) is AppResult.Failure) continue
+            }
+            when (val result = fileRepository.moveFolder(id, targetFolderId)) {
+                is AppResult.Success -> movedFolders += id to folder.parentId
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+        val totalMoved = movedIds.size + movedFolders.size
+        if (totalMoved > 0) {
+            recordHistory(
+                HistoryEntry(
+                    label = UiText.Resource(Res.string.message_moved_count, totalMoved),
+                    undo = {
+                        movedIds.groupBy { origins[it] }.forEach { (origin, group) ->
+                            fileRepository.moveFiles(group, origin)
+                        }
+                        movedFolders.forEach { (id, parent) ->
+                            fileRepository.moveFolder(id, parent)
+                        }
+                    },
+                    redo = {
+                        if (movedIds.isNotEmpty()) {
+                            fileRepository.moveFiles(movedIds, targetFolderId)
+                        }
+                        movedFolders.forEach { (id, _) ->
+                            fileRepository.moveFolder(id, targetFolderId)
+                        }
+                    }
+                )
+            )
+        }
+        return movedIds
+    }
+
+    private suspend fun executeCopy(
+        ids: List<String>,
+        targetFolderId: String?,
+        choices: Map<String, ConflictChoice>
+    ) {
+        _copying.update { true }
+        try {
+            when (val result = fileRepository.copyFilesWithConflicts(ids, targetFolderId, choices)) {
+                is AppResult.Success -> {
+                    val settled = result.value
+                    if (settled.copiedIds.isNotEmpty()) {
+                        var currentCopied = settled.copiedIds
+                        recordHistory(
+                            HistoryEntry(
+                                label = UiText.Resource(
+                                    Res.string.files_copied_all,
+                                    settled.copiedIds.size
+                                ),
+                                undo = { trashRepository.moveFilesToTrash(currentCopied) },
+                                redo = {
+                                    val again = fileRepository.copyFilesWithConflicts(
+                                        ids, targetFolderId, choices
+                                    )
+                                    if (again is AppResult.Success) {
+                                        currentCopied = again.value.copiedIds
+                                    }
+                                }
+                            )
+                        )
+                    }
+                }
+
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        } finally {
+            _copying.update { false }
+        }
+    }
+
     fun moveSelected(targetFolderId: String?) {
         val ids = selection.value.toList()
         val folderIds = folderSelection.value.toList()
@@ -938,48 +1170,16 @@ class FilesViewModel(
     }
 
     private fun move(ids: List<String>, folderIds: List<String>, targetFolderId: String?) {
-        viewModelScope.launch {
-            var failures = 0
-            if (ids.isNotEmpty()) {
-                val result = fileRepository.moveFiles(ids, targetFolderId)
-                if (result is AppResult.Failure) {
-                    _messages.tryEmit(result.error.toUiText())
-                    return@launch
-                }
-            }
-            folderIds.forEach { id ->
-                val result = fileRepository.moveFolder(id, targetFolderId)
-                if (result is AppResult.Failure) {
-                    failures++
-                    _messages.tryEmit(result.error.toUiText())
-                }
-            }
-            if (failures == 0) _messages.tryEmit(
-                UiText.Resource(
-                    Res.string.message_moved_count,
-                    ids.size + folderIds.size
-                )
-            )
+        beginTransfer(ids, folderIds, targetFolderId, moving = true) { choices ->
+            executeMove(ids, folderIds, targetFolderId, choices)
         }
     }
 
     fun copySelected(targetFolderId: String?) {
         val ids = selection.value.toList()
         clearSelection()
-        _copying.update { true }
-        viewModelScope.launch {
-            when (val result = fileRepository.copyFiles(ids, targetFolderId)) {
-                is AppResult.Success -> _messages.tryEmit(
-                    if (result.value == ids.size) {
-                        UiText.Resource(Res.string.files_copied_all, result.value)
-                    } else {
-                        UiText.Resource(Res.string.files_copied_partial, result.value, ids.size)
-                    }
-                )
-
-                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
-            }
-            _copying.update { false }
+        beginTransfer(ids, emptyList(), targetFolderId, moving = false) { choices ->
+            executeCopy(ids, targetFolderId, choices)
         }
     }
 

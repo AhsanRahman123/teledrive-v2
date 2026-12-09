@@ -76,7 +76,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.drdisagree.teledrive.domain.model.ConflictChoice
+import com.drdisagree.teledrive.domain.model.ConflictingItem
+import com.drdisagree.teledrive.domain.model.NameConflicts
+import com.drdisagree.teledrive.domain.model.ShortcutCatalog
+import com.drdisagree.teledrive.presentation.keyboard.toChord
+import com.drdisagree.teledrive.resources.files_conflict_apply_all
+import com.drdisagree.teledrive.resources.files_conflict_file
+import com.drdisagree.teledrive.resources.files_conflict_folder
+import com.drdisagree.teledrive.resources.files_conflict_intro
+import com.drdisagree.teledrive.resources.files_conflict_keep_both
+import com.drdisagree.teledrive.resources.files_conflict_replace
+import com.drdisagree.teledrive.resources.files_conflict_skip
+import com.drdisagree.teledrive.resources.files_conflict_title
+import com.drdisagree.teledrive.resources.files_undo_action
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
@@ -307,6 +327,31 @@ fun FilesScreen(
     val deleteConsentLauncher = LocalDeleteConsentLauncher.current
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+
+    // Undo prompt (§3.3): a completed move/copy/trash offers its inverse
+    // as a snackbar action; the same actions are on Ctrl+Z / Ctrl+Shift+Z
+    // through the shortcut registry (key dispatch on the root below).
+    val undoPrompt by viewModel.undoPrompt.collectAsStateWithLifecycle()
+    val undoActionLabel = stringResource(Res.string.files_undo_action)
+    LaunchedEffect(undoPrompt) {
+        val prompt = undoPrompt ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = prompt.load(),
+            actionLabel = undoActionLabel,
+            duration = SnackbarDuration.Long
+        )
+        if (result == SnackbarResult.ActionPerformed) viewModel.undo()
+        viewModel.dismissUndoPrompt()
+    }
+
+    val nameConflicts by viewModel.nameConflicts.collectAsStateWithLifecycle()
+    nameConflicts?.let { pending ->
+        NameConflictDialog(
+            pending = pending,
+            onResolve = viewModel::resolveNameConflicts,
+            onCancel = viewModel::cancelNameConflicts
+        )
+    }
     LaunchedEffect(Unit) {
         viewModel.deleteConsentRequests.collect { request ->
             deleteConsentLauncher.launch(request) { granted ->
@@ -377,8 +422,29 @@ fun FilesScreen(
     var snackbarHeight by remember { mutableStateOf(0.dp) }
     val fabLift by animateDpAsState(targetValue = snackbarHeight, label = "fabLift")
 
+    val shortcutBindings by viewModel.shortcutBindings.collectAsStateWithLifecycle()
     FileDropArea(onDropped = { references -> viewModel.importAndUpload(references) }) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val chord = event.toChord() ?: return@onPreviewKeyEvent false
+                    when (shortcutBindings.entries.firstOrNull { it.value == chord }?.key) {
+                        ShortcutCatalog.UNDO_FILE_OPERATION -> {
+                            viewModel.undo()
+                            true
+                        }
+
+                        ShortcutCatalog.REDO_FILE_OPERATION -> {
+                            viewModel.redo()
+                            true
+                        }
+
+                        else -> false
+                    }
+                }
+        ) {
             Scaffold(
                 snackbarHost = {},
                 topBar = {
@@ -1527,6 +1593,113 @@ private fun ShelfBar(
         TextButton(onClick = onCopy) { Text(stringResource(Res.string.files_copy)) }
         TextButton(onClick = onClear) { Text(stringResource(Res.string.files_shelf_clear)) }
     }
+}
+
+/**
+ * The per-item name-conflict dialog (§3.3): each colliding item gets
+ * Keep both / Replace / Skip (folders never offer Replace — replacing a
+ * folder would destroy its subtree; see NameConflicts), plus an
+ * apply-to-all choice for the items not decided individually.
+ */
+@Composable
+private fun NameConflictDialog(
+    pending: PendingNameConflicts,
+    onResolve: (Map<String, ConflictChoice>) -> Unit,
+    onCancel: () -> Unit
+) {
+    val choices = remember(pending) { mutableStateMapOf<String, ConflictChoice>() }
+    var applyToAll by remember(pending) { mutableStateOf<ConflictChoice?>(null) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(stringResource(Res.string.files_conflict_title)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(Res.string.files_conflict_intro, pending.conflicts.size)
+                )
+                Spacer(Modifier.height(12.dp))
+                pending.conflicts.forEach { item ->
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = stringResource(
+                            if (item.isFolder) {
+                                Res.string.files_conflict_folder
+                            } else {
+                                Res.string.files_conflict_file
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row {
+                        val current = choices[item.id] ?: applyToAll
+                        FilterChip(
+                            selected = current == ConflictChoice.KEEP_BOTH,
+                            onClick = { choices[item.id] = ConflictChoice.KEEP_BOTH },
+                            label = { Text(stringResource(Res.string.files_conflict_keep_both)) }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (!item.isFolder) {
+                            FilterChip(
+                                selected = current == ConflictChoice.REPLACE,
+                                onClick = { choices[item.id] = ConflictChoice.REPLACE },
+                                label = {
+                                    Text(stringResource(Res.string.files_conflict_replace))
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        FilterChip(
+                            selected = current == ConflictChoice.SKIP,
+                            onClick = { choices[item.id] = ConflictChoice.SKIP },
+                            label = { Text(stringResource(Res.string.files_conflict_skip)) }
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(Res.string.files_conflict_apply_all),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row {
+                    FilterChip(
+                        selected = applyToAll == ConflictChoice.KEEP_BOTH,
+                        onClick = { applyToAll = ConflictChoice.KEEP_BOTH },
+                        label = { Text(stringResource(Res.string.files_conflict_keep_both)) }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(
+                        selected = applyToAll == ConflictChoice.SKIP,
+                        onClick = { applyToAll = ConflictChoice.SKIP },
+                        label = { Text(stringResource(Res.string.files_conflict_skip)) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onResolve(
+                        pending.conflicts.associate { item ->
+                            item.id to NameConflicts.effectiveChoice(
+                                item,
+                                NameConflicts.choiceFor(item.id, choices, applyToAll)
+                            )
+                        }
+                    )
+                }
+            ) { Text(stringResource(Res.string.common_continue)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+        }
+    )
 }
 
 private const val FOCUS_PAGE_LIMIT = 10

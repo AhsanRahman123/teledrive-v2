@@ -671,6 +671,17 @@
     <string name="settings_section_playback_subtitle">Streaming, background audio</string>
     <string name="settings_section_playback_title">Playback</string>
     <string name="settings_section_security_subtitle">App lock, encryption</string>
+    <string name="files_conflict_title">Name conflicts</string>
+    <string name="files_conflict_intro">%1$d of the items already exist in the destination. Choose what happens to each one.</string>
+    <string name="files_conflict_keep_both">Keep both</string>
+    <string name="files_conflict_replace">Replace</string>
+    <string name="files_conflict_skip">Skip</string>
+    <string name="files_conflict_apply_all">Apply to all</string>
+    <string name="files_conflict_file">File</string>
+    <string name="files_conflict_folder">Folder</string>
+    <string name="files_undo_action">Undo</string>
+    <string name="files_undone">Undone</string>
+    <string name="files_redone">Redone</string>
     <string name="settings_section_keyboard_title">Keyboard shortcuts</string>
     <string name="settings_section_keyboard_subtitle">Remap the shell's shortcuts</string>
     <string name="keyboard_search_hint">Search commands</string>
