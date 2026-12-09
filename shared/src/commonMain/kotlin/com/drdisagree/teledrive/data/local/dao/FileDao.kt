@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.RawQuery
 import androidx.room.RoomRawQuery
 import androidx.room.Update
+import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.data.local.entity.AlbumSummary
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
@@ -55,7 +56,12 @@ interface FileDao {
     @Query("UPDATE files SET pendingPublish = 0 WHERE id = :id")
     suspend fun clearPendingPublish(id: String)
 
-    @Query("SELECT COUNT(*) FROM files WHERE pendingPublish = 1")
+    /**
+     * Rows still owed a publish. Remote-missing rows (PC-37) are out
+     * of the publish cycle for good; counting them would pin the Home
+     * banner at "N files left" forever for work that can never drain.
+     */
+    @Query("SELECT COUNT(*) FROM files WHERE pendingPublish = 1 AND remoteMissing = 0")
     suspend fun pendingPublishCount(): Int
 
     @Query("UPDATE files SET folderId = :to WHERE folderId = :from")
@@ -64,11 +70,28 @@ interface FileDao {
     @Query("UPDATE files SET preTrashFolderId = :to WHERE preTrashFolderId = :from")
     suspend fun retargetTrashedBetweenFolders(from: String, to: String)
 
-    @Query("SELECT COUNT(*) FROM files WHERE pendingPublish = 1")
+    @Query("SELECT COUNT(*) FROM files WHERE pendingPublish = 1 AND remoteMissing = 0")
     fun observePendingPublishCount(): Flow<Int>
 
-    @Query("SELECT * FROM files WHERE pendingPublish = 1 LIMIT :limit")
+    @Query("SELECT * FROM files WHERE pendingPublish = 1 AND remoteMissing = 0 LIMIT :limit")
     suspend fun pendingPublish(limit: Int): List<FileEntity>
+
+    /**
+     * PC-37: the repair ladder's terminal mark for a row whose Telegram
+     * copy is unrecoverable and which has no local copy to re-upload.
+     * The pending flag is cleared ONLY together with this durable mark
+     * (never silently): the row stays in the library with its state
+     * intact, is named in the sync outcome, and — via the
+     * `remoteMissing = 0` filters on the publish fetches and counts —
+     * leaves the retry cycle permanently. The stored (dead) mapping is
+     * deliberately kept on the row as the record of what was bound.
+     */
+    @Query("UPDATE files SET remoteMissing = 1, pendingPublish = 0 WHERE id = :id")
+    suspend fun markRemoteMissing(id: String)
+
+    /** Every row carrying the durable remote-missing mark, by name. */
+    @Query("SELECT * FROM files WHERE remoteMissing = 1 ORDER BY name COLLATE NOCASE ASC")
+    suspend fun remoteMissingRows(): List<FileEntity>
 
     @Query("SELECT * FROM files WHERE id = :id")
     suspend fun byId(id: String): FileEntity?
@@ -320,7 +343,7 @@ interface FileDao {
         """UPDATE files SET chatId = :chatId, messageId = :messageId,
            remoteFileId = :remoteFileId, remoteUniqueId = :remoteUniqueId,
            iconFileId = COALESCE(:iconFileId, iconFileId),
-           backupState = :state WHERE id = :id"""
+           backupState = :state, remoteMissing = 0 WHERE id = :id"""
     )
     suspend fun setRemoteMapping(
         id: String,
@@ -331,6 +354,34 @@ interface FileDao {
         state: BackupState,
         iconFileId: String? = null
     )
+
+    /**
+     * [setRemoteMapping] with the write logged (PC-37). The 144
+     * mis-bound rows of the 2026-11-21 meltdown could never be traced
+     * to the write that bound them because no mapping write was ever
+     * logged; every production binding write now leaves exactly one
+     * line carrying the file uuid and the message it binds, so a
+     * future mis-binding is joinable from the log alone.
+     */
+    suspend fun setRemoteMappingLogged(
+        id: String,
+        chatId: Long?,
+        messageId: Long?,
+        remoteFileId: String?,
+        remoteUniqueId: String?,
+        state: BackupState,
+        iconFileId: String? = null
+    ) {
+        SafeLog.w(
+            "FileDao",
+            "setRemoteMapping: file=$id chatId=$chatId messageId=$messageId " +
+                "remoteUniqueId=$remoteUniqueId"
+        )
+        setRemoteMapping(
+            id, chatId, messageId, remoteFileId, remoteUniqueId, state,
+            iconFileId
+        )
+    }
 
     @Query(
         """UPDATE files

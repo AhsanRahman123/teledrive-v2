@@ -15,6 +15,24 @@ val MIGRATION_17_18 = object : Migration(17, 18) {
     }
 }
 
+// PC-37 remote-missing mark (Phase 1 item 2, ported from the modified
+// line). Numbering note: in the modified line this ALTER was its
+// MIGRATION_19_20, because thumbnails took 18->19 there. The v2 port
+// list runs the schema train in the order integrity -> remoteMissing
+// -> thumbnails, so here it is MIGRATION_18_19 and thumbnails become
+// MIGRATION_19_20. Contents are the modified line's verbatim; only
+// the number differs. Do not "correct" the number back.
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(connection: SQLiteConnection) {
+        // PC-37: durable remote-missing mark for rows whose Telegram
+        // copy is unrecoverable. Existing rows default to 0 (present),
+        // so the upgrade preserves every row and binding as-is.
+        connection.execSQL(
+            "ALTER TABLE `files` ADD COLUMN `remoteMissing` INTEGER NOT NULL DEFAULT 0"
+        )
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")
