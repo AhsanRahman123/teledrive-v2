@@ -332,7 +332,7 @@ private fun MainScaffold(
     var showPalette by remember { mutableStateOf(false) }
     val settingsRepository = koinInject<SettingsRepository>()
     val appPreferences by settingsRepository.preferences
-        .collectAsState(initialValue = UserPreferences())
+        .collectAsState(UserPreferences())
     val shortcutMap = remember(appPreferences.shortcutOverrides) {
         ShortcutCatalog.effective(appPreferences.shortcutOverrides)
     }

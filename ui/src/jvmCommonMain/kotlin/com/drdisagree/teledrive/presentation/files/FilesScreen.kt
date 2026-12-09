@@ -1695,7 +1695,7 @@ private fun NameConflictDialog(
                         }
                     )
                 }
-            ) { Text(stringResource(Res.string.files_conflict_continue)) }
+            ) { Text(stringResource(Res.string.files_conflict_proceed)) }
         },
         dismissButton = {
             TextButton(onClick = onCancel) {

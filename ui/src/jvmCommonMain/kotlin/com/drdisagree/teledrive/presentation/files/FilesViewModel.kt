@@ -1017,7 +1017,7 @@ class FilesViewModel(
         viewModelScope.launch {
             entry.undo()
             redoStack.addLast(entry)
-            _messages.tryEmit(UiText.Resource(Res.string.files_undone))
+            _messages.tryEmit(UiText.Resource(Res.string.files_action_undone))
         }
     }
 
@@ -1027,7 +1027,7 @@ class FilesViewModel(
         viewModelScope.launch {
             entry.redo()
             undoStack.addLast(entry)
-            _messages.tryEmit(UiText.Resource(Res.string.files_redone))
+            _messages.tryEmit(UiText.Resource(Res.string.files_action_redone))
         }
     }
 
