@@ -16,6 +16,7 @@ import com.drdisagree.teledrive.data.repository.FileBase
 import com.drdisagree.teledrive.data.repository.FileManifestPublisher
 import com.drdisagree.teledrive.data.repository.FolderStateSynchronizer
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /**
@@ -38,12 +39,18 @@ class PublishOutboxDrainer(
         onProgress: suspend (published: Int, total: Int) -> Unit = { _, _ -> },
         onWaiting: suspend (secondsLeft: Int) -> Unit = {}
     ): Boolean {
-        if (!replayDeletes(isStopped)) return false
+        // A delete replay that cannot settle defers the drain's verdict, not its
+        // work: publishing still proceeds, and the drain reports not-settled so
+        // the scheduler retries the deletes later (poison-pill corpus).
+        val deletesSettled = replayDeletes(isStopped)
+        if (isStopped()) return false
 
         var published = 0
+        var deferred = false
+        val deferredIds = mutableSetOf<String>()
         while (true) {
             if (isStopped()) return false
-            val batch = fileDao.pendingPublish(BATCH_SIZE)
+            val batch = fileDao.pendingPublish(BATCH_SIZE).filter { it.id !in deferredIds }
             if (batch.isEmpty()) break
             onProgress(published, published + fileDao.pendingPublishCount())
 
@@ -51,7 +58,23 @@ class PublishOutboxDrainer(
             while (index < batch.size) {
                 val entity = batch[index++]
                 if (isStopped()) return false
-                when (val result = manifestPublisher.publish(entity)) {
+                // A row that blows up the publisher, or fails in a way that is not
+                // proven permanent, is set aside for the rest of this run: the rows
+                // behind it still publish, and the drain reports not-settled so the
+                // scheduler retries the row later. Only a proven-permanent rejection
+                // drops a row outright.
+                val result = try {
+                    manifestPublisher.publish(entity)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    SafeLog.w(TAG, "Publish blew up for ${entity.id}; deferring it", e)
+                    deferred = true
+                    deferredIds += entity.id
+                    null
+                }
+                when (result) {
+                    null -> Unit
                     is AppResult.Success -> {
                         clearIfUnchanged(entity, accepted = true)
                         onProgress(++published, published + fileDao.pendingPublishCount())
@@ -66,7 +89,12 @@ class PublishOutboxDrainer(
                             index--
                             continue
                         }
-                        if (!isPermanent(error)) return false
+                        if (!isPermanent(error)) {
+                            SafeLog.w(TAG, "Deferring not-yet-publishable manifest: $error")
+                            deferred = true
+                            deferredIds += entity.id
+                            continue
+                        }
                         SafeLog.w(TAG, "Dropping unpublishable manifest: $error")
                         clearIfUnchanged(entity, accepted = false)
                         onProgress(++published, published + fileDao.pendingPublishCount())
@@ -75,8 +103,9 @@ class PublishOutboxDrainer(
             }
         }
 
+        var foldersSettled = folderDao.pendingPublishCount() == 0
         repeat(MAX_FOLDER_PUSHES) {
-            if (folderDao.pendingPublishCount() == 0) return true
+            if (foldersSettled) return@repeat
             val before = folderSnapshot()
             val pushed = runCatching { folderStateSynchronizer.push() }
                 .onFailure { SafeLog.w(TAG, "Folder state push failed", it) }
@@ -85,8 +114,9 @@ class PublishOutboxDrainer(
             database.inImmediateTransaction {
                 if (folderSnapshot() == before) folderDao.clearPendingPublish()
             }
+            foldersSettled = folderDao.pendingPublishCount() == 0
         }
-        return folderDao.pendingPublishCount() == 0
+        return deletesSettled && !deferred && foldersSettled
     }
 
     private suspend fun waitOut(
@@ -146,6 +176,11 @@ class PublishOutboxDrainer(
                         return false
                     }
                     SafeLog.w(TAG, "Dropping unrepeatable delete: ${e.message}")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    SafeLog.w(TAG, "Replaying ${messageIds.size} deletes blew up", e)
+                    return false
                 }
                 fileDao.deleteByIds(pending.map { it.fileId })
                 pendingDeleteDao.clear(chatId, messageIds)
