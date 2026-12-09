@@ -1,11 +1,15 @@
 package com.drdisagree.teledrive.desktop
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -39,6 +43,7 @@ import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
 import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
+import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
@@ -200,14 +205,20 @@ fun main() {
                 LocalFullscreenController provides fullscreenController,
                 LocalDirectLookOpener provides directLookHost::open
             ) {
-                ProvideDesktopPlatformActions {
-                    TeleDriveApp(
-                        pendingShare = getKoin().get<PendingShare>(),
-                        notificationDestination = null,
-                        onDestinationHandled = {}
-                    )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ProvideDesktopPlatformActions {
+                        TeleDriveApp(
+                            pendingShare = getKoin().get<PendingShare>(),
+                            notificationDestination = null,
+                            onDestinationHandled = {}
+                        )
+                    }
+                    DirectLookHost(directLookHost)
+                    // Background audio (Phase 5B): the mini player is
+                    // how a song playing behind the app is reached
+                    // again; it renders only while a session exists.
+                    MiniAudioPlayer(modifier = Modifier.align(Alignment.BottomCenter))
                 }
-                DirectLookHost(directLookHost)
             }
         }
     }

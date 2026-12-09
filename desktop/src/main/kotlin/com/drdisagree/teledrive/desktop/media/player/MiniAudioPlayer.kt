@@ -1,0 +1,189 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
+import com.drdisagree.teledrive.core.media.ThumbnailStore
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.presentation.common.Formatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
+
+/**
+ * The shell's mini player (spec §7.4): while a song is playing in the
+ * background, this bar is how the user reaches it again — title and
+ * cover, play/pause, next/previous, instant volume, an expand action
+ * that reopens the full player surface, and the explicit stop that
+ * ends the session. It renders nothing when no session exists.
+ */
+@Composable
+fun MiniAudioPlayer(modifier: Modifier = Modifier) {
+    val service = AudioPlaybackService.instance
+    val session by service.session.collectAsState()
+    val engineState by service.engineState.collectAsState()
+    val current = session.currentItem
+    var expanded by remember { mutableStateOf(false) }
+    var volumeUi by remember { mutableIntStateOf(100) }
+    var volumeDragging by remember { mutableStateOf(false) }
+    LaunchedEffect(engineState.volume) {
+        if (!volumeDragging) volumeUi = engineState.volume
+    }
+    val thumbnailStore = koinInject<ThumbnailStore>()
+    val coverBytes by produceState<ByteArray?>(null, current?.fileId) {
+        value = current?.fileId?.let { fileId ->
+            withContext(Dispatchers.IO) {
+                runCatching { thumbnailStore.thumbnailBytes(fileId) }.getOrNull()
+            }
+        }
+    }
+
+    if (session.hasSession && current != null) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (coverBytes != null) {
+                    AsyncImage(
+                        model = coverBytes,
+                        contentDescription = current.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = current.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${Formatters.duration(engineState.positionMs)} / " +
+                            Formatters.duration(
+                                engineState.durationMs.takeIf { it > 0 } ?: current.durationMs
+                            ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = { service.previous() }) {
+                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous")
+            }
+            IconButton(onClick = { service.togglePlay() }) {
+                Icon(
+                    imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = "Play or pause"
+                )
+            }
+            IconButton(onClick = { service.next() }) {
+                Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+            }
+            Slider(
+                value = volumeUi.toFloat(),
+                onValueChange = { value ->
+                    volumeDragging = true
+                    volumeUi = value.toInt()
+                    service.setVolume(value.toInt())
+                },
+                onValueChangeFinished = { volumeDragging = false },
+                valueRange = 0f..200f,
+                modifier = Modifier.width(110.dp)
+            )
+            Text(
+                text = "$volumeUi%",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.width(40.dp)
+            )
+            IconButton(onClick = { expanded = true }) {
+                Icon(Icons.Filled.OpenInFull, contentDescription = "Open the player")
+            }
+            IconButton(onClick = { service.stop() }) {
+                Icon(Icons.Filled.Close, contentDescription = "Stop playback")
+            }
+        }
+    }
+
+    if (expanded && current != null) {
+        Dialog(
+            onDismissRequest = { expanded = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier.fillMaxWidth(0.92f).height(640.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                MpvAudioPlayer(
+                    fileId = current.fileId,
+                    title = current.title,
+                    queueItems = session.queue,
+                    startIndex = session.currentIndex,
+                    modifier = Modifier.fillMaxSize()
+                )
+                IconButton(
+                    onClick = { expanded = false },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close the player")
+                }
+            }
+        }
+    }
+}

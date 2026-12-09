@@ -73,9 +73,14 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.crypto.StreamCrypto
+import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.resources.directlook_close
@@ -84,6 +89,7 @@ import com.drdisagree.teledrive.desktop.resources.directlook_open_full
 import com.drdisagree.teledrive.desktop.resources.directlook_position
 import com.drdisagree.teledrive.desktop.ui.DownloadState
 import com.drdisagree.teledrive.desktop.ui.InlineStreamPlayer
+import com.drdisagree.teledrive.desktop.ui.streamByteSource
 import com.drdisagree.teledrive.desktop.ui.OpenExternallyState
 import com.drdisagree.teledrive.desktop.ui.StreamState
 import com.drdisagree.teledrive.desktop.ui.viewerKind
@@ -117,6 +123,7 @@ import com.drdisagree.teledrive.resources.preview_truncated_download_view
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -277,7 +284,10 @@ private fun DirectLookOverlay(
                         file = file,
                         zoomFactor = state.zoomFactor,
                         onWheelZoom = { steps -> state.zoomBySteps(steps) },
-                        snackbarHostState = snackbarHostState
+                        snackbarHostState = snackbarHostState,
+                        audioQueueFiles = remember(files) {
+                            files.filter { MimeTypes.isAudio(it.mimeType) }
+                        }
                     )
                 }
             }
@@ -363,11 +373,65 @@ private fun DirectLookPane(
     file: DriveFile,
     zoomFactor: Float,
     onWheelZoom: (Float) -> Unit,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    audioQueueFiles: List<DriveFile> = emptyList()
 ) {
     val resolver = koinInject<PreviewContentResolver>()
     val content by remember(file.id) { resolver.resolve(file, DIRECT_LOOK_POLICY) }
         .collectAsState(PreviewContent.Loading)
+
+    // The folder's audio sequence + resolver, same contract as the full
+    // preview (see DesktopPreviewScreen): local paths preload for
+    // gapless; streamed preloads answer null to protect the one stream.
+    val audioQueueItems = remember(audioQueueFiles) {
+        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L) }
+    }
+    val audioStartIndex = remember(audioQueueFiles, file.id) {
+        audioQueueFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
+    }
+    val audioStreamServer = koinInject<MediaStreamServer>()
+    val audioTelegramClient = koinInject<TelegramClient>()
+    val audioStreamCrypto = koinInject<StreamCrypto>()
+    val audioWrappedKeys = koinInject<WrappedKeyRepository>()
+    val audioResolver: suspend (String, Boolean) -> String? =
+        remember(resolver, audioQueueFiles) {
+            { fileId, preload ->
+                val target = audioQueueFiles.firstOrNull { it.id == fileId }
+                if (target == null) {
+                    null
+                } else {
+                    val resolved = withTimeoutOrNull(30_000L) {
+                        resolver.resolve(target, DIRECT_LOOK_POLICY).first { candidate ->
+                            candidate is PreviewContent.LocalMedia ||
+                                    candidate is PreviewContent.StreamedMedia ||
+                                    candidate is PreviewContent.Failed ||
+                                    candidate is PreviewContent.Unsupported ||
+                                    candidate is PreviewContent.RequiresDownload
+                        }
+                    }
+                    when (resolved) {
+                        is PreviewContent.LocalMedia -> resolved.path
+                        is PreviewContent.StreamedMedia -> if (preload) {
+                            null
+                        } else {
+                            audioStreamServer.serve(target.name, target.mimeType) {
+                                streamByteSource(
+                                    audioTelegramClient,
+                                    audioStreamCrypto,
+                                    audioWrappedKeys,
+                                    resolved
+                                )
+                            }
+                        }
+
+                        else -> null
+                    }
+                }
+            }
+        }
+    val settingsRepository = koinInject<SettingsRepository>()
+    val preferences by settingsRepository.preferences.collectAsState(initial = null)
+    val backgroundPlayback = preferences?.backgroundPlayback ?: false
     val urlOpener = LocalUrlOpener.current
     val transferRepository = koinInject<TransferRepository>()
     val scope = rememberCoroutineScope()
@@ -400,8 +464,14 @@ private fun DirectLookPane(
             val acquired = sessionManager.acquire(kind, file.id)
             if (kind == ViewerKind.VIDEO || kind == ViewerKind.AUDIO) {
                 // No suspension between acquire and this registration, so
-                // the release step cannot be missed.
-                acquired.onRelease { streamServer.shutdownActive() }
+                // the release step cannot be missed. Background audio
+                // playback is the one exception, as in the full preview:
+                // a song the audio service is playing keeps its stream.
+                val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
+                        AudioPlaybackService.instance.isPlayingFile(file.id)
+                if (!keepAudioStream) {
+                    acquired.onRelease { streamServer.shutdownActive() }
+                }
             }
             session = acquired
         }
@@ -469,7 +539,15 @@ private fun DirectLookPane(
             )
 
             is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
-                TrackLanguagePlayer(mrl = current.path, isAudio = current.isAudio, title = file.name)
+                TrackLanguagePlayer(
+                    mrl = current.path,
+                    isAudio = current.isAudio,
+                    title = file.name,
+                    fileId = file.id,
+                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    startIndex = audioStartIndex,
+                    mrlResolver = if (current.isAudio) audioResolver else null
+                )
             } else {
                 OpenExternallyState(
                     icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
@@ -480,7 +558,13 @@ private fun DirectLookPane(
             }
 
             is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
-                TrackLanguageStreamPlayer(file = file, content = current)
+                TrackLanguageStreamPlayer(
+                    file = file,
+                    content = current,
+                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    startIndex = audioStartIndex,
+                    mrlResolver = if (current.isAudio) audioResolver else null
+                )
             } else {
                 StreamState(
                     file = file,
@@ -659,7 +743,15 @@ private class TrackLanguages(
 )
 
 @Composable
-private fun TrackLanguagePlayer(mrl: String, isAudio: Boolean, title: String = "") {
+private fun TrackLanguagePlayer(
+    mrl: String,
+    isAudio: Boolean,
+    title: String = "",
+    fileId: String = "",
+    queueItems: List<AudioQueueItem> = emptyList(),
+    startIndex: Int = 0,
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+) {
     val languages = rememberTrackLanguages()
     DesktopMediaPlayer(
         mrl = mrl,
@@ -669,14 +761,21 @@ private fun TrackLanguagePlayer(mrl: String, isAudio: Boolean, title: String = "
         preferredSubtitleLanguage = languages.subtitle,
         onPreferredAudioLanguage = languages.onAudio,
         onPreferredSubtitleLanguage = languages.onSubtitle,
-        onControlsVisibilityChange = {}
+        onControlsVisibilityChange = {},
+        fileId = fileId,
+        queueItems = queueItems,
+        startIndex = startIndex,
+        mrlResolver = mrlResolver
     )
 }
 
 @Composable
 private fun TrackLanguageStreamPlayer(
     file: DriveFile,
-    content: PreviewContent.StreamedMedia
+    content: PreviewContent.StreamedMedia,
+    queueItems: List<AudioQueueItem> = emptyList(),
+    startIndex: Int = 0,
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
 ) {
     val languages = rememberTrackLanguages()
     InlineStreamPlayer(
@@ -686,7 +785,10 @@ private fun TrackLanguageStreamPlayer(
         preferredSubtitleLanguage = languages.subtitle,
         onPreferredAudioLanguage = languages.onAudio,
         onPreferredSubtitleLanguage = languages.onSubtitle,
-        onControlsVisibilityChange = {}
+        onControlsVisibilityChange = {},
+        queueItems = queueItems,
+        startIndex = startIndex,
+        mrlResolver = mrlResolver
     )
 }
 
