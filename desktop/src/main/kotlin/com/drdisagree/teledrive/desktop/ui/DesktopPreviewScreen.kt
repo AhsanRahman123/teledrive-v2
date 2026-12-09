@@ -95,6 +95,8 @@ import com.drdisagree.teledrive.desktop.viewer.ViewerSession
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
+import com.drdisagree.teledrive.desktop.resources.pdf_copy_upload_failed
+import com.drdisagree.teledrive.desktop.resources.pdf_copy_upload_queued
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
