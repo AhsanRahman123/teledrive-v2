@@ -96,6 +96,9 @@ import com.drdisagree.teledrive.resources.transfers_failed_uploads
 import com.drdisagree.teledrive.resources.transfers_more_queued
 import com.drdisagree.teledrive.resources.transfers_no_transfers
 import com.drdisagree.teledrive.resources.transfers_pause
+import com.drdisagree.teledrive.resources.transfers_publish_now
+import com.drdisagree.teledrive.resources.transfers_publish_waiting
+import com.drdisagree.teledrive.resources.transfers_remote_missing
 import com.drdisagree.teledrive.resources.transfers_queued_running_paused_failed
 import com.drdisagree.teledrive.resources.transfers_resume
 import com.drdisagree.teledrive.resources.transfers_section_active

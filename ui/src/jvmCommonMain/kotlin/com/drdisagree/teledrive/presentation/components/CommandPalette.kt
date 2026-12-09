@@ -32,6 +32,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.palette_hint
 import org.jetbrains.compose.resources.stringResource
 
 /**

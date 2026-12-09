@@ -113,6 +113,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withTimeoutOrNull
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.transfers_clear_finished
+import com.drdisagree.teledrive.resources.transfers_pause
+import com.drdisagree.teledrive.resources.transfers_publish_now
+import com.drdisagree.teledrive.resources.transfers_resume
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel

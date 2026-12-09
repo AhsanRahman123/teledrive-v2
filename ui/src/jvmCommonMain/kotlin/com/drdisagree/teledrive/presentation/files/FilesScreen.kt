@@ -199,6 +199,7 @@ import com.drdisagree.teledrive.resources.files_delete_local_copies
 import com.drdisagree.teledrive.resources.files_folder_exists_message
 import com.drdisagree.teledrive.resources.files_folder_exists_title
 import com.drdisagree.teledrive.resources.files_folder_keep_both
+import com.drdisagree.teledrive.resources.files_colour_tag
 import com.drdisagree.teledrive.resources.files_folder_merge
 import com.drdisagree.teledrive.resources.files_folders_exist_message
 import com.drdisagree.teledrive.resources.files_folders_exist_title
@@ -210,6 +211,7 @@ import com.drdisagree.teledrive.resources.files_new_folder
 import com.drdisagree.teledrive.resources.files_nothing_here_yet
 import com.drdisagree.teledrive.resources.files_only_files_verified_telegram
 import com.drdisagree.teledrive.resources.files_rename_file
+import com.drdisagree.teledrive.resources.files_remove_tag
 import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.files_search
 import com.drdisagree.teledrive.resources.files_share_destination_confirm
@@ -781,7 +783,8 @@ fun FilesScreen(
                                 onOpenFile = onOpenFile,
                                 onRequestTrash = { confirmTrash = true },
                                 onBack = onBack,
-                                viewModel = viewModel
+                                viewModel = viewModel,
+                                itemTags = itemTags
                             )
                         }
                     }
@@ -1063,7 +1066,8 @@ private fun FilesContent(
     onOpenFile: (String, PreviewSequence) -> Unit,
     onRequestTrash: () -> Unit,
     onBack: (() -> Unit)?,
-    viewModel: FilesViewModel
+    viewModel: FilesViewModel,
+    itemTags: Map<TagItemRef, com.drdisagree.teledrive.domain.model.TagColour>
 ) {
     val columns = if (state.viewMode == ViewMode.GRID) state.gridSize else 1
     val keyboard = rememberKeyboardCollection(gridState, columns)
