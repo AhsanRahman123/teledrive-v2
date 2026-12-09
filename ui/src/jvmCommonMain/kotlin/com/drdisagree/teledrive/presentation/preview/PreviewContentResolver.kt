@@ -52,7 +52,10 @@ class PreviewContentResolver(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
 
-    fun resolve(file: DriveFile): Flow<PreviewContent> = flow {
+    fun resolve(file: DriveFile): Flow<PreviewContent> =
+        resolve(file, PreviewFetchPolicy.DEFAULT)
+
+    fun resolve(file: DriveFile, policy: PreviewFetchPolicy): Flow<PreviewContent> = flow {
         emit(PreviewContent.Loading)
         val localPath = file.localPath?.takeIf { File(it).exists() }
         if (localPath != null) {
@@ -69,8 +72,9 @@ class PreviewContentResolver(
         val prefs = settingsRepository.preferences.first()
         val isMedia = file.category == FileCategory.VIDEO || file.category == FileCategory.AUDIO
         val parts = if (isMedia) filePartDao.partsOf(file.id) else emptyList()
+        val streamMedia = shouldStreamMedia(prefs.streamBeforeDownload, policy)
 
-        if (prefs.streamBeforeDownload && isMedia && parts.isNotEmpty()) {
+        if (streamMedia && isMedia && parts.isNotEmpty()) {
             val mediaParts = parts.mapNotNull { part ->
                 part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
             }
@@ -90,7 +94,7 @@ class PreviewContentResolver(
             }
         }
 
-        if (prefs.streamBeforeDownload && isMedia && parts.isEmpty()) {
+        if (streamMedia && isMedia && parts.isEmpty()) {
             if (!file.isEncrypted) {
                 emit(
                     PreviewContent.StreamedMedia(
@@ -116,13 +120,9 @@ class PreviewContentResolver(
             }
         }
 
-        // Only small files are fetched on open, so browsing stays instant and a large transfer
-        // never starts unasked.
-        val autoFetchable = file.sizeBytes <= AUTO_PREVIEW_LIMIT &&
-                (MimeTypes.isImage(file.mimeType) ||
-                        MimeTypes.isText(file.mimeType) ||
-                        MimeTypes.isApk(file.mimeType, file.name))
-        if (!autoFetchable) {
+        // Only files the surface's fetch policy allows are fetched on open, so browsing
+        // stays instant and a large transfer never starts unasked.
+        if (!isAutoFetchable(file.mimeType, file.name, file.sizeBytes, policy)) {
             emit(PreviewContent.RequiresDownload(file.sizeBytes))
             return@flow
         }
@@ -265,7 +265,6 @@ class PreviewContentResolver(
 
     companion object {
         private const val TAG = "PreviewContent"
-        private const val AUTO_PREVIEW_LIMIT = 10L * 1024 * 1024
         private const val TEXT_LIMIT = 256 * 1024
     }
 }

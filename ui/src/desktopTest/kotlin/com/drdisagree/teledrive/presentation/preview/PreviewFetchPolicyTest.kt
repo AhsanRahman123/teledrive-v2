@@ -1,0 +1,59 @@
+package com.drdisagree.teledrive.presentation.preview
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The fetch-policy decisions behind spec Part 4: the default policy must
+ * reproduce the full-screen preview's historical behaviour exactly (10 MB
+ * cap, image/text/APK only, media streaming follows the preference), and
+ * the DirectLook policy extends it in the three named ways only.
+ */
+class PreviewFetchPolicyTest {
+
+    private val mb = 1024L * 1024
+
+    @Test
+    fun `default policy keeps the historical 10 MB cap`() {
+        val policy = PreviewFetchPolicy.DEFAULT
+        assertTrue(isAutoFetchable("image/png", "a.png", 10 * mb, policy))
+        assertFalse(isAutoFetchable("image/png", "a.png", 10 * mb + 1, policy))
+        assertTrue(isAutoFetchable("text/plain", "a.txt", 1 * mb, policy))
+    }
+
+    @Test
+    fun `default policy does not fetch archives or media files`() {
+        val policy = PreviewFetchPolicy.DEFAULT
+        assertFalse(isAutoFetchable("application/zip", "a.zip", 1 * mb, policy))
+        assertFalse(isAutoFetchable("video/mp4", "a.mp4", 1 * mb, policy))
+        assertFalse(isAutoFetchable("application/pdf", "a.pdf", 1 * mb, policy))
+    }
+
+    @Test
+    fun `default policy streams media only with the preference`() {
+        assertFalse(shouldStreamMedia(streamBeforeDownload = false, PreviewFetchPolicy.DEFAULT))
+        assertTrue(shouldStreamMedia(streamBeforeDownload = true, PreviewFetchPolicy.DEFAULT))
+    }
+
+    @Test
+    fun `extended policy streams media without the preference`() {
+        val policy = PreviewFetchPolicy(streamMediaWithoutPreference = true)
+        assertTrue(shouldStreamMedia(streamBeforeDownload = false, policy))
+    }
+
+    @Test
+    fun `extended policy fetches archives and larger images up to its own cap`() {
+        val policy = PreviewFetchPolicy(
+            autoFetchLimitBytes = 64 * mb,
+            streamMediaWithoutPreference = true,
+            autoFetchArchives = true
+        )
+        assertTrue(isAutoFetchable("application/zip", "a.zip", 40 * mb, policy))
+        assertTrue(isAutoFetchable("image/jpeg", "a.jpg", 64 * mb, policy))
+        assertFalse(isAutoFetchable("image/jpeg", "a.jpg", 64 * mb + 1, policy))
+        // Even the extended policy never auto-fetches a video file itself;
+        // media reaches the preview through the stream, not a download.
+        assertFalse(isAutoFetchable("video/mp4", "a.mp4", 1 * mb, policy))
+    }
+}
