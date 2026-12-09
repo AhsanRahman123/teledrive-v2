@@ -13,7 +13,9 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.disk.DiskCache
 import coil3.key.Keyer
+import coil3.memory.MemoryCache
 import coil3.request.Options
 import coil3.request.crossfade
 import com.drdisagree.teledrive.core.common.SafeLog
@@ -32,6 +34,9 @@ import com.drdisagree.teledrive.desktop.resources.Res
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 import com.drdisagree.teledrive.desktop.resources.app_already_running
 import com.drdisagree.teledrive.desktop.resources.app_icon
+import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
+import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
+import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
@@ -39,6 +44,7 @@ import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.core.logging.DebugLogController
 import com.drdisagree.teledrive.data.repository.FolderOwnershipRepair
+import com.drdisagree.teledrive.domain.repository.CacheRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -48,15 +54,18 @@ import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
 import com.drdisagree.teledrive.resources.Res as SharedRes
 import com.drdisagree.teledrive.resources.app_name
 import java.awt.Dimension
+import java.io.File
 import javax.swing.JOptionPane
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okio.Path.Companion.toOkioPath
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -100,6 +109,15 @@ fun main() {
         runCatching { getKoin().get<FolderOwnershipRepair>().refileStrayFiles() }
         runCatching { getKoin().get<PublishScheduler>().kick() }
         runCatching { getKoin().get<TrashRepository>().repairTrashTree() }
+        // Phase 2 caps discipline (see ViewerResourceCaps): the shared
+        // stores' user-set size limit was only ever enforced by Android's
+        // cleanup worker — nothing on desktop called enforceLimit. This
+        // deferred startup pass is the desktop enforcement point.
+        runCatching {
+            val prefs = getKoin().get<SettingsRepository>().preferences.first()
+            getKoin().get<CacheRepository>()
+                .enforceLimit(prefs.maxCacheSizeMb.toLong() * 1024 * 1024)
+        }
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)
@@ -131,6 +149,23 @@ fun main() {
                             thumbnailCacheKey(data.fileId)
                         })
                     }
+                    // Phase 2 caps discipline (see ViewerResourceCaps): the
+                    // loader previously ran on Coil's defaults — an unbounded-
+                    // feeling 25%-of-heap memory cache and a percentage-of-disk
+                    // cache nobody had chosen. Both are now explicit caps.
+                    .memoryCache {
+                        MemoryCache.Builder()
+                            .maxSizeBytes(ViewerResourceCaps.COIL_MEMORY_CACHE_BYTES)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(
+                                File(storagePaths.cacheDir, "coil-images").toOkioPath()
+                            )
+                            .maxSizeBytes(ViewerResourceCaps.COIL_DISK_CACHE_BYTES)
+                            .build()
+                    }
                     .crossfade(true)
                     .build()
             }
@@ -149,6 +184,8 @@ fun main() {
                 withFrameNanos { }
                 startupAction.trigger()
             }
+            val frameBudgetMonitor = remember { getKoin().get<FrameBudgetMonitor>() }
+            FrameBudgetRecorder(frameBudgetMonitor)
             CompositionLocalProvider(LocalFullscreenController provides fullscreenController) {
                 ProvideDesktopPlatformActions {
                     TeleDriveApp(
