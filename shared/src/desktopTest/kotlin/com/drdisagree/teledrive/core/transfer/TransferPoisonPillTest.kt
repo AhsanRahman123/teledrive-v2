@@ -199,7 +199,7 @@ class TransferPoisonPillTest {
             backupSessionTracker = NoOpBackupSessionTracker(),
             settingsRepository = settings,
             networkMonitor = FakeNetworkMonitor(NetworkStatus.UNMETERED),
-            powerMonitor = FakePowerMonitor(charging = true),
+            powerMonitor = FakePowerMonitor(true),
             backupResumeScheduler = resume
         )
     }
