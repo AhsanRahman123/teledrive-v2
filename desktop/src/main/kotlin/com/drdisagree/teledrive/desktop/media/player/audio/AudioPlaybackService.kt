@@ -9,6 +9,7 @@ import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,9 +86,16 @@ class AudioPlaybackService internal constructor(
      * streamed files to a freshly served stream-server URL. Kept after
      * the host surface closes — that is what lets a background queue
      * advance to its next track.
+     *
+     * [preload] marks the gapless next-track lookup: the stream server
+     * serves one file at a time, so a host must answer null for a
+     * streamed preload rather than disturb the playing track's stream;
+     * the service then advances at the track's end instead (a short
+     * reload, not true gapless). Local files answer their path either
+     * way, so local queues are truly gapless.
      */
     @Volatile
-    var mrlResolver: (suspend (fileId: String) -> String?)? = null
+    var mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
 
     val available: Boolean get() = MpvPlayback.available
 
@@ -324,7 +332,7 @@ class AudioPlaybackService internal constructor(
         }
         val state = _session.value
         val item = state.queue.getOrNull(index) ?: return
-        val mrl = resolver(item.fileId) ?: run {
+        val mrl = resolver(item.fileId, false) ?: run {
             // Unresolvable track: skip forward rather than wedging.
             val fallback = order.onNext(index)
             if (fallback != null && fallback != index) {
@@ -336,7 +344,7 @@ class AudioPlaybackService internal constructor(
         engine.setLoopFile(state.repeatMode == RepeatMode.ONE)
         val nextIndex = computeNext(index)
         val nextMrl = nextIndex?.let { next ->
-            state.queue.getOrNull(next)?.let { resolver(it.fileId) }
+            state.queue.getOrNull(next)?.let { resolver(it.fileId, true) }
         }
         pendingNextIndex = if (nextMrl != null) nextIndex else null
         if (nextMrl != null) {
@@ -355,7 +363,7 @@ class AudioPlaybackService internal constructor(
         if (_engineState.value.playlistCount > 1) return // window already full
         val resolver = mrlResolver ?: return
         val nextIndex = computeNext(state.currentIndex) ?: return
-        val nextMrl = state.queue.getOrNull(nextIndex)?.let { resolver(it.fileId) } ?: return
+        val nextMrl = state.queue.getOrNull(nextIndex)?.let { resolver(it.fileId, true) } ?: return
         pendingNextIndex = nextIndex
         engine.playlistAppend(nextMrl)
     }
@@ -376,16 +384,35 @@ class AudioPlaybackService internal constructor(
             val following = computeNext(next)
             val resolver = mrlResolver ?: return@launch
             val nextItem = following?.let { _session.value.queue.getOrNull(it) } ?: return@launch
-            val mrl = resolver(nextItem.fileId) ?: return@launch
+            val mrl = resolver(nextItem.fileId, true) ?: return@launch
             pendingNextIndex = following
             engine.playlistAppend(mrl)
         }
     }
 
     private fun onEngineEnded() {
-        // The playlist ran out: there was no next track to preload.
+        // A preloaded next track owns this transition (the gapless
+        // watcher advances the session); the engine's end-of-file
+        // signal also fires during that handover, so re-check after a
+        // beat: only a track that is still ended then has truly run
+        // out — a streamed track with no preload, whose next track is
+        // loaded now (Repeat all / auto-next still hold, just without
+        // the gapless blend).
         if (pendingNextIndex != null) return
-        _session.value = _session.value.copy(finished = true)
+        scope.launch {
+            delay(ENDED_RECHECK_MS)
+            val state = _session.value
+            if (!state.hasSession || state.finished) return@launch
+            if (pendingNextIndex != null) return@launch
+            if (!_engineState.value.ended) return@launch
+            val next = order.onEnded(state.currentIndex)
+            if (next == null) {
+                _session.value = state.copy(finished = true)
+            } else {
+                _session.value = state.copy(currentIndex = next, finished = false)
+                loadWindow(next)
+            }
+        }
     }
 
     private fun onEngineRecovered() {
@@ -396,6 +423,7 @@ class AudioPlaybackService internal constructor(
 
     companion object {
         private const val TAG = "AudioPlayback"
+        private const val ENDED_RECHECK_MS = 600L
 
         /** The one process-lifetime instance. */
         val instance: AudioPlaybackService by lazy {

@@ -80,11 +80,14 @@ import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.viewer.ViewerKind
 import com.drdisagree.teledrive.desktop.viewer.ViewerSession
@@ -139,6 +142,8 @@ import com.drdisagree.teledrive.resources.preview_truncated_download_view
 import com.drdisagree.teledrive.resources.preview_unarchive
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import java.awt.Desktop
@@ -160,6 +165,12 @@ fun DesktopPreviewScreen(
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
+    // The folder's audio sequence (workstream A remainder): opening a
+    // song hands the audio player every song in this folder, in order,
+    // so shuffle / repeat / auto-next work across the folder.
+    val audioQueueFiles = remember(state.files) {
+        state.files.filter { MimeTypes.isAudio(it.mimeType) }
+    }
     val infoTarget by viewModel.infoTarget.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -271,6 +282,7 @@ fun DesktopPreviewScreen(
                         file = pageFile,
                         isCurrent = pageFile.id == file?.id,
                         snackbarHostState = snackbarHostState,
+                        audioQueueFiles = audioQueueFiles,
                         onPlayerControlsVisibilityChange = { playerChromeVisible = it }
                     )
                 }
@@ -463,6 +475,7 @@ private fun PreviewPane(
     file: DriveFile,
     isCurrent: Boolean,
     snackbarHostState: SnackbarHostState,
+    audioQueueFiles: List<DriveFile> = emptyList(),
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file).collectAsState()
@@ -470,6 +483,41 @@ private fun PreviewPane(
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
+
+    // The audio queue for this folder + the resolver the background
+    // audio service uses to address any queued song (see
+    // AudioPlaybackService.mrlResolver). Streamed preloads answer null:
+    // the stream server serves one file at a time and the playing
+    // track's stream is never disturbed for a preload.
+    val audioQueueItems = remember(audioQueueFiles) {
+        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L) }
+    }
+    val audioStartIndex = remember(audioQueueFiles, file.id) {
+        audioQueueFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
+    }
+    val streamServerForAudio = koinInject<MediaStreamServer>()
+    val telegramClientForAudio = koinInject<TelegramClient>()
+    val streamCryptoForAudio = koinInject<StreamCrypto>()
+    val wrappedKeysForAudio = koinInject<WrappedKeyRepository>()
+    val audioResolver: suspend (String, Boolean) -> String? =
+        remember(viewModel, audioQueueFiles) {
+            { fileId, preload ->
+                val target = audioQueueFiles.firstOrNull { it.id == fileId }
+                if (target == null) {
+                    null
+                } else {
+                    resolveAudioMrl(
+                        viewModel = viewModel,
+                        target = target,
+                        preload = preload,
+                        streamServer = streamServerForAudio,
+                        telegramClient = telegramClientForAudio,
+                        streamCrypto = streamCryptoForAudio,
+                        wrappedKeyRepository = wrappedKeysForAudio
+                    )
+                }
+            }
+        }
 
     // Spec §0.7 resource handover: this pane's heavy content (player, image,
     // document hand-off, text, archive) may only live while the pane owns the
@@ -492,7 +540,15 @@ private fun PreviewPane(
                 // No suspension between acquire and this registration, so the
                 // release step cannot be missed: a switched-away stream stops
                 // pulling from Telegram the moment its session is released.
-                acquired.onRelease { streamServer.shutdownActive() }
+                // The one exception is background audio playback (the
+                // settled preference): when the audio service is playing
+                // this file and the preference is on, the song keeps its
+                // stream — the service, not this pane, owns it now.
+                val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
+                        AudioPlaybackService.instance.isPlayingFile(file.id)
+                if (!keepAudioStream) {
+                    acquired.onRelease { streamServer.shutdownActive() }
+                }
             }
             session = acquired
         }
@@ -593,7 +649,11 @@ private fun PreviewPane(
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
                     backgroundPlayback = backgroundPlayback,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
-                    onControlsVisibilityChange = onPlayerControlsVisibilityChange
+                    onControlsVisibilityChange = onPlayerControlsVisibilityChange,
+                    fileId = file.id,
+                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    startIndex = audioStartIndex,
+                    mrlResolver = if (current.isAudio) audioResolver else null
                 )
             } else {
                 OpenExternallyState(
@@ -621,7 +681,10 @@ private fun PreviewPane(
                     onPreferredSubtitleLanguage = viewModel::setPreferredSubtitleLanguage,
                     backgroundPlayback = backgroundPlayback,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
-                    onControlsVisibilityChange = onPlayerControlsVisibilityChange
+                    onControlsVisibilityChange = onPlayerControlsVisibilityChange,
+                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    startIndex = audioStartIndex,
+                    mrlResolver = if (current.isAudio) audioResolver else null
                 )
             } else {
                 StreamState(
@@ -757,6 +820,69 @@ internal fun OpenExternallyState(
     }
 }
 
+/** The byte source behind a streamed file: the whole remote file, or
+ *  its parts (decrypted on the fly when the file is encrypted). */
+internal fun streamByteSource(
+    telegramClient: TelegramClient,
+    streamCrypto: StreamCrypto,
+    wrappedKeyRepository: WrappedKeyRepository,
+    content: PreviewContent.StreamedMedia
+): MediaByteSource = if (content.parts.isEmpty()) {
+    TelegramMediaByteSource(telegramClient, content.remoteFileId)
+} else {
+    PartedMediaByteSource(
+        telegramClient = telegramClient,
+        streamCrypto = streamCrypto,
+        parts = content.parts,
+        encrypted = content.encrypted,
+        contentKey = if (content.encrypted) {
+            wrappedKeyRepository.get(CryptoKeys.CONTENT)
+        } else {
+            null
+        }
+    )
+}
+
+/**
+ * The audio service's address lookup for one queued file: a local copy
+ * answers its path (preloadable — local queues are truly gapless); a
+ * streamed file is served on demand, and a streamed *preload* answers
+ * null so the playing track's single stream is never disturbed.
+ */
+private suspend fun resolveAudioMrl(
+    viewModel: PreviewViewModel,
+    target: DriveFile,
+    preload: Boolean,
+    streamServer: MediaStreamServer,
+    telegramClient: TelegramClient,
+    streamCrypto: StreamCrypto,
+    wrappedKeyRepository: WrappedKeyRepository
+): String? {
+    val content = withTimeoutOrNull(AUDIO_RESOLVE_TIMEOUT_MS) {
+        viewModel.contentFor(target).first { resolved ->
+            resolved is PreviewContent.LocalMedia ||
+                    resolved is PreviewContent.StreamedMedia ||
+                    resolved is PreviewContent.Failed ||
+                    resolved is PreviewContent.Unsupported ||
+                    resolved is PreviewContent.RequiresDownload
+        }
+    } ?: return null
+    return when (content) {
+        is PreviewContent.LocalMedia -> content.path
+        is PreviewContent.StreamedMedia -> if (preload) {
+            null
+        } else {
+            streamServer.serve(target.name, target.mimeType) {
+                streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
+            }
+        }
+
+        else -> null
+    }
+}
+
+private const val AUDIO_RESOLVE_TIMEOUT_MS = 30_000L
+
 @Composable
 internal fun InlineStreamPlayer(
     file: DriveFile,
@@ -767,7 +893,10 @@ internal fun InlineStreamPlayer(
     onPreferredSubtitleLanguage: (String) -> Unit,
     backgroundPlayback: Boolean = false,
     onBackgroundPlaybackChange: (Boolean) -> Unit = {},
-    onControlsVisibilityChange: (Boolean) -> Unit
+    onControlsVisibilityChange: (Boolean) -> Unit,
+    queueItems: List<AudioQueueItem> = emptyList(),
+    startIndex: Int = 0,
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
 ) {
     val streamServer = koinInject<MediaStreamServer>()
     val telegramClient = koinInject<TelegramClient>()
@@ -775,20 +904,16 @@ internal fun InlineStreamPlayer(
     val wrappedKeyRepository = koinInject<WrappedKeyRepository>()
     val url = remember(file.id) {
         streamServer.serve(file.name, file.mimeType) {
-            if (content.parts.isEmpty()) {
-                TelegramMediaByteSource(telegramClient, content.remoteFileId)
-            } else {
-                PartedMediaByteSource(
-                    telegramClient = telegramClient,
-                    streamCrypto = streamCrypto,
-                    parts = content.parts,
-                    encrypted = content.encrypted,
-                    contentKey = if (content.encrypted) {
-                        wrappedKeyRepository.get(CryptoKeys.CONTENT)
-                    } else {
-                        null
-                    }
-                )
+            streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
+        }
+    }
+    // This file is already served at [url]; the audio service keeps
+    // using that address for it instead of re-serving (which would
+    // restart its byte source mid-play).
+    val playerResolver = remember(mrlResolver, url, file.id) {
+        mrlResolver?.let { upstream ->
+            { fileId: String, preload: Boolean ->
+                if (fileId == file.id && !preload) url else upstream(fileId, preload)
             }
         }
     }
@@ -802,7 +927,11 @@ internal fun InlineStreamPlayer(
         onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
         backgroundPlayback = backgroundPlayback,
         onBackgroundPlaybackChange = onBackgroundPlaybackChange,
-        onControlsVisibilityChange = onControlsVisibilityChange
+        onControlsVisibilityChange = onControlsVisibilityChange,
+        fileId = file.id,
+        queueItems = queueItems,
+        startIndex = startIndex,
+        mrlResolver = playerResolver
     )
 }
 
@@ -845,21 +974,7 @@ internal fun StreamState(
         )
         Button(onClick = {
             val url = streamServer.serve(file.name, file.mimeType) {
-                if (content.parts.isEmpty()) {
-                    TelegramMediaByteSource(telegramClient, content.remoteFileId)
-                } else {
-                    PartedMediaByteSource(
-                        telegramClient = telegramClient,
-                        streamCrypto = streamCrypto,
-                        parts = content.parts,
-                        encrypted = content.encrypted,
-                        contentKey = if (content.encrypted) {
-                            wrappedKeyRepository.get(CryptoKeys.CONTENT)
-                        } else {
-                            null
-                        }
-                    )
-                }
+                streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
             }
             if (!player.play(url)) playFailed = true
         }) {

@@ -61,6 +61,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
@@ -104,12 +106,38 @@ fun DesktopMediaPlayer(
     onPreferredSubtitleLanguage: (String) -> Unit = {},
     backgroundPlayback: Boolean = false,
     onBackgroundPlaybackChange: (Boolean) -> Unit = {},
-    onControlsVisibilityChange: (Boolean) -> Unit = {}
+    onControlsVisibilityChange: (Boolean) -> Unit = {},
+    fileId: String = "",
+    queueItems: List<AudioQueueItem> = emptyList(),
+    startIndex: Int = 0,
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
 ) {
     // Phase 5 engine decision (Option A): video plays on libmpv's native
-    // GPU surface. Audio stays on the libVLC path in this workstream — its
-    // rebuild is the next one — and video falls back to libVLC wherever
+    // GPU surface, and audio plays on the headless libmpv engine owned
+    // by AudioPlaybackService (gapless + the filter surface are libmpv
+    // strengths; the service outlives this surface, which is what makes
+    // background playback work). Both fall back to libVLC wherever
     // libmpv is unavailable (e.g. macOS, which has no wid path).
+    if (isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available &&
+        fileId.isNotBlank()
+    ) {
+        val service = AudioPlaybackService.instance
+        // Registered during composition so it is in place before the
+        // player surface's effects ask the service to load anything.
+        // Without a host resolver, only this file itself can be
+        // addressed (its mrl is already known here).
+        remember(mrlResolver, mrl, fileId) {
+            service.mrlResolver = mrlResolver ?: { id, _ -> if (id == fileId) mrl else null }
+        }
+        MpvAudioPlayer(
+            fileId = fileId,
+            title = title,
+            queueItems = queueItems.ifEmpty { listOf(AudioQueueItem(fileId, title)) },
+            startIndex = startIndex,
+            modifier = modifier
+        )
+        return
+    }
     if (!isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available) {
         MpvVideoPlayer(
             mrl = mrl,
