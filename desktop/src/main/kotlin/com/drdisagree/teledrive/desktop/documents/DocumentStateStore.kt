@@ -78,6 +78,19 @@ data class DocumentViewState(
     val annotations: List<SerializablePdfAnnotation> = emptyList()
 )
 
+@Serializable
+data class BookViewState(
+    val firstVisibleItemIndex: Int = 0,
+    val fontScale: Float = 1f
+)
+
+/** On-disk shape since Slice C: both state maps in the one JSON file. */
+@Serializable
+private data class DocumentStateFile(
+    val documents: Map<String, DocumentViewState> = emptyMap(),
+    val books: Map<String, BookViewState> = emptyMap()
+)
+
 /**
  * The whole per-document state map in one JSON file. Writes are atomic
  * (write a .tmp sibling, then rename over the target — the Part 1
@@ -91,32 +104,47 @@ class DocumentStateStore(
     private val serializer = MapSerializer(String.serializer(), DocumentViewState.serializer())
 
     private var cache: MutableMap<String, DocumentViewState>? = null
+    private var bookCache: MutableMap<String, BookViewState>? = null
 
-    @Synchronized
-    fun load(): MutableMap<String, DocumentViewState> {
-        cache?.let { return it }
-        val loaded = runCatching {
-            if (!file.isFile) return@runCatching mutableMapOf<String, DocumentViewState>()
-            val text = file.readText()
-            if (text.isBlank()) return@runCatching mutableMapOf<String, DocumentViewState>()
-            json.decodeFromString(serializer, text).toMutableMap()
-        }.getOrElse { mutableMapOf() }
-        cache = loaded
-        return loaded
+    private fun ensureLoaded() {
+        if (cache != null && bookCache != null) return
+        var documents = mutableMapOf<String, DocumentViewState>()
+        var books = mutableMapOf<String, BookViewState>()
+        runCatching {
+            if (file.isFile) {
+                val text = file.readText()
+                if (text.isNotBlank()) {
+                    val wrapped = runCatching {
+                        json.decodeFromString(DocumentStateFile.serializer(), text)
+                    }.getOrNull()
+                    if (wrapped != null && (wrapped.documents.isNotEmpty() || wrapped.books.isNotEmpty() ||
+                            text.contains("\"books\""))
+                    ) {
+                        documents = wrapped.documents.toMutableMap()
+                        books = wrapped.books.toMutableMap()
+                    } else {
+                        // Legacy shape (Slices A/B): the file was the PDF map alone.
+                        documents = json.decodeFromString(serializer, text).toMutableMap()
+                    }
+                }
+            }
+        }
+        cache = documents
+        bookCache = books
     }
 
-    @Synchronized
-    fun stateFor(fileId: String): DocumentViewState =
-        load()[fileId] ?: DocumentViewState()
-
-    @Synchronized
-    fun save(fileId: String, state: DocumentViewState) {
-        val map = load()
-        map[fileId] = state
+    private fun persist() {
+        val documents = cache ?: mutableMapOf()
+        val books = bookCache ?: mutableMapOf()
         runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(json.encodeToString(serializer, map))
+            tmp.writeText(
+                json.encodeToString(
+                    DocumentStateFile.serializer(),
+                    DocumentStateFile(documents, books)
+                )
+            )
             runCatching {
                 Files.move(
                     tmp.toPath(), file.toPath(),
@@ -126,5 +154,37 @@ class DocumentStateStore(
                 Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         }
+    }
+
+    @Synchronized
+    fun load(): MutableMap<String, DocumentViewState> {
+        ensureLoaded()
+        return cache!!
+    }
+
+    @Synchronized
+    fun stateFor(fileId: String): DocumentViewState =
+        load()[fileId] ?: DocumentViewState()
+
+    @Synchronized
+    fun save(fileId: String, state: DocumentViewState) {
+        load()[fileId] = state
+        persist()
+    }
+
+    @Synchronized
+    fun loadBooks(): MutableMap<String, BookViewState> {
+        ensureLoaded()
+        return bookCache!!
+    }
+
+    @Synchronized
+    fun bookStateFor(fileId: String): BookViewState =
+        loadBooks()[fileId] ?: BookViewState()
+
+    @Synchronized
+    fun saveBook(fileId: String, state: BookViewState) {
+        loadBooks()[fileId] = state
+        persist()
     }
 }

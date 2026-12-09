@@ -1,0 +1,342 @@
+package com.drdisagree.teledrive.desktop.documents
+
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.desktop.documents.books.ComicPages
+import com.drdisagree.teledrive.desktop.resources.comic_next_page
+import com.drdisagree.teledrive.desktop.resources.comic_no_pages
+import com.drdisagree.teledrive.desktop.resources.comic_page_of
+import com.drdisagree.teledrive.desktop.resources.comic_previous_page
+import com.drdisagree.teledrive.desktop.resources.comic_rtl
+import com.drdisagree.teledrive.desktop.resources.image_actual_size
+import com.drdisagree.teledrive.desktop.resources.image_fill
+import com.drdisagree.teledrive.desktop.resources.image_fit
+import com.drdisagree.teledrive.desktop.ui.image.ImageFitMode
+import com.drdisagree.teledrive.desktop.ui.image.ImageSizeReader
+import com.drdisagree.teledrive.desktop.ui.image.ImageTransformState
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.presentation.components.LoadingState
+import java.io.File
+import java.util.zip.ZipFile
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+
+/**
+ * The comic reader (CBZ, spec Part 8.2): image entries are extracted in
+ * natural order to a temp dir under the cache, then shown one page at a
+ * time with the image viewer's zoom/pan transform, fit modes, prev/next
+ * (buttons and arrow keys) and an RTL toggle that reverses the page
+ * order. The temp dir is deleted when the viewer goes away.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun ComicViewer(
+    file: DriveFile,
+    path: String,
+    modifier: Modifier = Modifier
+) {
+    val storagePaths = koinInject<AppStoragePaths>()
+    val tempDir = remember(file.id) {
+        File(
+            storagePaths.cacheDir,
+            "comic-" + file.id.filter { it.isLetterOrDigit() || it == '-' }
+        )
+    }
+    var pages by remember(file.id) { mutableStateOf<List<File>?>(null) }
+    var failed by remember(file.id) { mutableStateOf(false) }
+    var displayIndex by remember(file.id) { mutableIntStateOf(0) }
+    var rtl by remember(file.id) { mutableStateOf(false) }
+    val transform = remember(file.id) { ImageTransformState() }
+    var viewportWidthPx by remember { mutableStateOf(0f) }
+    var viewportHeightPx by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(file.id, path) {
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                tempDir.deleteRecursively()
+                tempDir.mkdirs()
+                val out = mutableListOf<File>()
+                ZipFile(path).use { zip ->
+                    val names = zip.entries().asSequence().map { it.name }.toList()
+                    for (name in ComicPages.sortedEntries(names)) {
+                        val entry = zip.getEntry(name) ?: continue
+                        val target = File(tempDir, name.substringAfterLast('/'))
+                        zip.getInputStream(entry).use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        out += target
+                    }
+                }
+                out
+            }.getOrNull()
+        }
+        if (extracted == null) {
+            failed = true
+        } else {
+            pages = extracted
+        }
+    }
+    DisposableEffect(file.id) {
+        onDispose { runCatching { tempDir.deleteRecursively() } }
+    }
+
+    val pageFiles = pages
+    if (pageFiles == null && !failed) {
+        Box(modifier = modifier.fillMaxSize()) { LoadingState() }
+        return
+    }
+    if (failed || pageFiles.isNullOrEmpty()) {
+        EmptyState(
+            icon = Icons.Outlined.Description,
+            title = stringResource(DesktopRes.string.comic_no_pages),
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
+
+    val count = pageFiles.size
+    val safeDisplay = displayIndex.coerceIn(0, count - 1)
+    val actualIndex = if (rtl) count - 1 - safeDisplay else safeDisplay
+    val pageFile = pageFiles[actualIndex]
+    var dims by remember(pageFile.absolutePath) { mutableStateOf<Pair<Int, Int>?>(null) }
+    LaunchedEffect(pageFile.absolutePath) {
+        dims = withContext(Dispatchers.IO) { ImageSizeReader.read(pageFile) }
+    }
+    LaunchedEffect(actualIndex) { transform.reset() }
+
+    fun step(delta: Int) {
+        displayIndex = (safeDisplay + delta).coerceIn(0, count - 1)
+    }
+
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(file.id) { focusRequester.requestFocus() }
+    val density = LocalDensity.current
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(onClick = { step(-1) }, enabled = safeDisplay > 0) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = stringResource(DesktopRes.string.comic_previous_page)
+                )
+            }
+            Text(
+                text = stringResource(DesktopRes.string.comic_page_of, safeDisplay + 1, count),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            IconButton(onClick = { step(1) }, enabled = safeDisplay < count - 1) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = stringResource(DesktopRes.string.comic_next_page)
+                )
+            }
+            TextButton(onClick = {
+                val modes = ImageFitMode.entries
+                val next = modes[(modes.indexOf(transform.mode) + 1) % modes.size]
+                val size = dims
+                if (size != null && viewportWidthPx > 0f && viewportHeightPx > 0f) {
+                    transform.setMode(
+                        next, viewportWidthPx, viewportHeightPx, size.first, size.second
+                    )
+                }
+            }) {
+                Text(
+                    stringResource(
+                        when (transform.mode) {
+                            ImageFitMode.FIT -> DesktopRes.string.image_fit
+                            ImageFitMode.FILL -> DesktopRes.string.image_fill
+                            ImageFitMode.ACTUAL -> DesktopRes.string.image_actual_size
+                        }
+                    )
+                )
+            }
+            TextButton(onClick = { rtl = !rtl }) {
+                Text(
+                    text = stringResource(DesktopRes.string.comic_rtl),
+                    color = if (rtl) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.DirectionRight -> {
+                            step(if (rtl) -1 else 1)
+                            true
+                        }
+
+                        Key.DirectionLeft -> {
+                            step(if (rtl) 1 else -1)
+                            true
+                        }
+
+                        Key.PageDown -> {
+                            step(1)
+                            true
+                        }
+
+                        Key.PageUp -> {
+                            step(-1)
+                            true
+                        }
+
+                        else -> false
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val viewportWidth = constraints.maxWidth.toFloat()
+            val viewportHeight = constraints.maxHeight.toFloat()
+            viewportWidthPx = viewportWidth
+            viewportHeightPx = viewportHeight
+            val size = dims
+            if (size == null) {
+                AsyncImage(
+                    model = pageFile,
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                val (imageWidth, imageHeight) = size
+                val fit = transform.fitScale(
+                    viewportWidth, viewportHeight, imageWidth, imageHeight
+                )
+                val (rotatedWidth, rotatedHeight) = transform.rotatedDims(imageWidth, imageHeight)
+                val total = transform.totalScale(
+                    viewportWidth, viewportHeight, imageWidth, imageHeight
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onPointerEvent(PointerEventType.Scroll) { event ->
+                            val change = event.changes.firstOrNull()
+                                ?: return@onPointerEvent
+                            transform.zoomByWheelSteps(
+                                steps = -change.scrollDelta.y,
+                                cursorX = change.position.x - viewportWidth / 2f,
+                                cursorY = change.position.y - viewportHeight / 2f,
+                                viewportWidth = viewportWidth,
+                                viewportHeight = viewportHeight,
+                                imageWidth = imageWidth,
+                                imageHeight = imageHeight
+                            )
+                            change.consume()
+                        }
+                        .pointerInput(pageFile.absolutePath) {
+                            detectDragGestures { change, dragAmount ->
+                                transform.panBy(
+                                    dragAmount.x, dragAmount.y,
+                                    viewportWidth, viewportHeight,
+                                    imageWidth, imageHeight
+                                )
+                                change.consume()
+                            }
+                        }
+                        .pointerInput(pageFile.absolutePath) {
+                            detectTapGestures(
+                                onDoubleTap = { transform.reset() }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .requiredSize(
+                                with(density) { (rotatedWidth * fit).toDp() },
+                                with(density) { (rotatedHeight * fit).toDp() }
+                            )
+                            .graphicsLayer {
+                                scaleX = total
+                                scaleY = total
+                                translationX = transform.offsetX
+                                translationY = transform.offsetY
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = pageFile,
+                            contentDescription = file.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.requiredSize(
+                                with(density) { (imageWidth * fit).toDp() },
+                                with(density) { (imageHeight * fit).toDp() }
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
