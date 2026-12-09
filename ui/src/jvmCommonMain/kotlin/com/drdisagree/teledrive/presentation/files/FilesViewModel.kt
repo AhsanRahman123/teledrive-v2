@@ -8,6 +8,7 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.core.files.ImportSource
@@ -16,7 +17,9 @@ import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.core.files.ZipCompressor
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
+import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TagColour
@@ -1150,7 +1153,23 @@ class FilesViewModel(
         }
     }
 
-    fun showInfo(file: DriveFile) = _infoTarget.update { file }
+    // Properties data (spec §3.5): the recorded-hash picture for the
+    // info target, a locally computed hash on demand, and the folder
+    // space breakdown — all fetched when the surface opens.
+    private val _fileHashInfo = MutableStateFlow<FileHashInfo?>(null)
+    val fileHashInfo: StateFlow<FileHashInfo?> = _fileHashInfo.asStateFlow()
+
+    private val _computedHash = MutableStateFlow<String?>(null)
+    val computedHash: StateFlow<String?> = _computedHash.asStateFlow()
+
+    private val _folderBreakdown = MutableStateFlow<FolderSpaceBreakdown?>(null)
+    val folderBreakdown: StateFlow<FolderSpaceBreakdown?> = _folderBreakdown.asStateFlow()
+
+    fun showInfo(file: DriveFile) {
+        _infoTarget.update { file }
+        _computedHash.value = null
+        viewModelScope.launch { _fileHashInfo.value = fileRepository.hashInfo(file.id) }
+    }
 
     fun showInfoForSelection() {
         val fileId = selection.value.singleOrNull()
@@ -1159,21 +1178,41 @@ class FilesViewModel(
             when {
                 fileId != null ->
                     fileRepository.getFiles(listOf(fileId)).firstOrNull()?.let { file ->
-                        _infoTarget.update { file }
+                        showInfo(file)
                     }
 
                 folderId != null ->
                     uiState.value.folders.firstOrNull { it.id == folderId }?.let { folder ->
                         _folderInfoTarget.update { folder }
+                        _folderBreakdown.value = null
+                        _folderBreakdown.value = fileRepository.folderSpaceBreakdown(folder.id)
                     }
             }
             clearSelection()
         }
     }
 
-    fun dismissFolderInfo() = _folderInfoTarget.update { null }
+    /** SHA-256 on demand (§3.5): computed on the local copy, never invented. */
+    fun computeHashForInfo() {
+        val file = _infoTarget.value ?: return
+        val path = file.localPath ?: return
+        viewModelScope.launch {
+            _computedHash.value = withContext(Dispatchers.IO) {
+                Hashing.sha256(File(path))
+            }
+        }
+    }
 
-    fun dismissInfo() = _infoTarget.update { null }
+    fun dismissFolderInfo() {
+        _folderInfoTarget.update { null }
+        _folderBreakdown.value = null
+    }
+
+    fun dismissInfo() {
+        _infoTarget.update { null }
+        _fileHashInfo.value = null
+        _computedHash.value = null
+    }
 
     private fun updatePrefs(transform: (UserPreferences) -> UserPreferences) {
         viewModelScope.launch { settingsRepository.update(transform) }

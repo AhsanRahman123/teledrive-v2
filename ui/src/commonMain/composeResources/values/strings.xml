@@ -421,6 +421,17 @@
     <string name="info_path">Path</string>
     <string name="info_resolution">Resolution</string>
     <string name="info_sha256">SHA-256</string>
+    <string name="info_sha256_none">No hash recorded</string>
+    <string name="info_sha256_parts">Per-part: %1$d of %2$d parts have a recorded hash (no whole-file hash)</string>
+    <string name="info_sha256_compute">Compute SHA-256</string>
+    <string name="info_sha256_check">Hash check</string>
+    <string name="info_sha256_computed">Computed SHA-256</string>
+    <string name="info_sha256_match">Matches the recorded hash</string>
+    <string name="info_sha256_mismatch">Does not match the recorded hash</string>
+    <string name="info_space_breakdown">Where the space goes</string>
+    <string name="info_count_files">Files</string>
+    <string name="info_count_folders">Folders</string>
+    <string name="info_total_size">Total size</string>
     <string name="info_size">Size</string>
     <string name="info_type">Type</string>
     <string name="info_yes">Yes</string>

@@ -5,6 +5,8 @@ class CollectionShortcuts(
     val onSelectAll: (() -> Unit)? = null,
     val onDelete: ((Int) -> Unit)? = null,
     val onRename: ((Int) -> Unit)? = null,
+    /** Alt+Enter — the Properties surface (spec §3.5). */
+    val onProperties: ((Int) -> Unit)? = null,
     val onCut: ((Int) -> Unit)? = null,
     val onPaste: (() -> Unit)? = null,
     val onExpand: ((Int) -> Unit)? = null,

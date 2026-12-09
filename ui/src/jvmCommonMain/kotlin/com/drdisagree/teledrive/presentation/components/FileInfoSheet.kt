@@ -10,9 +10,12 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.window.Dialog
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -34,90 +37,176 @@ import com.drdisagree.teledrive.resources.info_no
 import com.drdisagree.teledrive.resources.info_path
 import com.drdisagree.teledrive.resources.info_resolution
 import com.drdisagree.teledrive.resources.info_sha256
+import com.drdisagree.teledrive.resources.info_sha256_check
+import com.drdisagree.teledrive.resources.info_sha256_compute
+import com.drdisagree.teledrive.resources.info_sha256_computed
+import com.drdisagree.teledrive.resources.info_sha256_match
+import com.drdisagree.teledrive.resources.info_sha256_mismatch
+import com.drdisagree.teledrive.resources.info_sha256_none
+import com.drdisagree.teledrive.resources.info_sha256_parts
 import com.drdisagree.teledrive.resources.info_size
 import com.drdisagree.teledrive.resources.info_type
 import com.drdisagree.teledrive.resources.info_yes
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.presentation.common.Formatters
 import java.util.Locale
 
+/**
+ * Properties (spec §3.5): a bottom sheet on Android; on desktop the
+ * same facts in a dialog window — the PC form of the surface.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileInfoSheet(
     file: DriveFile,
+    hashInfo: FileHashInfo? = null,
+    computedHash: String? = null,
+    onComputeHash: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = file.name,
-                style = MaterialTheme.typography.titleLarge
-            )
-            Spacer(Modifier.height(16.dp))
-
-            InfoRow(stringResource(Res.string.info_size), Formatters.bytes(file.sizeBytes))
-            InfoRow(stringResource(Res.string.info_type), file.mimeType)
-            file.extension.takeIf { it.isNotEmpty() }?.let {
-                InfoRow(stringResource(Res.string.info_extension), it.uppercase(Locale.ROOT))
-            }
-            if (file.width != null && file.height != null) {
-                InfoRow(stringResource(Res.string.info_resolution), "${file.width} × ${file.height}")
-            }
-            file.durationMs?.let {
-                InfoRow(
-                    stringResource(Res.string.info_duration),
-                    Formatters.duration(it)
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            InfoRow(stringResource(Res.string.info_created), Formatters.dateTime(file.createdAt))
-            InfoRow(stringResource(Res.string.info_modified), Formatters.dateTime(file.modifiedAt))
-            InfoRow(stringResource(Res.string.info_added), Formatters.dateTime(file.addedAt))
-
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-
-            InfoRow(
-                stringResource(Res.string.info_backup),
-                when (file.backupState) {
-                    BackupState.BACKED_UP -> stringResource(Res.string.info_backup_done)
-                    BackupState.UPLOADING -> stringResource(Res.string.info_backup_uploading)
-                    BackupState.QUEUED -> stringResource(Res.string.info_backup_queued)
-                    BackupState.FAILED -> stringResource(Res.string.info_backup_failed)
-                    BackupState.NONE -> stringResource(Res.string.info_backup_none)
-                }
-            )
-            InfoRow(
-                stringResource(Res.string.info_local_copy),
-                stringResource(if (file.hasLocalCopy) Res.string.info_yes else Res.string.info_no)
-            )
-            InfoRow(
-                stringResource(Res.string.info_encrypted),
-                stringResource(if (file.isEncrypted) Res.string.info_yes else Res.string.info_no)
-            )
-            file.localPath?.let {
-                InfoRow(
-                    stringResource(Res.string.info_path),
-                    it,
-                    monospace = true
-                )
-            }
-            file.contentHash?.let {
-                InfoRow(
-                    stringResource(Res.string.info_sha256),
-                    it,
-                    monospace = true
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
+    if (LocalAndroidLayout.current) {
+        ModalBottomSheet(onDismissRequest = onDismiss) {
+            FileInfoContent(file, hashInfo, computedHash, onComputeHash)
         }
+    } else {
+        Dialog(onDismissRequest = onDismiss) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                tonalElevation = 6.dp
+            ) {
+                FileInfoContent(file, hashInfo, computedHash, onComputeHash)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileInfoContent(
+    file: DriveFile,
+    hashInfo: FileHashInfo?,
+    computedHash: String?,
+    onComputeHash: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = file.name,
+            style = MaterialTheme.typography.titleLarge
+        )
+        Spacer(Modifier.height(16.dp))
+
+        InfoRow(stringResource(Res.string.info_size), Formatters.bytes(file.sizeBytes))
+        InfoRow(stringResource(Res.string.info_type), file.mimeType)
+        file.extension.takeIf { it.isNotEmpty() }?.let {
+            InfoRow(stringResource(Res.string.info_extension), it.uppercase(Locale.ROOT))
+        }
+        if (file.width != null && file.height != null) {
+            InfoRow(stringResource(Res.string.info_resolution), "${file.width} × ${file.height}")
+        }
+        file.durationMs?.let {
+            InfoRow(
+                stringResource(Res.string.info_duration),
+                Formatters.duration(it)
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+        InfoRow(stringResource(Res.string.info_created), Formatters.dateTime(file.createdAt))
+        InfoRow(stringResource(Res.string.info_modified), Formatters.dateTime(file.modifiedAt))
+        InfoRow(stringResource(Res.string.info_added), Formatters.dateTime(file.addedAt))
+
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+        InfoRow(
+            stringResource(Res.string.info_backup),
+            when (file.backupState) {
+                BackupState.BACKED_UP -> stringResource(Res.string.info_backup_done)
+                BackupState.UPLOADING -> stringResource(Res.string.info_backup_uploading)
+                BackupState.QUEUED -> stringResource(Res.string.info_backup_queued)
+                BackupState.FAILED -> stringResource(Res.string.info_backup_failed)
+                BackupState.NONE -> stringResource(Res.string.info_backup_none)
+            }
+        )
+        InfoRow(
+            stringResource(Res.string.info_local_copy),
+            stringResource(if (file.hasLocalCopy) Res.string.info_yes else Res.string.info_no)
+        )
+        InfoRow(
+            stringResource(Res.string.info_encrypted),
+            stringResource(if (file.isEncrypted) Res.string.info_yes else Res.string.info_no)
+        )
+        file.localPath?.let {
+            InfoRow(
+                stringResource(Res.string.info_path),
+                it,
+                monospace = true
+            )
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 12.dp))
+
+        // The SHA-256 surface (§3.5): a recorded whole-file hash is
+        // shown as recorded; a multipart file reports its per-part
+        // availability honestly; a file with neither says so plainly.
+        // Nothing here is ever invented — a hash appears only when it
+        // was recorded or is computed on the local copy below.
+        val recorded = file.contentHash ?: hashInfo?.wholeFileHash
+        if (recorded != null) {
+            InfoRow(
+                stringResource(Res.string.info_sha256),
+                recorded,
+                monospace = true
+            )
+        }
+        if (hashInfo?.isMultipart == true) {
+            InfoRow(
+                stringResource(Res.string.info_sha256),
+                stringResource(
+                    Res.string.info_sha256_parts,
+                    hashInfo.hashedParts,
+                    hashInfo.totalParts
+                )
+            )
+        }
+        if (recorded == null && hashInfo?.isMultipart != true) {
+            InfoRow(
+                stringResource(Res.string.info_sha256),
+                stringResource(Res.string.info_sha256_none)
+            )
+        }
+        if (file.hasLocalCopy) {
+            if (computedHash == null) {
+                TextButton(onClick = onComputeHash) {
+                    Text(stringResource(Res.string.info_sha256_compute))
+                }
+            } else {
+                InfoRow(
+                    stringResource(Res.string.info_sha256_computed),
+                    computedHash,
+                    monospace = true
+                )
+                if (recorded != null) {
+                    InfoRow(
+                        stringResource(Res.string.info_sha256_check),
+                        stringResource(
+                            if (computedHash.equals(recorded, ignoreCase = true)) {
+                                Res.string.info_sha256_match
+                            } else {
+                                Res.string.info_sha256_mismatch
+                            }
+                        )
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 

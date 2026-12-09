@@ -108,6 +108,9 @@ class KeyboardCollectionState internal constructor(
                 false
             }
 
+            alt && focusOnItem && (event.key == Key.Enter || event.key == Key.NumPadEnter) ->
+                shortcuts.onProperties.fire(index)
+
             alt && event.key == Key.DirectionLeft -> back(shortcuts)
             vertical && event.key == Key.DirectionDown -> moveRows(1).let { true }
             vertical && event.key == Key.DirectionUp -> moveRows(-1).let { true }

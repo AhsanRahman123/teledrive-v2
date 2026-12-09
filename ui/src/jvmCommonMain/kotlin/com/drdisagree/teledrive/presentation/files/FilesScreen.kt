@@ -1093,12 +1093,25 @@ fun FilesScreen(
     }
 
     val folderInfoTarget by viewModel.folderInfoTarget.collectAsStateWithLifecycle()
+    val folderBreakdown by viewModel.folderBreakdown.collectAsStateWithLifecycle()
     folderInfoTarget?.let { folder ->
-        FolderInfoSheet(folder = folder, onDismiss = viewModel::dismissFolderInfo)
+        FolderInfoSheet(
+            folder = folder,
+            breakdown = folderBreakdown,
+            onDismiss = viewModel::dismissFolderInfo
+        )
     }
 
+    val fileHashInfo by viewModel.fileHashInfo.collectAsStateWithLifecycle()
+    val computedHash by viewModel.computedHash.collectAsStateWithLifecycle()
     infoTarget?.let { file ->
-        FileInfoSheet(file = file, onDismiss = viewModel::dismissInfo)
+        FileInfoSheet(
+            file = file,
+            hashInfo = fileHashInfo,
+            computedHash = computedHash,
+            onComputeHash = viewModel::computeHashForInfo,
+            onDismiss = viewModel::dismissInfo
+        )
     }
 }
 
@@ -1222,6 +1235,10 @@ private fun FilesContent(
     val shortcuts = CollectionShortcuts(
         onToggleSelect = toggleAt,
         onSelectAll = viewModel::selectAll,
+        onProperties = { index ->
+            selectIfNone(index)
+            viewModel.showInfoForSelection()
+        },
         onDelete = { index ->
             selectIfNone(index)
             onRequestTrash()
