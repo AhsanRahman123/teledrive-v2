@@ -676,6 +676,7 @@
     <string name="files_conflict_keep_both">Keep both</string>
     <string name="files_conflict_replace">Replace</string>
     <string name="files_conflict_skip">Skip</string>
+    <string name="files_conflict_continue">Continue</string>
     <string name="files_conflict_apply_all">Apply to all</string>
     <string name="files_conflict_file">File</string>
     <string name="files_conflict_folder">Folder</string>
