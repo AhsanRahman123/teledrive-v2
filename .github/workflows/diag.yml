@@ -16,6 +16,7 @@ jobs:
       - name: Generate resource accessors
         run: ./gradlew :ui:compileKotlinDesktop --console=plain
       - name: Upload generated sources
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: generated-accessors
