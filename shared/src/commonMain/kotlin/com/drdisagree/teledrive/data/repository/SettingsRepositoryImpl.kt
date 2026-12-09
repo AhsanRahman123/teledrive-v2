@@ -189,7 +189,9 @@ class SettingsRepositoryImpl(
             folderViewMemory = this[PreferenceKeys.FOLDER_VIEW_MEMORY]
                 ?: defaults.folderViewMemory,
             shortcutOverrides = this[PreferenceKeys.SHORTCUT_OVERRIDES]
-                ?: defaults.shortcutOverrides
+                ?: defaults.shortcutOverrides,
+            shellSession = this[PreferenceKeys.SHELL_SESSION]
+                ?: defaults.shellSession
         )
     }
 
@@ -253,6 +255,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST] = prefs.searchRankFrequentFirst
         this[PreferenceKeys.FOLDER_VIEW_MEMORY] = prefs.folderViewMemory
         this[PreferenceKeys.SHORTCUT_OVERRIDES] = prefs.shortcutOverrides
+        this[PreferenceKeys.SHELL_SESSION] = prefs.shellSession
     }
 
     override suspend fun exportSettingsBackup(): String {

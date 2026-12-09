@@ -66,6 +66,9 @@ data class UserPreferences(
     /** Shortcut overrides (Part 2), encoded by [ShortcutCatalog]. */
     val shortcutOverrides: String = "",
 
+    /** Desktop shell session — open tabs, active tab, split view (Part 2). */
+    val shellSession: String = "",
+
     val updateCheckEnabled: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
     val notifiedUpdateVersion: String = "",
