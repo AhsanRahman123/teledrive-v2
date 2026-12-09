@@ -39,7 +39,9 @@ sealed interface Route {
         val hiddenOnly: Boolean = false,
         val archivedOnly: Boolean = false,
         val sortField: String? = null,
-        val sortDescending: Boolean = false
+        val sortDescending: Boolean = false,
+        /** Explicit file sequence (comma-joined ids) — a selection opened as one playlist (§3.4). */
+        val fileIds: String? = null
     ) : Route
 
     @Serializable
@@ -49,8 +51,9 @@ sealed interface Route {
     @Serializable
     data class TaggedItems(val colourKey: String) : Route
 
+    /** Search (spec §3.2); a non-null [folderId] opens it scoped to that folder. */
     @Serializable
-    data object Search : Route
+    data class Search(val folderId: String? = null) : Route
 
     @Serializable
     data object Trash : Route

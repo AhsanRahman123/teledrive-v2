@@ -19,6 +19,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.SelectAll
@@ -39,11 +41,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.TagItemKind
+import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.components.ActionMenu
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
@@ -76,7 +83,18 @@ import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_sort_ascending
+import com.drdisagree.teledrive.resources.files_sort_date_modified
+import com.drdisagree.teledrive.resources.files_sort_descending
+import com.drdisagree.teledrive.resources.files_sort_size
+import com.drdisagree.teledrive.resources.search_clear_frequent
+import com.drdisagree.teledrive.resources.search_sort
+import com.drdisagree.teledrive.resources.search_content_local_note
 import com.drdisagree.teledrive.resources.search_open_folder
+import com.drdisagree.teledrive.resources.search_rank_frequent_first
+import com.drdisagree.teledrive.resources.search_scope_everywhere
+import com.drdisagree.teledrive.resources.search_scope_folder_tree
+import com.drdisagree.teledrive.resources.search_scope_this_folder
 import com.drdisagree.teledrive.resources.search_section_files
 import com.drdisagree.teledrive.resources.search_section_folders
 import org.jetbrains.compose.resources.stringResource
@@ -95,6 +113,8 @@ fun SearchScreen(
     val listState = rememberLazyListState()
     val lifted by rememberToolbarLift(listState)
     var showSelectionMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showSearchMenu by remember { mutableStateOf(false) }
 
     AppBackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
 
@@ -159,6 +179,95 @@ fun SearchScreen(
                                 contentDescription = stringResource(Res.string.common_back)
                             )
                         }
+                    },
+                    actions = {
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(
+                                    Icons.Filled.Sort,
+                                    contentDescription = stringResource(Res.string.search_sort)
+                                )
+                            }
+                            ActionMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                actions = listOf(
+                                    MenuAction(
+                                        label = stringResource(Res.string.files_sort_name),
+                                        icon = Icons.Filled.Sort
+                                    ) {
+                                        viewModel.setSort(
+                                            FileSortField.NAME,
+                                            state.filters.sortDirection
+                                        )
+                                    },
+                                    MenuAction(
+                                        label = stringResource(Res.string.files_sort_date_modified),
+                                        icon = Icons.Filled.Sort
+                                    ) {
+                                        viewModel.setSort(
+                                            FileSortField.DATE_MODIFIED,
+                                            state.filters.sortDirection
+                                        )
+                                    },
+                                    MenuAction(
+                                        label = stringResource(Res.string.files_sort_size),
+                                        icon = Icons.Filled.Sort
+                                    ) {
+                                        viewModel.setSort(
+                                            FileSortField.SIZE,
+                                            state.filters.sortDirection
+                                        )
+                                    },
+                                    MenuAction(
+                                        label = stringResource(
+                                            if (state.filters.sortDirection ==
+                                                SortDirection.DESCENDING
+                                            ) {
+                                                Res.string.files_sort_ascending
+                                            } else {
+                                                Res.string.files_sort_descending
+                                            }
+                                        ),
+                                        icon = Icons.Filled.Sort
+                                    ) {
+                                        viewModel.setSort(
+                                            state.filters.sortField,
+                                            if (state.filters.sortDirection ==
+                                                SortDirection.DESCENDING
+                                            ) {
+                                                SortDirection.ASCENDING
+                                            } else {
+                                                SortDirection.DESCENDING
+                                            }
+                                        )
+                                    }
+                                )
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { showSearchMenu = true }) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(Res.string.common_actions)
+                                )
+                            }
+                            ActionMenu(
+                                expanded = showSearchMenu,
+                                onDismissRequest = { showSearchMenu = false },
+                                actions = listOf(
+                                    MenuAction(
+                                        label = stringResource(Res.string.search_rank_frequent_first) +
+                                                if (state.rankFrequentFirst) " ✓" else "",
+                                        icon = Icons.Filled.History
+                                    ) { viewModel.setRankFrequentFirst(!state.rankFrequentFirst) },
+                                    MenuAction(
+                                        label = stringResource(Res.string.search_clear_frequent),
+                                        icon = Icons.Filled.DeleteOutline
+                                    ) { viewModel.clearOpenHistory() }
+                                )
+                            )
+                        }
                     }
                 )
             }
@@ -197,6 +306,71 @@ fun SearchScreen(
                         label = { Text(category.label()) }
                     )
                 }
+            }
+
+            if (state.scopeFolderId != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.scope == SearchScope.EVERYWHERE,
+                        onClick = { viewModel.setScope(SearchScope.EVERYWHERE) },
+                        label = { Text(stringResource(Res.string.search_scope_everywhere)) }
+                    )
+                    FilterChip(
+                        selected = state.scope == SearchScope.FOLDER,
+                        onClick = { viewModel.setScope(SearchScope.FOLDER) },
+                        label = {
+                            Text(
+                                state.scopeFolderName?.let {
+                                    "${stringResource(Res.string.search_scope_this_folder)}: $it"
+                                } ?: stringResource(Res.string.search_scope_this_folder)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = state.scope == SearchScope.FOLDER_TREE,
+                        onClick = { viewModel.setScope(SearchScope.FOLDER_TREE) },
+                        label = { Text(stringResource(Res.string.search_scope_folder_tree)) }
+                    )
+                }
+            }
+
+            if (state.tokens.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.tokens.forEach { token ->
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.removeToken(token.raw) },
+                            label = { Text(token.label) },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(Res.string.common_clear)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (state.contentSearchActive) {
+                Text(
+                    text = stringResource(Res.string.search_content_local_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                )
             }
 
             when {
@@ -247,6 +421,9 @@ fun SearchScreen(
                         itemsIndexed(state.folders, key = { _, it -> "folder_${it.id}" }) { index, folder ->
                             FolderRow(
                                 folder = folder,
+                                tagColor = state.itemTags[
+                                    TagItemRef(TagItemKind.FOLDER, folder.id)
+                                ]?.let { Color(it.argb) },
                                 onClick = { onOpenFolder(folder.id, null) },
                                 modifier = Modifier
                                     .keyboardCollectionItem(keyboard, folderStart + index, index)
@@ -265,6 +442,9 @@ fun SearchScreen(
                     itemsIndexed(state.results, key = { _, it -> it.id }) { index, file ->
                         FileListItem(
                             file = file,
+                            tagColor = state.itemTags[
+                                TagItemRef(TagItemKind.FILE, file.id)
+                            ]?.let { Color(it.argb) },
                             selected = file.id in state.selection,
                             selectionMode = state.selectionMode,
                             onClick = {

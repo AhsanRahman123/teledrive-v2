@@ -306,6 +306,13 @@
     <!-- Search -->
     <string name="search_section_files">Files</string>
     <string name="search_open_folder">Open containing folder</string>
+    <string name="search_scope_everywhere">Everywhere</string>
+    <string name="search_scope_this_folder">This folder</string>
+    <string name="search_scope_folder_tree">Folder and subfolders</string>
+    <string name="search_content_local_note">Content matches come from downloaded text files on this device.</string>
+    <string name="search_sort">Sort by</string>
+    <string name="search_rank_frequent_first">Frequent first</string>
+    <string name="search_clear_frequent">Clear frequent items</string>
     <string name="search_section_folders">Folders</string>
 
     <!-- Files -->
@@ -354,6 +361,7 @@
     <string name="files_rename_folder">Rename folder</string>
     <string name="files_root_name">Files</string>
     <string name="files_search">Search</string>
+    <string name="files_search_in_folder">Search in this folder</string>
     <string name="files_share_destination_confirm">Save here</string>
     <string name="files_share_destination_title">Save shared files to</string>
     <string name="files_share_needs_local">Download these files before sharing them</string>

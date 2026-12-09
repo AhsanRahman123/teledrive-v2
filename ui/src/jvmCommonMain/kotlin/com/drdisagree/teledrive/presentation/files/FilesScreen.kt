@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Search
@@ -214,6 +215,7 @@ import com.drdisagree.teledrive.resources.files_rename_file
 import com.drdisagree.teledrive.resources.files_remove_tag
 import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.files_search
+import com.drdisagree.teledrive.resources.files_search_in_folder
 import com.drdisagree.teledrive.resources.files_share_destination_confirm
 import com.drdisagree.teledrive.resources.files_share_destination_title
 import com.drdisagree.teledrive.resources.files_show_in_file_manager
@@ -245,6 +247,7 @@ fun FilesScreen(
     onOpenCrumb: (String?) -> Unit,
     onOpenFile: (String, PreviewSequence) -> Unit,
     onOpenSearch: () -> Unit,
+    onOpenSearchInFolder: (String) -> Unit = {},
     onNewNote: (String?) -> Unit,
     onEditNote: (String, String) -> Unit,
     onBack: (() -> Unit)?,
@@ -633,6 +636,18 @@ fun FilesScreen(
                                         Icons.Filled.Search,
                                         contentDescription = stringResource(Res.string.files_search)
                                     )
+                                }
+                                state.folderId?.let { currentFolderId ->
+                                    IconButton(
+                                        onClick = { onOpenSearchInFolder(currentFolderId) }
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.ManageSearch,
+                                            contentDescription = stringResource(
+                                                Res.string.files_search_in_folder
+                                            )
+                                        )
+                                    }
                                 }
                                 IconButton(onClick = { showCreateFolder = true }) {
                                     Icon(

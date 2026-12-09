@@ -80,6 +80,27 @@ class PreviewViewModel(
                 _uiState.update { it.copy(closed = true) }
                 return@launch
             }
+            // Every open funnels through here, so this is where the
+            // search ranking's open history is recorded (§3.2).
+            fileRepository.recordFileOpened(target.id)
+            val explicitIds = route.fileIds
+                ?.split(CATEGORY_SEPARATOR)
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            if (explicitIds.isNotEmpty()) {
+                val byId = fileRepository.observeFilesByIds(explicitIds).first()
+                    .associateBy { it.id }
+                val files = explicitIds.mapNotNull { byId[it] }
+                _uiState.update {
+                    it.copy(
+                        files = files,
+                        initialIndex = files.indexOfFirst { file -> file.id == target.id }
+                            .coerceAtLeast(0),
+                        ready = true
+                    )
+                }
+                return@launch
+            }
             val prefs = settingsRepository.preferences.first()
             val categories = route.categories
                 ?.split(CATEGORY_SEPARATOR)

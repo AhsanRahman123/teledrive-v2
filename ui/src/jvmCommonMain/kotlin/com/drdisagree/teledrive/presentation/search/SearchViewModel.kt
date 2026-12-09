@@ -1,15 +1,29 @@
 package com.drdisagree.teledrive.presentation.search
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.toRoute
+import com.drdisagree.teledrive.core.search.LocalContentSearch
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.TagColour
+import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
+import com.drdisagree.teledrive.domain.search.FuzzyMatcher
+import com.drdisagree.teledrive.domain.search.ParsedSearchQuery
+import com.drdisagree.teledrive.domain.search.SearchQueryParser
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
+import com.drdisagree.teledrive.presentation.navigation.Route
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
@@ -29,88 +43,188 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
-/** Queries only the local index; nothing remote happens while typing. */
+/** Where a search looks (spec §3.2): the whole catalogue, one folder, or a folder tree. */
+enum class SearchScope { EVERYWHERE, FOLDER, FOLDER_TREE }
+
+/**
+ * Queries only the local index; nothing remote happens while typing.
+ * The query text carries the §3.2 filter syntax (`type:`, `ext:`,
+ * `size:`, `dm:`, `file:`, `folder:`, `content:`), parsed by
+ * [SearchQueryParser]; the chips under the field are the same filters
+ * in tappable form.
+ */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class SearchViewModel(
+    savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
+    private val settingsRepository: SettingsRepository,
+    private val tagRepository: TagRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase
 ) : ViewModel() {
 
+    private val route: Route.Search = savedStateHandle.toRoute()
+
     private val selection = MutableStateFlow<Set<String>>(emptySet())
 
     private val query = MutableStateFlow("")
     private val filters = MutableStateFlow(SearchFilters())
+    private val scope = MutableStateFlow(
+        if (route.folderId != null) SearchScope.FOLDER else SearchScope.EVERYWHERE
+    )
     private val searching = MutableStateFlow(false)
+    private val scopeFolderName = MutableStateFlow<String?>(null)
 
-    private val results = combine(
+    private data class Inputs(
+        val parsed: ParsedSearchQuery,
+        val filterValues: SearchFilters,
+        val scope: SearchScope,
+        val rankFrequentFirst: Boolean
+    )
+
+    private val inputs: Flow<Inputs> = combine(
         query.debounce(250.milliseconds).distinctUntilChanged(),
-        filters
-    ) { text, filterValues -> text to filterValues }
-        .flatMapLatest { (text, filterValues) ->
-            if (text.isBlank() && filterValues.category == null &&
-                !filterValues.backedUpOnly && !filterValues.notBackedUpOnly &&
-                filterValues.minSizeMb == null
-            ) {
-                flowOf(emptyList())
-            } else {
-                searching.update { true }
-                fileRepository.observeFiles(
-                    FileQuerySpec(
-                        nameQuery = text.takeIf { it.isNotBlank() },
-                        categories = filterValues.category?.let { listOf(it) } ?: emptyList(),
-                        backedUpOnly = filterValues.backedUpOnly,
-                        notBackedUpOnly = filterValues.notBackedUpOnly,
-                        minSizeBytes = filterValues.minSizeMb?.let { it.toLong() * 1024 * 1024 },
-                        showArchived = true,
-                        sortField = filterValues.sortField,
-                        sortDirection = filterValues.sortDirection
-                    )
-                ).map { list ->
-                    searching.update { false }
-                    list.take(500)
-                }
+        filters,
+        scope,
+        settingsRepository.preferences.map { it.searchRankFrequentFirst }.distinctUntilChanged()
+    ) { text, filterValues, currentScope, rankFrequent ->
+        Inputs(
+            parsed = SearchQueryParser.parse(text),
+            filterValues = filterValues,
+            scope = currentScope,
+            rankFrequentFirst = rankFrequent
+        )
+    }
+
+    private val results = inputs.flatMapLatest { input ->
+        val chipsActive = input.filterValues.category != null ||
+                input.filterValues.backedUpOnly || input.filterValues.notBackedUpOnly ||
+                input.filterValues.minSizeMb != null
+        if (input.parsed.isBlank && !chipsActive && input.scope == SearchScope.EVERYWHERE) {
+            flowOf(emptyList())
+        } else {
+            searching.update { true }
+            fileRepository.observeFiles(specFor(input)).map { list ->
+                val processed = postProcess(list, input)
+                searching.update { false }
+                processed
             }
         }
+    }
 
-    private val folderResults = combine(
-        query.debounce(250.milliseconds).distinctUntilChanged(),
-        filters
-    ) { text, filterValues -> text to filterValues }
-        .flatMapLatest { (text, filterValues) ->
-            val fileOnlyFilterActive = filterValues.category != null ||
-                    filterValues.backedUpOnly ||
-                    filterValues.notBackedUpOnly ||
-                    filterValues.minSizeMb != null
-            if (text.isBlank() || fileOnlyFilterActive) {
-                flowOf(emptyList())
-            } else {
-                fileRepository.searchFolders(text, showArchived = true)
-            }
+    private val folderResults = inputs.flatMapLatest { input ->
+        val nameQuery = input.parsed.folderName ?: input.parsed.text.ifBlank { null }
+        val fileOnlyFilterActive = input.filterValues.category != null ||
+                input.filterValues.backedUpOnly || input.filterValues.notBackedUpOnly ||
+                input.filterValues.minSizeMb != null || input.parsed.category != null ||
+                input.parsed.extension != null || input.parsed.contentTerms.isNotEmpty()
+        if (input.scope != SearchScope.EVERYWHERE || nameQuery == null || fileOnlyFilterActive) {
+            flowOf(emptyList())
+        } else {
+            fileRepository.searchFolders(nameQuery, showArchived = true)
         }
+    }
 
     private val base: Flow<SearchUiState> = combine(
         query,
         filters,
         results,
         searching,
-        folderResults
-    ) { text, filterValues, resultList, isSearching, folderList ->
+        folderResults,
+        scope,
+        scopeFolderName,
+        tagRepository.observeTags(),
+        settingsRepository.preferences.map { it.searchRankFrequentFirst }.distinctUntilChanged()
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
         SearchUiState(
-            query = text,
-            filters = filterValues,
-            results = resultList,
-            folders = folderList,
-            searching = isSearching,
-            searched = text.isNotBlank() || filterValues != SearchFilters()
-        )
+            query = values[0] as String,
+            tokens = SearchQueryParser.parse(values[0] as String).tokens,
+            filters = values[1] as SearchFilters,
+            results = values[2] as List<DriveFile>,
+            searching = values[3] as Boolean,
+            folders = values[4] as List<DriveFolder>,
+            scope = values[5] as SearchScope,
+            scopeFolderId = route.folderId,
+            scopeFolderName = values[6] as String?,
+            contentSearchActive = SearchQueryParser.parse(values[0] as String)
+                .contentTerms.isNotEmpty(),
+            rankFrequentFirst = values[8] as Boolean,
+            itemTags = values[7] as Map<TagItemRef, TagColour>
+        ).let { state ->
+            state.copy(
+                searched = state.query.isNotBlank() || state.filters != SearchFilters() ||
+                        state.tokens.isNotEmpty()
+            )
+        }
     }
 
     val uiState: StateFlow<SearchUiState> = combine(base, selection) { state, selected ->
         // Results change as the query does, so a selection cannot outlive them.
         state.copy(selection = selected.intersect(state.results.map { it.id }.toSet()))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUiState())
+
+    init {
+        viewModelScope.launch {
+            scopeFolderName.value = route.folderId?.let { fileRepository.getFolder(it)?.name }
+        }
+    }
+
+    private fun specFor(input: Inputs): FileQuerySpec {
+        val parsed = input.parsed
+        val chipFilters = input.filterValues
+        return FileQuerySpec(
+            folderId = if (input.scope == SearchScope.EVERYWHERE) null else route.folderId,
+            filterByFolder = input.scope != SearchScope.EVERYWHERE,
+            includeSubfolders = input.scope == SearchScope.FOLDER_TREE,
+            // The this-folder scope fuzzy-matches names in memory instead.
+            nameQuery = if (input.scope == SearchScope.FOLDER) null
+            else parsed.text.ifBlank { null },
+            categories = parsed.category?.let { listOf(it) }
+                ?: chipFilters.category?.let { listOf(it) }
+                ?: emptyList(),
+            extension = parsed.extension,
+            minSizeBytes = parsed.minSizeBytes
+                ?: chipFilters.minSizeMb?.let { it.toLong() * 1024 * 1024 },
+            maxSizeBytes = parsed.maxSizeBytes,
+            modifiedAfter = parsed.modifiedAfter,
+            modifiedBefore = parsed.modifiedBefore,
+            backedUpOnly = chipFilters.backedUpOnly,
+            notBackedUpOnly = chipFilters.notBackedUpOnly,
+            showArchived = true,
+            sortField = chipFilters.sortField,
+            sortDirection = chipFilters.sortDirection
+        )
+    }
+
+    private suspend fun postProcess(
+        files: List<DriveFile>,
+        input: Inputs
+    ): List<DriveFile> {
+        var result = files
+        val parsed = input.parsed
+        if (input.scope == SearchScope.FOLDER && parsed.text.isNotBlank()) {
+            result = result
+                .map { file -> file to FuzzyMatcher.score(parsed.text, file.name) }
+                .filter { (_, score) -> score > 0 }
+                .sortedByDescending { (_, score) -> score }
+                .map { (file, _) -> file }
+        }
+        parsed.fileName?.let { wanted ->
+            result = result.filter { it.name.contains(wanted, ignoreCase = true) }
+        }
+        if (parsed.contentTerms.isNotEmpty()) {
+            result = withContext(Dispatchers.IO) {
+                result.filter { LocalContentSearch.matches(it, parsed.contentTerms) }
+            }
+        }
+        if (input.rankFrequentFirst && input.scope != SearchScope.FOLDER) {
+            // Stable sort: equally-opened files keep the catalogue's own order.
+            result = result.sortedByDescending { it.openCount }
+        }
+        return result.take(500)
+    }
 
     fun toggleSelection(id: String) = selection.update { current ->
         if (id in current) current - id else current + id
@@ -150,6 +264,30 @@ class SearchViewModel(
 
     fun setQuery(value: String) = query.update { value }
 
+    /** Removes one parsed filter token from the query text (the token chip's close action). */
+    fun removeToken(raw: String) {
+        val current = query.value
+        val index = current.indexOf(raw)
+        if (index < 0) return
+        query.update {
+            current.removeRange(index, index + raw.length)
+                .replace(WHITESPACE_RUN, " ")
+                .trim()
+        }
+    }
+
+    fun setScope(value: SearchScope) = scope.update { value }
+
+    fun setRankFrequentFirst(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(searchRankFrequentFirst = enabled) }
+        }
+    }
+
+    fun clearOpenHistory() {
+        viewModelScope.launch { fileRepository.resetOpenHistory() }
+    }
+
     fun setCategory(category: FileCategory?) = filters.update { it.copy(category = category) }
 
     fun setBackedUpOnly(value: Boolean) = filters.update {
@@ -162,5 +300,9 @@ class SearchViewModel(
 
     fun setSort(field: FileSortField, direction: SortDirection) = filters.update {
         it.copy(sortField = field, sortDirection = direction)
+    }
+
+    private companion object {
+        val WHITESPACE_RUN = Regex("\\s+")
     }
 }

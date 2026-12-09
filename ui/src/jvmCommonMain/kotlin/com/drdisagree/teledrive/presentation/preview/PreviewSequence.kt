@@ -16,11 +16,14 @@ data class PreviewSequence(
     val hiddenOnly: Boolean = false,
     val archivedOnly: Boolean = false,
     val sortField: FileSortField = FileSortField.NAME,
-    val sortDirection: SortDirection = SortDirection.ASCENDING
+    val sortDirection: SortDirection = SortDirection.ASCENDING,
+    /** An explicit sequence (a selection opened as one playlist, §3.4); wins over the query fields. */
+    val fileIds: List<String> = emptyList()
 ) {
 
     fun routeFor(fileId: String): Route.Preview = Route.Preview(
         fileId = fileId,
+        fileIds = fileIds.takeIf { it.isNotEmpty() }?.joinToString(CATEGORY_SEPARATOR),
         folderId = folderId,
         filterByFolder = filterByFolder,
         nameQuery = nameQuery,
