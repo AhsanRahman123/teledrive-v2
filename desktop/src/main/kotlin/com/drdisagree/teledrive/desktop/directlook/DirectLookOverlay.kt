@@ -1,0 +1,731 @@
+package com.drdisagree.teledrive.desktop.directlook
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.desktop.media.MediaStreamServer
+import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
+import com.drdisagree.teledrive.desktop.resources.directlook_close
+import com.drdisagree.teledrive.desktop.resources.directlook_download_failed
+import com.drdisagree.teledrive.desktop.resources.directlook_open_full
+import com.drdisagree.teledrive.desktop.resources.directlook_position
+import com.drdisagree.teledrive.desktop.ui.DownloadState
+import com.drdisagree.teledrive.desktop.ui.InlineStreamPlayer
+import com.drdisagree.teledrive.desktop.ui.OpenExternallyState
+import com.drdisagree.teledrive.desktop.ui.StreamState
+import com.drdisagree.teledrive.desktop.ui.viewerKind
+import com.drdisagree.teledrive.desktop.viewer.ViewerKind
+import com.drdisagree.teledrive.desktop.viewer.ViewerSession
+import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
+import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.FileQuerySpec
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.common.LinkedText
+import com.drdisagree.teledrive.presentation.common.MarkdownText
+import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.presentation.components.ErrorState
+import com.drdisagree.teledrive.presentation.components.LoadingState
+import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
+import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
+import com.drdisagree.teledrive.presentation.preview.PreviewContent
+import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
+import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.message_download_queued
+import com.drdisagree.teledrive.resources.preview_image_undecodable
+import com.drdisagree.teledrive.resources.preview_no_preview
+import com.drdisagree.teledrive.resources.preview_preparing
+import com.drdisagree.teledrive.resources.preview_progress_bytes
+import com.drdisagree.teledrive.resources.preview_truncated_download_view
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+
+/**
+ * DirectLook's fetch policy (spec Part 4): a Space preview is judged on
+ * being instant from Telegram, so media always streams (the byte-source
+ * seam), archives are fetched for their listing, and the auto-fetch cap
+ * is larger than the full-screen preview's. Beyond the cap the overlay
+ * says so plainly instead of starting a large transfer unasked.
+ */
+private val DIRECT_LOOK_POLICY = PreviewFetchPolicy(
+    autoFetchLimitBytes = 64L * 1024 * 1024,
+    streamMediaWithoutPreference = true,
+    autoFetchArchives = true
+)
+
+/** Owns the open DirectLook request for the desktop shell. */
+class DirectLookHostState {
+
+    var current: DirectLookRequest? by mutableStateOf(null)
+        private set
+
+    private var sessionToken by mutableStateOf(0)
+
+    /** A token that changes on every open, so each open is a fresh overlay session. */
+    val token: Int get() = sessionToken
+
+    fun open(request: DirectLookRequest) {
+        current = request
+        sessionToken++
+    }
+
+    fun close() {
+        val closing = current ?: return
+        current = null
+        closing.onClosed()
+    }
+}
+
+/**
+ * The DirectLook host: resolves the request's folder scope (exactly that
+ * folder's files, in the list's sort order — §0.6) and renders the
+ * overlay above the shell. Rendered by the desktop entry point; the
+ * Files list underneath is never navigated away from, so closing the
+ * overlay returns to the exact list position by construction.
+ */
+@Composable
+fun DirectLookHost(hostState: DirectLookHostState) {
+    val request = hostState.current ?: return
+    val token = hostState.token
+    val fileRepository = koinInject<FileRepository>()
+    var files by remember(token) { mutableStateOf<List<DriveFile>?>(null) }
+    LaunchedEffect(token) {
+        val target = request.file
+        val spec = FileQuerySpec(
+            folderId = target.folderId,
+            filterByFolder = true,
+            showHidden = target.isHidden,
+            showArchived = target.isArchived,
+            sortField = request.sortField,
+            sortDirection = request.sortDirection
+        )
+        val siblings = runCatching { fileRepository.observeFiles(spec).first() }
+            .getOrDefault(emptyList())
+        files = if (siblings.any { it.id == target.id }) siblings else listOf(target)
+    }
+    val resolved = files
+    if (resolved == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f))
+        ) {
+            LoadingState()
+        }
+        return
+    }
+    DirectLookOverlay(
+        request = request,
+        files = resolved,
+        onClose = { hostState.close() }
+    )
+}
+
+@Composable
+private fun DirectLookOverlay(
+    request: DirectLookRequest,
+    files: List<DriveFile>,
+    onClose: () -> Unit
+) {
+    val state = remember(request) {
+        DirectLookState(
+            files = files,
+            initialIndex = files.indexOfFirst { it.id == request.file.id }.coerceAtLeast(0)
+        )
+    }
+    val file = state.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val openFull: () -> Unit = {
+        val target = state.current
+        onClose()
+        if (target != null) request.onOpenFull(target)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f))
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (val action = DirectLookKeys.decide(event.toDirectLookEvent())) {
+                    DirectLookAction.CLOSE -> {
+                        onClose()
+                        true
+                    }
+
+                    DirectLookAction.OPEN_FULL -> {
+                        openFull()
+                        true
+                    }
+
+                    else -> state.apply(action)
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClose() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(28.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(20.dp)
+        ) {
+            DirectLookHeader(
+                file = file,
+                position = if (files.isEmpty()) 0 else state.index + 1,
+                count = files.size,
+                onOpenFull = openFull,
+                onClose = onClose
+            )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                if (file != null) {
+                    DirectLookPane(
+                        file = file,
+                        zoomFactor = state.zoomFactor,
+                        onWheelZoom = { steps -> state.zoomBySteps(steps) },
+                        snackbarHostState = snackbarHostState
+                    )
+                }
+            }
+            if (state.zoomFactor != 1f) {
+                Text(
+                    text = "${(state.zoomFactor * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.End).padding(top = 8.dp)
+                )
+            }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+        )
+    }
+}
+
+@Composable
+private fun DirectLookHeader(
+    file: DriveFile?,
+    position: Int,
+    count: Int,
+    onOpenFull: () -> Unit,
+    onClose: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = file?.name.orEmpty(),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val metadata = file?.let { metadataLine(it, position, count) }
+            if (metadata != null) {
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(onClick = onOpenFull) {
+            Icon(
+                Icons.Filled.OpenInFull,
+                contentDescription = stringResource(DesktopRes.string.directlook_open_full)
+            )
+        }
+        IconButton(onClick = onClose) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = stringResource(DesktopRes.string.directlook_close)
+            )
+        }
+    }
+}
+
+/** Header metadata (spec Part 4): size always; resolution/length for media that carries them. */
+@Composable
+private fun metadataLine(file: DriveFile, position: Int, count: Int): String {
+    val parts = mutableListOf(Formatters.bytes(file.sizeBytes))
+    val width = file.width
+    val height = file.height
+    if (width != null && height != null) parts += "$width × $height"
+    file.durationMs?.let { parts += Formatters.duration(it) }
+    if (count > 1) {
+        parts += stringResource(DesktopRes.string.directlook_position, position, count)
+    }
+    return parts.joinToString("  ·  ")
+}
+
+@Composable
+private fun DirectLookPane(
+    file: DriveFile,
+    zoomFactor: Float,
+    onWheelZoom: (Float) -> Unit,
+    snackbarHostState: SnackbarHostState
+) {
+    val resolver = koinInject<PreviewContentResolver>()
+    val content by remember(file.id) { resolver.resolve(file, DIRECT_LOOK_POLICY) }
+        .collectAsState(PreviewContent.Loading)
+    val urlOpener = LocalUrlOpener.current
+    val transferRepository = koinInject<TransferRepository>()
+    val scope = rememberCoroutineScope()
+    val onDownload: () -> Unit = {
+        scope.launch {
+            val message = when (transferRepository.enqueueDownload(file.id)) {
+                is AppResult.Success -> getString(Res.string.message_download_queued)
+                is AppResult.Failure -> getString(DesktopRes.string.directlook_download_failed)
+            }
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // Spec §0.7 resource handover, same discipline as the full preview
+    // destination: heavy content lives only while this pane owns the
+    // shell's one viewer session, and acquiring the session first
+    // completes the previous viewer's release. Closing the overlay
+    // disposes the pane, which closes the session — the decoder and
+    // the stream are fully released on close, never left running
+    // behind the file list.
+    val sessionManager = koinInject<ViewerSessionManager>()
+    val streamServer = koinInject<MediaStreamServer>()
+    val kind = content.viewerKind()
+    var session by remember(file.id) { mutableStateOf<ViewerSession?>(null) }
+    LaunchedEffect(file.id, kind) {
+        if (kind == null) {
+            sessionManager.releaseCurrent()
+            session = null
+        } else {
+            val acquired = sessionManager.acquire(kind, file.id)
+            if (kind == ViewerKind.VIDEO || kind == ViewerKind.AUDIO) {
+                // No suspension between acquire and this registration, so
+                // the release step cannot be missed.
+                acquired.onRelease { streamServer.shutdownActive() }
+            }
+            session = acquired
+        }
+    }
+    DisposableEffect(file.id, session) {
+        val held = session
+        onDispose { held?.close() }
+    }
+    val activeSession by sessionManager.active.collectAsState()
+    val heavyReady = kind == null || (session != null && activeSession === session)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .wheelZoom(
+                imageContent = content is PreviewContent.Image,
+                onWheelZoom = onWheelZoom
+            )
+    ) {
+        if (!heavyReady) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else when (val current = content) {
+            is PreviewContent.Loading -> LoadingState()
+
+            is PreviewContent.DownloadProgress -> Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(Res.string.preview_preparing, file.name),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 20.dp)
+                )
+                if (current.total > 0) {
+                    LinearProgressIndicator(
+                        progress = (current.transferred.toFloat() / current.total)
+                            .coerceIn(0f, 1f),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Text(
+                    text = stringResource(
+                        Res.string.preview_progress_bytes,
+                        Formatters.bytes(current.transferred),
+                        Formatters.bytes(current.total)
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            }
+
+            is PreviewContent.Image -> DirectLookImage(
+                model = current.model,
+                fileName = file.name,
+                zoomFactor = zoomFactor
+            )
+
+            is PreviewContent.LocalMedia -> if (VlcPlayback.available) {
+                TrackLanguagePlayer(mrl = current.path, isAudio = current.isAudio)
+            } else {
+                OpenExternallyState(
+                    icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
+                    file = file,
+                    path = current.path,
+                    snackbarHostState = snackbarHostState
+                )
+            }
+
+            is PreviewContent.StreamedMedia -> if (VlcPlayback.available) {
+                TrackLanguageStreamPlayer(file = file, content = current)
+            } else {
+                StreamState(
+                    file = file,
+                    content = current,
+                    onDownload = onDownload,
+                    snackbarHostState = snackbarHostState
+                )
+            }
+
+            // PDF renders in-app with the document mode (Phase 7); until
+            // then the overlay carries the same system hand-off state as
+            // the full preview destination, inside the overlay.
+            is PreviewContent.Pdf -> OpenExternallyState(
+                icon = Icons.Filled.PictureAsPdf,
+                file = file,
+                path = current.path,
+                snackbarHostState = snackbarHostState
+            )
+
+            is PreviewContent.PlainText -> SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp)
+                ) {
+                    if (MimeTypes.isMarkdown(file.mimeType)) {
+                        MarkdownText(
+                            text = current.text,
+                            onOpenUrl = { url -> urlOpener.open(url) }
+                        )
+                    } else {
+                        LinkedText(
+                            text = current.text,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoomFactor,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            linkColor = MaterialTheme.colorScheme.primary,
+                            onOpenUrl = { url -> urlOpener.open(url) }
+                        )
+                    }
+                    if (current.truncated) {
+                        Text(
+                            text = stringResource(Res.string.preview_truncated_download_view),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            is PreviewContent.Archive -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp)
+            ) {
+                items(current.entries) { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (entry.isDirectory) {
+                                Icons.Filled.Folder
+                            } else {
+                                Icons.AutoMirrored.Filled.InsertDriveFile
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = entry.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!entry.isDirectory) {
+                            Text(
+                                text = Formatters.bytes(entry.sizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            is PreviewContent.RequiresDownload -> DownloadState(
+                sizeBytes = current.sizeBytes,
+                onDownload = onDownload
+            )
+
+            is PreviewContent.Unsupported -> EmptyState(
+                icon = Icons.Outlined.Description,
+                title = stringResource(Res.string.preview_no_preview),
+                description = stringResource(current.reasonRes),
+                actionLabel = if (file.hasLocalCopy) null else stringResource(Res.string.common_download),
+                onAction = if (file.hasLocalCopy) null else onDownload
+            )
+
+            is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+        }
+    }
+}
+
+@Composable
+private fun DirectLookImage(model: Any, fileName: String, zoomFactor: Float) {
+    var undecodable by remember(model) { mutableStateOf(false) }
+    var pan by remember(model) { mutableStateOf(Offset.Zero) }
+    if (undecodable) {
+        EmptyState(
+            icon = Icons.Filled.BrokenImage,
+            title = stringResource(Res.string.preview_image_undecodable)
+        )
+        return
+    }
+    AsyncImage(
+        model = model,
+        contentDescription = fileName,
+        contentScale = ContentScale.Fit,
+        onState = { state ->
+            if (state is AsyncImagePainter.State.Error) undecodable = true
+        },
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = zoomFactor
+                scaleY = zoomFactor
+                translationX = pan.x
+                translationY = pan.y
+            }
+            .pointerInput(model) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    pan += dragAmount
+                }
+            }
+    )
+}
+
+/** Saved track-language preferences, shared by the local and streamed player forms. */
+@Composable
+private fun rememberTrackLanguages(): TrackLanguages {
+    val settingsRepository = koinInject<SettingsRepository>()
+    val scope = rememberCoroutineScope()
+    val audio by remember {
+        settingsRepository.preferences.map { it.preferredAudioLanguage }
+    }.collectAsState("")
+    val subtitle by remember {
+        settingsRepository.preferences.map { it.preferredSubtitleLanguage }
+    }.collectAsState("")
+    return TrackLanguages(
+        audio = audio,
+        subtitle = subtitle,
+        onAudio = { language ->
+            scope.launch {
+                settingsRepository.update { it.copy(preferredAudioLanguage = language) }
+            }
+        },
+        onSubtitle = { language ->
+            scope.launch {
+                settingsRepository.update { it.copy(preferredSubtitleLanguage = language) }
+            }
+        }
+    )
+}
+
+private class TrackLanguages(
+    val audio: String,
+    val subtitle: String,
+    val onAudio: (String) -> Unit,
+    val onSubtitle: (String) -> Unit
+)
+
+@Composable
+private fun TrackLanguagePlayer(mrl: String, isAudio: Boolean) {
+    val languages = rememberTrackLanguages()
+    DesktopMediaPlayer(
+        mrl = mrl,
+        isAudio = isAudio,
+        preferredAudioLanguage = languages.audio,
+        preferredSubtitleLanguage = languages.subtitle,
+        onPreferredAudioLanguage = languages.onAudio,
+        onPreferredSubtitleLanguage = languages.onSubtitle,
+        onControlsVisibilityChange = {}
+    )
+}
+
+@Composable
+private fun TrackLanguageStreamPlayer(
+    file: DriveFile,
+    content: PreviewContent.StreamedMedia
+) {
+    val languages = rememberTrackLanguages()
+    InlineStreamPlayer(
+        file = file,
+        content = content,
+        preferredAudioLanguage = languages.audio,
+        preferredSubtitleLanguage = languages.subtitle,
+        onPreferredAudioLanguage = languages.onAudio,
+        onPreferredSubtitleLanguage = languages.onSubtitle,
+        onControlsVisibilityChange = {}
+    )
+}
+
+/**
+ * Wheel zoom (spec Part 4): plain wheel zooms images; Ctrl+wheel zooms
+ * every content type (the text scale / image transform). Wheel events
+ * the zoom does not claim are left unconsumed, so scrollable content
+ * still scrolls.
+ */
+private fun Modifier.wheelZoom(
+    imageContent: Boolean,
+    onWheelZoom: (Float) -> Unit
+): Modifier = pointerInput(imageContent) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type != PointerEventType.Scroll) continue
+            val change = event.changes.firstOrNull() ?: continue
+            val ctrl = event.keyboardModifiers.isCtrlPressed
+            if (imageContent || ctrl) {
+                change.consume()
+                onWheelZoom(if (change.scrollDelta.y < 0) 1f else -1f)
+            }
+        }
+    }
+}
+
+private fun KeyEvent.toDirectLookEvent(): DirectLookKeyEvent = DirectLookKeyEvent(
+    key = when (key) {
+        Key.Spacebar -> DirectLookKey.SPACE
+        Key.Escape -> DirectLookKey.ESCAPE
+        Key.DirectionLeft -> DirectLookKey.LEFT
+        Key.DirectionRight -> DirectLookKey.RIGHT
+        Key.Enter, Key.NumPadEnter -> DirectLookKey.ENTER
+        Key.Equals -> DirectLookKey.EQUALS
+        Key.Minus -> DirectLookKey.MINUS
+        Key.Zero -> DirectLookKey.ZERO
+        else -> DirectLookKey.OTHER
+    },
+    ctrl = isCtrlPressed,
+    shift = isShiftPressed,
+    alt = isAltPressed,
+    meta = isMetaPressed
+)

@@ -37,8 +37,11 @@ import com.drdisagree.teledrive.desktop.resources.app_icon
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
 import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
+import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
+import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
+import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.domain.model.AppTheme
@@ -188,7 +191,15 @@ fun main() {
             }
             val frameBudgetMonitor = remember { getKoin().get<FrameBudgetMonitor>() }
             FrameBudgetRecorder(frameBudgetMonitor)
-            CompositionLocalProvider(LocalFullscreenController provides fullscreenController) {
+            // DirectLook (spec Part 4): the desktop shell provides the
+            // opener the Files list claims Space through, and renders
+            // the overlay above the whole app — the list underneath is
+            // never navigated away from.
+            val directLookHost = remember { DirectLookHostState() }
+            CompositionLocalProvider(
+                LocalFullscreenController provides fullscreenController,
+                LocalDirectLookOpener provides directLookHost::open
+            ) {
                 ProvideDesktopPlatformActions {
                     TeleDriveApp(
                         pendingShare = getKoin().get<PendingShare>(),
@@ -196,6 +207,7 @@ fun main() {
                         onDestinationHandled = {}
                     )
                 }
+                DirectLookHost(directLookHost)
             }
         }
     }
