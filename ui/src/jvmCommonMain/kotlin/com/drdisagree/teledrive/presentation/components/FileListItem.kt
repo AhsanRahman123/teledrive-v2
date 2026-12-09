@@ -48,7 +48,8 @@ fun FileListItem(
     status: (@Composable () -> Unit)? = null,
     onToggleSelection: (() -> Unit)? = null,
     showSelectionCheckbox: Boolean = true,
-    prominentSelectionCheckbox: Boolean = false
+    prominentSelectionCheckbox: Boolean = false,
+    tagColor: Color? = null
 ) {
     val compact = LocalCompactLayout.current
     val background = if (selected) {
@@ -102,6 +103,10 @@ fun FileListItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (tagColor != null) {
+                    Spacer(Modifier.width(6.dp))
+                    TagDot(tagColor)
+                }
             }
             if (!compact) {
                 Text(

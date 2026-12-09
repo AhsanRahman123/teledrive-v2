@@ -89,6 +89,7 @@ import com.drdisagree.teledrive.presentation.navigation.AppNavHost
 import com.drdisagree.teledrive.presentation.navigation.BottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.presentation.tags.TagRailSection
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
@@ -305,6 +306,16 @@ private fun MainScaffold(
                             label = { Text(stringResource(destination.labelRes)) }
                         )
                     }
+                    // Colour tags (spec §3.6): the sidebar gather lives
+                    // under the destinations in the desktop rail.
+                    TagRailSection(
+                        selectedColourKey = backStackEntry
+                            ?.takeIf { it.destination.hasRoute(Route.TaggedItems::class) }
+                            ?.let { runCatching { it.toRoute<Route.TaggedItems>().colourKey }.getOrNull() },
+                        onOpenColour = { colour ->
+                            navController.navigateOnce(Route.TaggedItems(colour.key))
+                        }
+                    )
                 }
             }
             AppNavHost(

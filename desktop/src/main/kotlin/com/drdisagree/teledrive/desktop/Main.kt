@@ -81,7 +81,7 @@ fun main() {
         JOptionPane.showMessageDialog(
             null,
             runBlocking { getString(DesktopRes.string.app_already_running) },
-            runBlocking { getString(DesktopRes.string.app_name) },
+            APP_TITLE,
             JOptionPane.INFORMATION_MESSAGE
         )
         exitProcess(0)
@@ -137,9 +137,9 @@ fun main() {
             onCloseRequest = ::exitApplication,
             // Desktop window identity is "Pranto Drive v2" (Phase 1 item 9's
             // separate-install rule). The shared app_name stays "TeleDrive":
-            // it is also Android's label, so the v2 name lives only in the
-            // desktop module's own resources.
-            title = stringResource(DesktopRes.string.app_name),
+            // it is also Android's label, so the v2 name is a desktop-layer
+            // constant here, never the shared resource.
+            title = APP_TITLE,
             icon = painterResource(Res.drawable.app_icon),
             state = windowState
         ) {
@@ -201,6 +201,9 @@ fun main() {
         }
     }
 }
+
+/** The v2 desktop app's display name (packaging uses the same name; see desktop build config). */
+private const val APP_TITLE = "Pranto Drive v2"
 
 private const val MIN_WINDOW_WIDTH = 480
 private const val MIN_WINDOW_HEIGHT = 600

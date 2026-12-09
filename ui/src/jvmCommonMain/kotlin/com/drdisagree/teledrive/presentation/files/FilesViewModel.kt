@@ -17,10 +17,14 @@ import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.TagColour
+import com.drdisagree.teledrive.domain.model.TagItemKind
+import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
+import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
@@ -114,7 +118,8 @@ class FilesViewModel(
     private val fileImporter: FileImporter,
     private val pendingShare: PendingShare,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val clipboard: FileClipboard
+    private val clipboard: FileClipboard,
+    private val tagRepository: TagRepository
 ) : ViewModel() {
 
     private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
@@ -135,6 +140,23 @@ class FilesViewModel(
 
     private val _selectionSnapshot = MutableStateFlow(FilesSelectionSnapshot())
     internal val selectionSnapshot: StateFlow<FilesSelectionSnapshot> = _selectionSnapshot.asStateFlow()
+
+    // Colour tags (spec §3.6): the whole catalogue's tags, keyed by item.
+    // The Files list only reads them (a dot beside the name); setting a
+    // tag is a selection action below.
+    val itemTags: StateFlow<Map<TagItemRef, TagColour>> = tagRepository.observeTags()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Gives every selected file and folder the one [colour] (null removes their tags). */
+    fun setTagForSelected(colour: TagColour?) {
+        val fileIds = selection.value
+        val folderIds = folderSelection.value
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        viewModelScope.launch {
+            fileIds.forEach { tagRepository.setTag(TagItemKind.FILE, it, colour) }
+            folderIds.forEach { tagRepository.setTag(TagItemKind.FOLDER, it, colour) }
+        }
+    }
 
     private fun publishSelectionSnapshot() {
         _selectionSnapshot.value = FilesSelectionSnapshot(

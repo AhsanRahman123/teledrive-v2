@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
@@ -111,6 +114,9 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.TagColour
+import com.drdisagree.teledrive.domain.model.TagItemKind
+import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
@@ -119,6 +125,7 @@ import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.common.rememberPosition
 import com.drdisagree.teledrive.presentation.common.resolve
 import com.drdisagree.teledrive.presentation.components.ActionMenu
+import com.drdisagree.teledrive.presentation.components.TagDot
 import com.drdisagree.teledrive.presentation.components.BlockingProgressDialog
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
@@ -242,6 +249,7 @@ fun FilesScreen(
     viewModel: FilesViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val itemTags by viewModel.itemTags.collectAsStateWithLifecycle()
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
     val files = viewModel.pagedFiles.collectAsLazyPagingItems()
     val infoTarget by viewModel.infoTarget.collectAsStateWithLifecycle()
@@ -256,6 +264,7 @@ fun FilesScreen(
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
+    var showTagMenu by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
     val uploadPicker = LocalMultiFilePicker.current
     val onPickUploads = {
@@ -446,6 +455,12 @@ fun FilesScreen(
                                         )
                                         add(
                                             MenuAction(
+                                                label = stringResource(Res.string.files_colour_tag),
+                                                icon = Icons.Filled.Palette
+                                            ) { showTagMenu = true }
+                                        )
+                                        add(
+                                            MenuAction(
                                                 label = stringResource(Res.string.files_archive),
                                                 icon = Icons.Filled.Archive
                                             ) { viewModel.archiveSelected(true) }
@@ -557,6 +572,38 @@ fun FilesScreen(
                                         onDismissRequest = { showSelectionOverflow = false },
                                         actions = actions
                                     )
+                                    // Colour tags (spec §3.6): the GDrive form —
+                                    // one row of colour dots; picking one gives
+                                    // every selected item that single colour.
+                                    DropdownMenu(
+                                        expanded = showTagMenu,
+                                        onDismissRequest = { showTagMenu = false }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        ) {
+                                            TagColour.entries.forEach { colour ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(colour.argb))
+                                                        .clickable {
+                                                            viewModel.setTagForSelected(colour)
+                                                            showTagMenu = false
+                                                        }
+                                                )
+                                                Spacer(Modifier.size(6.dp))
+                                            }
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(Res.string.files_remove_tag)) },
+                                            onClick = {
+                                                viewModel.setTagForSelected(null)
+                                                showTagMenu = false
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         )
@@ -1103,6 +1150,7 @@ private fun FilesContent(
                     folder = folder,
                     selected = folderSelected,
                     selectionMode = state.selectionMode,
+                    tagColor = itemTags[TagItemRef(TagItemKind.FOLDER, folder.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
@@ -1120,6 +1168,7 @@ private fun FilesContent(
                     folder = folder,
                     selected = folderSelected,
                     selectionMode = state.selectionMode,
+                    tagColor = itemTags[TagItemRef(TagItemKind.FOLDER, folder.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
@@ -1147,6 +1196,7 @@ private fun FilesContent(
                     file = file,
                     selected = selected,
                     selectionMode = state.selectionMode,
+                    tagColor = itemTags[TagItemRef(TagItemKind.FILE, file.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleSelection(file.id)
@@ -1173,6 +1223,7 @@ private fun FilesContent(
                     file = file,
                     selected = selected,
                     selectionMode = state.selectionMode,
+                    tagColor = itemTags[TagItemRef(TagItemKind.FILE, file.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
                         if (state.selectionMode) viewModel.toggleSelection(file.id)

@@ -45,7 +45,8 @@ fun FolderRow(
     showSelectionCheckbox: Boolean = true,
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
-    selectionMode: Boolean = false
+    selectionMode: Boolean = false,
+    tagColor: Color? = null
 ) {
     val compact = LocalCompactLayout.current
     Row(
@@ -103,6 +104,10 @@ fun FolderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+        if (tagColor != null) {
+            TagDot(tagColor)
+            Spacer(Modifier.width(6.dp))
         }
         if (folder.isFavorite && showFavorite) {
             Icon(
