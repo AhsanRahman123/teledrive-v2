@@ -157,6 +157,7 @@ import com.drdisagree.teledrive.desktop.resources.pdf_page_render_failed
 import com.drdisagree.teledrive.desktop.resources.pdf_pages
 import com.drdisagree.teledrive.desktop.resources.pdf_percent_read
 import com.drdisagree.teledrive.desktop.resources.pdf_previous_page
+import com.drdisagree.teledrive.desktop.resources.pdf_remove_favorite
 import com.drdisagree.teledrive.desktop.resources.pdf_retry
 import com.drdisagree.teledrive.desktop.resources.pdf_save_annotated_copy
 import com.drdisagree.teledrive.desktop.resources.pdf_show_annotations
@@ -1478,8 +1479,7 @@ private fun PdfViewerContent(
                                                     Icon(
                                                         Icons.Filled.Close,
                                                         contentDescription = stringResource(
-                                                            DesktopRes.string
-                                                                .pdf_remove_favorite
+                                                            DesktopRes.string.pdf_remove_favorite
                                                         )
                                                     )
                                                 }
