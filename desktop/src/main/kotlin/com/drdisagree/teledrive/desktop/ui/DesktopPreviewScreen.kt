@@ -910,13 +910,14 @@ internal fun InlineStreamPlayer(
     // This file is already served at [url]; the audio service keeps
     // using that address for it instead of re-serving (which would
     // restart its byte source mid-play).
-    val playerResolver = remember(mrlResolver, url, file.id) {
-        mrlResolver?.let { upstream ->
-            { fileId: String, preload: Boolean ->
+    val playerResolver: (suspend (String, Boolean) -> String?)? =
+        remember(mrlResolver, url, file.id) {
+            val upstream = mrlResolver ?: return@remember null
+            val resolver: suspend (String, Boolean) -> String? = { fileId, preload ->
                 if (fileId == file.id && !preload) url else upstream(fileId, preload)
             }
+            resolver
         }
-    }
     DesktopMediaPlayer(
         mrl = url,
         isAudio = content.isAudio,

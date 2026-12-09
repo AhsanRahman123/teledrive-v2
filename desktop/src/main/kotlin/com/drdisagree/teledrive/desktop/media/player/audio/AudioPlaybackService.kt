@@ -27,7 +27,7 @@ data class AudioQueueItem(
     val durationMs: Long = 0L
 )
 
-data class AudioSessionState(
+internal data class AudioSessionState(
     val queue: List<AudioQueueItem> = emptyList(),
     val currentIndex: Int = -1,
     val shuffle: Boolean = false,
@@ -63,7 +63,7 @@ data class AudioSessionState(
  * service shifts the window: the finished head is removed and the
  * following track is appended — the advance itself never reloads.
  */
-class AudioPlaybackService internal constructor(
+internal class AudioPlaybackService internal constructor(
     private val engineFactory: () -> MpvEngine?
 ) {
 

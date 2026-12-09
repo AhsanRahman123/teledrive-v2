@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
@@ -463,9 +465,7 @@ private suspend fun pickFile(open: Boolean): File? = withContext(Dispatchers.IO)
 
 /** Dialog surface colour without repeating the shape boilerplate. */
 @Composable
-private fun Modifier.background2(): Modifier = this.then(
-    androidx.compose.foundation.background(
-        color = MaterialTheme.colorScheme.surface,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
-    )
+private fun Modifier.background2(): Modifier = this.background(
+    color = MaterialTheme.colorScheme.surface,
+    shape = RoundedCornerShape(16.dp)
 )
