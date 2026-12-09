@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -23,7 +24,10 @@ import com.drdisagree.teledrive.core.media.ThumbnailModel
 import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.core.media.thumbnailCacheKey
 import com.drdisagree.teledrive.core.publish.PublishScheduler
+import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.desktop.di.desktopModule
+import com.drdisagree.teledrive.desktop.startup.DeferredStartupAction
+import com.drdisagree.teledrive.desktop.startup.readJournalMode
 import com.drdisagree.teledrive.desktop.resources.Res
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 import com.drdisagree.teledrive.desktop.resources.app_already_running
@@ -76,11 +80,25 @@ fun main() {
     }
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     getKoin().get<DebugLogController>().start(backgroundScope, alwaysVerbose = true)
+    // Ported from the modified line (Phase 1 item 8): log the live journal
+    // mode once at startup. The read opens the database if nothing else has
+    // yet, so it doubles as the "DB open done" point.
     backgroundScope.launch {
+        runCatching {
+            val mode = getKoin().get<TeleDriveDatabase>().readJournalMode()
+            SafeLog.d("Startup", "journal_mode=$mode")
+        }
+    }
+    // Ported from the modified line (Phase 1 item 8): the repository startup
+    // block (transfer recovery, orphan sweeps, trash repair) no longer runs
+    // during process/window bring-up, where it competed with the window and
+    // TDLib start. It is triggered once, after the first frame is on screen
+    // (see the effect inside the Window below).
+    val startupAction = DeferredStartupAction(backgroundScope) {
         runCatching { getKoin().get<TransferRepository>().recoverOrphanedTransfers() }
         runCatching { getKoin().get<FileRepository>().sweepImportOrphans() }
         runCatching { getKoin().get<FolderOwnershipRepair>().refileStrayFiles() }
-        getKoin().get<PublishScheduler>().kick()
+        runCatching { getKoin().get<PublishScheduler>().kick() }
         runCatching { getKoin().get<TrashRepository>().repairTrashTree() }
     }
     application {
@@ -127,6 +145,10 @@ fun main() {
                 AppTheme.SYSTEM -> systemDark
             }
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                startupAction.trigger()
+            }
             CompositionLocalProvider(LocalFullscreenController provides fullscreenController) {
                 ProvideDesktopPlatformActions {
                     TeleDriveApp(
