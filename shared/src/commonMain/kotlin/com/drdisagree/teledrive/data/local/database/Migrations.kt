@@ -4,6 +4,17 @@ import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
 
+// Integrity phase 1 (ported from the modified line, Phase 1 item 1):
+// per-part plaintext SHA-256. Nullable — rows written before this
+// migration have no hash; the verification paths treat a missing hash
+// as "not yet verified", never as "trusted" (Gate G10, see
+// PartDownloader.resumePoint).
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE `file_parts` ADD COLUMN `plainHash` TEXT")
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")
