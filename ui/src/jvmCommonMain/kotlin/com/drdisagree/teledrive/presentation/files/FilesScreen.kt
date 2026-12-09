@@ -124,6 +124,7 @@ import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.presentation.components.ctrlClickSelect
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.SortMenu
@@ -1111,6 +1112,7 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .ctrlClickSelect { viewModel.toggleFolderSelection(folder.id) }
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             } else {
@@ -1127,6 +1129,7 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .ctrlClickSelect { viewModel.toggleFolderSelection(folder.id) }
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             }
@@ -1162,6 +1165,7 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
+                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             } else {
@@ -1187,6 +1191,7 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
+                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             }
