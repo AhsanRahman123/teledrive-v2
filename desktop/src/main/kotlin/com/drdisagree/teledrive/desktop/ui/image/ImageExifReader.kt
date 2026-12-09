@@ -71,7 +71,7 @@ object ImageExifReader {
         sub?.getRational(ExifSubIFDDirectory.TAG_EXPOSURE_TIME)?.let { exposure ->
             result += ImageInfoEntry(ImageInfoKind.EXPOSURE, formatExposure(exposure.toDouble()))
         }
-        sub?.getRational(ExifSubIFDDirectory.TAG_F_NUMBER)?.let { fNumber ->
+        sub?.getRational(ExifSubIFDDirectory.TAG_FNUMBER)?.let { fNumber ->
             result += ImageInfoEntry(ImageInfoKind.APERTURE, "f/${formatDecimal(fNumber.toDouble())}")
         }
         sub?.getInteger(ExifSubIFDDirectory.TAG_ISO_EQUIVALENT)?.let { iso ->

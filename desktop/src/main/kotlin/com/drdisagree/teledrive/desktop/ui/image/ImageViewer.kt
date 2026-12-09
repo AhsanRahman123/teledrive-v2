@@ -164,10 +164,12 @@ fun ImageViewer(
 
     // Pixel dimensions: the catalogue's recorded size first, then the
     // format header. Transforms stay off until a real size is known.
+    val recordedWidth = file.width
+    val recordedHeight = file.height
     var dims by remember(file.id) {
         mutableStateOf(
-            if (file.width != null && file.height != null) {
-                file.width to file.height
+            if (recordedWidth != null && recordedHeight != null) {
+                recordedWidth to recordedHeight
             } else {
                 null
             }
@@ -871,8 +873,10 @@ private fun ImageInfoPanel(
                 maxLines = 2,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
-            val shownDims = dims ?: if (file.width != null && file.height != null) {
-                file.width to file.height
+            val recordedWidth = file.width
+            val recordedHeight = file.height
+            val shownDims = dims ?: if (recordedWidth != null && recordedHeight != null) {
+                recordedWidth to recordedHeight
             } else {
                 null
             }
