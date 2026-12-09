@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -57,6 +56,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
@@ -80,6 +81,7 @@ import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.desktop.documents.PdfViewer
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
@@ -97,6 +99,8 @@ import com.drdisagree.teledrive.desktop.resources.preview_open_externally
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.LinkedText
 import com.drdisagree.teledrive.presentation.common.MarkdownText
@@ -141,6 +145,7 @@ import com.drdisagree.teledrive.resources.preview_unarchive
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -529,6 +534,14 @@ private fun PreviewPane(
     val audioQueueFiles = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
     }
+    // The document viewer's folder scope: exactly this folder's PDFs, in
+    // the folder's order — its tab strip never reaches into other folders.
+    val folderPdfFiles = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isPdf(it.mimeType) }
+    }
+    val fileRepository = koinInject<FileRepository>()
+    val transferRepository = koinInject<TransferRepository>()
+    val paneScope = rememberCoroutineScope()
     val localVideoPaths = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
     }
@@ -711,11 +724,37 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.Pdf -> OpenExternallyState(
-                icon = Icons.Filled.PictureAsPdf,
+            is PreviewContent.Pdf -> PdfViewer(
                 file = file,
                 path = current.path,
-                snackbarHostState = snackbarHostState
+                folderDocuments = folderPdfFiles,
+                onOpenDocument = { onOpenImage(it.id) },
+                onUploadCopy = { copy ->
+                    paneScope.launch {
+                        val imported = fileRepository.importLocalFile(
+                            copy.absolutePath, file.folderId, copy.name
+                        )
+                        val message = when (imported) {
+                            is AppResult.Success -> when (
+                                transferRepository.enqueueUpload(imported.value.id)
+                            ) {
+                                is AppResult.Success -> getString(
+                                    DesktopRes.string.pdf_copy_upload_queued
+                                )
+
+                                is AppResult.Failure -> getString(
+                                    DesktopRes.string.pdf_copy_upload_failed
+                                )
+                            }
+
+                            is AppResult.Failure -> getString(
+                                DesktopRes.string.pdf_copy_upload_failed
+                            )
+                        }
+                        snackbarHostState.showSnackbar(message)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
 
             is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {

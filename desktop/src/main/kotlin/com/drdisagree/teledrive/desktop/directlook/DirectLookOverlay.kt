@@ -28,7 +28,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +76,7 @@ import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.desktop.documents.PdfViewer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
@@ -588,14 +588,16 @@ private fun DirectLookPane(
                 )
             }
 
-            // PDF renders in-app with the document mode (Phase 7); until
-            // then the overlay carries the same system hand-off state as
-            // the full preview destination, inside the overlay.
-            is PreviewContent.Pdf -> OpenExternallyState(
-                icon = Icons.Filled.PictureAsPdf,
+            // PDF renders in-app with the same document viewer as the full
+            // preview. The annotated-copy upload is hidden here
+            // (showSaveAnnotatedCopy = false): the overlay cannot import a
+            // catalogue file with its current injections, and the full
+            // viewer — which can — is one open-full away.
+            is PreviewContent.Pdf -> PdfViewer(
                 file = file,
                 path = current.path,
-                snackbarHostState = snackbarHostState
+                showSaveAnnotatedCopy = false,
+                modifier = Modifier.fillMaxSize()
             )
 
             is PreviewContent.PlainText -> SelectionContainer {
