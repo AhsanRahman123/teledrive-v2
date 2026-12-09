@@ -76,6 +76,10 @@ import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.files.DocumentKind
+import com.drdisagree.teledrive.desktop.documents.BookViewer
+import com.drdisagree.teledrive.desktop.documents.ComicViewer
+import com.drdisagree.teledrive.desktop.documents.DocumentUnavailableState
 import com.drdisagree.teledrive.desktop.documents.PdfViewer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
@@ -599,6 +603,29 @@ private fun DirectLookPane(
                 showSaveAnnotatedCopy = false,
                 modifier = Modifier.fillMaxSize()
             )
+
+            is PreviewContent.Document -> when (current.kind) {
+                DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
+                    file = file,
+                    path = current.path,
+                    kind = current.kind,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                DocumentKind.CBZ -> ComicViewer(
+                    file = file,
+                    path = current.path,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                else -> DocumentUnavailableState(
+                    file = file,
+                    path = current.path,
+                    kind = current.kind,
+                    snackbarHostState = snackbarHostState,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             is PreviewContent.PlainText -> SelectionContainer {
                 Column(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,6 +69,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,7 +85,13 @@ import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.core.files.DocumentKind
+import com.drdisagree.teledrive.desktop.documents.BookViewer
+import com.drdisagree.teledrive.desktop.documents.ComicViewer
+import com.drdisagree.teledrive.desktop.documents.DocumentUnavailableState
 import com.drdisagree.teledrive.desktop.documents.PdfViewer
+import com.drdisagree.teledrive.desktop.documents.books.BookBlock
+import com.drdisagree.teledrive.desktop.documents.books.HtmlTextParser
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
@@ -526,6 +536,7 @@ private fun PreviewPane(
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
+    val textScale by viewModel.textScale.collectAsState()
 
     // The folder's media sequences (workstream A remainder): opening a
     // song hands the audio player every song in this folder, in order,
@@ -759,6 +770,29 @@ private fun PreviewPane(
                 modifier = Modifier.fillMaxSize()
             )
 
+            is PreviewContent.Document -> when (current.kind) {
+                DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
+                    file = file,
+                    path = current.path,
+                    kind = current.kind,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                DocumentKind.CBZ -> ComicViewer(
+                    file = file,
+                    path = current.path,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                else -> DocumentUnavailableState(
+                    file = file,
+                    path = current.path,
+                    kind = current.kind,
+                    snackbarHostState = snackbarHostState,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 InlineStreamPlayer(
                     file = file,
@@ -783,33 +817,59 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.PlainText -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp)
-            ) {
-                if (MimeTypes.isMarkdown(file.mimeType)) {
-                    MarkdownText(
-                        text = current.text,
-                        onOpenUrl = { url -> urlOpener.open(url) }
-                    )
-                } else {
-                    LinkedText(
-                        text = current.text,
-                        style = MaterialTheme.typography.bodySmall
-                            .copy(fontFamily = FontFamily.Monospace)
-                            .copy(color = MaterialTheme.colorScheme.onSurface),
-                        linkColor = MaterialTheme.colorScheme.primary,
-                        onOpenUrl = { url -> urlOpener.open(url) }
-                    )
-                }
-                if (current.truncated) {
-                    Text(
-                        text = stringResource(Res.string.preview_truncated_download_view),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            is PreviewContent.PlainText -> SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(file.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.type != PointerEventType.Scroll) continue
+                                    val change = event.changes.firstOrNull() ?: continue
+                                    if (event.keyboardModifiers.isCtrlPressed) {
+                                        change.consume()
+                                        val factor = if (change.scrollDelta.y < 0) 1.1f else 1f / 1.1f
+                                        viewModel.setTextScale(
+                                            (textScale * factor).coerceIn(0.6f, 2.5f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        .verticalScroll(rememberScrollState())
+                        .padding(24.dp)
+                ) {
+                    val isHtml = file.mimeType == "text/html" ||
+                            file.name.endsWith(".html", ignoreCase = true) ||
+                            file.name.endsWith(".htm", ignoreCase = true)
+                    if (MimeTypes.isMarkdown(file.mimeType)) {
+                        MarkdownText(
+                            text = current.text,
+                            onOpenUrl = { url -> urlOpener.open(url) }
+                        )
+                    } else if (isHtml) {
+                        HtmlTextBlocks(text = current.text, textScale = textScale)
+                    } else {
+                        LinkedText(
+                            text = current.text,
+                            style = MaterialTheme.typography.bodySmall
+                                .copy(fontFamily = FontFamily.Monospace)
+                                .copy(
+                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * textScale
+                                )
+                                .copy(color = MaterialTheme.colorScheme.onSurface),
+                            linkColor = MaterialTheme.colorScheme.primary,
+                            onOpenUrl = { url -> urlOpener.open(url) }
+                        )
+                    }
+                    if (current.truncated) {
+                        Text(
+                            text = stringResource(Res.string.preview_truncated_download_view),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -866,6 +926,53 @@ private fun PreviewPane(
             )
 
             is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+        }
+    }
+}
+
+/** An HTML file rendered as parsed blocks (headings, paragraphs, list items) instead of raw markup. */
+@Composable
+private fun HtmlTextBlocks(text: String, textScale: Float) {
+    val blocks = remember(text) { HtmlTextParser.parse(text) }
+    val body = MaterialTheme.typography.bodyMedium
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEach { block ->
+            when (block) {
+                is BookBlock.Heading -> {
+                    val style = when (block.level) {
+                        1 -> MaterialTheme.typography.titleLarge
+                        2 -> MaterialTheme.typography.titleMedium
+                        else -> MaterialTheme.typography.titleSmall
+                    }
+                    Text(
+                        text = block.text,
+                        style = style.copy(fontSize = style.fontSize * textScale)
+                    )
+                }
+
+                is BookBlock.Paragraph -> Text(
+                    text = block.text,
+                    style = body.copy(
+                        fontSize = body.fontSize * textScale,
+                        lineHeight = body.lineHeight * textScale
+                    )
+                )
+
+                is BookBlock.ListItem -> Text(
+                    text = "•  ${block.text}",
+                    style = body.copy(
+                        fontSize = body.fontSize * textScale,
+                        lineHeight = body.lineHeight * textScale
+                    ),
+                    modifier = Modifier.padding(start = 12.dp)
+                )
+
+                is BookBlock.ImageRef -> Text(
+                    text = "[${block.source.substringAfterLast('/')}]",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -1101,6 +1208,7 @@ internal fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
     is PreviewContent.StreamedMedia -> if (isAudio) ViewerKind.AUDIO else ViewerKind.VIDEO
     is PreviewContent.Image -> ViewerKind.IMAGE
     is PreviewContent.Pdf -> ViewerKind.DOCUMENT
+    is PreviewContent.Document -> ViewerKind.DOCUMENT
     is PreviewContent.PlainText -> ViewerKind.TEXT
     is PreviewContent.Archive -> ViewerKind.ARCHIVE
     else -> null
