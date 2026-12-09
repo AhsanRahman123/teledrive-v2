@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,7 +42,8 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -68,16 +70,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
+import androidx.navigation.toRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import androidx.window.core.layout.WindowSizeClass
 import com.drdisagree.teledrive.core.common.NotificationDestinations
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.presentation.applock.LockScreen
+import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.components.LocalCompactLayout
 import com.drdisagree.teledrive.presentation.components.SessionBrokenDialog
 import com.drdisagree.teledrive.presentation.components.UpdateDialog
@@ -97,7 +101,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import com.drdisagree.teledrive.presentation.common.platformConfiguration
-import com.drdisagree.teledrive.presentation.navigation.isReadyForNavigation
+import com.drdisagree.teledrive.presentation.navigation.navigateOnce
 
 @Composable
 fun TeleDriveApp(
@@ -214,15 +218,19 @@ private fun MainScaffold(
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = backStackEntry?.destination
 
     val isTopLevel = TopLevelDestination.entries.any { destination ->
-        currentDestination?.hasRoute(destination.route::class) == true
+        destination.matches(backStackEntry)
     }
-    val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
-    val useRail = windowSizeClass.isWidthAtLeastBreakpoint(
-        WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
-    )
+    // Ported from the modified line (Phase 1 item 6): Android intentionally
+    // keeps the floating bottom navigation in both orientations — the
+    // adaptive width class can transiently report medium/expanded after the
+    // video player forces an orientation change, and switching to a rail
+    // there creates a mixed portrait layout. Desktop always uses the rail:
+    // below the medium breakpoint the floating bar would only offer its four
+    // pinned destinations and leave Transfers, Trash and the collections
+    // unreachable, and the desktop window can be 480dp wide.
+    val useRail = !LocalAndroidLayout.current
 
     val startDestination: Route = if (onboardingComplete) Route.Home else Route.Onboarding
 
@@ -280,20 +288,23 @@ private fun MainScaffold(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                TopLevelDestination.entries.forEach { destination ->
-                    val selected =
-                        currentDestination?.hasRoute(destination.route::class) == true
-                    NavigationRailItem(
-                        selected = selected,
-                        onClick = { if (!selected) navigateTopLevel(navController, destination) },
-                        icon = {
-                            Icon(
-                                if (selected) destination.selectedIcon else destination.icon,
-                                contentDescription = stringResource(destination.labelRes)
-                            )
-                        },
-                        label = { Text(stringResource(destination.labelRes)) }
-                    )
+                // All ten destinations must stay reachable in short windows
+                // (the desktop minimum height is 600dp), so the rail scrolls.
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    TopLevelDestination.entries.forEach { destination ->
+                        val selected = destination.matches(backStackEntry)
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { if (!selected) navigateTopLevel(navController, destination) },
+                            icon = {
+                                Icon(
+                                    if (selected) destination.selectedIcon else destination.icon,
+                                    contentDescription = stringResource(destination.labelRes)
+                                )
+                            },
+                            label = { Text(stringResource(destination.labelRes)) }
+                        )
+                    }
                 }
             }
             AppNavHost(
@@ -321,15 +332,18 @@ private fun MainScaffold(
                 )
             }
             var navSlots by remember { mutableStateOf(emptyMap<Int, DpRect>()) }
-            val topLevelIndex = TopLevelDestination.entries.indexOfFirst { destination ->
-                currentDestination?.hasRoute(destination.route::class) == true
+            val bottomDestinations = remember {
+                TopLevelDestination.entries.filter { it.showInBottomBar }
+            }
+            val topLevelIndex = bottomDestinations.indexOfFirst { destination ->
+                destination.matches(backStackEntry)
             }
             var selectedNavIndex by remember { mutableIntStateOf(0) }
             LaunchedEffect(topLevelIndex) {
                 if (topLevelIndex >= 0) selectedNavIndex = topLevelIndex
             }
             AnimatedVisibility(
-                visible = isTopLevel,
+                visible = topLevelIndex >= 0,
                 enter = slideInVertically(barSlideSpec()) { height -> height } +
                         fadeIn(tween(BAR_SLIDE_MS)),
                 exit = slideOutVertically(barSlideSpec()) { height -> height } +
@@ -337,6 +351,7 @@ private fun MainScaffold(
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 FloatingNavigationBar(
+                    entries = bottomDestinations,
                     selectedIndex = selectedNavIndex,
                     onNavigate = { navigateTopLevel(navController, it) },
                     slots = navSlots,
@@ -352,13 +367,12 @@ private fun MainScaffold(
 /** A single pill slides between items instead of each item drawing its own indicator. */
 @Composable
 private fun FloatingNavigationBar(
+    entries: List<TopLevelDestination>,
     selectedIndex: Int,
     onNavigate: (TopLevelDestination) -> Unit,
     slots: Map<Int, DpRect>,
     onSlotMeasured: (Int, DpRect) -> Unit
 ) {
-    val entries = TopLevelDestination.entries
-
     val density = LocalDensity.current
     val selectedSlot = slots[selectedIndex]
 
@@ -484,18 +498,39 @@ private val PILL_HEIGHT = 44.dp
 private val BAR_PADDING = (BAR_HEIGHT - PILL_HEIGHT) / 2
 private val ITEM_PADDING = 12.dp
 
+/**
+ * Ported from the modified line (Phase 1 item 6): class-level route matching
+ * cannot tell the collection destinations apart (they all share
+ * [Route.Collection]), so a collection destination only matches when the
+ * current back-stack entry's collection type also matches.
+ */
+private fun TopLevelDestination.matches(entry: NavBackStackEntry?): Boolean {
+    val currentEntry = entry ?: return false
+    val current = currentEntry.destination
+    return when (val target = route) {
+        is Route.Collection ->
+            current.hasRoute(Route.Collection::class) &&
+                    runCatching {
+                        currentEntry.toRoute<Route.Collection>().type == target.type
+                    }.getOrDefault(false)
+
+        else -> current.hasRoute(target::class)
+    }
+}
+
 private fun navigateTopLevel(
     navController: NavHostController,
     destination: TopLevelDestination
 ) {
-    if (!navController.isReadyForNavigation) return
-    while (navController.previousBackStackEntry?.destination?.hasRoute(Route.Home::class) == false) {
-        if (!navController.popBackStack()) break
-    }
-    navController.navigate(destination.route) {
-        popUpTo(Route.Home) { saveState = true }
+    // Ported from the modified line (Phase 1 item 6): the stable build's tab
+    // switch — one navigate with a declarative popUpTo(Home). Upstream 1.6
+    // replaced this with a manual popBackStack() loop plus
+    // saveState/restoreState; on device that loop fires a back-stack
+    // transaction per popped entry on every tab tap and the switch felt
+    // broken next to the stable build's single transaction.
+    navController.navigateOnce(destination.route) {
+        popUpTo(Route.Home) { inclusive = destination.route == Route.Home }
         launchSingleTop = true
-        restoreState = true
     }
 }
 

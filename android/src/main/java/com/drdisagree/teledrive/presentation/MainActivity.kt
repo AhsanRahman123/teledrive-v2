@@ -20,10 +20,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.runtime.CompositionLocalProvider
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.core.media.PipController
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.platform.ProvidePlatformActions
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -141,12 +143,14 @@ class MainActivity : FragmentActivity() {
         observeScreenshotProtection()
         handleIntent(intent)
         setContent {
-            ProvidePlatformActions {
-                TeleDriveApp(
-                    pendingShare = pendingShare,
-                    notificationDestination = destination.collectAsStateWithLifecycle().value,
-                    onDestinationHandled = { destination.value = null }
-                )
+            CompositionLocalProvider(LocalAndroidLayout provides true) {
+                ProvidePlatformActions {
+                    TeleDriveApp(
+                        pendingShare = pendingShare,
+                        notificationDestination = destination.collectAsStateWithLifecycle().value,
+                        onDestinationHandled = { destination.value = null }
+                    )
+                }
             }
         }
     }
