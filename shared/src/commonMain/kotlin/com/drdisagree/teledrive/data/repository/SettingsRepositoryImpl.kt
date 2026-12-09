@@ -2,7 +2,13 @@ package com.drdisagree.teledrive.data.repository
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import kotlin.io.encoding.Base64
 import com.drdisagree.teledrive.core.telegram.TelegramCredentials
@@ -272,25 +278,23 @@ class SettingsRepositoryImpl(
                 val entry = element as? JsonObject ?: continue
                 val type = entry["t"]?.jsonPrimitive?.content ?: continue
                 val raw = entry["v"] ?: continue
-                @Suppress("UNCHECKED_CAST")
-                val key = Preferences.Key<Any>(name)
                 when (type) {
-                    "s" -> mutable[key as Preferences.Key<String>] =
+                    "s" -> mutable[stringPreferencesKey(name)] =
                         raw.jsonPrimitive.content
 
-                    "b" -> mutable[key as Preferences.Key<Boolean>] =
+                    "b" -> mutable[booleanPreferencesKey(name)] =
                         raw.jsonPrimitive.boolean
 
-                    "i" -> mutable[key as Preferences.Key<Int>] =
+                    "i" -> mutable[intPreferencesKey(name)] =
                         raw.jsonPrimitive.int
 
-                    "l" -> mutable[key as Preferences.Key<Long>] =
+                    "l" -> mutable[longPreferencesKey(name)] =
                         raw.jsonPrimitive.long
 
-                    "f" -> mutable[key as Preferences.Key<Float>] =
+                    "f" -> mutable[floatPreferencesKey(name)] =
                         raw.jsonPrimitive.float
 
-                    "ss" -> mutable[key as Preferences.Key<Set<String>>] =
+                    "ss" -> mutable[stringSetPreferencesKey(name)] =
                         raw.jsonArray.map { it.jsonPrimitive.content }.toSet()
                 }
             }
