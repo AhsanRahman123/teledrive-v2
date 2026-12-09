@@ -715,7 +715,7 @@ private fun PreviewPane(
 private val TOP_BAR_INSET = 72.dp
 
 @Composable
-private fun OpenExternallyState(
+internal fun OpenExternallyState(
     icon: ImageVector,
     file: DriveFile,
     path: String,
@@ -751,7 +751,7 @@ private fun OpenExternallyState(
 }
 
 @Composable
-private fun InlineStreamPlayer(
+internal fun InlineStreamPlayer(
     file: DriveFile,
     content: PreviewContent.StreamedMedia,
     preferredAudioLanguage: String,
@@ -795,7 +795,7 @@ private fun InlineStreamPlayer(
 }
 
 @Composable
-private fun StreamState(
+internal fun StreamState(
     file: DriveFile,
     content: PreviewContent.StreamedMedia,
     onDownload: () -> Unit,
@@ -860,7 +860,7 @@ private fun StreamState(
 }
 
 @Composable
-private fun DownloadState(sizeBytes: Long, onDownload: () -> Unit) {
+internal fun DownloadState(sizeBytes: Long, onDownload: () -> Unit) {
     EmptyState(
         icon = Icons.Filled.Download,
         title = stringResource(Res.string.preview_download_view),
@@ -880,7 +880,7 @@ private fun DownloadState(sizeBytes: Long, onDownload: () -> Unit) {
  * HTML and Markdown both arrive as [PreviewContent.PlainText] today and are
  * the TEXT family; PDF is the DOCUMENT family (system hand-off for now).
  */
-private fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
+internal fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
     is PreviewContent.LocalMedia -> if (isAudio) ViewerKind.AUDIO else ViewerKind.VIDEO
     is PreviewContent.StreamedMedia -> if (isAudio) ViewerKind.AUDIO else ViewerKind.VIDEO
     is PreviewContent.Image -> ViewerKind.IMAGE
