@@ -99,7 +99,7 @@ class PdfGeometryTest {
     }
 
     @Test
-    fun tilesOfExact multiplesHaveNoClipping() {
+    fun tilesOfExactMultiplesHaveNoClipping() {
         val tiles = PdfGeometry.tilesFor(2048, 1024, tileSize = 1024)
         assertEquals(2, tiles.size)
         assertTrue(tiles.all { it.w == 1024 && it.h == 1024 })
