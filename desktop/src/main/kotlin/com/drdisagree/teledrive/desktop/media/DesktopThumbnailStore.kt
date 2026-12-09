@@ -87,6 +87,9 @@ class DesktopThumbnailStore(
                 !file.exists() -> null
                 MimeTypes.isText(entity.mimeType) -> linkThumbnail(file)
                 MimeTypes.isImage(entity.mimeType) -> decodeImageThumbnail(file)
+                MimeTypes.isVideo(entity.mimeType) ->
+                    VideoFrameThumbnailer.grabFrame(file)?.let { scaleToThumbnail(it) }
+
                 MimeTypes.isApk(entity.mimeType, file.name) -> decodeApkIcon(file)
                 else -> null
             }
@@ -165,8 +168,12 @@ class DesktopThumbnailStore(
 
     private fun decodeImageThumbnail(file: File): BufferedImage? = runCatching {
         val original = ImageIO.read(file) ?: return null
+        scaleToThumbnail(original)
+    }.getOrNull()
+
+    private fun scaleToThumbnail(original: BufferedImage): BufferedImage {
         if (original.width <= MAX_DIMENSION && original.height <= MAX_DIMENSION) {
-            return@runCatching original
+            return original
         }
         val scale = minOf(
             MAX_DIMENSION.toDouble() / original.width,
@@ -175,12 +182,12 @@ class DesktopThumbnailStore(
         val targetW = (original.width * scale).toInt().coerceAtLeast(1)
         val targetH = (original.height * scale).toInt().coerceAtLeast(1)
         val scaled = original.getScaledInstance(targetW, targetH, IMAGE_SCALE_MODE)
-        BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB).also { copy ->
+        return BufferedImage(targetW, targetH, BufferedImage.TYPE_INT_RGB).also { copy ->
             val graphics = copy.createGraphics()
             graphics.drawImage(scaled, 0, 0, Color.WHITE, null)
             graphics.dispose()
         }
-    }.getOrNull()
+    }
 
     private fun toJpeg(image: BufferedImage): ByteArray {
         val rgb = if (image.type == BufferedImage.TYPE_INT_RGB) {

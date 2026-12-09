@@ -1,0 +1,107 @@
+package com.drdisagree.teledrive.desktop.media
+
+import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.desktop.media.player.mpv.LibMpv
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
+import com.drdisagree.teledrive.desktop.media.player.mpv.mpvArgs
+import java.awt.image.BufferedImage
+import java.io.File
+import java.nio.file.Files
+import javax.imageio.ImageIO
+
+/**
+ * One frame of a local video, for thumbnails (roadmap Phase 6: video-frame
+ * thumbnails were absent — local videos fell back to Telegram's thumbnail
+ * or a plain icon tile).
+ *
+ * The grab runs a short-lived headless libmpv instance (the bundled engine,
+ * `vo=image`, one frame, no audio) on the caller's thread and polls for the
+ * written frame with a hard deadline; the instance is destroyed in all
+ * paths. Grabs are serialized on a lock — thumbnail generation is never
+ * latency-critical, and native contexts stay single-file. Any failure
+ * (engine absent, unreadable file, no frame in time) answers null and the
+ * caller falls back exactly as before. The player's own instance is never
+ * touched: libmpv supports independent contexts in one process.
+ */
+object VideoFrameThumbnailer {
+
+    private val grabLock = Any()
+
+    fun grabFrame(video: File): BufferedImage? {
+        if (!video.exists()) return null
+        val lib = MpvPlayback.library() ?: return null
+        synchronized(grabLock) {
+            return runCatching { grab(lib, video) }
+                .onFailure { SafeLog.w(TAG, "frame grab failed for ${video.name}", it) }
+                .getOrNull()
+        }
+    }
+
+    private fun grab(lib: LibMpv, video: File): BufferedImage? {
+        val outDir = Files.createTempDirectory("teledrive-frame").toFile()
+        try {
+            // First try a second in (the opening frame is often black);
+            // if that yields nothing, the very first frame.
+            return grabAt(lib, video, outDir, startSeconds = 1)
+                ?: grabAt(lib, video, outDir, startSeconds = 0)
+        } finally {
+            outDir.deleteRecursively()
+        }
+    }
+
+    private fun grabAt(lib: LibMpv, video: File, outDir: File, startSeconds: Int): BufferedImage? {
+        val context = lib.mpv_create() ?: return null
+        try {
+            fun option(name: String, value: String) {
+                lib.mpv_set_option_string(context, name, value)
+            }
+            option("vo", "image")
+            option("ao", "null")
+            option("image-format", "jpg")
+            option("image-outdir", outDir.absolutePath)
+            option("frames", "1")
+            option("start", startSeconds.toString())
+            option("hwdec", "no")
+            option("really-quiet", "yes")
+            if (lib.mpv_initialize(context) != 0) return null
+            lib.mpv_command(context, mpvArgs("loadfile", video.absolutePath))
+
+            val deadline = System.nanoTime() + DEADLINE_NANOS
+            var frame: File? = null
+            while (System.nanoTime() < deadline) {
+                frame = outDir.listFiles()
+                    ?.filter { it.isFile && it.length() > 0 }
+                    ?.minByOrNull { it.name }
+                if (frame != null && eofReached(lib, context)) break
+                if (frame != null && stable(frame)) break
+                Thread.sleep(POLL_MS)
+            }
+            val ready = frame ?: return null
+            return runCatching { ImageIO.read(ready) }.getOrNull()
+        } finally {
+            runCatching { lib.mpv_terminate_destroy(context) }
+        }
+    }
+
+    /** The written file's size stopped changing: the frame is fully on disk. */
+    private fun stable(file: File): Boolean {
+        val first = file.length()
+        if (first <= 0) return false
+        Thread.sleep(STABLE_MS)
+        return file.length() == first
+    }
+
+    private fun eofReached(lib: LibMpv, context: com.sun.jna.Pointer): Boolean {
+        val value = lib.mpv_get_property_string(context, "eof-reached") ?: return false
+        return try {
+            value.getString(0) == "yes"
+        } finally {
+            lib.mpv_free(value)
+        }
+    }
+
+    private const val TAG = "VideoFrameThumbnailer"
+    private const val POLL_MS = 100L
+    private const val STABLE_MS = 150L
+    private const val DEADLINE_NANOS = 6_000_000_000L
+}

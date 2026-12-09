@@ -461,6 +461,7 @@
     <string name="gallery_albums_appear_organise_media">Albums appear as you organise media into folders.</string>
     <string name="gallery_no_albums">No albums</string>
     <string name="gallery_no_media">No media</string>
+    <string name="gallery_search_media">Search media</string>
     <string name="gallery_photos_videos_appear_here">Photos and videos appear here after import or backup.</string>
     <string name="gallery_tab_albums">Albums</string>
     <string name="gallery_tab_all">All</string>

@@ -92,6 +92,13 @@ class GalleryViewModel(
     private val isAlbumView: Boolean = route != null
 
     private val tab = MutableStateFlow(GalleryTab.ALL)
+    private val query = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = query.asStateFlow()
+
+    fun setQuery(value: String) {
+        query.update { value }
+    }
+
     private val sort = settingsRepository.preferences
         .map { it.gallerySortField to it.gallerySortDirection }
         .distinctUntilChanged()
@@ -106,11 +113,13 @@ class GalleryViewModel(
     private val spec: Flow<FileQuerySpec> = combine(
         tab,
         sort,
+        query,
         settingsRepository.preferences
-    ) { currentTab, (field, direction), _ ->
+    ) { currentTab, (field, direction), currentQuery, _ ->
         FileQuerySpec(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
+            nameQuery = currentQuery.trim().ifEmpty { null },
             categories = when (currentTab) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
@@ -131,10 +140,15 @@ class GalleryViewModel(
             else fileRepository.observeAlbums(showHidden = false, showArchived = false)
         }
 
-    val previewSequence: StateFlow<PreviewSequence> = combine(tab, sort) { current, (field, dir) ->
+    val previewSequence: StateFlow<PreviewSequence> = combine(
+        tab,
+        sort,
+        query
+    ) { current, (field, dir), currentQuery ->
         PreviewSequence(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
+            nameQuery = currentQuery.trim().ifEmpty { null },
             categories = when (current) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)

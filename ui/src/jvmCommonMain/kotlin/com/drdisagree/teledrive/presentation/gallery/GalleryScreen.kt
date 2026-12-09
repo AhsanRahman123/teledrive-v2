@@ -57,6 +57,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -68,6 +69,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
@@ -117,6 +119,7 @@ import com.drdisagree.teledrive.resources.gallery_albums_appear_organise_media
 import com.drdisagree.teledrive.resources.gallery_no_albums
 import com.drdisagree.teledrive.resources.gallery_no_media
 import com.drdisagree.teledrive.resources.gallery_photos_videos_appear_here
+import com.drdisagree.teledrive.resources.gallery_search_media
 import com.drdisagree.teledrive.resources.gallery_title
 import com.drdisagree.teledrive.resources.nav_gallery
 import com.drdisagree.teledrive.domain.model.MediaAlbum
@@ -259,6 +262,8 @@ fun GalleryScreen(
     viewModel: GalleryViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searching = searchQuery.isNotBlank()
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
@@ -558,6 +563,36 @@ fun GalleryScreen(
                 .padding(top = padding.calculateTopPadding())
                 .nestedScroll(tabScrollConnection)
         ) {
+            if (!state.selectionMode) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = viewModel::setQuery,
+                    placeholder = { Text(stringResource(Res.string.gallery_search_media)) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = stringResource(Res.string.gallery_search_media)
+                        )
+                    },
+                    trailingIcon = if (searching) {
+                        {
+                            IconButton(onClick = { viewModel.setQuery("") }) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(Res.string.common_clear_selection)
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+
             if (!state.isAlbumView) {
                 AnimatedVisibility(
                     visible = tabsVisible,
@@ -571,7 +606,7 @@ fun GalleryScreen(
                 }
             }
 
-            if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+            if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView && !searching) {
                 if (!state.loaded) {
                     CollectionSkeleton(
                         columns = state.albumGridSize,
