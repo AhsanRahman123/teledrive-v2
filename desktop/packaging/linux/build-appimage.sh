@@ -30,7 +30,7 @@ libharfbuzz.so* libfreetype.so* libfontconfig.so* libgdk_pixbuf-2.0.so* libglyci
 libpulse.so* libpulse-simple.so* libasound.so* libjack.so*
 "
 
-APPDIR=$(dirname "$OUTPUT")/TeleDrive.AppDir
+APPDIR=$(dirname "$OUTPUT")/PrantoDriveV2.AppDir
 rm -rf "$APPDIR" "$OUTPUT"
 mkdir -p "$(dirname "$APPDIR")"
 cp -a "$APP_IMAGE" "$APPDIR"

@@ -351,18 +351,23 @@ val DEB_DEPENDS = listOf(
 // xdg-desktop-menu under set -e and fails on minimal systems, so the control
 // scripts are replaced with versions that degrade to a direct desktop-file
 // install when no menu directory exists.
+// The app image directory produced by createDistributable is named after
+// the packaging packageName (Phase 1 item 9 follow-up: the Linux tasks
+// hardcoded the old "TeleDrive" name and broke when the app was renamed).
+val v2AppImageDirName = if (ciBuild) "Pranto Drive v2 CI" else "Pranto Drive v2"
+
 val packageDebUser = tasks.register("packageDebUser") {
     description = "Builds an installable .deb with declared system dependencies and a robust postinst via jpackage"
     group = "distribution"
     dependsOn("createDistributable")
     notCompatibleWithConfigurationCache("runs jpackage and dpkg-deb from a doLast closure")
-    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/TeleDrive")
+    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/$v2AppImageDirName")
     val destDir = layout.buildDirectory.dir("deb")
     val workDir = layout.buildDirectory.dir("debwork")
     val javaHome = providers.gradleProperty("desktopJavaHome").orNull
     val jpackage = javaHome?.let { File(it, "bin/jpackage") }
         ?: File(System.getProperty("java.home"), "bin/jpackage")
-    val debFile = destDir.map { it.file("teledrive_${debVersion}_amd64.deb") }
+    val debFile = destDir.map { it.file("pranto-drive-v2_${debVersion}_amd64.deb") }
     inputs.dir(appImage)
     outputs.file(debFile)
     doLast {
@@ -371,10 +376,10 @@ val packageDebUser = tasks.register("packageDebUser") {
                 jpackage.absolutePath,
                 "--type", "deb",
                 "--app-image", appImage.get().asFile.absolutePath,
-                "--name", "TeleDrive",
+                "--name", v2AppImageDirName,
                 "--app-version", debVersion,
                 "--vendor", "DrDisagree",
-                "--linux-package-name", "teledrive",
+                "--linux-package-name", "pranto-drive-v2",
                 "--linux-package-deps", DEB_DEPENDS,
                 "--linux-shortcut",
                 "--linux-app-category", "Network",
@@ -405,17 +410,17 @@ val packageDebUser = tasks.register("packageDebUser") {
 }
 
 val ROBUST_POSTINST = """#!/bin/sh
-# postinst script for teledrive
+# postinst script for pranto-drive-v2
 set -e
 case "${'$'}1" in
     configure)
-        desktop=/opt/teledrive/lib/teledrive-TeleDrive.desktop
+        desktop="/opt/pranto-drive-v2/lib/pranto-drive-v2-Pranto Drive v2.desktop"
         if [ ! -f "${'$'}desktop" ]; then exit 0; fi
         if xdg-desktop-menu install "${'$'}desktop" 2>/dev/null; then
             :
         else
             mkdir -p /usr/share/applications
-            cp "${'$'}desktop" /usr/share/applications/teledrive.desktop
+            cp "${'$'}desktop" /usr/share/applications/pranto-drive-v2.desktop
         fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)
@@ -429,12 +434,12 @@ exit 0
 """
 
 val ROBUST_POSTRM = """#!/bin/sh
-# postrm script for teledrive
+# postrm script for pranto-drive-v2
 set -e
 case "${'$'}1" in
     remove|purge)
-        rm -f /usr/share/applications/teledrive.desktop
-        xdg-desktop-menu uninstall /opt/teledrive/lib/teledrive-TeleDrive.desktop 2>/dev/null || true
+        rm -f /usr/share/applications/pranto-drive-v2.desktop
+        xdg-desktop-menu uninstall "/opt/pranto-drive-v2/lib/pranto-drive-v2-Pranto Drive v2.desktop" 2>/dev/null || true
         ;;
     upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
         ;;
@@ -453,11 +458,11 @@ val packageAppImage = tasks.register("packageAppImage") {
     description = "Builds a portable x86_64 AppImage with libVLC bundled, using linuxdeploy and appimagetool"
     group = "distribution"
     dependsOn("createDistributable")
-    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/TeleDrive").map { it.asFile }
+    val appImage = layout.buildDirectory.dir("compose/binaries/main/app/$v2AppImageDirName").map { it.asFile }
     val packaging = layout.projectDirectory.dir("packaging/linux")
     val script = packaging.file("build-appimage.sh").asFile
     val icon = layout.projectDirectory.file("icons/TeleDrive.png").asFile
-    val output = layout.buildDirectory.file("appimage/TeleDrive-${debVersion}-x86_64.AppImage").map { it.asFile }
+    val output = layout.buildDirectory.file("appimage/PrantoDriveV2-${debVersion}-x86_64.AppImage").map { it.asFile }
     val tools = mapOf("APPIMAGETOOL" to appImageTool, "LINUXDEPLOY" to linuxDeployTool)
     inputs.dir(appImage)
     inputs.dir(packaging)

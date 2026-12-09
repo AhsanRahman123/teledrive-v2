@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=TeleDrive
+Name=Pranto Drive v2
 Comment=Cloud storage backed by your Telegram account
-Exec=TeleDrive
+Exec="Pranto Drive v2"
 Icon=teledrive
 Categories=Network;FileTransfer;
 Terminal=false

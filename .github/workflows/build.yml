@@ -169,8 +169,8 @@ jobs:
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE"/desktop/build/appimage/*.AppImage --appimage-extract > /dev/null
           test -x squashfs-root/AppRun
-          test -x squashfs-root/bin/TeleDrive
-          test -f squashfs-root/lib/app/TeleDrive.cfg
+          test -x "squashfs-root/bin/Pranto Drive v2"
+          test -f "squashfs-root/lib/app/Pranto Drive v2.cfg"
           test -f squashfs-root/usr/lib/libvlc.so.5
           test -f squashfs-root/usr/lib/vlc/plugins/video_output/libvmem_plugin.so
 
