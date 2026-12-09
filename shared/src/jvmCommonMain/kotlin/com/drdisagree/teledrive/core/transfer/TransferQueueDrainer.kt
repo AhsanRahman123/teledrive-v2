@@ -12,6 +12,7 @@ import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -162,7 +163,18 @@ class TransferQueueDrainer(
             val current = transferDao.byId(transferId) ?: return
             if (current.state != TransferState.RUNNING) return
 
-            when (val outcome = transferExecutor.execute(current)) {
+            // An operation that blows up instead of reporting a failure must fail
+            // like any other failure — one poisoned transfer may never take the
+            // whole queue down with it (Phase 2 poison-pill corpus).
+            val outcome = try {
+                transferExecutor.execute(current)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TransferOutcome.Failed(e.message ?: e.javaClass.simpleName)
+            }
+
+            when (outcome) {
                 is TransferOutcome.Completed -> {
                     refreshSession(current.backupSessionId)
                     return
