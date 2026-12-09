@@ -5,7 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.tabs.ShellTab
@@ -29,7 +29,7 @@ class ShellTabStripLayoutTest {
 
     @Test
     fun controlsStayVisibleWithManyTabsAtMinimumWidth() =
-        runComposeUiTest(width = 480, height = 200) {
+        runDesktopComposeUiTest(width = 480, height = 200) {
             setContent {
                 MaterialTheme {
                     ShellTabStrip(
@@ -49,7 +49,7 @@ class ShellTabStripLayoutTest {
         }
 
     @Test
-    fun stripFitsAtFullHdWidth() = runComposeUiTest(width = 1920, height = 200) {
+    fun stripFitsAtFullHdWidth() = runDesktopComposeUiTest(width = 1920, height = 200) {
         setContent {
             MaterialTheme {
                 ShellTabStrip(

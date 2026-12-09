@@ -4,7 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.domain.model.ConflictingItem
 import org.junit.Test
@@ -20,7 +20,7 @@ class NameConflictDialogLayoutTest {
 
     @Test
     fun buttonsStayReachableWithManyConflicts() =
-        runComposeUiTest(width = 800, height = 600) {
+        runDesktopComposeUiTest(width = 800, height = 600) {
             setContent {
                 MaterialTheme {
                     NameConflictDialog(
