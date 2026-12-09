@@ -130,7 +130,7 @@ internal fun MpvVideoPlayer(
     val engine = remember { MpvEngine(lib) }
     val state by engine.state.collectAsState()
     val canvas = remember { Canvas().apply { background = java.awt.Color.BLACK } }
-    val panel = remember { JPanel(BorderLayout()).apply { add(canvas, BorderLayout.CENTER) } }
+    val swingHost = remember { JPanel(BorderLayout()).apply { add(canvas, BorderLayout.CENTER) } }
 
     var currentIndex by remember(playlist) { mutableIntStateOf(startIndex.coerceIn(0, playlist.lastIndex.coerceAtLeast(0))) }
     val order = remember(playlist.size) { PlaybackOrder(playlist.size) }
@@ -145,7 +145,7 @@ internal fun MpvVideoPlayer(
     var surfaceAspect by remember { mutableStateOf(16.0 / 9.0) }
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
-    var panel by remember { mutableStateOf(PlayerPanel.NONE) }
+    var activePanel by remember { mutableStateOf(PlayerPanel.NONE) }
     var showSpeed by remember { mutableStateOf(false) }
     var showAspect by remember { mutableStateOf(false) }
     var showBrightness by remember { mutableStateOf(false) }
@@ -287,7 +287,7 @@ internal fun MpvVideoPlayer(
             }
     ) {
         SwingPanel(
-            factory = { panel },
+            factory = { swingHost },
             modifier = Modifier.fillMaxSize().onSizeChanged { size ->
                 if (size.height > 0) surfaceAspect = size.width.toDouble() / size.height
             }
@@ -317,8 +317,8 @@ internal fun MpvVideoPlayer(
             PlayerTopBar(
                 title = title,
                 state = state,
-                onTracks = { panel = PlayerPanel.TRACKS },
-                onSettings = { panel = PlayerPanel.SETTINGS }
+                onTracks = { activePanel = PlayerPanel.TRACKS },
+                onSettings = { activePanel = PlayerPanel.SETTINGS }
             )
         }
 
@@ -486,7 +486,7 @@ internal fun MpvVideoPlayer(
                             }
                         }
                     }
-                    IconButton(onClick = { panel = PlayerPanel.SETTINGS; interactionTick++ }) {
+                    IconButton(onClick = { activePanel = PlayerPanel.SETTINGS; interactionTick++ }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Playback settings", tint = Color.White)
                     }
                     fullscreen?.let { controller ->
@@ -502,10 +502,10 @@ internal fun MpvVideoPlayer(
             }
         }
 
-        if (panel == PlayerPanel.TRACKS) {
+        if (activePanel == PlayerPanel.TRACKS) {
             TracksPanel(
                 state = state,
-                onDismiss = { panel = PlayerPanel.NONE },
+                onDismiss = { activePanel = PlayerPanel.NONE },
                 onSelectAudio = { track ->
                     engine.setAudioTrack(track.id)
                     onPreferredAudioLanguage(track.language)
@@ -519,16 +519,16 @@ internal fun MpvVideoPlayer(
                         val chooser = JFileChooser().apply {
                             dialogTitle = "Choose a subtitle file"
                         }
-                        if (chooser.showOpenDialog(panel) == JFileChooser.APPROVE_OPTION) {
+                        if (chooser.showOpenDialog(swingHost) == JFileChooser.APPROVE_OPTION) {
                             engine.addExternalSubtitle(chooser.selectedFile.absolutePath)
                         }
                     }
                 },
-                onAppearance = { panel = PlayerPanel.SETTINGS }
+                onAppearance = { activePanel = PlayerPanel.SETTINGS }
             )
         }
 
-        if (panel == PlayerPanel.SETTINGS) {
+        if (activePanel == PlayerPanel.SETTINGS) {
             SettingsPanel(
                 state = state,
                 seekInterval = seekInterval,
@@ -547,7 +547,7 @@ internal fun MpvVideoPlayer(
                     engine.applyAppearance(updated)
                 },
                 engine = engine,
-                onDismiss = { panel = PlayerPanel.NONE }
+                onDismiss = { activePanel = PlayerPanel.NONE }
             )
         }
     }
