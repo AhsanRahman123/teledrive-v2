@@ -83,7 +83,9 @@ data class DocumentViewState(
  * (write a .tmp sibling, then rename over the target — the Part 1
  * crash-resilient state rule); a corrupt or missing file loads as empty.
  */
-class DocumentStateStore(private val file: File) {
+class DocumentStateStore(
+    private val file: File = File("document-state.json")
+) {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), DocumentViewState.serializer())

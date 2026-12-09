@@ -79,10 +79,13 @@ data class PdfTextPage(
         var segmentLine = -1
         var previousIndex = -2
         for (char in selected) {
-            val continues = segment != null && char.line == segmentLine &&
+            val current = segment
+            segment = if (current != null && char.line == segmentLine &&
                 char.index == previousIndex + 1
-            segment = if (continues) segment!!.union(char.bounds) else {
-                segment?.let(result::add)
+            ) {
+                current.union(char.bounds)
+            } else {
+                current?.let(result::add)
                 segmentLine = char.line
                 char.bounds
             }
