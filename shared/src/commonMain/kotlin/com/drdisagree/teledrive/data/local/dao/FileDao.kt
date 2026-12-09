@@ -93,6 +93,10 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE remoteMissing = 1 ORDER BY name COLLATE NOCASE ASC")
     suspend fun remoteMissingRows(): List<FileEntity>
 
+    /** Live count of remote-missing rows, for the operation centre's attention line. */
+    @Query("SELECT COUNT(*) FROM files WHERE remoteMissing = 1")
+    fun observeRemoteMissingCount(): Flow<Int>
+
     @Query("SELECT * FROM files WHERE id = :id")
     suspend fun byId(id: String): FileEntity?
 

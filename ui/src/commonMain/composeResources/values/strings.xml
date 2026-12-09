@@ -560,6 +560,9 @@
     <string name="transfer_type_restore">Restore</string>
     <string name="transfer_type_upload">Upload</string>
     <string name="transfers">Transfers</string>
+    <string name="transfers_publish_waiting">%1$d changes waiting to save to Telegram</string>
+    <string name="transfers_publish_now">Save now</string>
+    <string name="transfers_remote_missing">%1$d files need attention — their Telegram copy is gone</string>
     <string name="transfers_cancel">Cancel all</string>
     <string name="transfers_cancel_transfers">Cancel all transfers?</string>
     <string name="transfers_clear_finished">Clear finished</string>

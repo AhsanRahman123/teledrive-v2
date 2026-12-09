@@ -2,6 +2,9 @@ package com.drdisagree.teledrive.presentation.transfers
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drdisagree.teledrive.core.publish.PublishScheduler
+import com.drdisagree.teledrive.data.local.dao.FileDao
+import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -12,7 +15,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class TransfersViewModel(
-    private val transferRepository: TransferRepository
+    private val transferRepository: TransferRepository,
+    fileDao: FileDao,
+    folderDao: FolderDao,
+    private val publishScheduler: PublishScheduler
 ) : ViewModel() {
 
     private val rows = combine(
@@ -40,7 +46,17 @@ class TransfersViewModel(
         transferRepository.observeSectionCount(TransferSection.COMPLETED)
     ) { counts -> counts.toList() }
 
-    val uiState: StateFlow<TransfersUiState> = combine(rows, totals) { sections, counts ->
+    // The publish half of the operation centre (spec §3.3): transfers are
+    // only half the queue — changes owed to Telegram are the other half,
+    // and remote-missing files are its permanently-parked failures.
+    private val pendingPublish = combine(
+        fileDao.observePendingPublishCount(),
+        folderDao.observePendingPublishCount()
+    ) { files, folders -> files + folders }
+
+    val uiState: StateFlow<TransfersUiState> = combine(
+        rows, totals, pendingPublish, fileDao.observeRemoteMissingCount()
+    ) { sections, counts, pending, missing ->
         TransfersUiState(
             active = sections[0],
             paused = sections[1],
@@ -50,9 +66,16 @@ class TransfersViewModel(
             pausedTotal = counts[1],
             failedTotal = counts[2],
             completedTotal = counts[3],
+            pendingPublishCount = pending,
+            remoteMissingCount = missing,
             loading = false
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TransfersUiState())
+
+    /** Asks the publish drainer to run now instead of waiting for its next scheduled pass. */
+    fun publishNow() {
+        publishScheduler.kick()
+    }
 
     fun pause(id: String) = launch { transferRepository.pause(id) }
 

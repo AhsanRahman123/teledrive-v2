@@ -34,6 +34,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -210,7 +211,8 @@ fun TransfersScreen(
     ) { padding ->
         val isEmpty = state.active.isEmpty() && state.paused.isEmpty() &&
                 state.failed.isEmpty() && state.completed.isEmpty()
-        if (isEmpty && !state.loading) {
+        val syncNeedsSurface = state.pendingPublishCount > 0 || state.remoteMissingCount > 0
+        if (isEmpty && !state.loading && !syncNeedsSurface) {
             EmptyState(
                 icon = Icons.Outlined.SwapVert,
                 title = stringResource(Res.string.transfers_no_transfers),
@@ -259,6 +261,43 @@ fun TransfersScreen(
             contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (syncNeedsSurface) {
+                item(key = "sync-strip") {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (state.pendingPublishCount > 0) {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.transfers_publish_waiting,
+                                            state.pendingPublishCount
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                if (state.remoteMissingCount > 0) {
+                                    Text(
+                                        text = stringResource(
+                                            Res.string.transfers_remote_missing,
+                                            state.remoteMissingCount
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                            if (state.pendingPublishCount > 0) {
+                                TextButton(onClick = viewModel::publishNow) {
+                                    Text(stringResource(Res.string.transfers_publish_now))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             section("active", activeTitle, state.active, state.activeTotal) { transfer ->
                 TransferRow(
                     transfer = transfer,

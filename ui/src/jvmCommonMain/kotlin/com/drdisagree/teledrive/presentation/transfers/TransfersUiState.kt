@@ -11,5 +11,9 @@ data class TransfersUiState(
     val pausedTotal: Int = 0,
     val failedTotal: Int = 0,
     val completedTotal: Int = 0,
+    /** Changes (files + folders) still owed a publish to Telegram. */
+    val pendingPublishCount: Int = 0,
+    /** Files whose Telegram copy is gone for good (PC-37 mark) — they need the user's eye. */
+    val remoteMissingCount: Int = 0,
     val loading: Boolean = true
 )
