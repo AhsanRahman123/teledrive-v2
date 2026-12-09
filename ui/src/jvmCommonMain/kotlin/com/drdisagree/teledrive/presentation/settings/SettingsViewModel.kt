@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.presentation.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.diagnostics.DiagnosticsReport
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.logging.DebugLogRecorder
 import com.drdisagree.teledrive.core.permissions.PermissionChecker
@@ -13,6 +15,8 @@ import com.drdisagree.teledrive.core.transfer.MaintenanceScheduler
 import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.core.update.UpdateChecker
 import com.drdisagree.teledrive.data.repository.LocalDataWiper
+import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSnapshot
+import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSource
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.BackupRepository
@@ -37,9 +41,13 @@ import com.drdisagree.teledrive.resources.message_rebuild_done
 import com.drdisagree.teledrive.resources.message_thumbnails_cleared
 import com.drdisagree.teledrive.resources.message_wrong_passphrase
 import com.drdisagree.teledrive.resources.rebuild_locked_files
+import com.drdisagree.teledrive.resources.settings_backup_invalid
+import com.drdisagree.teledrive.resources.settings_backup_restored
+import com.drdisagree.teledrive.resources.settings_backup_saved
 import com.drdisagree.teledrive.resources.settings_debug_log_empty
 import com.drdisagree.teledrive.resources.settings_free_up_none
 import com.drdisagree.teledrive.resources.settings_nothing_to_remove
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -75,7 +83,9 @@ class SettingsViewModel(
     private val transferScheduler: TransferScheduler,
     val permissionChecker: PermissionChecker,
     private val updateChecker: UpdateChecker,
-    private val debugLogRecorder: DebugLogRecorder
+    private val debugLogRecorder: DebugLogRecorder,
+    private val diagnosticsSource: DiagnosticsSource,
+    private val storagePaths: AppStoragePaths
 ) : ViewModel() {
 
     private val user = MutableStateFlow<TelegramUser?>(null)
@@ -342,6 +352,78 @@ class SettingsViewModel(
         _updateState.value = UpdateState.Idle
     }
 
+    // Diagnostics & backup (spec §3.7): the storage/frame snapshot, the
+    // redacted problem report (exact text shown before copying), and
+    // the one-file settings backup (credentials never included).
+    private val _diagnostics = MutableStateFlow<DiagnosticsSnapshot?>(null)
+    val diagnostics: StateFlow<DiagnosticsSnapshot?> = _diagnostics.asStateFlow()
+
+    private val _reportText = MutableStateFlow<String?>(null)
+    val reportText: StateFlow<String?> = _reportText.asStateFlow()
+
+    fun loadDiagnostics() {
+        viewModelScope.launch { _diagnostics.value = diagnosticsSource.snapshot() }
+    }
+
+    fun buildProblemReport(appVersion: String) {
+        viewModelScope.launch {
+            val snapshot = diagnosticsSource.snapshot()
+            _diagnostics.value = snapshot
+            val prefs = settingsRepository.preferences.first()
+            _reportText.value = DiagnosticsReport.build(
+                appVersion = appVersion,
+                platform = listOf(
+                    System.getProperty("os.name").orEmpty(),
+                    System.getProperty("os.version").orEmpty()
+                ).joinToString(" ").trim(),
+                snapshot = snapshot,
+                settingsSummary = listOf(
+                    "Theme" to prefs.theme.name,
+                    "Language" to prefs.language.name,
+                    "View" to prefs.viewMode.name,
+                    "Sort" to prefs.sortField.name,
+                    "Stream before download" to prefs.streamBeforeDownload.toString(),
+                    "Background playback" to prefs.backgroundPlayback.toString(),
+                    "Search ranks frequent first" to prefs.searchRankFrequentFirst.toString(),
+                    "Transfer concurrency" to prefs.transferConcurrency.toString()
+                )
+            )
+        }
+    }
+
+    fun dismissProblemReport() {
+        _reportText.value = null
+    }
+
+    fun exportSettingsBackup() {
+        viewModelScope.launch {
+            val json = settingsRepository.exportSettingsBackup()
+            val file = File(storagePaths.filesDir, SETTINGS_BACKUP_FILE)
+            withContext(Dispatchers.IO) { file.writeText(json) }
+            _messages.tryEmit(
+                UiText.Resource(Res.string.settings_backup_saved, file.absolutePath)
+            )
+        }
+    }
+
+    fun importSettingsBackup(path: String) {
+        viewModelScope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                runCatching { settingsRepository.importSettingsBackup(File(path).readText()) }
+                    .getOrDefault(false)
+            }
+            _messages.tryEmit(
+                UiText.Resource(
+                    if (restored) {
+                        Res.string.settings_backup_restored
+                    } else {
+                        Res.string.settings_backup_invalid
+                    }
+                )
+            )
+        }
+    }
+
     fun shareDebugLog() {
         viewModelScope.launch {
             val log = withContext(Dispatchers.IO) { debugLogRecorder.export() }
@@ -398,3 +480,5 @@ class SettingsViewModel(
         }
     }
 }
+
+private const val SETTINGS_BACKUP_FILE = "settings-backup.json"

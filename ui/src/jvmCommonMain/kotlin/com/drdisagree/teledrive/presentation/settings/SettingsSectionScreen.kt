@@ -11,10 +11,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -36,6 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import org.jetbrains.compose.resources.StringArrayResource
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -47,6 +56,17 @@ import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
 import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_dismiss
+import com.drdisagree.teledrive.resources.settings_report_problem
+import com.drdisagree.teledrive.resources.settings_report_explainer
+import com.drdisagree.teledrive.resources.settings_report_copy
+import com.drdisagree.teledrive.resources.settings_diagnostics_storage
+import com.drdisagree.teledrive.resources.settings_diagnostics_frames_unavailable
+import com.drdisagree.teledrive.resources.settings_diagnostics_frames
+import com.drdisagree.teledrive.resources.settings_backup_title
+import com.drdisagree.teledrive.resources.settings_backup_save
+import com.drdisagree.teledrive.resources.settings_backup_restore
+import com.drdisagree.teledrive.resources.settings_backup_explainer
 import com.drdisagree.teledrive.resources.language_english
 import com.drdisagree.teledrive.resources.language_indonesian
 import com.drdisagree.teledrive.resources.language_italian
@@ -181,6 +201,8 @@ import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalStandardFolders
 import com.drdisagree.teledrive.presentation.platform.LocalDeviceOwnerGate
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
+import com.drdisagree.teledrive.presentation.platform.LocalFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.PickResult
@@ -291,6 +313,8 @@ fun SettingsSectionScreen(
                     viewModel = viewModel,
                     onOpenProxy = onOpenProxy
                 )
+                SettingsSectionType.DIAGNOSTICS -> DiagnosticsSection(viewModel)
+
                 SettingsSectionType.ABOUT -> AboutSection(state, viewModel)
             }
             Spacer(Modifier.height(24.dp + padding.calculateBottomPadding()))
@@ -583,6 +607,121 @@ private fun BackupSection(
 }
 
 @Composable
+/**
+ * Diagnostics (spec §3.7): storage use, the frame-budget snapshot, the
+ * redacted problem report (the exact text is shown before copying),
+ * and the one-file settings backup/restore.
+ */
+@Composable
+private fun DiagnosticsSection(viewModel: SettingsViewModel) {
+    val snapshot by viewModel.diagnostics.collectAsStateWithLifecycle()
+    val reportText by viewModel.reportText.collectAsStateWithLifecycle()
+    val appVersion = LocalAppVersion.current
+    val filePicker = LocalFilePicker.current
+    val clipboardManager = LocalClipboardManager.current
+
+    LaunchedEffect(Unit) { viewModel.loadDiagnostics() }
+
+    SettingsSectionTitle(stringResource(Res.string.settings_diagnostics_storage))
+    SettingsGroup {
+        snapshot?.storage?.forEach { use ->
+            add {
+                SettingsClickRow(
+                    title = use.label,
+                    trailing = { Text(Formatters.bytes(use.bytes)) },
+                    onClick = {}
+                )
+            }
+        }
+    }
+
+    SettingsSectionTitle(stringResource(Res.string.settings_diagnostics_frames))
+    SettingsGroup {
+        add {
+            Text(
+                text = snapshot?.frameSummary
+                    ?: stringResource(Res.string.settings_diagnostics_frames_unavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+    }
+
+    SettingsSectionTitle(stringResource(Res.string.settings_report_problem))
+    SettingsGroup {
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_report_problem),
+                subtitle = stringResource(Res.string.settings_report_explainer),
+                onClick = { viewModel.buildProblemReport(appVersion) }
+            )
+        }
+    }
+
+    SettingsSectionTitle(stringResource(Res.string.settings_backup_title))
+    SettingsGroup {
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_backup_save),
+                subtitle = stringResource(Res.string.settings_backup_explainer),
+                onClick = viewModel::exportSettingsBackup
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_backup_restore),
+                onClick = {
+                    filePicker.pick { result ->
+                        if (result is PickResult.Picked) {
+                            viewModel.importSettingsBackup(result.path)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    reportText?.let { text ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissProblemReport,
+            title = { Text(stringResource(Res.string.settings_report_problem)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(stringResource(Res.string.settings_report_explainer))
+                    Spacer(Modifier.height(12.dp))
+                    SelectionContainer {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            )
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clipboardManager.setText(AnnotatedString(text))
+                        viewModel.dismissProblemReport()
+                    },
+                    shapes = ButtonDefaults.shapes()
+                ) { Text(stringResource(Res.string.settings_report_copy)) }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = viewModel::dismissProblemReport,
+                    shapes = ButtonDefaults.shapes()
+                ) { Text(stringResource(Res.string.common_dismiss)) }
+            }
+        )
+    }
+}
+
 private fun StorageSection(
     state: SettingsUiState,
     viewModel: SettingsViewModel,

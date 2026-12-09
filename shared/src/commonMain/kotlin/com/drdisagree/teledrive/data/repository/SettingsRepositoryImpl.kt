@@ -13,6 +13,18 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 class SettingsRepositoryImpl(
     private val dataStore: DataStore<Preferences>,
@@ -231,6 +243,113 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST] = prefs.searchRankFrequentFirst
     }
 
+    override suspend fun exportSettingsBackup(): String {
+        val stored = dataStore.data.first()
+        val values = buildJsonObject {
+            for ((key, value) in stored.asMap()) {
+                if (key.name in CREDENTIAL_KEY_NAMES) continue
+                put(key.name, encodePreferenceValue(value))
+            }
+        }
+        return Json { prettyPrint = true }.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                put("format", JsonPrimitive(BACKUP_FORMAT))
+                put("version", JsonPrimitive(BACKUP_VERSION))
+                put("values", values)
+            }
+        )
+    }
+
+    override suspend fun importSettingsBackup(json: String): Boolean {
+        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull()
+            ?: return false
+        if (root["format"]?.jsonPrimitive?.content != BACKUP_FORMAT) return false
+        val values = root["values"]?.jsonObject ?: return false
+        dataStore.edit { mutable ->
+            for ((name, element) in values) {
+                if (name in CREDENTIAL_KEY_NAMES) continue
+                val entry = element as? JsonObject ?: continue
+                val type = entry["t"]?.jsonPrimitive?.content ?: continue
+                val raw = entry["v"] ?: continue
+                @Suppress("UNCHECKED_CAST")
+                val key = Preferences.Key<Any>(name)
+                when (type) {
+                    "s" -> mutable[key as Preferences.Key<String>] =
+                        raw.jsonPrimitive.content
+
+                    "b" -> mutable[key as Preferences.Key<Boolean>] =
+                        raw.jsonPrimitive.boolean
+
+                    "i" -> mutable[key as Preferences.Key<Int>] =
+                        raw.jsonPrimitive.int
+
+                    "l" -> mutable[key as Preferences.Key<Long>] =
+                        raw.jsonPrimitive.long
+
+                    "f" -> mutable[key as Preferences.Key<Float>] =
+                        raw.jsonPrimitive.float
+
+                    "ss" -> mutable[key as Preferences.Key<Set<String>>] =
+                        raw.jsonArray.map { it.jsonPrimitive.content }.toSet()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun encodePreferenceValue(value: Any): JsonObject = buildJsonObject {
+        when (value) {
+            is String -> {
+                put("t", JsonPrimitive("s"))
+                put("v", JsonPrimitive(value))
+            }
+
+            is Boolean -> {
+                put("t", JsonPrimitive("b"))
+                put("v", JsonPrimitive(value))
+            }
+
+            is Int -> {
+                put("t", JsonPrimitive("i"))
+                put("v", JsonPrimitive(value))
+            }
+
+            is Long -> {
+                put("t", JsonPrimitive("l"))
+                put("v", JsonPrimitive(value))
+            }
+
+            is Float -> {
+                put("t", JsonPrimitive("f"))
+                put("v", JsonPrimitive(value))
+            }
+
+            is Double -> {
+                put("t", JsonPrimitive("f"))
+                put("v", JsonPrimitive(value.toFloat()))
+            }
+
+            is Set<*> -> {
+                put("t", JsonPrimitive("ss"))
+                put("v", buildJsonArray { value.forEach { add(JsonPrimitive(it.toString())) })
+            }
+
+            else -> {
+                put("t", JsonPrimitive("s"))
+                put("v", JsonPrimitive(value.toString()))
+            }
+        }
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
         name?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
+
+    private companion object {
+        const val BACKUP_FORMAT = "teledrive-v2-settings"
+        const val BACKUP_VERSION = 1
+
+        /** Credential keys never enter or leave a backup (spec §3.7). */
+        val CREDENTIAL_KEY_NAMES = setOf("api_id_enc", "api_hash_enc")
+    }
 }

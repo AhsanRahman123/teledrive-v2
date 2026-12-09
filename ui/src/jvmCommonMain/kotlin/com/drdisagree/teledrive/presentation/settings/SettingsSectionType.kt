@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.presentation.settings
 import org.jetbrains.compose.resources.StringResource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -20,6 +21,8 @@ import com.drdisagree.teledrive.resources.settings_section_account_subtitle
 import com.drdisagree.teledrive.resources.settings_section_account_title
 import com.drdisagree.teledrive.resources.settings_section_advanced_subtitle
 import com.drdisagree.teledrive.resources.settings_section_advanced_title
+import com.drdisagree.teledrive.resources.settings_section_diagnostics_subtitle
+import com.drdisagree.teledrive.resources.settings_section_diagnostics_title
 import com.drdisagree.teledrive.resources.settings_section_appearance_subtitle
 import com.drdisagree.teledrive.resources.settings_section_appearance_title
 import com.drdisagree.teledrive.resources.settings_section_backup_subtitle
@@ -84,6 +87,11 @@ enum class SettingsSectionType(
         Res.string.settings_section_advanced_title,
         Res.string.settings_section_advanced_subtitle,
         Icons.Filled.Tune
+    ),
+    DIAGNOSTICS(
+        Res.string.settings_section_diagnostics_title,
+        Res.string.settings_section_diagnostics_subtitle,
+        Icons.Filled.BugReport
     ),
     ABOUT(
         Res.string.settings_section_about_title,

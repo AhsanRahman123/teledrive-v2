@@ -74,6 +74,7 @@ import com.drdisagree.teledrive.data.repository.repositoryModule
 import com.drdisagree.teledrive.desktop.BuildInfo
 import com.drdisagree.teledrive.desktop.DesktopPlatformCapabilities
 import com.drdisagree.teledrive.desktop.crypto.DpapiCredentialCipher
+import com.drdisagree.teledrive.desktop.diagnostics.DesktopDiagnosticsSource
 import com.drdisagree.teledrive.desktop.crypto.LocalKeyCredentialCipher
 import com.drdisagree.teledrive.desktop.data.DesktopLocalDataWiper
 import com.drdisagree.teledrive.desktop.files.DesktopDownloadWriter
@@ -97,6 +98,7 @@ import com.drdisagree.teledrive.desktop.transfer.DesktopTransferErrorMessages
 import com.drdisagree.teledrive.desktop.transfer.DesktopTransferScheduler
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
+import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSource
 import com.drdisagree.teledrive.domain.usecase.useCaseModule
 import com.drdisagree.teledrive.presentation.di.sharedUiModule
 import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
@@ -153,6 +155,7 @@ val desktopModule = module {
             SafeLog.w("FrameBudget", "very long frame: ${nanos / 1_000_000} ms")
         })
     }
+    singleOf(::DesktopDiagnosticsSource) bind DiagnosticsSource::class
     singleOf(::ExternalMediaPlayer)
     singleOf(::DesktopFileImporter) bind FileImporter::class
     singleOf(::DesktopPendingShare) bind PendingShare::class
