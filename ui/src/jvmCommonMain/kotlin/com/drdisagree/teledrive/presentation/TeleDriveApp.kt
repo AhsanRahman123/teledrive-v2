@@ -15,6 +15,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -74,6 +76,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -889,7 +892,7 @@ private val PALETTE_ALIAS_CHORD = KeyChord("P", ctrl = true, shift = true)
  * a new-tab button, and the split-view toggle.
  */
 @Composable
-private fun ShellTabStrip(
+internal fun ShellTabStrip(
     tabs: List<ShellTab>,
     activeTabId: Long?,
     folderNames: Map<String, String>,
@@ -905,38 +908,51 @@ private fun ShellTabStrip(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        tabs.forEach { tab ->
-            val active = tab.id == activeTabId
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = if (active) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
-                modifier = Modifier
-                    .padding(end = 4.dp)
-                    .clickable { onActivate(tab) }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+        // The chips live in their own horizontally scrolling row: however
+        // many places are open, the strip itself never overflows the
+        // window — the chips scroll, while the new-tab button and the
+        // split toggle stay pinned and visible at the right edge.
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEach { tab ->
+                val active = tab.id == activeTabId
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .clickable { onActivate(tab) }
                 ) {
-                    Text(
-                        text = shellTabLabel(tab, folderNames),
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    if (tabs.size > 1) {
-                        IconButton(
-                            onClick = { onClose(tab) },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = shellTabLabel(tab, folderNames),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.widthIn(max = 180.dp)
+                        )
+                        if (tabs.size > 1) {
+                            IconButton(
+                                onClick = { onClose(tab) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -945,7 +961,6 @@ private fun ShellTabStrip(
         IconButton(onClick = onNew) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.shell_new_tab))
         }
-        Spacer(Modifier.weight(1f))
         TextButton(onClick = onToggleSplit) {
             Text(
                 text = stringResource(Res.string.shell_split_view),
