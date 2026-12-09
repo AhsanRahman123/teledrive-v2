@@ -3,6 +3,7 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
     id("org.jetbrains.compose.hot-reload")
@@ -286,6 +287,213 @@ if (System.getProperty("os.name").lowercase().contains("win")) {
             "packageDistributionForCurrentOS"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(prepareMpvNatives, prepareAnimeShaders) }
+}
+
+// Phase 7 (Documents): the PDFium engine. Pinned to the bblanchon
+// pdfium-binaries chromium/8193 release — the same build family the P6 probe
+// proved on Pranto's PC. One guarded block per host OS, mirroring the VLC /
+// mpv payload patterns above: each downloads its platform archive with
+// retries and extracts the single native library into
+// appResources/<platform>/pdfium, where PdfiumLibrary looks for it.
+if (System.getProperty("os.name").lowercase().contains("win")) {
+    val pdfiumArchiveName = "pdfium-win-x64.tgz"
+    val pdfiumArchive = layout.buildDirectory.file("pdfium/$pdfiumArchiveName")
+
+    val downloadPdfium = tasks.register("downloadPdfium") {
+        description = "Downloads the PDFium natives archive for bundling"
+        group = "build"
+        val archiveFile = pdfiumArchive
+        val attempts = 3
+        val connectTimeoutMs = 30_000
+        val readTimeoutMs = 120_000
+        val retryBackoffMs = 5_000L
+        val url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/$pdfiumArchiveName"
+        outputs.file(archiveFile)
+        doLast {
+            val target = archiveFile.get().asFile
+            if (target.length() > 0) return@doLast
+            target.parentFile.mkdirs()
+            var lastFailure: Exception? = null
+            repeat(attempts) { attempt ->
+                try {
+                    val connection = URI(url).toURL().openConnection().apply {
+                        connectTimeout = connectTimeoutMs
+                        readTimeout = readTimeoutMs
+                    }
+                    connection.getInputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (target.length() > 0) return@doLast
+                } catch (e: Exception) {
+                    lastFailure = e
+                    logger.warn("PDFium download failed: ${e.message}")
+                    target.delete()
+                }
+                if (attempt < attempts - 1) {
+                    Thread.sleep((attempt + 1) * retryBackoffMs)
+                }
+            }
+            throw GradleException("Could not download $pdfiumArchiveName", lastFailure)
+        }
+    }
+
+    val preparePdfiumNatives = tasks.register<Copy>("preparePdfiumNatives") {
+        description = "Extracts pdfium.dll from the PDFium archive into the app resources"
+        group = "build"
+        dependsOn(downloadPdfium)
+        from(tarTree(pdfiumArchive)) {
+            include("bin/pdfium.dll")
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("appResources/windows-x64/pdfium"))
+    }
+
+    tasks.matching {
+        it.name in setOf(
+            "run",
+            "hotRun",
+            "packageMsi",
+            "packageDeb",
+            "packageDmg",
+            "createDistributable",
+            "packageDistributionForCurrentOS"
+        ) || it.name.startsWith("prepareAppResources")
+    }.configureEach { dependsOn(preparePdfiumNatives) }
+}
+
+if (System.getProperty("os.name").lowercase().contains("linux")) {
+    val pdfiumArchiveName = "pdfium-linux-x64.tgz"
+    val pdfiumArchive = layout.buildDirectory.file("pdfium/$pdfiumArchiveName")
+
+    val downloadPdfium = tasks.register("downloadPdfium") {
+        description = "Downloads the PDFium natives archive for bundling"
+        group = "build"
+        val archiveFile = pdfiumArchive
+        val attempts = 3
+        val connectTimeoutMs = 30_000
+        val readTimeoutMs = 120_000
+        val retryBackoffMs = 5_000L
+        val url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/$pdfiumArchiveName"
+        outputs.file(archiveFile)
+        doLast {
+            val target = archiveFile.get().asFile
+            if (target.length() > 0) return@doLast
+            target.parentFile.mkdirs()
+            var lastFailure: Exception? = null
+            repeat(attempts) { attempt ->
+                try {
+                    val connection = URI(url).toURL().openConnection().apply {
+                        connectTimeout = connectTimeoutMs
+                        readTimeout = readTimeoutMs
+                    }
+                    connection.getInputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (target.length() > 0) return@doLast
+                } catch (e: Exception) {
+                    lastFailure = e
+                    logger.warn("PDFium download failed: ${e.message}")
+                    target.delete()
+                }
+                if (attempt < attempts - 1) {
+                    Thread.sleep((attempt + 1) * retryBackoffMs)
+                }
+            }
+            throw GradleException("Could not download $pdfiumArchiveName", lastFailure)
+        }
+    }
+
+    val preparePdfiumNatives = tasks.register<Copy>("preparePdfiumNatives") {
+        description = "Extracts libpdfium.so from the PDFium archive into the app resources"
+        group = "build"
+        dependsOn(downloadPdfium)
+        from(tarTree(pdfiumArchive)) {
+            include("lib/libpdfium.so")
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("appResources/linux-x64/pdfium"))
+    }
+
+    tasks.matching {
+        it.name in setOf(
+            "run",
+            "hotRun",
+            "packageMsi",
+            "packageDeb",
+            "packageDmg",
+            "createDistributable",
+            "packageDistributionForCurrentOS"
+        ) || it.name.startsWith("prepareAppResources")
+    }.configureEach { dependsOn(preparePdfiumNatives) }
+}
+
+if (System.getProperty("os.name").lowercase().contains("mac")) {
+    val pdfiumArchiveName = "pdfium-mac-univ.tgz"
+    val pdfiumArchive = layout.buildDirectory.file("pdfium/$pdfiumArchiveName")
+
+    val downloadPdfium = tasks.register("downloadPdfium") {
+        description = "Downloads the PDFium natives archive for bundling"
+        group = "build"
+        val archiveFile = pdfiumArchive
+        val attempts = 3
+        val connectTimeoutMs = 30_000
+        val readTimeoutMs = 120_000
+        val retryBackoffMs = 5_000L
+        val url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8193/$pdfiumArchiveName"
+        outputs.file(archiveFile)
+        doLast {
+            val target = archiveFile.get().asFile
+            if (target.length() > 0) return@doLast
+            target.parentFile.mkdirs()
+            var lastFailure: Exception? = null
+            repeat(attempts) { attempt ->
+                try {
+                    val connection = URI(url).toURL().openConnection().apply {
+                        connectTimeout = connectTimeoutMs
+                        readTimeout = readTimeoutMs
+                    }
+                    connection.getInputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (target.length() > 0) return@doLast
+                } catch (e: Exception) {
+                    lastFailure = e
+                    logger.warn("PDFium download failed: ${e.message}")
+                    target.delete()
+                }
+                if (attempt < attempts - 1) {
+                    Thread.sleep((attempt + 1) * retryBackoffMs)
+                }
+            }
+            throw GradleException("Could not download $pdfiumArchiveName", lastFailure)
+        }
+    }
+
+    val preparePdfiumNatives = tasks.register<Copy>("preparePdfiumNatives") {
+        description = "Extracts libpdfium.dylib from the PDFium archive into the app resources"
+        group = "build"
+        dependsOn(downloadPdfium)
+        from(tarTree(pdfiumArchive)) {
+            include("lib/libpdfium.dylib")
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        into(layout.buildDirectory.dir("appResources/macos-univ/pdfium"))
+    }
+
+    tasks.matching {
+        it.name in setOf(
+            "run",
+            "hotRun",
+            "packageMsi",
+            "packageDeb",
+            "packageDmg",
+            "createDistributable",
+            "packageDistributionForCurrentOS"
+        ) || it.name.startsWith("prepareAppResources")
+    }.configureEach { dependsOn(preparePdfiumNatives) }
 }
 
 if (System.getProperty("os.name").lowercase().contains("mac")) {

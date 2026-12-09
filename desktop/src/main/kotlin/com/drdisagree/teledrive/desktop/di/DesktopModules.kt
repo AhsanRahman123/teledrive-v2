@@ -87,6 +87,7 @@ import com.drdisagree.teledrive.desktop.media.DesktopMediaMetadataExtractor
 import com.drdisagree.teledrive.desktop.media.DesktopThumbnailStore
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
+import com.drdisagree.teledrive.desktop.documents.DocumentStateStore
 import com.drdisagree.teledrive.desktop.media.NoopThumbnailMemoryCache
 import com.drdisagree.teledrive.desktop.network.DesktopNetworkMonitor
 import com.drdisagree.teledrive.desktop.permissions.DesktopPermissionChecker
@@ -155,6 +156,8 @@ val desktopModule = module {
             SafeLog.w("FrameBudget", "very long frame: ${nanos / 1_000_000} ms")
         })
     }
+    // Phase 7 (Documents): per-document reading state, in the files dir.
+    single { DocumentStateStore(File(get<AppStoragePaths>().filesDir, "document-state.json")) }
     singleOf(::DesktopDiagnosticsSource) bind DiagnosticsSource::class
     singleOf(::ExternalMediaPlayer)
     singleOf(::DesktopFileImporter) bind FileImporter::class
