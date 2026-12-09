@@ -267,7 +267,9 @@ class ChannelRepositoryImpl(
         isActive = chatId == activeId,
         isIndexed = lastOpenedAt > 0 || channelDao.fileCount(chatId) > 0,
         lastOpenedAt = lastOpenedAt,
-        lockedFiles = lockedFiles
+        lockedFiles = lockedFiles,
+        pendingFiles = channelDao.pendingCount(chatId),
+        missingFiles = channelDao.missingCount(chatId)
     )
 
     private fun String.toFolderSet(): Set<String> =

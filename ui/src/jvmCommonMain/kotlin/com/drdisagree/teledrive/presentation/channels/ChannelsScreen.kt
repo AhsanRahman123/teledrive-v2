@@ -232,6 +232,23 @@ fun ChannelsScreen(
             contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Channel/account storage view (spec §3.1): the totals are
+            // sums of what the catalogue knows — published files only.
+            // Files still waiting to publish are counted per channel in
+            // its subtitle, never silently folded into the byte total.
+            item(key = "storage-total") {
+                val totalFiles = channels.sumOf { it.fileCount }
+                val totalBytes = channels.sumOf { it.storedBytes }
+                Text(
+                    text = "All channels · " +
+                        (if (totalFiles == 1) "1 file" else "$totalFiles files") +
+                        " · " + Formatters.bytes(totalBytes) +
+                        " (catalogue-known sizes)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
             itemsIndexed(channels, key = { _, it -> it.chatId }) { index, channel ->
                 ChannelRow(
                     channel = channel,
@@ -381,6 +398,20 @@ private fun channelSubtitle(channel: DriveChannel, encrypted: String?): String =
             } else {
                 "${channel.backupFolders.size} backup folders"
             }
+        )
+    }
+    if (channel.pendingFiles > 0) {
+        append(" · ")
+        append(
+            if (channel.pendingFiles == 1) "1 waiting to publish (not counted above)"
+            else "${channel.pendingFiles} waiting to publish (not counted above)"
+        )
+    }
+    if (channel.missingFiles > 0) {
+        append(" · ")
+        append(
+            if (channel.missingFiles == 1) "1 missing on Telegram"
+            else "${channel.missingFiles} missing on Telegram"
         )
     }
 }

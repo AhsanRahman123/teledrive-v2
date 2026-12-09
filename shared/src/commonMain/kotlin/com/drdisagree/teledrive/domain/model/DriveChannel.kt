@@ -11,7 +11,11 @@ data class DriveChannel(
     val isActive: Boolean,
     val isIndexed: Boolean,
     val lastOpenedAt: Long,
-    val lockedFiles: Int = 0
+    val lockedFiles: Int = 0,
+    /** Files not yet published — their bytes are not part of [storedBytes]. */
+    val pendingFiles: Int = 0,
+    /** Files whose Telegram copy is known lost (the PC-37 remote-missing mark). */
+    val missingFiles: Int = 0
 ) {
 
     /** The part the user chose, empty for a drive that was never named. */

@@ -57,4 +57,16 @@ interface StorageChannelDao {
            WHERE chatId = :chatId AND trashedAt IS NULL AND messageId IS NOT NULL"""
     )
     suspend fun storedBytes(chatId: Long): Long
+
+    /** Files whose bytes are not in [storedBytes] yet: still waiting to publish. */
+    @Query(
+        "SELECT COUNT(*) FROM files WHERE chatId = :chatId AND trashedAt IS NULL AND pendingPublish = 1"
+    )
+    suspend fun pendingCount(chatId: Long): Int
+
+    /** Files the catalogue holds whose Telegram copy is known lost (PC-37 mark). */
+    @Query(
+        "SELECT COUNT(*) FROM files WHERE chatId = :chatId AND trashedAt IS NULL AND remoteMissing = 1"
+    )
+    suspend fun missingCount(chatId: Long): Int
 }
