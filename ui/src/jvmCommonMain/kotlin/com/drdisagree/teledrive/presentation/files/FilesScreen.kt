@@ -35,6 +35,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -102,7 +105,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -149,6 +154,7 @@ import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
+import com.drdisagree.teledrive.presentation.platform.readClipboardImageFile
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
@@ -214,6 +220,14 @@ import com.drdisagree.teledrive.resources.files_only_files_verified_telegram
 import com.drdisagree.teledrive.resources.files_rename_file
 import com.drdisagree.teledrive.resources.files_remove_tag
 import com.drdisagree.teledrive.resources.files_rename_folder
+import com.drdisagree.teledrive.resources.files_add_to_shelf
+import com.drdisagree.teledrive.resources.files_batch_rename
+import com.drdisagree.teledrive.resources.files_compress_zip
+import com.drdisagree.teledrive.resources.files_copy_path
+import com.drdisagree.teledrive.resources.files_open_as_playlist
+import com.drdisagree.teledrive.resources.files_paste_clipboard
+import com.drdisagree.teledrive.resources.files_shelf_clear
+import com.drdisagree.teledrive.resources.files_shelf_count
 import com.drdisagree.teledrive.resources.files_search
 import com.drdisagree.teledrive.resources.files_search_in_folder
 import com.drdisagree.teledrive.resources.files_share_destination_confirm
@@ -256,6 +270,8 @@ fun FilesScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val itemTags by viewModel.itemTags.collectAsStateWithLifecycle()
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
+    val batchRenameTargets by viewModel.batchRenameTargets.collectAsStateWithLifecycle()
+    val shelfFiles by viewModel.shelfFiles.collectAsStateWithLifecycle()
     val files = viewModel.pagedFiles.collectAsLazyPagingItems()
     val infoTarget by viewModel.infoTarget.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
@@ -266,8 +282,12 @@ fun FilesScreen(
     var confirmDeleteLocal by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showAddMenu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
+    var showShelfPicker by remember { mutableStateOf(false) }
+    var shelfMoving by remember { mutableStateOf(true) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var showTagMenu by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
@@ -524,6 +544,52 @@ fun FilesScreen(
                                                 ) { viewModel.requestRenameSelected() }
                                             )
                                         }
+                                        if (state.selectionCount + state.folderSelection.size > 1) {
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(Res.string.files_batch_rename),
+                                                    icon = Icons.Filled.DriveFileRenameOutline
+                                                ) { viewModel.requestBatchRename() }
+                                            )
+                                        }
+                                        if (filesOnly && state.selectionCount > 1) {
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(Res.string.files_open_as_playlist),
+                                                    icon = Icons.Filled.PlaylistPlay
+                                                ) { viewModel.openSelectionAsPlaylist(onOpenFile) }
+                                            )
+                                        }
+                                        if (filesOnly) {
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(Res.string.files_compress_zip),
+                                                    icon = Icons.Filled.Archive
+                                                ) { viewModel.compressSelectedToZip() }
+                                            )
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(Res.string.files_add_to_shelf),
+                                                    icon = Icons.Filled.BookmarkAdd
+                                                ) { viewModel.addSelectedToShelf() }
+                                            )
+                                        }
+                                        if (state.selectionCount + state.folderSelection.size == 1) {
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(Res.string.files_copy_path),
+                                                    icon = Icons.Filled.ContentCopy
+                                                ) {
+                                                    scope.launch {
+                                                        viewModel.pathForSelection()?.let { path ->
+                                                            clipboardManager.setText(
+                                                                AnnotatedString(path)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
                                         if (filesOnly) {
                                             add(
                                                 MenuAction(
@@ -649,6 +715,32 @@ fun FilesScreen(
                                         )
                                     }
                                 }
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val text = clipboardManager.getText()?.text
+                                            if (!text.isNullOrBlank()) {
+                                                viewModel.pasteTextAsFile(text)
+                                            } else {
+                                                val image = readClipboardImageFile(
+                                                    viewModel.pasteCacheDir
+                                                )
+                                                if (image != null) {
+                                                    viewModel.pasteImageFile(image.absolutePath)
+                                                } else {
+                                                    viewModel.notifyClipboardEmpty()
+                                                }
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ContentPaste,
+                                        contentDescription = stringResource(
+                                            Res.string.files_paste_clipboard
+                                        )
+                                    )
+                                }
                                 IconButton(onClick = { showCreateFolder = true }) {
                                     Icon(
                                         Icons.Filled.CreateNewFolder,
@@ -759,6 +851,14 @@ fun FilesScreen(
                 ) {
                     if (state.breadcrumbs.size > 1) {
                         Breadcrumbs(crumbs = state.breadcrumbs, onOpen = onOpenCrumb)
+                    }
+                    if (shelfFiles.isNotEmpty()) {
+                        ShelfBar(
+                            count = shelfFiles.size,
+                            onMove = { showShelfPicker = true; shelfMoving = true },
+                            onCopy = { showShelfPicker = true; shelfMoving = false },
+                            onClear = viewModel::clearShelf
+                        )
                     }
                     RefreshableContent(
                         isRefreshing = refreshing,
@@ -888,6 +988,30 @@ fun FilesScreen(
                 showMovePicker = false
                 showCopyPicker = false
             }
+        )
+    }
+    if (showShelfPicker) {
+        FolderPickerHost(
+            title = stringResource(
+                if (shelfMoving) Res.string.files_move_to else Res.string.files_copy_to
+            ),
+            confirmLabel = stringResource(
+                if (shelfMoving) Res.string.files_move_here else Res.string.files_copy_here
+            ),
+            loadChildren = viewModel::childFolders,
+            createFolder = viewModel::createFolderIn,
+            onConfirm = { target ->
+                showShelfPicker = false
+                if (shelfMoving) viewModel.moveShelfTo(target) else viewModel.copyShelfTo(target)
+            },
+            onDismiss = { showShelfPicker = false }
+        )
+    }
+    if (batchRenameTargets.isNotEmpty()) {
+        BatchRenameDialog(
+            targets = batchRenameTargets,
+            onConfirm = viewModel::confirmBatchRename,
+            onDismiss = viewModel::dismissBatchRename
         )
     }
     if (showCreateFolder) {
@@ -1103,7 +1227,10 @@ private fun FilesContent(
             onRequestTrash()
         },
         onRename = { index ->
-            if (index < state.folders.size) {
+            if (state.selectionCount + state.folderSelection.size > 1) {
+                // Multi-select F2 is the batch rename (spec §3.4).
+                viewModel.requestBatchRename()
+            } else if (index < state.folders.size) {
                 viewModel.requestRename(null, state.folders[index].id)
             } else {
                 files.peek(index - state.folders.size)?.let { viewModel.requestRename(it.id, null) }
@@ -1350,6 +1477,38 @@ private fun Modifier.focusHighlight(active: Boolean): Modifier {
             cornerRadius = corners,
             style = Stroke(width = FOCUS_OUTLINE_WIDTH.toPx())
         )
+    }
+}
+
+/** The Shelf strip (§3.4): what is collected, and the together-actions on it. */
+@Composable
+private fun ShelfBar(
+    count: Int,
+    onMove: () -> Unit,
+    onCopy: () -> Unit,
+    onClear: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            Icons.Filled.BookmarkAdd,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = stringResource(Res.string.files_shelf_count, count),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onMove) { Text(stringResource(Res.string.files_move)) }
+        TextButton(onClick = onCopy) { Text(stringResource(Res.string.files_copy)) }
+        TextButton(onClick = onClear) { Text(stringResource(Res.string.files_shelf_clear)) }
     }
 }
 

@@ -7,11 +7,13 @@ import androidx.navigation.toRoute
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.core.files.ImportSource
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.PendingShare
+import com.drdisagree.teledrive.core.files.ZipCompressor
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
@@ -23,6 +25,7 @@ import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.repository.ShelfRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -36,14 +39,19 @@ import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
 import com.drdisagree.teledrive.presentation.components.zoomedIn
 import com.drdisagree.teledrive.presentation.components.zoomedOut
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
+import com.drdisagree.teledrive.resources.files_compress_left_out
+import com.drdisagree.teledrive.resources.files_compress_none_local
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_import_copied
 import com.drdisagree.teledrive.resources.files_import_duplicates
 import com.drdisagree.teledrive.resources.files_import_failed
 import com.drdisagree.teledrive.resources.files_import_preparing
+import com.drdisagree.teledrive.resources.files_paste_nothing
+import com.drdisagree.teledrive.resources.files_shelf_added
 import com.drdisagree.teledrive.resources.files_import_restored
 import com.drdisagree.teledrive.resources.files_import_uploading
 import com.drdisagree.teledrive.resources.files_import_uploading_copied
@@ -63,6 +71,7 @@ import com.drdisagree.teledrive.resources.message_moved_count
 import com.drdisagree.teledrive.resources.message_moved_to_trash_count
 import com.drdisagree.teledrive.resources.message_nothing_to_download
 import com.drdisagree.teledrive.resources.note_not_editable
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -119,7 +128,9 @@ class FilesViewModel(
     private val pendingShare: PendingShare,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    private val tagRepository: TagRepository
+    private val tagRepository: TagRepository,
+    private val shelfRepository: ShelfRepository,
+    private val storagePaths: AppStoragePaths
 ) : ViewModel() {
 
     private val folderId: String? = savedStateHandle.toRoute<Route.Files>().folderId
@@ -531,6 +542,210 @@ class FilesViewModel(
                 if (it is AppResult.Failure) _messages.tryEmit(it.error.toUiText())
             }
         }
+    }
+
+    // Batch rename (spec §3.4): one field per selected item, applied
+    // through the same rename calls as a single rename, so a failure
+    // names its file the same way.
+    private val _batchRenameTargets = MutableStateFlow<List<RenameTarget>>(emptyList())
+    val batchRenameTargets: StateFlow<List<RenameTarget>> = _batchRenameTargets.asStateFlow()
+
+    fun requestBatchRename() {
+        val fileIds = selection.value.toList()
+        val folderIds = folderSelection.value.toList()
+        if (fileIds.size + folderIds.size < 2) return
+        viewModelScope.launch {
+            val files = fileRepository.getFiles(fileIds)
+                .map { RenameTarget(it.id, it.name, isFolder = false) }
+            val folders = folderIds.mapNotNull { id ->
+                fileRepository.getFolder(id)?.let { RenameTarget(it.id, it.name, isFolder = true) }
+            }
+            _batchRenameTargets.value = files + folders
+        }
+    }
+
+    fun dismissBatchRename() {
+        _batchRenameTargets.value = emptyList()
+    }
+
+    fun confirmBatchRename(names: Map<String, String>) {
+        val targets = _batchRenameTargets.value
+        _batchRenameTargets.value = emptyList()
+        clearSelection()
+        targets.forEach { target ->
+            val newName = names[target.id]?.trim().orEmpty()
+            if (newName.isNotEmpty() && newName != target.name) {
+                if (target.isFolder) renameFolder(target.id, newName)
+                else renameFile(target.id, newName)
+            }
+        }
+    }
+
+    /**
+     * Compress to zip (§3.4): only files with a local copy can be
+     * zipped; the rest are named in a message, never silently dropped.
+     * The archive itself uploads through the ordinary import path, so
+     * it queues in the operation centre like any other upload.
+     */
+    fun compressSelectedToZip() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        importScope.launch {
+            val files = fileRepository.getFiles(ids)
+            val local = files.filter { it.localPath != null && File(it.localPath!!).isFile }
+            val missing = files - local.toSet()
+            if (local.isEmpty()) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_compress_none_local))
+                return@launch
+            }
+            if (missing.isNotEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_compress_left_out,
+                        missing.size,
+                        missing.joinToString(", ") { it.name }
+                    )
+                )
+            }
+            val archiveName = if (local.size == 1) {
+                "${local.first().name.substringBeforeLast('.', local.first().name)}.zip"
+            } else {
+                "Archive.zip"
+            }
+            val target = File(storagePaths.cacheDir, "compress-${System.currentTimeMillis()}")
+                .apply { mkdirs() }
+                .resolve(archiveName)
+            val failures = ZipCompressor.zip(
+                local.map { File(it.localPath!!) to it.name },
+                target
+            )
+            if (failures.isNotEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_compress_left_out,
+                        failures.size,
+                        failures.joinToString(", ")
+                    )
+                )
+            }
+            if (target.isFile && target.length() > 0) {
+                importAndUpload(listOf(target.absolutePath))
+            }
+        }
+    }
+
+    /** The path Copy-path puts on the clipboard: the local copy when there is one, else the catalogue path. */
+    suspend fun pathForSelection(): String? {
+        val fileId = selection.value.singleOrNull()
+        val folderId = folderSelection.value.singleOrNull()
+        return when {
+            fileId != null && folderId == null -> {
+                val file = fileRepository.getFile(fileId) ?: return null
+                file.localPath ?: cataloguePath(file.folderId, file.name)
+            }
+
+            folderId != null && fileId == null -> {
+                val folder = fileRepository.getFolder(folderId) ?: return null
+                cataloguePath(folder.parentId, folder.name)
+            }
+
+            else -> null
+        }
+    }
+
+    private suspend fun cataloguePath(folderId: String?, leafName: String): String {
+        val parts = mutableListOf<String>()
+        var current = folderId
+        var guard = 0
+        while (current != null && guard++ < MAX_BREADCRUMB_DEPTH) {
+            val folder = fileRepository.getFolder(current) ?: break
+            parts += folder.name
+            current = folder.parentId
+        }
+        return (parts.asReversed() + leafName).joinToString("/")
+    }
+
+    /** Opens the selected files as one playlist (§3.4): the preview pages them in selection order. */
+    fun openSelectionAsPlaylist(onOpen: (String, PreviewSequence) -> Unit) {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val files = fileRepository.getFiles(ids)
+            if (files.isEmpty()) return@launch
+            onOpen(
+                files.first().id,
+                PreviewSequence(fileIds = files.map { it.id })
+            )
+        }
+    }
+
+    // The Shelf (§3.4): files collected from different folders, then
+    // moved or copied together.
+    val shelfFiles: StateFlow<List<DriveFile>> = shelfRepository.observeShelf()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun addSelectedToShelf() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            shelfRepository.add(ids)
+            _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+        }
+    }
+
+    fun clearShelf() {
+        viewModelScope.launch { shelfRepository.clear() }
+    }
+
+    fun moveShelfTo(targetFolderId: String?) {
+        viewModelScope.launch {
+            val ids = shelfRepository.fileIds()
+            if (ids.isEmpty()) return@launch
+            when (val result = fileRepository.moveFiles(ids, targetFolderId)) {
+                is AppResult.Success -> shelfRepository.remove(ids)
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+    }
+
+    fun copyShelfTo(targetFolderId: String?) {
+        viewModelScope.launch {
+            val ids = shelfRepository.fileIds()
+            if (ids.isEmpty()) return@launch
+            when (val result = fileRepository.copyFiles(ids, targetFolderId)) {
+                is AppResult.Success -> _messages.tryEmit(
+                    UiText.Resource(Res.string.files_copied_all, result.value)
+                )
+
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+    }
+
+    /** Paste text from the clipboard as a new file (§3.4), uploaded through the import path. */
+    fun pasteTextAsFile(text: String) {
+        if (text.isBlank()) return
+        importScope.launch {
+            val dir = File(storagePaths.cacheDir, "paste").apply { mkdirs() }
+            val file = dir.resolve("pasted-${System.currentTimeMillis()}.txt")
+            file.writeText(text)
+            importAndUpload(listOf(file.absolutePath))
+        }
+    }
+
+    /** Paste an image file prepared by the platform clipboard reader (§3.4). */
+    fun pasteImageFile(path: String) {
+        importAndUpload(listOf(path))
+    }
+
+    /** Where the platform clipboard reader may stage a pasted image. */
+    val pasteCacheDir: File get() = storagePaths.cacheDir
+
+    fun notifyClipboardEmpty() {
+        _messages.tryEmit(UiText.Resource(Res.string.files_paste_nothing))
     }
 
     fun trashSelected() {
