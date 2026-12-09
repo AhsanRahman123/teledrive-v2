@@ -114,10 +114,15 @@ private fun FolderInfoContent(folder: DriveFolder, breakdown: FolderSpaceBreakdo
                 value = breakdown.folderCount.toString()
             )
             breakdown.byCategory.forEach { share ->
+                val fraction = if (breakdown.totalBytes > 0) {
+                    share.totalBytes.toDouble() / breakdown.totalBytes
+                } else {
+                    0.0
+                }
                 FolderInfoRow(
                     label = share.category.label(),
-                    value = "${Formatters.bytes(share.bytes)} · " +
-                            "${(share.fraction * 100).toInt()}%"
+                    value = "${Formatters.bytes(share.totalBytes)} · " +
+                            "${(fraction * 100).toInt()}%"
                 )
             }
         }

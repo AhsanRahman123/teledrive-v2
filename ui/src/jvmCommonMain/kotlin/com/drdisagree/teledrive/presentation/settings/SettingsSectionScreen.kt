@@ -606,7 +606,6 @@ private fun BackupSection(
     }
 }
 
-@Composable
 /**
  * Diagnostics (spec §3.7): storage use, the frame-budget snapshot, the
  * redacted problem report (the exact text is shown before copying),
@@ -722,6 +721,7 @@ private fun DiagnosticsSection(viewModel: SettingsViewModel) {
     }
 }
 
+@Composable
 private fun StorageSection(
     state: SettingsUiState,
     viewModel: SettingsViewModel,
