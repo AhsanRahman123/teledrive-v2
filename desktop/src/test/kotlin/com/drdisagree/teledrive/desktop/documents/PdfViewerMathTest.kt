@@ -83,7 +83,7 @@ class PdfViewerMathTest {
         assertEquals(0, PdfViewerMath.cycleIndex(2, 1, 3))
         assertEquals(2, PdfViewerMath.cycleIndex(0, -1, 3))
         assertEquals(0, PdfViewerMath.cycleIndex(0, 3, 3))
-        assertEquals(1, PdfViewerMath.cycleIndex(1, 6, 5))
+        assertEquals(2, PdfViewerMath.cycleIndex(1, 6, 5))
         assertEquals(4, PdfViewerMath.cycleIndex(1, -7, 5))
     }
 
