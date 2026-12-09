@@ -15,7 +15,7 @@ kotlin {
 val generateBuildInfo = tasks.register("generateBuildInfo") {
     description = "Generates BuildInfo.kt with the version from the version catalog"
     group = "build"
-    val version = libs.versions.appVersion.get()
+    val version = libs.versions.desktopVersion.get()
     val outDir = layout.buildDirectory.dir("generated/buildinfo")
     inputs.property("version", version)
     outputs.dir(outDir)
@@ -255,7 +255,7 @@ if (System.getProperty("os.name").lowercase().contains("mac")) {
     }.configureEach { dependsOn(prepareVlcNativesMac) }
 }
 
-val debVersion = libs.versions.appVersion.get()
+val debVersion = libs.versions.desktopVersion.get()
     .split(".")
     .let { parts -> (parts + List(3) { "0" }).take(3) }
     .joinToString(".")
@@ -276,8 +276,13 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Dmg)
             appResourcesRootDir.set(layout.buildDirectory.dir("appResources"))
-            packageName = if (ciBuild) "TeleDrive CI" else "TeleDrive"
-            packageVersion = libs.versions.appVersion.get()
+            // Pranto's separate-install rule (2026-12-09): v2 is its own app,
+            // never an upgrade of TeleDrive or of his current Pranto Drive.
+            // Distinct package name (install dir + Start menu identity) and a
+            // distinct MSI upgrade UUID below keep Windows Installer from
+            // treating this as the same product as either of them.
+            packageName = if (ciBuild) "Pranto Drive v2 CI" else "Pranto Drive v2"
+            packageVersion = libs.versions.desktopVersion.get()
                 .split(".")
                 .let { parts -> (parts + List(3) { "0" }).take(3) }
                 .joinToString(".")
@@ -295,22 +300,26 @@ compose.desktop {
             licenseFile.set(rootProject.file("LICENSE"))
 
             windows {
-                iconFile.set(project.file("icons/TeleDrive.ico"))
+                iconFile.set(project.file("icons/PrantoDrive.ico"))
                 perUserInstall = true
-                menuGroup = "TeleDrive"
+                menuGroup = "Pranto Drive v2"
                 shortcut = true
                 dirChooser = true
+                // Fresh UUIDs minted for v2 (2026-12-09). Upstream TeleDrive
+                // and the current Pranto Drive both use b7e35f74-... (and
+                // a24fac52-... for CI); reusing either would make the v2 MSI
+                // an "upgrade" of that app instead of a separate install.
                 upgradeUuid = if (ciBuild) {
-                    "a24fac52-b5a7-4568-ab3e-4fb00b68c1e3"
+                    "de8d0010-2fe0-4e2e-b351-ced7f6b8f064"
                 } else {
-                    "b7e35f74-33a4-43d9-98b1-84babb95f8a7"
+                    "566fb676-0074-48b9-86f4-5d45f7700d5f"
                 }
             }
 
             linux {
                 iconFile.set(project.file("icons/TeleDrive.png"))
                 shortcut = true
-                packageName = "teledrive"
+                packageName = "pranto-drive-v2"
                 appCategory = "Network"
                 menuGroup = "Network"
                 debMaintainer = debMaintainerValue.get()
@@ -318,7 +327,7 @@ compose.desktop {
 
             macOS {
                 iconFile.set(project.file("icons/TeleDrive.icns"))
-                bundleID = "com.drdisagree.teledrive"
+                bundleID = "com.drdisagree.teledrive.v2"
             }
         }
     }

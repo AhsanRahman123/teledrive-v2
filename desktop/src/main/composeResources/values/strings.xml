@@ -1,6 +1,6 @@
 <resources>
     <!-- App-wide -->
-    <string name="app_name">TeleDrive</string>
+    <string name="app_name">Pranto Drive v2</string>
     <string name="app_already_running">TeleDrive is already running.</string>
 
     <!-- Navigation -->
