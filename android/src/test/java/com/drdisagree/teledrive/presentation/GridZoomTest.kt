@@ -44,14 +44,8 @@ class GridZoomTest {
             out += level
         }
         assertEquals(
-            listOf(
-                GridZoomLevel(ViewMode.GRID, 2),
-                GridZoomLevel(ViewMode.GRID, 3),
-                GridZoomLevel(ViewMode.GRID, 4),
-                GridZoomLevel(ViewMode.GRID, 5),
-                GridZoomLevel(ViewMode.GRID, 6),
-                GridZoomLevel(ViewMode.LIST, 6)
-            ),
+            (MIN_GRID_COLUMNS..MAX_GRID_COLUMNS).map { GridZoomLevel(ViewMode.GRID, it) } +
+                GridZoomLevel(ViewMode.LIST, MAX_GRID_COLUMNS),
             out
         )
 
