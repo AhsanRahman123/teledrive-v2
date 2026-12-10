@@ -49,6 +49,13 @@
         <item quantity="one">%1$d encrypted file</item>
         <item quantity="other">%1$d encrypted files</item>
     </plurals>
+    <string name="home_favorite_rename">Rename favourite</string>
+    <string name="home_favorite_rename_message">Shown in Favourites instead of the folder's real name (%1$s). The folder itself is not renamed.</string>
+    <string name="home_favorite_remove">Remove from favourites</string>
+    <string name="home_favorite_removed">Removed from favourites</string>
+    <string name="home_favorite_move_up">Move up</string>
+    <string name="home_favorite_move_down">Move down</string>
+    <string name="home_favorite_drag">Drag to reorder</string>
     <string name="home_encrypted_title">Encrypted files found</string>
     <string name="home_encrypted_open_settings">Open settings</string>
     <string name="home_encrypted_later">Later</string>

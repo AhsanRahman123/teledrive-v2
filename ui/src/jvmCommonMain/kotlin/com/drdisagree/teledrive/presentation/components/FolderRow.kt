@@ -46,7 +46,9 @@ fun FolderRow(
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
     selectionMode: Boolean = false,
-    tagColor: Color? = null
+    tagColor: Color? = null,
+    /** A presentation alias (Part 10.2 favourite rename); the folder's real name is untouched. */
+    displayName: String? = null
 ) {
     val compact = LocalCompactLayout.current
     Row(
@@ -92,7 +94,7 @@ fun FolderRow(
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = folder.name,
+                text = displayName ?: folder.name,
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

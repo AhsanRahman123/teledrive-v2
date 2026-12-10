@@ -21,6 +21,8 @@ data class HomeUiState(
     val failedCount: Int = 0,
     val recentFiles: List<DriveFile> = emptyList(),
     val favoriteFolders: List<DriveFolder> = emptyList(),
+    /** Display aliases for favourite folders (Part 10.2), keyed by folder id. */
+    val favoriteAliases: Map<String, String> = emptyMap(),
     val activeBackup: BackupSession? = null,
     val missingPermissions: List<AppPermission> = emptyList(),
     val backupFoldersSelected: Boolean = true,

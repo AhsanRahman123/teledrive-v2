@@ -15,6 +15,8 @@ import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.repository.ActiveChannel
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.DriveChannel
+import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.FavouritePresentation
 import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.BackupRepository
@@ -129,10 +131,26 @@ class HomeViewModel(
         backupRepository.observeLastBackupAt()
     ) { totals, slices, lastBackupAt -> Triple(totals, slices, lastBackupAt) }
 
+    /**
+     * Favourite folders in the user's own presentation order, with their
+     * display aliases (spec Part 10.2): the catalogue order is only the
+     * starting point; the saved order and aliases are local presentation.
+     */
+    private val presentedFavorites: Flow<Pair<List<DriveFolder>, Map<String, String>>> =
+        combine(
+            fileRepository.observeFavoriteFolders(),
+            settingsRepository.preferences
+                .map { it.favoritePresentation }
+                .distinctUntilChanged()
+        ) { folders, encoded ->
+            FavouritePresentation.ordered(encoded, folders) to
+                    FavouritePresentation.decode(encoded).aliases
+        }
+
     val uiState: StateFlow<HomeUiState> = combine(
         countsAndStorage,
         fileRepository.observeRecent(12),
-        fileRepository.observeFavoriteFolders(),
+        presentedFavorites,
         transferRepository.observeActiveCount(),
         combine(
             backupRepository.observeActiveSession(),
@@ -180,7 +198,8 @@ class HomeViewModel(
             localOnlyCount = counts.localOnly,
             failedCount = counts.failed,
             recentFiles = recents,
-            favoriteFolders = favorites,
+            favoriteFolders = favorites.first,
+            favoriteAliases = favorites.second,
             activeBackup = session,
             missingPermissions = missing,
             backupFoldersSelected = drive?.backupFolders?.isNotEmpty() == true,
@@ -228,6 +247,53 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PendingSync())
 
     fun syncNow() = publishScheduler.kick()
+
+    /** Moves a favourite folder to [toIndex] in the user's own order (Part 10.2 drag-reorder). */
+    fun moveFavorite(folderId: String, toIndex: Int) {
+        val current = uiState.value.favoriteFolders.map { it.id }
+        val from = current.indexOf(folderId)
+        if (from < 0) return
+        val target = toIndex.coerceIn(0, current.lastIndex)
+        if (target == from) return
+        val reordered = current.toMutableList().apply {
+            removeAt(from)
+            add(target, folderId)
+        }
+        viewModelScope.launch {
+            settingsRepository.update {
+                it.copy(
+                    favoritePresentation = FavouritePresentation.withOrder(
+                        it.favoritePresentation,
+                        reordered
+                    )
+                )
+            }
+        }
+    }
+
+    /** Renames a favourite without renaming the folder (Part 10.2); blank clears the alias. */
+    fun setFavoriteAlias(folderId: String, alias: String?) {
+        viewModelScope.launch {
+            settingsRepository.update {
+                it.copy(
+                    favoritePresentation = FavouritePresentation.withAlias(
+                        it.favoritePresentation,
+                        folderId,
+                        alias
+                    )
+                )
+            }
+        }
+    }
+
+    /** Drag-out removal (Part 10.2); the screen offers Undo, which calls [restoreFavorite]. */
+    fun removeFavorite(folderId: String) {
+        viewModelScope.launch { fileRepository.setFolderFavorite(folderId, false) }
+    }
+
+    fun restoreFavorite(folderId: String) {
+        viewModelScope.launch { fileRepository.setFolderFavorite(folderId, true) }
+    }
 
     val sections: StateFlow<HomeSections> = settingsRepository.preferences
         .map(HomeSections::of)

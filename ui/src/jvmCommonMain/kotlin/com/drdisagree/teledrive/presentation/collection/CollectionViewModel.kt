@@ -12,7 +12,9 @@ import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TransferState
+import com.drdisagree.teledrive.domain.model.FavouritePresentation
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
@@ -35,7 +37,8 @@ class CollectionViewModel(
     private val fileRepository: FileRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
-    private val makeAvailableOffline: MakeAvailableOfflineUseCase
+    private val makeAvailableOffline: MakeAvailableOfflineUseCase,
+    settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     val type: CollectionType = runCatching {
@@ -48,8 +51,24 @@ class CollectionViewModel(
     private val _folderSelection = MutableStateFlow<Set<String>>(emptySet())
     val folderSelection: StateFlow<Set<String>> = _folderSelection.asStateFlow()
 
+    /** Favourite display aliases (Part 10.2), for the Favourites section's folder rows. */
+    val favoriteAliases: StateFlow<Map<String, String>> =
+        if (type == CollectionType.FAVORITES) {
+            settingsRepository.preferences
+                .map { FavouritePresentation.decode(it.favoritePresentation).aliases }
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+        } else {
+            MutableStateFlow(emptyMap())
+        }
+
     val folders: StateFlow<List<DriveFolder>> = when (type) {
-        CollectionType.FAVORITES -> fileRepository.observeFavoriteFolders()
+        // The Favourites section presents folders in the user's own
+        // order (Part 10.2); the other collections keep catalogue order.
+        CollectionType.FAVORITES -> combine(
+            fileRepository.observeFavoriteFolders(),
+            settingsRepository.preferences.map { it.favoritePresentation }
+        ) { folders, encoded -> FavouritePresentation.ordered(encoded, folders) }
+
         CollectionType.AVAILABLE_OFFLINE -> fileRepository.observeAvailableOfflineFolders()
         CollectionType.ARCHIVED -> fileRepository.observeArchivedFolders()
         CollectionType.HIDDEN -> fileRepository.observeHiddenFolders()

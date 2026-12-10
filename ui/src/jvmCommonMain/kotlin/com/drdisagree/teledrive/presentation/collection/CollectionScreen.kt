@@ -76,6 +76,7 @@ fun CollectionScreen(
 ) {
     val files = viewModel.files.collectAsLazyPagingItems()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val favoriteAliases by viewModel.favoriteAliases.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val folderSelection by viewModel.folderSelection.collectAsStateWithLifecycle()
     val selectionMode = selection.isNotEmpty() || folderSelection.isNotEmpty()
@@ -269,6 +270,11 @@ fun CollectionScreen(
             itemsIndexed(folders, key = { _, it -> "folder-${it.id}" }) { index, folder ->
                 FolderRow(
                     folder = folder,
+                    displayName = if (viewModel.type == CollectionType.FAVORITES) {
+                        favoriteAliases[folder.id]
+                    } else {
+                        null
+                    },
                     selected = folder.id in folderSelection,
                     showFavorite = viewModel.type != CollectionType.FAVORITES,
                     showAvailableOffline = !offline,

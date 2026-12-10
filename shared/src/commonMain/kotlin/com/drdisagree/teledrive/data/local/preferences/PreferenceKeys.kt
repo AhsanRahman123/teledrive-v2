@@ -75,4 +75,5 @@ object PreferenceKeys {
     val FOLDER_VIEW_MEMORY = stringPreferencesKey("folder_view_memory")
     val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
     val SHELL_SESSION = stringPreferencesKey("shell_session")
+    val FAVORITE_PRESENTATION = stringPreferencesKey("favorite_presentation")
 }

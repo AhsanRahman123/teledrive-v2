@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +32,17 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,7 +56,9 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -58,13 +67,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -82,6 +96,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.domain.model.BackupHold
+import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.BackupSessionStatus
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -146,6 +161,17 @@ import com.drdisagree.teledrive.resources.home_saving_folder_changes
 import com.drdisagree.teledrive.resources.home_scan_now
 import com.drdisagree.teledrive.resources.home_scanning
 import com.drdisagree.teledrive.resources.home_section_favorites
+import com.drdisagree.teledrive.resources.common_cancel
+import com.drdisagree.teledrive.resources.common_open
+import com.drdisagree.teledrive.resources.common_save
+import com.drdisagree.teledrive.resources.files_undo_action
+import com.drdisagree.teledrive.resources.home_favorite_drag
+import com.drdisagree.teledrive.resources.home_favorite_move_down
+import com.drdisagree.teledrive.resources.home_favorite_move_up
+import com.drdisagree.teledrive.resources.home_favorite_remove
+import com.drdisagree.teledrive.resources.home_favorite_removed
+import com.drdisagree.teledrive.resources.home_favorite_rename
+import com.drdisagree.teledrive.resources.home_favorite_rename_message
 import com.drdisagree.teledrive.resources.home_section_recent
 import com.drdisagree.teledrive.resources.home_section_storage
 import com.drdisagree.teledrive.resources.home_session_progress
@@ -166,6 +192,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -354,30 +382,52 @@ fun HomeScreen(
                     Column(Modifier.animateItem()) {
                         SectionHeader(stringResource(Res.string.home_section_favorites))
                         Spacer(Modifier.height(8.dp))
+                        // Part 10.2 mechanics on the Home tiles: the user's
+                        // own order (drag the handle, or Move up/down),
+                        // rename-without-renaming, and removal with Undo.
+                        val shownFavorites = state.favoriteFolders.take(5)
+                        var renameTarget by remember { mutableStateOf<DriveFolder?>(null) }
+                        val homeScope = rememberCoroutineScope()
+                        val removedMessage = stringResource(Res.string.home_favorite_removed)
+                        val undoLabel = stringResource(Res.string.files_undo_action)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            state.favoriteFolders.take(5).forEach { folder ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(MaterialTheme.shapes.medium)
-                                        .clickable(role = Role.Button) { onOpenFolder(folder.id) }
-                                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        folder.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            shownFavorites.forEachIndexed { index, folder ->
+                                FavoriteFolderRow(
+                                    folder = folder,
+                                    displayName = state.favoriteAliases[folder.id] ?: folder.name,
+                                    index = index,
+                                    count = shownFavorites.size,
+                                    onOpen = { onOpenFolder(folder.id) },
+                                    onMove = { target ->
+                                        viewModel.moveFavorite(folder.id, target)
+                                    },
+                                    onRename = { renameTarget = folder },
+                                    onRemove = {
+                                        viewModel.removeFavorite(folder.id)
+                                        homeScope.launch {
+                                            val result = snackbarHostState.showSnackbar(
+                                                message = removedMessage,
+                                                actionLabel = undoLabel,
+                                                duration = SnackbarDuration.Long
+                                            )
+                                            if (result == SnackbarResult.ActionPerformed) {
+                                                viewModel.restoreFavorite(folder.id)
+                                            }
+                                        }
+                                    }
+                                )
                             }
+                        }
+                        renameTarget?.let { folder ->
+                            FavoriteRenameDialog(
+                                folder = folder,
+                                currentAlias = state.favoriteAliases[folder.id],
+                                onConfirm = { alias ->
+                                    viewModel.setFavoriteAlias(folder.id, alias)
+                                    renameTarget = null
+                                },
+                                onDismiss = { renameTarget = null }
+                            )
                         }
                     }
                 }
@@ -1047,3 +1097,174 @@ private val BAR_GAP = 3.dp
 private val LEGEND_DOT = 12.dp
 private const val MIN_SLICE = 0.02f
 private val LEGEND_ROW_GAP = 6.dp
+
+/**
+ * One favourite-folder tile on Home (spec Part 10.2): opens on click,
+ * reorders by dragging the handle (Move up/down in the menu says the
+ * same thing for keyboard and precision), renames the favourite without
+ * renaming the folder, and removes it — the caller offers the Undo.
+ */
+@Composable
+private fun FavoriteFolderRow(
+    folder: DriveFolder,
+    displayName: String,
+    index: Int,
+    count: Int,
+    onOpen: () -> Unit,
+    onMove: (Int) -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit
+) {
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var menuOpen by remember { mutableStateOf(false) }
+    val rowHeightPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val dragging = dragOffsetPx != 0f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer { translationY = dragOffsetPx }
+            .clip(MaterialTheme.shapes.medium)
+            .background(
+                if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f)
+            )
+            .clickable(role = Role.Button) { onOpen() }
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.DragHandle,
+            contentDescription = stringResource(Res.string.home_favorite_drag),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(20.dp)
+                .pointerInput(folder.id, index, count) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            val steps = (dragOffsetPx / rowHeightPx).roundToInt()
+                            dragOffsetPx = 0f
+                            if (steps != 0) onMove(index + steps)
+                        },
+                        onDragCancel = { dragOffsetPx = 0f },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetPx = (dragOffsetPx + dragAmount.y).coerceIn(
+                                -index * rowHeightPx,
+                                (count - 1 - index) * rowHeightPx
+                            )
+                        }
+                    )
+                }
+        )
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Icons.Filled.Folder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                displayName,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (displayName != folder.name) {
+                Text(
+                    folder.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box {
+            IconButton(onClick = { menuOpen = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = null)
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.common_open)) },
+                    onClick = {
+                        menuOpen = false
+                        onOpen()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.home_favorite_rename)) },
+                    onClick = {
+                        menuOpen = false
+                        onRename()
+                    }
+                )
+                if (index > 0) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.home_favorite_move_up)) },
+                        onClick = {
+                            menuOpen = false
+                            onMove(index - 1)
+                        }
+                    )
+                }
+                if (index < count - 1) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.home_favorite_move_down)) },
+                        onClick = {
+                            menuOpen = false
+                            onMove(index + 1)
+                        }
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.home_favorite_remove)) },
+                    onClick = {
+                        menuOpen = false
+                        onRemove()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteRenameDialog(
+    folder: DriveFolder,
+    currentAlias: String?,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(folder.id) { mutableStateOf(currentAlias ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.home_favorite_rename)) },
+        text = {
+            Column {
+                Text(
+                    stringResource(Res.string.home_favorite_rename_message, folder.name),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(text) }) {
+                Text(stringResource(Res.string.common_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+        }
+    )
+}
