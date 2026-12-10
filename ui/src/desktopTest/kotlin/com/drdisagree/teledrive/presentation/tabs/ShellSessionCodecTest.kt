@@ -20,7 +20,6 @@ class ShellSessionCodecTest {
             Route.Transfers,
             Route.Settings,
             Route.Collection("FAVORITES"),
-            Route.TaggedItems("red"),
             Route.Search(),
             Route.Search("folder-3")
         )
@@ -59,8 +58,10 @@ class ShellSessionCodecTest {
 
     @Test
     fun `unknown tab keys are skipped, known ones survive`() {
+        // Includes a legacy colour-tag tab key from a pre-removal
+        // session: it must be skipped, never crash the restore.
         val decoded = ShellSessionCodec.decode(
-            "v1\nactive=files:x\nsplit=0\npane=\ntab=files:x\ntab=bogus:1\nclosed=trash"
+            "v1\nactive=files:x\nsplit=0\npane=\ntab=files:x\ntab=bogus:1\ntab=tagged:red\nclosed=trash"
         )
         assertEquals(listOf(Route.Files("x")), decoded?.tabs)
         assertEquals(listOf("trash"), decoded?.closedKeys)

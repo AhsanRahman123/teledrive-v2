@@ -56,10 +56,6 @@ sealed interface Route {
     @Serializable
     data object Transfers : Route
 
-    /** The colour-tag gather (spec §3.6): every item wearing [colourKey], across folders/channels. */
-    @Serializable
-    data class TaggedItems(val colourKey: String) : Route
-
     /** Search (spec §3.2); a non-null [folderId] opens it scoped to that folder. */
     @Serializable
     data class Search(val folderId: String? = null) : Route

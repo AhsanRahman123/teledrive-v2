@@ -4,14 +4,11 @@ import androidx.room.Entity
 import androidx.room.Index
 
 /**
- * The one colour tag an item wears (spec §3.6). The composite primary
- * key IS the one-tag-per-item rule: a second tag for the same item
- * replaces the first, it can never sit beside it. [kind] is the
- * [com.drdisagree.teledrive.domain.model.TagItemKind] name ("FILE" or
- * "FOLDER"); [colourKey] is the
- * [com.drdisagree.teledrive.domain.model.TagColour] key. Tags live in
- * TeleDrive's own catalogue only — never in NTFS side-streams or any
- * foreign store.
+ * Legacy colour-tag row, kept for migration safety: colour tagging was
+ * removed from the UI (2026-12-11) but the table stays so existing
+ * databases open unchanged. The composite primary key was the
+ * one-tag-per-item rule. [kind] is "FILE" or "FOLDER"; [colourKey]
+ * names the colour the item wore.
  */
 @Entity(
     tableName = "item_tags",
@@ -26,10 +23,8 @@ data class ItemTagEntity(
 )
 
 /**
- * The user-renamed name of a colour (spec §3.6: Red = "Urgent"). Only
- * colours the user has renamed have a row; the rest use the colour's
- * default name. Items never store the name, so a rename reaches every
- * tagged item at once.
+ * Legacy user-renamed colour name, kept with [ItemTagEntity] for
+ * migration safety after colour tagging left the UI (2026-12-11).
  */
 @Entity(tableName = "tag_colours")
 data class TagColourEntity(

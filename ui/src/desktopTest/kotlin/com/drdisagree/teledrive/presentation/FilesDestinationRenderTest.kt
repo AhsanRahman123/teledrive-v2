@@ -43,9 +43,6 @@ import com.drdisagree.teledrive.domain.model.SettledCopy
 import com.drdisagree.teledrive.domain.model.SettledMove
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.StorageSlice
-import com.drdisagree.teledrive.domain.model.TagColour
-import com.drdisagree.teledrive.domain.model.TagItemKind
-import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TrashItem
@@ -55,7 +52,6 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.ShelfRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.SyncStats
-import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
@@ -151,7 +147,6 @@ class FilesDestinationRenderTest {
             single<TransferRepository> { FakeTransferRepository() }
             single<SettingsRepository> { FakeSettingsRepository() }
             single<SyncRepository> { FakeSyncRepository() }
-            single<TagRepository> { FakeTagRepository() }
             single<ShelfRepository> { FakeShelfRepository() }
             single<FileImporter> { FakeFileImporter() }
             single<PendingShare> { FakePendingShare() }
@@ -445,16 +440,6 @@ internal class FakeSyncRepository : SyncRepository {
     override suspend fun syncOnStart(): AppResult<SyncStats> = AppResult.Success(SyncStats(0, 0, 0))
     override suspend fun catchUpWithRemote(): AppResult<SyncStats>? = AppResult.Success(SyncStats(0, 0, 0))
     override suspend fun followRemoteChanges() = Unit
-}
-
-internal class FakeTagRepository : TagRepository {
-    override fun observeTags(): Flow<Map<TagItemRef, TagColour>> = flowOf(emptyMap())
-    override fun observeColourNames(): Flow<Map<TagColour, String>> = flowOf(emptyMap())
-    override fun observeColourCounts(): Flow<Map<TagColour, Int>> = flowOf(emptyMap())
-    override fun observeFilesWithColour(colour: TagColour): Flow<List<DriveFile>> = flowOf(emptyList())
-    override fun observeFoldersWithColour(colour: TagColour): Flow<List<DriveFolder>> = flowOf(emptyList())
-    override suspend fun setTag(kind: TagItemKind, itemId: String, colour: TagColour?) = Unit
-    override suspend fun renameColour(colour: TagColour, name: String) = Unit
 }
 
 internal class FakeShelfRepository : ShelfRepository {

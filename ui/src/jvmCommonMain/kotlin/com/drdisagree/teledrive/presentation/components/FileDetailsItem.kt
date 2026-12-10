@@ -42,8 +42,7 @@ fun FileDetailsItem(
     onLongClick: () -> Unit,
     onToggleSelection: () -> Unit,
     modifier: Modifier = Modifier,
-    prominentSelectionCheckbox: Boolean = false,
-    tagColor: Color? = null
+    prominentSelectionCheckbox: Boolean = false
 ) {
     val compact = LocalCompactLayout.current
     val details = buildList {
@@ -108,10 +107,6 @@ fun FileDetailsItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-        if (tagColor != null) {
-            TagDot(tagColor)
-            Spacer(Modifier.width(6.dp))
         }
         BackupStateBadge(file = file, modifier = Modifier.padding(start = 10.dp))
     }
