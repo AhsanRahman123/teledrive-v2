@@ -343,6 +343,8 @@
     <string name="home_section_favorites">Favorites</string>
     <string name="home_section_recent">Recent</string>
     <string name="home_section_storage">Storage</string>
+    <string name="home_section_categories">Categories</string>
+    <string name="home_category_tile_summary">%1$s · %2$s</string>
     <string name="home_session_progress">%1$d of %2$d files</string>
     <string name="home_status_connected">Connected</string>
     <string name="home_status_connecting">Connecting…</string>
@@ -637,6 +639,14 @@
     <string name="collection_offline_not_downloaded">Not downloaded yet</string>
     <string name="collection_offline_download_missing">Download missing files</string>
     <string name="collection_remove_from">Remove from %1$s</string>
+    <string name="collection_category_subtitle">Every file of this type in this drive</string>
+    <string name="collection_category_empty">Files of this type will show up here, from every folder.</string>
+    <string name="collection_images_title">All photos</string>
+    <string name="collection_videos_title">All videos</string>
+    <string name="collection_audio_title">All audio</string>
+    <string name="collection_documents_title">All documents</string>
+    <string name="collection_archives_title">All archives</string>
+    <string name="collection_other_title">All other files</string>
 
     <!-- Trash -->
     <string name="trash">Trash</string>

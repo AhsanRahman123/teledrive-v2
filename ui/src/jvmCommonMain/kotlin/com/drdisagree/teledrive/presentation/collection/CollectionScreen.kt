@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -87,6 +88,7 @@ import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.collection_empty_title
 import com.drdisagree.teledrive.resources.collection_offline_download_missing
+import com.drdisagree.teledrive.resources.app_search_files
 import com.drdisagree.teledrive.resources.collection_remove_from
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
@@ -114,6 +116,7 @@ fun CollectionScreen(
     onBack: () -> Unit,
     onOpenFile: (String, PreviewSequence) -> Unit,
     onOpenFolder: (String) -> Unit,
+    onOpenSearch: () -> Unit = {},
     viewModel: CollectionViewModel = koinViewModel()
 ) {
     val files = viewModel.files.collectAsLazyPagingItems()
@@ -212,6 +215,14 @@ fun CollectionScreen(
                 },
                 actions = {
                     if (!selectionMode) {
+                        IconButton(onClick = onOpenSearch) {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = stringResource(
+                                    Res.string.app_search_files
+                                )
+                            )
+                        }
                         Box {
                             IconButton(onClick = { showSortMenu = true }) {
                                 Icon(
@@ -286,7 +297,9 @@ fun CollectionScreen(
                             )
                         }
                         if (selectionCount > 0) {
-                            IconButton(onClick = viewModel::removeFromCollection) {
+                            if (viewModel.type.category == null) IconButton(
+                                onClick = viewModel::removeFromCollection
+                            ) {
                                 Icon(
                                     Icons.Filled.RemoveCircleOutline,
                                     contentDescription = stringResource(
@@ -328,7 +341,7 @@ fun CollectionScreen(
                                             viewModel.downloadSelected()
                                         }
                                     )
-                                    DropdownMenuItem(
+                                    if (viewModel.type.category == null) DropdownMenuItem(
                                         text = {
                                             Text(
                                                 stringResource(

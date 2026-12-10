@@ -38,7 +38,7 @@ fun HomeSkeleton(
 ) {
     val brush = rememberShimmerBrush()
     val loading = stringResource(Res.string.common_loading)
-    val linkCount = CollectionType.entries.count { collection ->
+    val linkCount = CollectionType.entries.filter { it.category == null }.count { collection ->
         when (collection) {
             CollectionType.ARCHIVED -> sections.showArchived
             CollectionType.HIDDEN -> sections.showHidden
