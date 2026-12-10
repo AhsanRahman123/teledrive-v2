@@ -154,6 +154,10 @@ class ViewerOpenRenderTest {
                 }
                 waitForIdle()
                 onNodeWithText(fixture.name, substring = true).assertIsDisplayed()
+                // Dispose the viewer so player/watchdog coroutines end
+                // before the test scheduler checks for leaks (Windows).
+                setContent { }
+                waitForIdle()
             }
         }
         root.deleteRecursively()
