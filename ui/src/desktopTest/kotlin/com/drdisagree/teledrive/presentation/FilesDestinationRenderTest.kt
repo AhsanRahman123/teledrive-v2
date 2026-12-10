@@ -76,6 +76,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import org.koin.compose.KoinApplication
 import org.koin.core.module.dsl.viewModelOf
@@ -129,6 +132,12 @@ class FilesDestinationRenderTest {
 
     @Test
     fun filesDestinationShowsPopulatedCatalogue() = runDesktopComposeUiTest(width = 1280, height = 800) {
+        // collectAsStateWithLifecycle (used by every real screen) reads
+        // Dispatchers.Main.immediate from repeatOnLifecycle; with
+        // kotlinx-coroutines-test on the classpath that resolves to the
+        // unset TestMainDispatcher in the Skiko test environment, so
+        // point Main at this test's own scheduler before composing.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val fakeFiles = FakeFileRepository(rootFolders, rootFiles)
         val testModule = module {
             single<FileRepository> { fakeFiles }
