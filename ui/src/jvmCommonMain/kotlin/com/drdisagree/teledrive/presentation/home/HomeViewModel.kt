@@ -248,6 +248,23 @@ class HomeViewModel(
 
     fun syncNow() = publishScheduler.kick()
 
+    fun cancelSync() = publishScheduler.cancel()
+
+    /**
+     * The Home sync card's whole input: the live backlog plus the
+     * publish run's state and last finished outcome, so the card can
+     * show progress, a rate-limit wait, a sticky failure, or the
+     * resting "All synced" instead of vanishing at a zero backlog.
+     */
+    val syncCardState: StateFlow<SyncCardState> = combine(
+        pendingSync,
+        publishScheduler.runState,
+        publishScheduler.lastOutcome,
+        publishScheduler.lastFinishedAtMs
+    ) { pending, runState, lastOutcome, lastFinishedAtMs ->
+        SyncCardState(pending, runState, lastOutcome, lastFinishedAtMs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncCardState())
+
     /** Moves a favourite folder to [toIndex] in the user's own order (Part 10.2 drag-reorder). */
     fun moveFavorite(folderId: String, toIndex: Int) {
         val current = uiState.value.favoriteFolders.map { it.id }

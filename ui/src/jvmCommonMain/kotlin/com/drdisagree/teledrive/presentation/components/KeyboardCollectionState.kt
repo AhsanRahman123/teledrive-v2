@@ -146,6 +146,14 @@ class KeyboardCollectionState internal constructor(
             plain && event.key == Key.Backspace -> back(shortcuts)
             plain && event.key == Key.Escape -> shortcuts.onClear.fire()
             command && !alt && event.key == Key.A -> shortcuts.onSelectAll.fire()
+            // Ctrl+C / Ctrl+N are the plain command only: Ctrl+Shift+C and
+            // friends stay free for the remappable shell commands.
+            command && !alt && !event.isShiftPressed && focusOnItem && event.key == Key.C ->
+                shortcuts.onCopy.fire(index).also { restorePending = it }
+
+            command && !alt && !event.isShiftPressed && focusOnItem && event.key == Key.N ->
+                shortcuts.onNewFolder.fire()
+
             command && !alt && focusOnItem && event.key == Key.X -> shortcuts.onCut.fire(index).also {
                 restorePending = it
             }

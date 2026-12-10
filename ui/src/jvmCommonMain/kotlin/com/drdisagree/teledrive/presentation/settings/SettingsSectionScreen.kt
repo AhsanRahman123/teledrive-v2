@@ -234,6 +234,9 @@ import com.drdisagree.teledrive.resources.settings_no_folders_selected
 import com.drdisagree.teledrive.resources.settings_no_recovery_passphrase
 import com.drdisagree.teledrive.resources.settings_only_charging
 import com.drdisagree.teledrive.resources.settings_parallel_transfers
+import com.drdisagree.teledrive.resources.settings_show_transfer_bubble
+import com.drdisagree.teledrive.resources.settings_show_transfer_bubble_subtitle
+import com.drdisagree.teledrive.resources.settings_transfer_notifications
 import com.drdisagree.teledrive.resources.settings_play_videos_load_instead
 import com.drdisagree.teledrive.resources.settings_protects_cached_previews_device
 import com.drdisagree.teledrive.resources.settings_proxy
@@ -1902,6 +1905,15 @@ private fun NotificationsSection(state: SettingsUiState, viewModel: SettingsView
                 }
             )
         }
+        add {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_transfer_notifications),
+                checked = prefs.transferNotifications,
+                onChange = { value ->
+                    viewModel.update { it.copy(transferNotifications = value) }
+                }
+            )
+        }
     }
 }
 
@@ -1918,6 +1930,16 @@ private fun AdvancedSection(
                 title = stringResource(Res.string.settings_proxy),
                 subtitle = stringResource(Res.string.settings_proxy_subtitle),
                 onClick = onOpenProxy
+            )
+        }
+        add {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_show_transfer_bubble),
+                subtitle = stringResource(Res.string.settings_show_transfer_bubble_subtitle),
+                checked = prefs.showTransferWidget,
+                onChange = { value ->
+                    viewModel.update { it.copy(showTransferWidget = value) }
+                }
             )
         }
         add {

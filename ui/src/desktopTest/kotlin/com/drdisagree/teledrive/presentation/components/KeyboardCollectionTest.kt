@@ -24,6 +24,8 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.keyDown
+import androidx.compose.ui.test.keyUp
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
@@ -291,6 +293,67 @@ class KeyboardCollectionTest {
         rule.onNodeWithTag("before").performKeyInput { pressKey(Key.Tab) }
 
         rule.onNodeWithTag("row-0").assertIsFocused()
+    }
+
+    @Test
+    fun `ctrl c copies the focused item and ctrl n asks for a new folder`() {
+        val copied = mutableListOf<Int>()
+        var newFolders = 0
+        items.addAll((0 until 6).map { "item-$it" })
+        rule.setContent {
+            val gridState = rememberLazyGridState()
+            val keyboard = rememberKeyboardCollection(gridState, 3)
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .size(300.dp, 200.dp)
+                    .keyboardCollection(
+                        keyboard,
+                        items.size,
+                        CollectionShortcuts(
+                            onCopy = { copied += it },
+                            onNewFolder = { newFolders++ }
+                        )
+                    )
+            ) {
+                items(items.size, key = { items[it] }) { index ->
+                    BasicText(
+                        items[index],
+                        Modifier
+                            .keyboardCollectionItem(keyboard, index)
+                            .testTag(items[index])
+                            .size(60.dp)
+                            .clickable {}
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("item-1").requestFocus()
+
+        rule.onNodeWithTag("item-1").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.C)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(listOf(1), copied)
+
+        rule.onNodeWithTag("item-1").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.N)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(1, newFolders)
+
+        // Ctrl+Shift+C is not copy: it stays free for remappable commands.
+        rule.onNodeWithTag("item-1").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.C)
+            keyUp(Key.ShiftLeft)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(listOf(1), copied)
     }
 
     @Test

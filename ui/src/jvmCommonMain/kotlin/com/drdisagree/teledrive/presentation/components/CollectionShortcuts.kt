@@ -13,8 +13,12 @@ class CollectionShortcuts(
     val onRename: ((Int) -> Unit)? = null,
     /** Alt+Enter — the Properties surface (spec §3.5). */
     val onProperties: ((Int) -> Unit)? = null,
+    /** Ctrl+C — copy the selection (or the focused item) to the file clipboard. */
+    val onCopy: ((Int) -> Unit)? = null,
     val onCut: ((Int) -> Unit)? = null,
     val onPaste: (() -> Unit)? = null,
+    /** Ctrl+N — new folder in Files, new album in Gallery. */
+    val onNewFolder: (() -> Unit)? = null,
     val onExpand: ((Int) -> Unit)? = null,
     val onCollapse: ((Int) -> Unit)? = null,
     val onBack: (() -> Unit)? = null,

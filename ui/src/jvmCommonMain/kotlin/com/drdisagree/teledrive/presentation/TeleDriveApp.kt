@@ -147,6 +147,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.mutableLongStateOf
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.presentation.tabs.ShellRouteKeys
+import com.drdisagree.teledrive.presentation.transfers.TransferStrip
 import com.drdisagree.teledrive.presentation.tabs.ShellSession
 import com.drdisagree.teledrive.presentation.tabs.ShellSessionCodec
 import com.drdisagree.teledrive.presentation.tabs.ShellTab
@@ -834,6 +835,20 @@ private fun MainScaffold(
                 )
             }
         }
+    }
+    // Floating transfer strip (desktop shell only): live progress
+    // and pause/resume/cancel without leaving the current screen.
+    // It stays off the Transfers screen itself, where it would
+    // only repeat what is already on show.
+    if (useRail && appPreferences.showTransferWidget &&
+        backStackEntry?.destination?.hasRoute(Route.Transfers::class) != true
+    ) {
+        TransferStrip(
+            onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp)
+        )
     }
         if (showPalette) {
             CommandPalette(

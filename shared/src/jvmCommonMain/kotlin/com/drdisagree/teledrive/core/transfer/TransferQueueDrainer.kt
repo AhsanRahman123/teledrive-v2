@@ -41,7 +41,8 @@ class TransferQueueDrainer(
 
     suspend fun drain(
         isStopped: () -> Boolean,
-        onTerminalFailure: suspend (TransferEntity) -> Unit
+        onTerminalFailure: suspend (TransferEntity) -> Unit,
+        onCompleted: suspend (TransferEntity) -> Unit = {}
     ): TransferDrainResult {
         var interrupted = false
         var backupsHeld = false
@@ -79,7 +80,7 @@ class TransferQueueDrainer(
                             return@launch
                         }
                         try {
-                            runTransfer(next, prefs.transferRetryCount, onTerminalFailure)
+                            runTransfer(next, prefs.transferRetryCount, onTerminalFailure, onCompleted)
                         } finally {
                             withContext(NonCancellable) {
                                 claimLock.withLock { executing.remove(next) }
@@ -156,7 +157,8 @@ class TransferQueueDrainer(
     private suspend fun runTransfer(
         transferId: String,
         maxRetries: Int,
-        onTerminalFailure: suspend (TransferEntity) -> Unit
+        onTerminalFailure: suspend (TransferEntity) -> Unit,
+        onCompleted: suspend (TransferEntity) -> Unit
     ) {
         var attempt = 0
         while (true) {
@@ -177,6 +179,7 @@ class TransferQueueDrainer(
             when (outcome) {
                 is TransferOutcome.Completed -> {
                     refreshSession(current.backupSessionId)
+                    onCompleted(current)
                     return
                 }
 

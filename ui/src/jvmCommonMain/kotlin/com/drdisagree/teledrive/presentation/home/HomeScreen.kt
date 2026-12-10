@@ -184,7 +184,17 @@ import com.drdisagree.teledrive.resources.home_status_syncing
 import com.drdisagree.teledrive.resources.home_status_rebuilding
 import com.drdisagree.teledrive.resources.home_storage_percent
 import com.drdisagree.teledrive.resources.home_storage_percent_min
+import com.drdisagree.teledrive.core.publish.PublishRunState
+import com.drdisagree.teledrive.resources.home_sync_cancel
+import com.drdisagree.teledrive.resources.home_sync_failed
+import com.drdisagree.teledrive.resources.home_sync_failed_count
 import com.drdisagree.teledrive.resources.home_sync_now
+import com.drdisagree.teledrive.resources.home_sync_progress
+import com.drdisagree.teledrive.resources.home_sync_retrying
+import com.drdisagree.teledrive.resources.home_sync_stopped
+import com.drdisagree.teledrive.resources.home_sync_waiting_telegram
+import com.drdisagree.teledrive.resources.sync_all_done
+import com.drdisagree.teledrive.resources.sync_last_run_time
 import com.drdisagree.teledrive.resources.home_transfer_history
 import com.drdisagree.teledrive.resources.home_transfer_history_subtitle
 import com.drdisagree.teledrive.resources.home_waiting_count
@@ -215,7 +225,8 @@ fun HomeScreen(
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     var lastConnectionStatus by remember { mutableStateOf<ConnectionStatus?>(null) }
     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
-    val pendingSync by viewModel.pendingSync.collectAsStateWithLifecycle()
+    val syncCardState by viewModel.syncCardState.collectAsStateWithLifecycle()
+    val pendingSync = syncCardState.pending
     var shownSync by remember { mutableStateOf(pendingSync) }
     if (pendingSync.visible) shownSync = pendingSync
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -372,10 +383,22 @@ fun HomeScreen(
                     }
                 }
             }
-            if (pendingSync.visible) {
+            if (syncCardState.visible) {
                 item(key = "pending-sync") {
                     Column(Modifier.animateItem()) {
-                        PendingSyncCard(pending = shownSync, onSyncNow = viewModel::syncNow)
+                        when (val display = syncCardState.display) {
+                            SyncCardDisplay.Active -> PendingSyncCard(
+                                pending = shownSync,
+                                runState = syncCardState.runState,
+                                onSyncNow = viewModel::syncNow,
+                                onCancelSync = viewModel::cancelSync
+                            )
+                            else -> SyncStatusCard(
+                                display = display,
+                                lastFinishedAtMs = syncCardState.lastFinishedAtMs,
+                                onSyncNow = viewModel::syncNow
+                            )
+                        }
                     }
                 }
             }
@@ -574,7 +597,19 @@ private fun CollectionLinks(
 }
 
 @Composable
-private fun PendingSyncCard(pending: PendingSync, onSyncNow: () -> Unit) {
+private fun PendingSyncCard(
+    pending: PendingSync,
+    runState: PublishRunState,
+    onSyncNow: () -> Unit,
+    onCancelSync: () -> Unit
+) {
+    // PC-32: the banner renders the publish run's real state. Before,
+    // a stalled, retrying or cancelled sync was indistinguishable from
+    // a working one — the count just froze. Cancel appears only while
+    // a run is actually active (or waiting to retry); the count text
+    // always shows the true remaining backlog, including after a stop.
+    val runActive = runState is PublishRunState.Running ||
+        runState is PublishRunState.WaitingRetry
     GroupedList(horizontalPadding = 0.dp) {
         add {
             Row(
@@ -591,22 +626,70 @@ private fun PendingSyncCard(pending: PendingSync, onSyncNow: () -> Unit) {
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        stringResource(Res.string.home_saving_changes),
+                        stringResource(
+                            when (runState) {
+                                is PublishRunState.Stopped ->
+                                    Res.string.home_sync_stopped
+                                is PublishRunState.Failed ->
+                                    Res.string.home_sync_failed
+                                else -> Res.string.home_saving_changes
+                            }
+                        ),
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Text(
-                        text = if (pending.files > 0) {
-                            pluralStringResource(
-                                Res.plurals.home_saving_changes_left,
-                                pending.files,
-                                pending.files
-                            )
-                        } else {
-                            stringResource(Res.string.home_saving_folder_changes)
+                        text = when (runState) {
+                            is PublishRunState.Running -> {
+                                // PC-35: a drain parked in a Telegram
+                                // rate-limit wait says so, with the
+                                // countdown — the pre-PC-35 banner
+                                // repeated the frozen progress count for
+                                // the whole wait.
+                                val waitingSeconds = runState.waitingSecondsLeft
+                                when {
+                                    waitingSeconds != null ->
+                                        stringResource(
+                                            Res.string.home_sync_waiting_telegram,
+                                            waitingSeconds
+                                        )
+                                    runState.total > 0 ->
+                                        stringResource(
+                                            Res.string.home_sync_progress,
+                                            runState.published,
+                                            runState.total
+                                        )
+                                    else -> pendingCountText(pending)
+                                }
+                            }
+                            is PublishRunState.WaitingRetry ->
+                                stringResource(Res.string.home_sync_retrying)
+                            is PublishRunState.Failed ->
+                                stringResource(
+                                    Res.string.home_sync_failed_count,
+                                    runState.failedFiles
+                                )
+                            else -> pendingCountText(pending)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    // PC-37: a failed run's reason rides under the
+                    // count — for remote-missing files it names them,
+                    // so the card never reports a bare unexplained
+                    // number for a loss the user must know about.
+                    val failedReason = (runState as? PublishRunState.Failed)?.reason
+                    if (!failedReason.isNullOrBlank()) {
+                        Text(
+                            text = failedReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                if (runActive) {
+                    TextButton(onClick = onCancelSync, shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(Res.string.home_sync_cancel))
+                    }
                 }
                 TextButton(onClick = onSyncNow, shapes = ButtonDefaults.shapes()) {
                     Text(stringResource(Res.string.home_sync_now))
@@ -615,6 +698,96 @@ private fun PendingSyncCard(pending: PendingSync, onSyncNow: () -> Unit) {
         }
     }
 }
+
+/**
+ * The sync card's resting and sticky states (PC-33), rendered when
+ * the backlog is zero so Home always carries an honest sync status:
+ * "All synced" after a completed drain, and a failed or stopped run
+ * that stays visible until a later drain completes. The Sync now
+ * button is retained in every state — the surface never disappears.
+ */
+@Composable
+private fun SyncStatusCard(
+    display: SyncCardDisplay,
+    lastFinishedAtMs: Long?,
+    onSyncNow: () -> Unit
+) {
+    val lastRunText = lastFinishedAtMs?.let {
+        stringResource(Res.string.sync_last_run_time, formatSyncLastRun(it))
+    }
+    GroupedList(horizontalPadding = 0.dp) {
+        add {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudSync,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(
+                            when (display) {
+                                is SyncCardDisplay.StickyFailed ->
+                                    Res.string.home_sync_failed
+                                SyncCardDisplay.StickyStopped ->
+                                    Res.string.home_sync_stopped
+                                else -> Res.string.sync_all_done
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    val subtitle = when (display) {
+                        is SyncCardDisplay.StickyFailed -> stringResource(
+                            Res.string.home_sync_failed_count,
+                            display.failedFiles
+                        )
+                        else -> lastRunText
+                    }
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    // PC-37: the sticky failed card carries the run's
+                    // reason too — remote-missing files stay named
+                    // until a later drain completes and replaces the
+                    // outcome.
+                    val stickyReason = (display as? SyncCardDisplay.StickyFailed)?.reason
+                    if (!stickyReason.isNullOrBlank()) {
+                        Text(
+                            text = stickyReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                TextButton(onClick = onSyncNow, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(Res.string.home_sync_now))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun pendingCountText(pending: PendingSync): String =
+    if (pending.files > 0) {
+        pluralStringResource(
+            Res.plurals.home_saving_changes_left,
+            pending.files,
+            pending.files
+        )
+    } else {
+        stringResource(Res.string.home_saving_folder_changes)
+    }
 
 @Composable
 private fun CollectionRow(

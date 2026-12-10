@@ -188,6 +188,16 @@
     <string name="directlook_position">%1$d of %2$d</string>
     <string name="directlook_download_failed">Could not queue the download</string>
 
+    <!-- Desktop notifications (Windows tray balloons) -->
+    <string name="notification_upload_failed">Upload failed</string>
+    <string name="notification_download_failed">Download failed</string>
+    <string name="notification_backup_complete">Backup complete</string>
+    <string name="notification_backup_summary">%1$d of %2$d files backed up</string>
+    <string name="notification_transfers_complete">Transfers finished</string>
+    <string name="notification_transfers_summary">%1$d downloaded, %2$d uploaded</string>
+    <string name="notification_download_complete">Download finished</string>
+    <string name="notification_upload_complete">Upload finished</string>
+
     <!-- Transfer errors -->
     <string name="transfer_error_key_missing">Encryption key missing. Restore it in Settings.</string>
     <string name="transfer_error_no_file_reference">Transfer has no file reference</string>

@@ -6,10 +6,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -131,17 +137,24 @@ fun main() {
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)
+        // F11 (and the players' fullscreen buttons) toggle the whole
+        // window; leaving fullscreen returns to the placement the
+        // window had before — a maximised window stays maximised.
+        var placementBeforeFullscreen by remember {
+            mutableStateOf(WindowPlacement.Floating)
+        }
+        val toggleFullscreen = {
+            if (windowState.placement == WindowPlacement.Fullscreen) {
+                windowState.placement = placementBeforeFullscreen
+            } else {
+                placementBeforeFullscreen = windowState.placement
+                windowState.placement = WindowPlacement.Fullscreen
+            }
+        }
         val fullscreenController = remember {
             FullscreenController(
                 isFullscreen = { windowState.placement == WindowPlacement.Fullscreen },
-                toggle = {
-                    windowState.placement =
-                        if (windowState.placement == WindowPlacement.Fullscreen) {
-                            WindowPlacement.Floating
-                        } else {
-                            WindowPlacement.Fullscreen
-                        }
-                }
+                toggle = toggleFullscreen
             )
         }
         Window(
@@ -152,7 +165,15 @@ fun main() {
             // constant here, never the shared resource.
             title = APP_TITLE,
             icon = painterResource(Res.drawable.app_icon),
-            state = windowState
+            state = windowState,
+            onPreviewKeyEvent = { event ->
+                if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
+                    toggleFullscreen()
+                    true
+                } else {
+                    false
+                }
+            }
         ) {
             window.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
             setSingletonImageLoaderFactory { context ->
