@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +17,8 @@ import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
+import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
+import com.drdisagree.teledrive.presentation.platform.UrlOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import java.io.File
@@ -144,7 +147,11 @@ class ViewerOpenRenderTest {
             runDesktopComposeUiTest(width = 1280, height = 800) {
                 setContent {
                     MaterialTheme {
-                        DesktopPreviewScreen(onBack = {}, viewModel = viewModel)
+                        CompositionLocalProvider(
+                            LocalUrlOpener provides UrlOpener { }
+                        ) {
+                            DesktopPreviewScreen(onBack = {}, viewModel = viewModel)
+                        }
                     }
                 }
                 waitForIdle()
