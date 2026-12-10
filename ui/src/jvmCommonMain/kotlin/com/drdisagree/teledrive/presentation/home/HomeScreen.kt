@@ -166,6 +166,7 @@ import com.drdisagree.teledrive.resources.home_saving_changes_left
 import com.drdisagree.teledrive.resources.home_saving_folder_changes
 import com.drdisagree.teledrive.resources.home_scan_now
 import com.drdisagree.teledrive.resources.home_scanning
+import com.drdisagree.teledrive.resources.home_section_categories
 import com.drdisagree.teledrive.resources.home_section_favorites
 import com.drdisagree.teledrive.resources.common_cancel
 import com.drdisagree.teledrive.resources.common_open
@@ -409,6 +410,16 @@ fun HomeScreen(
                     }
                 }
             }
+            item(key = "categories") {
+                Column(Modifier.animateItem()) {
+                    SectionHeader(stringResource(Res.string.home_section_categories))
+                    Spacer(Modifier.height(8.dp))
+                    CategoryTiles(
+                        slices = state.storage,
+                        onOpenCollection = onOpenCollection
+                    )
+                }
+            }
             if (state.favoriteFolders.isNotEmpty()) {
                 item(key = "favorites") {
                     Column(Modifier.animateItem()) {
@@ -574,7 +585,8 @@ private fun CollectionLinks(
     onOpenTrash: () -> Unit
 ) {
     GroupedList(horizontalPadding = 0.dp) {
-        CollectionType.entries.forEach { collection ->
+        // Category types live in the tiles above, not in this list.
+        CollectionType.entries.filter { it.category == null }.forEach { collection ->
             val visible = when (collection) {
                 CollectionType.ARCHIVED -> showArchived
                 CollectionType.HIDDEN -> showHidden

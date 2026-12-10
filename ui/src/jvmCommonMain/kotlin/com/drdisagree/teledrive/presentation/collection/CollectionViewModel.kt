@@ -93,6 +93,8 @@ class CollectionViewModel(
         CollectionType.AVAILABLE_OFFLINE -> fileRepository.observeAvailableOfflineFolders()
         CollectionType.ARCHIVED -> fileRepository.observeArchivedFolders()
         CollectionType.HIDDEN -> fileRepository.observeHiddenFolders()
+        // Category collections gather files only; folders have no type.
+        else -> flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _allSelected = MutableStateFlow(false)
@@ -110,6 +112,7 @@ class CollectionViewModel(
     }
 
     private fun specFor(sort: Pair<FileSortField, SortDirection>) = FileQuerySpec(
+        categories = listOfNotNull(type.category),
         favoritesOnly = type == CollectionType.FAVORITES,
         availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
         hiddenOnly = type == CollectionType.HIDDEN,
@@ -122,6 +125,7 @@ class CollectionViewModel(
 
     val previewSequence: StateFlow<PreviewSequence> = _sort.map { sort ->
         PreviewSequence(
+            categories = listOfNotNull(type.category),
             favoritesOnly = type == CollectionType.FAVORITES,
             availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
             hiddenOnly = type == CollectionType.HIDDEN,
@@ -133,6 +137,7 @@ class CollectionViewModel(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
         PreviewSequence(
+            categories = listOfNotNull(type.category),
             favoritesOnly = type == CollectionType.FAVORITES,
             availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
             hiddenOnly = type == CollectionType.HIDDEN,
@@ -246,6 +251,10 @@ class CollectionViewModel(
                     if (ids.isNotEmpty()) fileRepository.setFilesHidden(ids, false)
                     folderIds.forEach { fileRepository.setFolderHidden(it, false) }
                 }
+
+                // A file's type is not a membership that can be removed;
+                // the screen hides this action for category collections.
+                else -> Unit
             }
         }
     }

@@ -224,7 +224,8 @@ fun AppNavHost(
                 onOpenFile = { id, sequence ->
                     navController.navigateOnce(sequence.routeFor(id))
                 },
-                onOpenFolder = { navController.navigateOnce(Route.Files(it)) }
+                onOpenFolder = { navController.navigateOnce(Route.Files(it)) },
+                onOpenSearch = { navController.navigateOnce(Route.Search()) }
             )
         }
         composable<Route.NoteEditor> {
