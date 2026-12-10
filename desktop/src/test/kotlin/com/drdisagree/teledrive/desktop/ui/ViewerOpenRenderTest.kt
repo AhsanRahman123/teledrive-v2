@@ -5,7 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.v2.runDesktopComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.lifecycle.SavedStateHandle
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.data.local.dao.FileDao
