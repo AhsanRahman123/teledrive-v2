@@ -25,6 +25,7 @@ import com.drdisagree.teledrive.data.local.FileQueryBuilder
 import com.drdisagree.teledrive.data.local.OffsetRefreshPagingSource
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
+import com.drdisagree.teledrive.data.local.dao.FolderWithCount
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
@@ -53,7 +54,9 @@ import com.drdisagree.teledrive.domain.usecase.FolderCycleCheck
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.net.URI
@@ -221,12 +224,34 @@ class FileRepositoryImpl(
     ): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
             folderDao.observeChildrenWithCountsScoped(parentId, chatId, showHidden, showArchived)
-                .map { list -> list.map { it.toDomain() }.sortedBy(sortField, sortDirection) }
+                .withTotalSizes(chatId)
+                .map { list -> list.sortedBy(sortField, sortDirection) }
         }
 
     /**
-     * Folders carry no size, type or backup state, so those fields fall back to
-     * the name while still honouring the chosen direction.
+     * Attaches recursive total sizes (parity restore, 2026-12-10: folder
+     * rows show counts AND size, as the previous PC app did). Totals are
+     * computed only for the folders actually listed.
+     */
+    private fun Flow<List<FolderWithCount>>.withTotalSizes(
+        chatId: Long?
+    ): Flow<List<DriveFolder>> =
+        flatMapLatest { list ->
+            val ids = list.map { it.folder.id }
+            val totalsFlow = if (ids.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                folderDao.observeFolderTotalSizesForRoots(chatId, ids)
+            }
+            totalsFlow.map { sizes ->
+                val totals = sizes.associate { it.folderId to it.totalBytes }
+                list.map { it.toDomain().copy(totalSizeBytes = totals[it.folder.id] ?: 0L) }
+            }
+        }.distinctUntilChanged()
+
+    /**
+     * Folders carry a recursive total size; type and backup state fall back
+     * to the name while still honouring the chosen direction.
      */
     private fun List<DriveFolder>.sortedBy(
         field: FileSortField,
@@ -235,7 +260,7 @@ class FileRepositoryImpl(
         val ordered = when (field) {
             FileSortField.DATE_MODIFIED -> sortedBy { it.modifiedAt }
             FileSortField.DATE_ADDED -> sortedBy { it.createdAt }
-            FileSortField.SIZE -> sortedBy { it.fileCount + it.folderCount }
+            FileSortField.SIZE -> sortedBy { it.totalSizeBytes }
             else -> sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
         }
         return if (direction == SortDirection.ASCENDING) ordered else ordered.reversed()
@@ -253,7 +278,7 @@ class FileRepositoryImpl(
                 showHidden = showHidden,
                 showArchived = showArchived,
                 limit = FOLDER_SEARCH_LIMIT
-            ).map { list -> list.map { it.toDomain() } }
+            ).withTotalSizes(chatId)
         }
 
     override fun observeStorageByCategory(): Flow<List<StorageSlice>> =

@@ -47,6 +47,12 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TableRows
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Download
@@ -170,7 +176,9 @@ import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
+import com.drdisagree.teledrive.presentation.components.FileDetailsItem
 import com.drdisagree.teledrive.presentation.components.FileListItem
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.FolderGridItem
 import com.drdisagree.teledrive.presentation.components.FolderInfoSheet
 import com.drdisagree.teledrive.presentation.components.FolderPickerDialog
@@ -218,6 +226,8 @@ import com.drdisagree.teledrive.resources.common_organize
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
+import com.drdisagree.teledrive.resources.common_deselect_all
+import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.common_share
@@ -264,6 +274,11 @@ import com.drdisagree.teledrive.resources.files_share_destination_confirm
 import com.drdisagree.teledrive.resources.files_share_destination_title
 import com.drdisagree.teledrive.resources.files_show_in_file_manager
 import com.drdisagree.teledrive.resources.files_sort
+import com.drdisagree.teledrive.resources.files_change_view
+import com.drdisagree.teledrive.resources.files_invert_selection
+import com.drdisagree.teledrive.resources.files_view_details
+import com.drdisagree.teledrive.resources.files_view_grid
+import com.drdisagree.teledrive.resources.files_view_list
 import com.drdisagree.teledrive.resources.info_details
 import com.drdisagree.teledrive.resources.note_edit_action
 import com.drdisagree.teledrive.resources.nav_files
@@ -298,6 +313,9 @@ fun FilesScreen(
     viewModel: FilesViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectionModeEnabled by viewModel.selectionModeEnabled.collectAsStateWithLifecycle()
+    // Select button enters selection mode before anything is selected.
+    val inSelectionMode = state.selectionMode || selectionModeEnabled
     val itemTags by viewModel.itemTags.collectAsStateWithLifecycle()
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
     val batchRenameTargets by viewModel.batchRenameTargets.collectAsStateWithLifecycle()
@@ -440,7 +458,7 @@ fun FilesScreen(
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val chord = event.toChord() ?: return@onPreviewKeyEvent false
-                    when (shortcutBindings.entries.firstOrNull { it.value == chord }?.key) {
+                    when (ShortcutCatalog.commandForChord(shortcutBindings, chord)) {
                         ShortcutCatalog.UNDO_FILE_OPERATION -> {
                             viewModel.undo()
                             true
@@ -458,7 +476,7 @@ fun FilesScreen(
             Scaffold(
                 snackbarHost = {},
                 topBar = {
-                    if (state.selectionMode) {
+                    if (inSelectionMode) {
                         TopAppBar(
                             colors = liftedTopAppBarColors(lifted),
                             title = {
@@ -496,6 +514,17 @@ fun FilesScreen(
                                         } else {
                                             stringResource(Res.string.common_select_all)
                                         }
+                                    )
+                                }
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_invert_selection),
+                                    onClick = viewModel::invertSelection
+                                ) {
+                                    Icon(
+                                        Icons.Filled.SwapHoriz,
+                                        contentDescription = stringResource(
+                                            Res.string.files_invert_selection
+                                        )
                                     )
                                 }
                                 IconButton(onClick = { showMovePicker = true }) {
@@ -842,6 +871,81 @@ fun FilesScreen(
                                         contentDescription = stringResource(Res.string.files_new_folder)
                                     )
                                 }
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.common_select),
+                                    onClick = viewModel::startSelectionMode
+                                ) {
+                                    Icon(
+                                        Icons.Filled.CheckBoxOutlineBlank,
+                                        contentDescription = stringResource(Res.string.common_select)
+                                    )
+                                }
+                                TooltipIconButton(
+                                    tooltip = stringResource(
+                                        if (allSelected) Res.string.common_deselect_all
+                                        else Res.string.common_select_all
+                                    ),
+                                    onClick = {
+                                        if (allSelected) viewModel.clearSelection()
+                                        else viewModel.selectAll()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (allSelected) {
+                                            Icons.Filled.Deselect
+                                        } else {
+                                            Icons.Filled.SelectAll
+                                        },
+                                        contentDescription = stringResource(
+                                            if (allSelected) Res.string.common_deselect_all
+                                            else Res.string.common_select_all
+                                        )
+                                    )
+                                }
+                                // Change view (parity restore): Grid / List /
+                                // Details as visible buttons, current mode tinted.
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_view_grid),
+                                    onClick = { viewModel.setViewMode(ViewMode.GRID) }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.GridView,
+                                        contentDescription = stringResource(Res.string.files_view_grid),
+                                        tint = if (state.viewMode == ViewMode.GRID) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_view_list),
+                                    onClick = { viewModel.setViewMode(ViewMode.LIST) }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ViewList,
+                                        contentDescription = stringResource(Res.string.files_view_list),
+                                        tint = if (state.viewMode == ViewMode.LIST) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_view_details),
+                                    onClick = { viewModel.setViewMode(ViewMode.DETAILS) }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.TableRows,
+                                        contentDescription = stringResource(Res.string.files_view_details),
+                                        tint = if (state.viewMode == ViewMode.DETAILS) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
                                 IconButton(onClick = { showSortMenu = true }) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Sort,
@@ -994,7 +1098,8 @@ fun FilesScreen(
                                 onRequestTrash = { confirmTrash = true },
                                 onBack = onBack,
                                 viewModel = viewModel,
-                                itemTags = itemTags
+                                itemTags = itemTags,
+                                selectionMode = inSelectionMode
                             )
                         }
                     }
@@ -1314,7 +1419,8 @@ private fun FilesContent(
     onRequestTrash: () -> Unit,
     onBack: (() -> Unit)?,
     viewModel: FilesViewModel,
-    itemTags: Map<TagItemRef, com.drdisagree.teledrive.domain.model.TagColour>
+    itemTags: Map<TagItemRef, com.drdisagree.teledrive.domain.model.TagColour>,
+    selectionMode: Boolean = state.selectionMode
 ) {
     val columns = if (state.viewMode == ViewMode.GRID) state.gridSize else 1
     val keyboard = rememberKeyboardCollection(gridState, columns)
@@ -1326,7 +1432,7 @@ private fun FilesContent(
             files.peek(index - state.folders.size)?.let { viewModel.toggleSelection(it.id) }
         }
     }
-    val selectIfNone: (Int) -> Unit = { index -> if (!state.selectionMode) toggleAt(index) }
+    val selectIfNone: (Int) -> Unit = { index -> if (!selectionMode) toggleAt(index) }
     // DirectLook (spec Part 4): where the shell provides an opener
     // (desktop), Space on a file opens the instant preview over this
     // folder instead of toggling the selection. Folders are not
@@ -1390,7 +1496,7 @@ private fun FilesContent(
         },
         onPaste = viewModel::paste,
         onBack = onBack,
-        onClear = if (state.selectionMode) viewModel::clearSelection else null
+        onClear = if (selectionMode) viewModel::clearSelection else null
     )
     val dragSelect = rememberDragSelect(
         gridState = gridState,
@@ -1443,11 +1549,11 @@ private fun FilesContent(
                 FolderGridItem(
                     folder = folder,
                     selected = folderSelected,
-                    selectionMode = state.selectionMode,
+                    selectionMode = selectionMode,
                     tagColor = itemTags[TagItemRef(TagItemKind.FOLDER, folder.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
-                        if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
+                        if (selectionMode) viewModel.toggleFolderSelection(folder.id)
                         else onOpenFolder(folder.id)
                     },
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
@@ -1461,11 +1567,11 @@ private fun FilesContent(
                 FolderRow(
                     folder = folder,
                     selected = folderSelected,
-                    selectionMode = state.selectionMode,
+                    selectionMode = selectionMode,
                     tagColor = itemTags[TagItemRef(TagItemKind.FOLDER, folder.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     onClick = {
-                        if (state.selectionMode) viewModel.toggleFolderSelection(folder.id)
+                        if (selectionMode) viewModel.toggleFolderSelection(folder.id)
                         else onOpenFolder(folder.id)
                     },
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
@@ -1489,11 +1595,38 @@ private fun FilesContent(
                 FileGridItem(
                     file = file,
                     selected = selected,
-                    selectionMode = state.selectionMode,
+                    selectionMode = selectionMode,
                     tagColor = itemTags[TagItemRef(TagItemKind.FILE, file.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
-                        if (state.selectionMode) viewModel.toggleSelection(file.id)
+                        if (selectionMode) viewModel.toggleSelection(file.id)
+                        else onOpenFile(
+                            file.id,
+                            PreviewSequence(
+                                folderId = state.folderId,
+                                filterByFolder = true,
+                                sortField = state.sortField,
+                                sortDirection = state.sortDirection
+                            )
+                        )
+                    },
+                    onLongClick = { viewModel.toggleSelection(file.id) },
+                    modifier = Modifier
+                        .keyboardCollectionItem(keyboard, state.folders.size + index)
+                        .animateItem()
+                        .focusHighlight(highlighted)
+                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
+                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                )
+            } else if (state.viewMode == ViewMode.DETAILS) {
+                FileDetailsItem(
+                    file = file,
+                    selected = selected,
+                    selectionMode = selectionMode,
+                    tagColor = itemTags[TagItemRef(TagItemKind.FILE, file.id)]?.let { Color(it.argb) },
+                    onToggleSelection = { viewModel.toggleSelection(file.id) },
+                    onClick = {
+                        if (selectionMode) viewModel.toggleSelection(file.id)
                         else onOpenFile(
                             file.id,
                             PreviewSequence(
@@ -1516,11 +1649,11 @@ private fun FilesContent(
                 FileListItem(
                     file = file,
                     selected = selected,
-                    selectionMode = state.selectionMode,
+                    selectionMode = selectionMode,
                     tagColor = itemTags[TagItemRef(TagItemKind.FILE, file.id)]?.let { Color(it.argb) },
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
                     onClick = {
-                        if (state.selectionMode) viewModel.toggleSelection(file.id)
+                        if (selectionMode) viewModel.toggleSelection(file.id)
                         else onOpenFile(
                             file.id,
                             PreviewSequence(

@@ -2,6 +2,8 @@ package com.drdisagree.teledrive.presentation.settings
 
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +41,26 @@ import androidx.compose.ui.input.key.type
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.resources.keyboard_clear
+import com.drdisagree.teledrive.resources.transfers_resume
+import com.drdisagree.teledrive.resources.transfers_publish_now
+import com.drdisagree.teledrive.resources.transfers_pause
+import com.drdisagree.teledrive.resources.transfers_clear_finished
+import com.drdisagree.teledrive.resources.transfers
+import com.drdisagree.teledrive.resources.nav_settings
+import com.drdisagree.teledrive.resources.nav_offline
+import com.drdisagree.teledrive.resources.nav_home
+import com.drdisagree.teledrive.resources.nav_gallery
+import com.drdisagree.teledrive.resources.nav_files
+import com.drdisagree.teledrive.resources.keyboard_go_to
+import com.drdisagree.teledrive.resources.keyboard_command_toggle_split
+import com.drdisagree.teledrive.resources.keyboard_command_open_search
+import com.drdisagree.teledrive.resources.keyboard_category_transfers
+import com.drdisagree.teledrive.resources.keyboard_category_navigation
+import com.drdisagree.teledrive.resources.keyboard_category_general
+import com.drdisagree.teledrive.resources.keyboard_add_binding
+import com.drdisagree.teledrive.resources.collection_hidden_title
+import com.drdisagree.teledrive.resources.collection_favorites_title
+import com.drdisagree.teledrive.resources.collection_archived_title
 import com.drdisagree.teledrive.resources.keyboard_command_close_tab
 import com.drdisagree.teledrive.resources.keyboard_command_new_tab
 import com.drdisagree.teledrive.resources.keyboard_command_open_palette
@@ -283,6 +305,7 @@ import com.drdisagree.teledrive.resources.theme_dark
 import com.drdisagree.teledrive.resources.theme_labels
 import com.drdisagree.teledrive.resources.theme_light
 import com.drdisagree.teledrive.resources.theme_system
+import com.drdisagree.teledrive.resources.trash
 import com.drdisagree.teledrive.resources.trash_clear_labels
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.domain.model.AppTheme
@@ -1620,6 +1643,7 @@ private fun playbackLanguageOptions(noPreference: String): List<Pair<String, Str
  * resettable; chords claimed by two commands are shown as conflicts.
  */
 @Composable
+@Composable
 private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
     val effective = remember(prefs.shortcutOverrides) {
@@ -1628,12 +1652,50 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
     val conflicts = remember(effective) { ShortcutCatalog.conflicts(effective) }
     val labels = mapOf(
         ShortcutCatalog.OPEN_PALETTE to stringResource(Res.string.keyboard_command_open_palette),
+        ShortcutCatalog.OPEN_SEARCH to stringResource(Res.string.keyboard_command_open_search),
         ShortcutCatalog.NEW_TAB to stringResource(Res.string.keyboard_command_new_tab),
         ShortcutCatalog.CLOSE_TAB to stringResource(Res.string.keyboard_command_close_tab),
         ShortcutCatalog.REOPEN_CLOSED_TAB to
             stringResource(Res.string.keyboard_command_reopen_closed_tab),
+        ShortcutCatalog.TOGGLE_SPLIT_VIEW to
+            stringResource(Res.string.keyboard_command_toggle_split),
         ShortcutCatalog.UNDO_FILE_OPERATION to stringResource(Res.string.keyboard_command_undo),
-        ShortcutCatalog.REDO_FILE_OPERATION to stringResource(Res.string.keyboard_command_redo)
+        ShortcutCatalog.REDO_FILE_OPERATION to stringResource(Res.string.keyboard_command_redo),
+        ShortcutCatalog.NAV_HOME to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.nav_home)),
+        ShortcutCatalog.NAV_FILES to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.nav_files)),
+        ShortcutCatalog.NAV_FAVORITES to stringResource(
+            Res.string.keyboard_go_to,
+            stringResource(Res.string.collection_favorites_title)
+        ),
+        ShortcutCatalog.NAV_OFFLINE to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.nav_offline)),
+        ShortcutCatalog.NAV_ARCHIVED to stringResource(
+            Res.string.keyboard_go_to,
+            stringResource(Res.string.collection_archived_title)
+        ),
+        ShortcutCatalog.NAV_HIDDEN to stringResource(
+            Res.string.keyboard_go_to,
+            stringResource(Res.string.collection_hidden_title)
+        ),
+        ShortcutCatalog.NAV_TRANSFERS to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.transfers)),
+        ShortcutCatalog.NAV_TRASH to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.trash)),
+        ShortcutCatalog.NAV_GALLERY to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.nav_gallery)),
+        ShortcutCatalog.NAV_SETTINGS to
+            stringResource(Res.string.keyboard_go_to, stringResource(Res.string.nav_settings)),
+        ShortcutCatalog.NAV_CHANNELS to stringResource(
+            Res.string.keyboard_go_to,
+            stringResource(Res.string.common_storage_channels)
+        ),
+        ShortcutCatalog.TRANSFERS_PAUSE_ALL to stringResource(Res.string.transfers_pause),
+        ShortcutCatalog.TRANSFERS_RESUME_ALL to stringResource(Res.string.transfers_resume),
+        ShortcutCatalog.TRANSFERS_CLEAR_FINISHED to
+            stringResource(Res.string.transfers_clear_finished),
+        ShortcutCatalog.TRANSFERS_PUBLISH_NOW to stringResource(Res.string.transfers_publish_now)
     )
     var query by remember { mutableStateOf("") }
     var recordingId by remember { mutableStateOf<String?>(null) }
@@ -1650,109 +1712,168 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
-        SettingsGroup {
-            visible.forEach { command ->
-                add {
-                    val chord = effective[command.id]
-                    val conflictNames = chord?.let { conflicts[it] }
-                        ?.filter { it != command.id }
-                        ?.mapNotNull { labels[it] }
-                        .orEmpty()
-                    val recording = recordingId == command.id
-                    val focusRequester = remember(command.id) { FocusRequester() }
-                    LaunchedEffect(recording) {
-                        if (recording) focusRequester.requestFocus()
+        ShortcutCatalog.Category.entries.forEach { category ->
+            val inCategory = visible.filter { it.category == category }
+            if (inCategory.isEmpty()) return@forEach
+            Text(
+                text = stringResource(
+                    when (category) {
+                        ShortcutCatalog.Category.GENERAL -> Res.string.keyboard_category_general
+                        ShortcutCatalog.Category.NAVIGATION ->
+                            Res.string.keyboard_category_navigation
+                        ShortcutCatalog.Category.TRANSFERS ->
+                            Res.string.keyboard_category_transfers
                     }
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp)
+            )
+            SettingsGroup {
+                inCategory.forEach { command ->
+                    add {
+                        val chords = effective[command.id].orEmpty()
+                        val conflictNames = chords
+                            .flatMap { conflicts[it].orEmpty() }
+                            .filter { it != command.id }
+                            .distinct()
+                            .mapNotNull { labels[it] }
+                        val recording = recordingId == command.id
+                        val focusRequester = remember(command.id) { FocusRequester() }
+                        LaunchedEffect(recording) {
+                            if (recording) focusRequester.requestFocus()
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = labels[command.id] ?: command.id,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f)
+                                style = MaterialTheme.typography.bodyLarge
                             )
-                            Box(
-                                modifier = Modifier
-                                    .focusRequester(focusRequester)
-                                    .focusable()
-                                    .onPreviewKeyEvent { event ->
-                                        if (!recording || event.type != KeyEventType.KeyDown) {
-                                            false
-                                        } else if (event.key == Key.Escape) {
-                                            recordingId = null
-                                            true
-                                        } else {
-                                            val captured = event.toChord()
-                                            if (captured == null) {
-                                                false
-                                            } else {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (chords.isEmpty() && !recording) {
+                                    Text(
+                                        text = stringResource(Res.string.keyboard_unassigned),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                chords.forEach { chord ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .border(
+                                                1.dp,
+                                                if (conflictNames.isNotEmpty()) {
+                                                    MaterialTheme.colorScheme.error
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline
+                                                },
+                                                MaterialTheme.shapes.small
+                                            )
+                                            .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = chord.display(),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        IconButton(
+                                            onClick = {
                                                 viewModel.update { current ->
                                                     current.copy(
                                                         shortcutOverrides =
-                                                        ShortcutCatalog.withOverride(
+                                                        ShortcutCatalog.withRemovedBinding(
                                                             current.shortcutOverrides,
                                                             command.id,
-                                                            captured
+                                                            chord
                                                         )
                                                     )
                                                 }
-                                                recordingId = null
-                                                true
-                                            }
-                                        }
-                                    }
-                                    .border(
-                                        1.dp,
-                                        if (conflictNames.isNotEmpty()) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.outline
-                                        },
-                                        MaterialTheme.shapes.small
-                                    )
-                                    .clickable { recordingId = command.id }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = when {
-                                        recording -> stringResource(Res.string.keyboard_press_key)
-                                        chord != null -> chord.display()
-                                        else -> stringResource(Res.string.keyboard_unassigned)
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                            if (chord != null) {
-                                TextButton(
-                                    onClick = {
-                                        viewModel.update { current ->
-                                            current.copy(
-                                                shortcutOverrides = ShortcutCatalog.withOverride(
-                                                    current.shortcutOverrides, command.id, null
-                                                )
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription =
+                                                stringResource(Res.string.keyboard_clear),
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
                                     }
-                                ) { Text(stringResource(Res.string.keyboard_clear)) }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .focusRequester(focusRequester)
+                                        .focusable()
+                                        .onPreviewKeyEvent { event ->
+                                            if (!recording || event.type != KeyEventType.KeyDown) {
+                                                false
+                                            } else if (event.key == Key.Escape) {
+                                                recordingId = null
+                                                true
+                                            } else {
+                                                val captured = event.toChord()
+                                                if (captured == null) {
+                                                    false
+                                                } else {
+                                                    viewModel.update { current ->
+                                                        current.copy(
+                                                            shortcutOverrides =
+                                                            ShortcutCatalog.withAddedBinding(
+                                                                current.shortcutOverrides,
+                                                                command.id,
+                                                                captured
+                                                            )
+                                                        )
+                                                    }
+                                                    recordingId = null
+                                                    true
+                                                }
+                                            }
+                                        }
+                                        .border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            MaterialTheme.shapes.small
+                                        )
+                                        .clickable { recordingId = command.id }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (recording) {
+                                            stringResource(Res.string.keyboard_press_key)
+                                        } else {
+                                            "+ " + stringResource(Res.string.keyboard_add_binding)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
-                        }
-                        if (conflictNames.isNotEmpty()) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.keyboard_conflict,
-                                    conflictNames.joinToString(", ")
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            if (conflictNames.isNotEmpty()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = stringResource(
+                                        Res.string.keyboard_conflict,
+                                        conflictNames.joinToString(", ")
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(12.dp))
         TextButton(
             onClick = { viewModel.update { it.copy(shortcutOverrides = "") } }
         ) { Text(stringResource(Res.string.keyboard_reset_all)) }

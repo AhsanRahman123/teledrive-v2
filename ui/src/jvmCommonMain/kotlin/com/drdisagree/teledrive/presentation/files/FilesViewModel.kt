@@ -22,6 +22,7 @@ import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.domain.model.TagColour
 import com.drdisagree.teledrive.domain.model.TagItemKind
 import com.drdisagree.teledrive.domain.model.TagItemRef
@@ -501,6 +502,18 @@ class FilesViewModel(
         rangeBase = null
         rangeSelectionActive = false
         refreshSelectionMode()
+    }
+
+    /** Change-view buttons (Grid/List/Details), remembered per folder. */
+    fun setViewMode(mode: ViewMode) = updatePrefs { prefs ->
+        val current = effectiveView(prefs)
+        prefs.copy(
+            folderViewMemory = FolderViewMemory.withEntry(
+                prefs.folderViewMemory,
+                folderId,
+                current.copy(viewMode = mode)
+            )
+        )
     }
 
     fun zoomIn() = applyZoom(GridZoomLevel::zoomedIn)
@@ -1035,7 +1048,7 @@ class FilesViewModel(
     }
 
     /** The shortcut registry in force, for the Files key dispatch (Part 2). */
-    val shortcutBindings: StateFlow<Map<String, KeyChord?>> =
+    val shortcutBindings: StateFlow<Map<String, List<KeyChord>>> =
         settingsRepository.preferences
             .map { ShortcutCatalog.effective(it.shortcutOverrides) }
             .stateIn(

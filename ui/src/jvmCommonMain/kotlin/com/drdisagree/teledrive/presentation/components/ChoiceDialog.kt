@@ -1,11 +1,14 @@
 package com.drdisagree.teledrive.presentation.components
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -16,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,8 +42,19 @@ fun <T> ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
-                options.forEach { (value, label) ->
+            // Scrollable and height-capped: long lists (the 17 playback
+            // languages) used to overflow the dialog with the entries
+            // below the fold unreachable (2026-12-10 test finding).
+            val listState = rememberLazyListState()
+            val selectedIndex = options.indexOfFirst { it.first == selected }
+            LaunchedEffect(Unit) {
+                if (selectedIndex > 0) listState.scrollToItem(selectedIndex)
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.heightIn(max = 420.dp)
+            ) {
+                items(options) { (value, label) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

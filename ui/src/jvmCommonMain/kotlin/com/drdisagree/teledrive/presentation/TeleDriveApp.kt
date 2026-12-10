@@ -75,6 +75,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.intl.LocaleList
@@ -675,9 +677,15 @@ private fun MainScaffold(
             val chord = event.toChord() ?: return@onPreviewKeyEvent false
             // Dispatch through the remappable registry (Part 2). The
             // palette also keeps its second named surface, Ctrl+Shift+P.
-            when (shortcutMap.entries.firstOrNull { it.value == chord }?.key) {
+            // Every catalogue command dispatches here (2026-12-10: the
+            // full operation list is bindable, several keys per command).
+            when (ShortcutCatalog.commandForChord(shortcutMap, chord)) {
                 ShortcutCatalog.OPEN_PALETTE -> {
                     showPalette = true
+                    true
+                }
+                ShortcutCatalog.OPEN_SEARCH -> {
+                    navController.navigateOnce(Route.Search())
                     true
                 }
                 ShortcutCatalog.NEW_TAB -> {
@@ -690,6 +698,70 @@ private fun MainScaffold(
                 }
                 ShortcutCatalog.REOPEN_CLOSED_TAB -> {
                     reopenClosedTab()
+                    true
+                }
+                ShortcutCatalog.TOGGLE_SPLIT_VIEW -> {
+                    splitOpen = !splitOpen
+                    true
+                }
+                ShortcutCatalog.NAV_HOME -> {
+                    navigateTopLevel(navController, TopLevelDestination.HOME)
+                    true
+                }
+                ShortcutCatalog.NAV_FILES -> {
+                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    true
+                }
+                ShortcutCatalog.NAV_FAVORITES -> {
+                    navigateTopLevel(navController, TopLevelDestination.FAVORITES)
+                    true
+                }
+                ShortcutCatalog.NAV_OFFLINE -> {
+                    navigateTopLevel(navController, TopLevelDestination.OFFLINE)
+                    true
+                }
+                ShortcutCatalog.NAV_ARCHIVED -> {
+                    navigateTopLevel(navController, TopLevelDestination.ARCHIVED)
+                    true
+                }
+                ShortcutCatalog.NAV_HIDDEN -> {
+                    navigateTopLevel(navController, TopLevelDestination.HIDDEN)
+                    true
+                }
+                ShortcutCatalog.NAV_TRANSFERS -> {
+                    navigateTopLevel(navController, TopLevelDestination.TRANSFERS)
+                    true
+                }
+                ShortcutCatalog.NAV_TRASH -> {
+                    navigateTopLevel(navController, TopLevelDestination.TRASH)
+                    true
+                }
+                ShortcutCatalog.NAV_GALLERY -> {
+                    navigateTopLevel(navController, TopLevelDestination.GALLERY)
+                    true
+                }
+                ShortcutCatalog.NAV_SETTINGS -> {
+                    navigateTopLevel(navController, TopLevelDestination.SETTINGS)
+                    true
+                }
+                ShortcutCatalog.NAV_CHANNELS -> {
+                    navController.navigateOnce(Route.Channels)
+                    true
+                }
+                ShortcutCatalog.TRANSFERS_PAUSE_ALL -> {
+                    paletteScope.launch { transferRepository.pauseAll() }
+                    true
+                }
+                ShortcutCatalog.TRANSFERS_RESUME_ALL -> {
+                    paletteScope.launch { transferRepository.resumeAll() }
+                    true
+                }
+                ShortcutCatalog.TRANSFERS_CLEAR_FINISHED -> {
+                    paletteScope.launch { transferRepository.clearFinished() }
+                    true
+                }
+                ShortcutCatalog.TRANSFERS_PUBLISH_NOW -> {
+                    publishScheduler.kick()
                     true
                 }
                 else -> if (chord == PALETTE_ALIAS_CHORD) {
@@ -988,18 +1060,30 @@ internal fun ShellTabStrip(
                     },
                     modifier = Modifier
                         .padding(end = 4.dp)
+                        .semantics {
+                            contentDescription = "shell-tab-chip"
+                        }
                         .clickable { onActivate(tab) }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
+                        // Symmetric padding when there is no close button, so
+                        // the label sits in the middle of its chip instead of
+                        // hugging the left corner (2026-12-10 test finding).
+                        modifier = Modifier.padding(
+                            start = 12.dp,
+                            end = if (tabs.size > 1) 2.dp else 12.dp,
+                            top = 5.dp,
+                            bottom = 5.dp
+                        )
                     ) {
                         Text(
                             text = shellTabLabel(tab, folderNames),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.widthIn(max = 180.dp)
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.widthIn(min = 48.dp, max = 180.dp)
                         )
                         if (tabs.size > 1) {
                             IconButton(

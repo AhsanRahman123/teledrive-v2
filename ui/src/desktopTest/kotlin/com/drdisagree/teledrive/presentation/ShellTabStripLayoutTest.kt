@@ -71,4 +71,37 @@ class ShellTabStripLayoutTest {
         onNodeWithText("A very long folder name number 1 that keeps going and going")
             .assertIsDisplayed()
     }
+
+    /**
+     * 2026-12-10 test finding: with a single tab (no close button) the
+     * label hugged the left corner of its chip. The label must be
+     * centered in the chip.
+     */
+    @Test
+    fun singleTabLabelIsCenteredInItsChip() =
+        runDesktopComposeUiTest(width = 800, height = 200) {
+            setContent {
+                MaterialTheme {
+                    ShellTabStrip(
+                        tabs = listOf(ShellTab(1L, Route.Home)),
+                        activeTabId = 1L,
+                        folderNames = emptyMap(),
+                        splitOpen = false,
+                        onActivate = {},
+                        onClose = {},
+                        onNew = {},
+                        onToggleSplit = {}
+                    )
+                }
+            }
+            val chip = onNodeWithContentDescription("shell-tab-chip", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val label = onNodeWithText("Home", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val chipCenter = (chip.left + chip.right) / 2f
+            val labelCenter = (label.left + label.right) / 2f
+            assert(kotlin.math.abs(chipCenter - labelCenter) <= 2f) {
+                "Tab label not centered: chip=$chip label=$label"
+            }
+        }
 }

@@ -11,8 +11,10 @@ package com.drdisagree.teledrive.domain.model
  * detection — is pure data here so it is testable without a UI.
  *
  * Overrides ride in one preferences string: one `commandId=chord` line
- * per changed command, `commandId=` (empty chord) for a command the
- * user cleared. Commands absent from the string use their default.
+ * per binding (a command may carry several bindings — Pranto's
+ * 2026-12-10 ask: add as many commands/bindings as he wants), and
+ * `commandId=` (empty chord) for a command the user cleared entirely.
+ * Commands absent from the string use their default.
  */
 data class KeyChord(
     val key: String,
@@ -66,62 +68,156 @@ object ShortcutCatalog {
     const val REOPEN_CLOSED_TAB = "reopen-closed-tab"
     const val UNDO_FILE_OPERATION = "undo-file-operation"
     const val REDO_FILE_OPERATION = "redo-file-operation"
+    const val TOGGLE_SPLIT_VIEW = "toggle-split-view"
+    const val OPEN_SEARCH = "open-search"
 
-    data class Command(val id: String, val default: KeyChord?)
+    const val NAV_HOME = "nav-home"
+    const val NAV_FILES = "nav-files"
+    const val NAV_FAVORITES = "nav-favorites"
+    const val NAV_OFFLINE = "nav-offline"
+    const val NAV_ARCHIVED = "nav-archived"
+    const val NAV_HIDDEN = "nav-hidden"
+    const val NAV_TRANSFERS = "nav-transfers"
+    const val NAV_TRASH = "nav-trash"
+    const val NAV_GALLERY = "nav-gallery"
+    const val NAV_SETTINGS = "nav-settings"
+    const val NAV_CHANNELS = "nav-channels"
 
-    /** Every command the shell dispatches through this registry. */
+    const val TRANSFERS_PAUSE_ALL = "transfers-pause-all"
+    const val TRANSFERS_RESUME_ALL = "transfers-resume-all"
+    const val TRANSFERS_CLEAR_FINISHED = "transfers-clear-finished"
+    const val TRANSFERS_PUBLISH_NOW = "transfers-publish-now"
+
+    enum class Category { GENERAL, NAVIGATION, TRANSFERS }
+
+    data class Command(
+        val id: String,
+        val default: KeyChord?,
+        val category: Category = Category.GENERAL
+    )
+
+    /**
+     * Every operation the shell dispatches through this registry. New
+     * commands start unassigned — Pranto binds the keys he wants, as
+     * many per command as he wants, in Settings > Keyboard shortcuts.
+     */
     val commands: List<Command> = listOf(
         Command(OPEN_PALETTE, KeyChord("K", ctrl = true)),
+        Command(OPEN_SEARCH, KeyChord("F", ctrl = true)),
         Command(NEW_TAB, KeyChord("T", ctrl = true)),
         Command(CLOSE_TAB, KeyChord("W", ctrl = true)),
         Command(REOPEN_CLOSED_TAB, KeyChord("T", ctrl = true, shift = true)),
+        Command(TOGGLE_SPLIT_VIEW, null),
         Command(UNDO_FILE_OPERATION, KeyChord("Z", ctrl = true)),
-        Command(REDO_FILE_OPERATION, KeyChord("Z", ctrl = true, shift = true))
+        Command(REDO_FILE_OPERATION, KeyChord("Z", ctrl = true, shift = true)),
+        Command(NAV_HOME, null, Category.NAVIGATION),
+        Command(NAV_FILES, null, Category.NAVIGATION),
+        Command(NAV_FAVORITES, null, Category.NAVIGATION),
+        Command(NAV_OFFLINE, null, Category.NAVIGATION),
+        Command(NAV_ARCHIVED, null, Category.NAVIGATION),
+        Command(NAV_HIDDEN, null, Category.NAVIGATION),
+        Command(NAV_TRANSFERS, null, Category.NAVIGATION),
+        Command(NAV_TRASH, null, Category.NAVIGATION),
+        Command(NAV_GALLERY, null, Category.NAVIGATION),
+        Command(NAV_SETTINGS, null, Category.NAVIGATION),
+        Command(NAV_CHANNELS, null, Category.NAVIGATION),
+        Command(TRANSFERS_PAUSE_ALL, null, Category.TRANSFERS),
+        Command(TRANSFERS_RESUME_ALL, null, Category.TRANSFERS),
+        Command(TRANSFERS_CLEAR_FINISHED, null, Category.TRANSFERS),
+        Command(TRANSFERS_PUBLISH_NOW, null, Category.TRANSFERS)
     )
 
     fun defaultFor(commandId: String): KeyChord? =
         commands.firstOrNull { it.id == commandId }?.default
 
-    /** The binding in force for every command: overrides over defaults. */
-    fun effective(overridesEncoded: String): Map<String, KeyChord?> {
+    /**
+     * The bindings in force for every command: the user's override
+     * lines when present (possibly several, possibly none when
+     * cleared), otherwise the single default.
+     */
+    fun effective(overridesEncoded: String): Map<String, List<KeyChord>> {
         val overrides = decodeOverrides(overridesEncoded)
         return commands.associate { command ->
-            command.id to if (command.id in overrides) overrides[command.id] else command.default
+            command.id to if (command.id in overrides) {
+                overrides.getValue(command.id)
+            } else {
+                listOfNotNull(command.default)
+            }
         }
     }
 
-    /** Chords claimed by more than one command — the conflicts the Settings page shows. */
-    fun conflicts(effective: Map<String, KeyChord?>): Map<KeyChord, List<String>> =
-        effective.entries
-            .filter { it.value != null }
-            .groupBy { it.value!! }
-            .filterValues { it.size > 1 }
-            .mapValues { (_, entries) -> entries.map { it.key } }
+    /** The command a chord triggers, or null. First match wins. */
+    fun commandForChord(effective: Map<String, List<KeyChord>>, chord: KeyChord): String? =
+        effective.entries.firstOrNull { chord in it.value }?.key
 
-    /** Returns [overridesEncoded] with [commandId] set to [chord] (null clears the binding). */
-    fun withOverride(overridesEncoded: String, commandId: String, chord: KeyChord?): String {
+    /** Chords claimed by more than one command — the conflicts the Settings page shows. */
+    fun conflicts(effective: Map<String, List<KeyChord>>): Map<KeyChord, List<String>> =
+        effective.entries
+            .flatMap { (id, chords) -> chords.map { it to id } }
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.distinct().size > 1 }
+            .mapValues { (_, ids) -> ids.distinct() }
+
+    /** Adds [chord] as an extra binding for [commandId]. */
+    fun withAddedBinding(
+        overridesEncoded: String,
+        commandId: String,
+        chord: KeyChord
+    ): String {
+        val current = effective(overridesEncoded)[commandId].orEmpty()
+        if (chord in current) return overridesEncoded
+        return withBindings(overridesEncoded, commandId, current + chord)
+    }
+
+    /** Removes [chord] from [commandId]'s bindings. */
+    fun withRemovedBinding(
+        overridesEncoded: String,
+        commandId: String,
+        chord: KeyChord
+    ): String {
+        val current = effective(overridesEncoded)[commandId].orEmpty()
+        return withBindings(overridesEncoded, commandId, current - chord)
+    }
+
+    /** Replaces [commandId]'s bindings with exactly [chords] (empty clears it). */
+    fun withBindings(
+        overridesEncoded: String,
+        commandId: String,
+        chords: List<KeyChord>
+    ): String {
         val overrides = decodeOverrides(overridesEncoded).toMutableMap()
-        // Back to the default needs no line at all.
-        if (chord == defaultFor(commandId)) overrides.remove(commandId)
-        else overrides[commandId] = chord
+        // Back to exactly the default needs no lines at all.
+        if (chords == listOfNotNull(defaultFor(commandId))) overrides.remove(commandId)
+        else overrides[commandId] = chords.distinct()
         return encodeOverrides(overrides)
     }
 
-    fun decodeOverrides(encoded: String): Map<String, KeyChord?> {
+    /**
+     * Decodes override lines. A command present with an empty chord
+     * line was cleared (empty list); repeated lines are extra
+     * bindings.
+     */
+    fun decodeOverrides(encoded: String): Map<String, List<KeyChord>> {
         if (encoded.isBlank()) return emptyMap()
         val known = commands.map { it.id }.toSet()
-        val result = LinkedHashMap<String, KeyChord?>()
+        val result = LinkedHashMap<String, MutableList<KeyChord>>()
         for (line in encoded.split('\n')) {
             val separator = line.indexOf('=')
             if (separator <= 0) continue
             val id = line.substring(0, separator)
             if (id !in known) continue
+            val list = result.getOrPut(id) { mutableListOf() }
             val chordText = line.substring(separator + 1)
-            result[id] = if (chordText.isBlank()) null else KeyChord.parse(chordText)
+            if (chordText.isNotBlank()) {
+                KeyChord.parse(chordText)?.let { if (it !in list) list += it }
+            }
         }
         return result
     }
 
-    fun encodeOverrides(overrides: Map<String, KeyChord?>): String =
-        overrides.entries.joinToString("\n") { (id, chord) -> "$id=${chord?.display().orEmpty()}" }
+    fun encodeOverrides(overrides: Map<String, List<KeyChord>>): String =
+        overrides.entries.joinToString("\n") { (id, chords) ->
+            if (chords.isEmpty()) "$id="
+            else chords.joinToString("\n") { "$id=${it.display()}" }
+        }
 }

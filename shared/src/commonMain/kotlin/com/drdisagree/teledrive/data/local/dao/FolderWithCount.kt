@@ -8,3 +8,9 @@ data class FolderWithCount(
     val fileCount: Int,
     val folderCount: Int
 )
+
+/** Recursive total size of one folder subtree (parity restore, 2026-12-10). */
+data class FolderTotalSize(
+    val folderId: String,
+    val totalBytes: Long
+)

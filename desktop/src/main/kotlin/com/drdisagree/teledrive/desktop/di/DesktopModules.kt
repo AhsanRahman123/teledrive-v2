@@ -149,10 +149,13 @@ val desktopModule = module {
     singleOf(::DesktopDownloadWriter) bind DownloadWriter::class
     singleOf(::MediaStreamServer)
     // Spec §0.7 resource handover: the one owner of the heavy viewer pipeline.
-    singleOf(::ViewerSessionManager)
+    // NOT singleOf: its CoroutineScope parameter has a default value, and
+    // singleOf makes Koin resolve it from the graph (no such binding) —
+    // that crashed every viewer open on 2026-12-10. Same for the queue.
+    single { ViewerSessionManager() }
     // Phase 8 (Archives): extraction jobs run on their own queue with the
     // operation centre's named-failure discipline (spec §9.2).
-    singleOf(::ArchiveExtractionQueue)
+    single { ArchiveExtractionQueue() }
     // Spec Part 1 frame-budget instrumentation; very long frames go to the log
     // as they happen, the full counters live in the monitor's snapshot.
     single {

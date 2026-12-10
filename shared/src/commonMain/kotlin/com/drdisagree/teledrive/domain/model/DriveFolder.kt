@@ -12,7 +12,9 @@ data class DriveFolder(
     val createdAt: Long,
     val modifiedAt: Long,
     val fileCount: Int = 0,
-    val folderCount: Int = 0
+    val folderCount: Int = 0,
+    /** Recursive size of everything inside (restored parity, 2026-12-10). */
+    val totalSizeBytes: Long = 0
 ) {
     val isTrashed: Boolean get() = trashedAt != null
 }

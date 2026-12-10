@@ -75,6 +75,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.koin.test)
+    testImplementation(libs.cmp.ui.test.junit4)
+    testImplementation(compose.desktop.currentOs)
 }
 
 // The bundled VLC is a Windows-only payload (win64 archive, libvlc.dll). On any

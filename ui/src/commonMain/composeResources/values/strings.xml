@@ -409,6 +409,11 @@
     <string name="files_share_needs_local">Download these files before sharing them</string>
     <string name="files_show_in_file_manager">Show in file manager</string>
     <string name="files_sort">Sort</string>
+    <string name="files_change_view">Change view</string>
+    <string name="files_view_grid">Grid</string>
+    <string name="files_view_list">List</string>
+    <string name="files_view_details">Details</string>
+    <string name="files_invert_selection">Invert selection</string>
     <string name="files_sort_ascending">Ascending</string>
     <string name="files_sort_backup_status">Backup status</string>
     <string name="files_sort_date_added">Date added</string>
@@ -752,6 +757,13 @@
     <string name="keyboard_command_reopen_closed_tab">Reopen closed tab</string>
     <string name="keyboard_command_undo">Undo file operation</string>
     <string name="keyboard_command_redo">Redo file operation</string>
+    <string name="keyboard_command_open_search">Open search</string>
+    <string name="keyboard_command_toggle_split">Toggle split view</string>
+    <string name="keyboard_add_binding">Add</string>
+    <string name="keyboard_category_general">General</string>
+    <string name="keyboard_category_navigation">Go to</string>
+    <string name="keyboard_category_transfers">Transfers</string>
+    <string name="keyboard_go_to">Go to %1$s</string>
     <string name="settings_section_security_title">Security</string>
     <string name="settings_section_storage_subtitle">Cache, trash auto-clear</string>
     <string name="settings_section_storage_title">Storage</string>

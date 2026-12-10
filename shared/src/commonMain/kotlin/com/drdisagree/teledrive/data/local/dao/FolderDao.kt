@@ -297,4 +297,27 @@ interface FolderDao {
 
     @Query("UPDATE folders SET chatId = :chatId WHERE id = :id")
     suspend fun setChatId(id: String, chatId: Long?)
+
+    /**
+     * Recursive total sizes rooted ONLY at [rootIds] — the folders actually
+     * on screen (ported from the previous PC line, parity restore
+     * 2026-12-10). Callers must not pass an empty [rootIds].
+     */
+    @Query(
+        """WITH RECURSIVE folder_tree(rootId, id) AS (
+               SELECT id, id FROM folders
+                WHERE chatId IS :chatId AND trashedAt IS NULL AND id IN (:rootIds)
+               UNION
+               SELECT folder_tree.rootId, child.id FROM folders AS child
+               JOIN folder_tree ON child.parentId = folder_tree.id
+               WHERE child.trashedAt IS NULL
+           )
+           SELECT folder_tree.rootId AS folderId,
+                  COALESCE(SUM(files.sizeBytes), 0) AS totalBytes
+             FROM folder_tree
+             LEFT JOIN files ON files.folderId = folder_tree.id
+               AND files.trashedAt IS NULL AND files.chatId IS :chatId
+            GROUP BY folder_tree.rootId"""
+    )
+    fun observeFolderTotalSizesForRoots(chatId: Long?, rootIds: List<String>): Flow<List<FolderTotalSize>>
 }
