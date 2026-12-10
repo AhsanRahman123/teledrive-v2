@@ -77,3 +77,28 @@ val BlueDarkColorScheme = darkColorScheme(
     surfaceContainerHigh = Color(0xFF282A2F),
     surfaceContainerHighest = Color(0xFF33353A)
 )
+
+/**
+ * Dark-gray theme (spec Part 11.2): the dark scheme's accent family on
+ * neutral gray surfaces instead of the blue-tinted ones — for long
+ * sessions where the tinted dark reads as colour, not darkness.
+ */
+val GrayDarkColorScheme = BlueDarkColorScheme.copy(
+    background = Color(0xFF1B1B1B),
+    onBackground = Color(0xFFE8E8E8),
+    surface = Color(0xFF1B1B1B),
+    onSurface = Color(0xFFE8E8E8),
+    surfaceVariant = Color(0xFF3A3A3A),
+    onSurfaceVariant = Color(0xFFC8C8C8),
+    outline = Color(0xFF6E6E6E),
+    outlineVariant = Color(0xFF3A3A3A),
+    inverseSurface = Color(0xFFE8E8E8),
+    inverseOnSurface = Color(0xFF2B2B2B),
+    surfaceDim = Color(0xFF1B1B1B),
+    surfaceBright = Color(0xFF3F3F3F),
+    surfaceContainerLowest = Color(0xFF141414),
+    surfaceContainerLow = Color(0xFF202020),
+    surfaceContainer = Color(0xFF242424),
+    surfaceContainerHigh = Color(0xFF2C2C2C),
+    surfaceContainerHighest = Color(0xFF353535)
+)

@@ -76,4 +76,10 @@ object PreferenceKeys {
     val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
     val SHELL_SESSION = stringPreferencesKey("shell_session")
     val FAVORITE_PRESENTATION = stringPreferencesKey("favorite_presentation")
+    val DARK_STYLE = stringPreferencesKey("dark_style")
+    val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
+    val FOLLOW_SYSTEM_ACCENT = booleanPreferencesKey("follow_system_accent")
+    val INTERFACE_SCALE_PERCENT = intPreferencesKey("interface_scale_percent")
+    val WINDOW_MATERIAL = stringPreferencesKey("window_material")
+    val PDF_ENGINE = stringPreferencesKey("pdf_engine")
 }

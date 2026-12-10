@@ -37,6 +37,10 @@ kotlin {
         }
         named("desktopMain") {
             dependsOn(jvmCommonMain)
+            dependencies {
+                // Reading the Windows accent colour (SystemAccent.desktop).
+                implementation(libs.jna.platform)
+            }
         }
         named("desktopTest") {
             dependencies {

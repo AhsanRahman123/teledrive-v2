@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -48,8 +50,10 @@ import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
+import com.drdisagree.teledrive.desktop.window.WindowsMaterials
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.domain.model.AppTheme
+import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.core.logging.DebugLogController
 import com.drdisagree.teledrive.data.repository.FolderOwnershipRepair
 import com.drdisagree.teledrive.domain.repository.CacheRepository
@@ -185,16 +189,21 @@ fun main() {
                     .build()
             }
             val settingsRepository = remember { getKoin().get<SettingsRepository>() }
-            val theme by remember {
-                settingsRepository.preferences.map { it.theme }.distinctUntilChanged()
-            }.collectAsState(initial = AppTheme.SYSTEM)
+            val prefs by remember { settingsRepository.preferences }
+                .collectAsState(initial = UserPreferences())
+            val theme = prefs.theme
             val systemDark = systemDarkTheme()
             val darkTitleBar = when (theme) {
                 AppTheme.LIGHT -> false
-                AppTheme.DARK -> true
+                AppTheme.DARK, AppTheme.DARK_GRAY -> true
                 AppTheme.SYSTEM -> systemDark
             }
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
+            // Windows 11 material (Part 11.2): Mica/Acrylic on the
+            // window frame, chosen in Settings > Appearance.
+            LaunchedEffect(prefs.windowMaterial) {
+                WindowsMaterials.apply(window, prefs.windowMaterial)
+            }
             LaunchedEffect(Unit) {
                 withFrameNanos { }
                 startupAction.trigger()
@@ -206,9 +215,21 @@ fun main() {
             // the overlay above the whole app — the list underneath is
             // never navigated away from.
             val directLookHost = remember { DirectLookHostState() }
+            // Interface scale (Part 11.2): 80–150% on top of the OS
+            // scale, applied to every window and control through the
+            // density the whole tree measures with.
+            val baseDensity = LocalDensity.current
+            val scaledDensity = remember(baseDensity, prefs.interfaceScalePercent) {
+                val factor = prefs.interfaceScalePercent.coerceIn(80, 150) / 100f
+                Density(
+                    density = baseDensity.density * factor,
+                    fontScale = baseDensity.fontScale * factor
+                )
+            }
             CompositionLocalProvider(
                 LocalFullscreenController provides fullscreenController,
-                LocalDirectLookOpener provides directLookHost::open
+                LocalDirectLookOpener provides directLookHost::open,
+                LocalDensity provides scaledDensity
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ProvideDesktopPlatformActions {

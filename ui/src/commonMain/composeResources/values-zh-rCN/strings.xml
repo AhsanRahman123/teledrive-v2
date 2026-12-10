@@ -952,6 +952,7 @@
     <string-array name="theme_labels">
         <item>浅色</item>
         <item>深色</item>
+        <item>深灰</item>
         <item>跟随系统</item>
     </string-array>
     <string-array name="language_labels">

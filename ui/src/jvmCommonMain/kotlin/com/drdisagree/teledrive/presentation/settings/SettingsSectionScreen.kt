@@ -16,13 +16,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -54,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -64,6 +68,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import kotlin.math.roundToInt
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,13 +81,23 @@ import org.jetbrains.compose.resources.StringArrayResource
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.presentation.theme.relativeLuminance
 import com.drdisagree.teledrive.domain.model.AppLanguage
+import com.drdisagree.teledrive.domain.model.DarkStyle
+import com.drdisagree.teledrive.domain.model.PdfEngine
+import com.drdisagree.teledrive.domain.model.WindowMaterial
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
 import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_cancel
 import com.drdisagree.teledrive.resources.common_dismiss
 import com.drdisagree.teledrive.resources.settings_report_problem
 import com.drdisagree.teledrive.resources.settings_report_explainer
@@ -208,6 +224,31 @@ import com.drdisagree.teledrive.resources.settings_uploads_stay_unencrypted_set
 import com.drdisagree.teledrive.resources.settings_use_wallpaper_colors_available
 import com.drdisagree.teledrive.resources.settings_wi_fi_only
 import com.drdisagree.teledrive.resources.settings_wi_fi_only_summary
+import com.drdisagree.teledrive.resources.settings_dark_style
+import com.drdisagree.teledrive.resources.settings_accent
+import com.drdisagree.teledrive.resources.settings_accent_default
+import com.drdisagree.teledrive.resources.settings_accent_follow_system
+import com.drdisagree.teledrive.resources.settings_accent_follow_system_subtitle
+import com.drdisagree.teledrive.resources.settings_accent_custom
+import com.drdisagree.teledrive.resources.settings_accent_custom_title
+import com.drdisagree.teledrive.resources.settings_accent_hue
+import com.drdisagree.teledrive.resources.settings_accent_hex_hint
+import com.drdisagree.teledrive.resources.settings_accent_invalid
+import com.drdisagree.teledrive.resources.settings_window_material
+import com.drdisagree.teledrive.resources.settings_window_material_subtitle
+import com.drdisagree.teledrive.resources.settings_material_none
+import com.drdisagree.teledrive.resources.settings_material_mica
+import com.drdisagree.teledrive.resources.settings_material_acrylic
+import com.drdisagree.teledrive.resources.settings_interface_scale
+import com.drdisagree.teledrive.resources.settings_interface_scale_subtitle
+import com.drdisagree.teledrive.resources.settings_pdf_engine
+import com.drdisagree.teledrive.resources.settings_pdf_engine_built_in
+import com.drdisagree.teledrive.resources.settings_pdf_engine_system
+import com.drdisagree.teledrive.resources.settings_preferred_audio_language
+import com.drdisagree.teledrive.resources.settings_preferred_subtitle_language
+import com.drdisagree.teledrive.resources.settings_no_preference
+import com.drdisagree.teledrive.resources.theme_dark_gray
+import com.drdisagree.teledrive.resources.common_save
 import com.drdisagree.teledrive.resources.theme_dark
 import com.drdisagree.teledrive.resources.theme_labels
 import com.drdisagree.teledrive.resources.theme_light
@@ -1114,6 +1155,9 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
     val capabilities = LocalPlatformCapabilities.current
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showDarkStyleDialog by remember { mutableStateOf(false) }
+    var showMaterialDialog by remember { mutableStateOf(false) }
+    var showAccentDialog by remember { mutableStateOf(false) }
 
     if (showThemeDialog) {
         ChoiceDialog(
@@ -1125,6 +1169,50 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 viewModel.update { it.copy(theme = choice) }
             },
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showDarkStyleDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_dark_style),
+            options = listOf(
+                DarkStyle.DARK to stringResource(Res.string.theme_dark),
+                DarkStyle.DARK_GRAY to stringResource(Res.string.theme_dark_gray)
+            ),
+            selected = prefs.darkStyle,
+            onSelect = { choice ->
+                showDarkStyleDialog = false
+                viewModel.update { it.copy(darkStyle = choice) }
+            },
+            onDismiss = { showDarkStyleDialog = false }
+        )
+    }
+
+    if (showMaterialDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_window_material),
+            options = listOf(
+                WindowMaterial.NONE to stringResource(Res.string.settings_material_none),
+                WindowMaterial.MICA to stringResource(Res.string.settings_material_mica),
+                WindowMaterial.ACRYLIC to stringResource(Res.string.settings_material_acrylic)
+            ),
+            selected = prefs.windowMaterial,
+            onSelect = { choice ->
+                showMaterialDialog = false
+                viewModel.update { it.copy(windowMaterial = choice) }
+            },
+            onDismiss = { showMaterialDialog = false }
+        )
+    }
+
+    if (showAccentDialog) {
+        CustomAccentDialog(
+            initialArgb = prefs.accentColorArgb,
+            onConfirm = { argb ->
+                showAccentDialog = false
+                viewModel.update { it.copy(accentColorArgb = argb, followSystemAccent = false) }
+            },
+            onDismiss = { showAccentDialog = false }
         )
     }
 
@@ -1148,9 +1236,20 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 subtitle = when (prefs.theme) {
                     AppTheme.LIGHT -> stringResource(Res.string.theme_light)
                     AppTheme.DARK -> stringResource(Res.string.theme_dark)
+                    AppTheme.DARK_GRAY -> stringResource(Res.string.theme_dark_gray)
                     AppTheme.SYSTEM -> stringResource(Res.string.theme_system)
                 },
                 onClick = { showThemeDialog = true }
+            )
+        }
+        add(visible = prefs.theme == AppTheme.SYSTEM) {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_dark_style),
+                subtitle = when (prefs.darkStyle) {
+                    DarkStyle.DARK -> stringResource(Res.string.theme_dark)
+                    DarkStyle.DARK_GRAY -> stringResource(Res.string.theme_dark_gray)
+                },
+                onClick = { showDarkStyleDialog = true }
             )
         }
         add {
@@ -1264,12 +1363,98 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 }
             )
         }
+        add(visible = capabilities.supportsWindowMaterials) {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_window_material),
+                subtitle = stringResource(Res.string.settings_window_material_subtitle),
+                onClick = { showMaterialDialog = true }
+            )
+        }
+        add(visible = capabilities.supportsInterfaceScale) {
+            InterfaceScaleRow(
+                percent = prefs.interfaceScalePercent,
+                onChange = { value ->
+                    viewModel.update { it.copy(interfaceScalePercent = value) }
+                }
+            )
+        }
+    }
+
+    SettingsSectionTitle(stringResource(Res.string.settings_accent))
+    SettingsGroup {
+        add {
+            AccentSwatchRow(
+                selectedArgb = prefs.accentColorArgb,
+                followingSystem = prefs.followSystemAccent,
+                onSelect = { argb ->
+                    viewModel.update { it.copy(accentColorArgb = argb, followSystemAccent = false) }
+                },
+                onCustom = { showAccentDialog = true }
+            )
+        }
+        add(visible = capabilities.supportsSystemAccent) {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_accent_follow_system),
+                subtitle = stringResource(Res.string.settings_accent_follow_system_subtitle),
+                checked = prefs.followSystemAccent,
+                onChange = { value ->
+                    viewModel.update { it.copy(followSystemAccent = value) }
+                }
+            )
+        }
     }
 }
 
 @Composable
 private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
+    val capabilities = LocalPlatformCapabilities.current
+    var showPdfDialog by remember { mutableStateOf(false) }
+    var showAudioLanguageDialog by remember { mutableStateOf(false) }
+    var showSubtitleLanguageDialog by remember { mutableStateOf(false) }
+    val noPreference = stringResource(Res.string.settings_no_preference)
+    val languageOptions = remember(noPreference) { playbackLanguageOptions(noPreference) }
+
+    if (showPdfDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_pdf_engine),
+            options = listOf(
+                PdfEngine.BUILT_IN to stringResource(Res.string.settings_pdf_engine_built_in),
+                PdfEngine.SYSTEM to stringResource(Res.string.settings_pdf_engine_system)
+            ),
+            selected = prefs.pdfEngine,
+            onSelect = { choice ->
+                showPdfDialog = false
+                viewModel.update { it.copy(pdfEngine = choice) }
+            },
+            onDismiss = { showPdfDialog = false }
+        )
+    }
+    if (showAudioLanguageDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_preferred_audio_language),
+            options = languageOptions,
+            selected = prefs.preferredAudioLanguage,
+            onSelect = { choice ->
+                showAudioLanguageDialog = false
+                viewModel.update { it.copy(preferredAudioLanguage = choice) }
+            },
+            onDismiss = { showAudioLanguageDialog = false }
+        )
+    }
+    if (showSubtitleLanguageDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_preferred_subtitle_language),
+            options = languageOptions,
+            selected = prefs.preferredSubtitleLanguage,
+            onSelect = { choice ->
+                showSubtitleLanguageDialog = false
+                viewModel.update { it.copy(preferredSubtitleLanguage = choice) }
+            },
+            onDismiss = { showSubtitleLanguageDialog = false }
+        )
+    }
+
     SettingsGroup {
         add {
             SettingsSwitchRow(
@@ -1290,6 +1475,52 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
                 }
             )
         }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_preferred_audio_language),
+                subtitle = languageOptions.firstOrNull {
+                    it.first == prefs.preferredAudioLanguage
+                }?.second ?: noPreference,
+                onClick = { showAudioLanguageDialog = true }
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_preferred_subtitle_language),
+                subtitle = languageOptions.firstOrNull {
+                    it.first == prefs.preferredSubtitleLanguage
+                }?.second ?: noPreference,
+                onClick = { showSubtitleLanguageDialog = true }
+            )
+        }
+        // The PDF engine choice lives with Playback (Part 11.2): the
+        // built-in PDFium reader, or the system's default PDF app.
+        add(visible = capabilities.supportsPdfEngineChoice) {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_pdf_engine),
+                subtitle = when (prefs.pdfEngine) {
+                    PdfEngine.BUILT_IN ->
+                        stringResource(Res.string.settings_pdf_engine_built_in)
+
+                    PdfEngine.SYSTEM ->
+                        stringResource(Res.string.settings_pdf_engine_system)
+                },
+                onClick = { showPdfDialog = true }
+            )
+        }
+    }
+}
+
+/** Language choices for the preferred audio/subtitle rows: no preference, then common track languages. */
+private fun playbackLanguageOptions(noPreference: String): List<Pair<String, String>> {
+    val codes = listOf(
+        "en", "bn", "hi", "ur", "ar", "es", "fr", "de", "ru", "pt",
+        "id", "zh", "ja", "ko", "it", "tr"
+    )
+    val locale = java.util.Locale.getDefault()
+    return listOf("" to noPreference) + codes.map { code ->
+        code to java.util.Locale(code).getDisplayLanguage(locale)
+            .replaceFirstChar { it.uppercase() }
     }
 }
 
@@ -1574,4 +1805,241 @@ private fun ChannelCriteria() {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+/** Preset accent colours offered beside Default and Custom (Part 11.2). */
+private val ACCENT_PRESETS: List<Int> = listOf(
+    0xFF1B6EF3, 0xFF00677E, 0xFF1E7A46, 0xFFE65100,
+    0xFFC62828, 0xFF6A1FBF, 0xFFC2185B, 0xFF5D4037
+).map { it.toInt() }
+
+@Composable
+private fun AccentSwatchRow(
+    selectedArgb: Int,
+    followingSystem: Boolean,
+    onSelect: (Int) -> Unit,
+    onCustom: () -> Unit
+) {
+    val customSelected = !followingSystem && selectedArgb != 0 && selectedArgb !in ACCENT_PRESETS
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AccentSwatch(
+            selected = !followingSystem && selectedArgb == 0,
+            color = null,
+            onClick = { onSelect(0) }
+        )
+        Spacer(Modifier.width(10.dp))
+        ACCENT_PRESETS.forEach { argb ->
+            AccentSwatch(
+                selected = !followingSystem && selectedArgb == argb,
+                color = Color(argb),
+                onClick = { onSelect(argb) }
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        AccentSwatch(
+            selected = customSelected,
+            color = null,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color(0xFFF44336), Color(0xFFFFEB3B), Color(0xFF4CAF50),
+                    Color(0xFF2196F3), Color(0xFF9C27B0), Color(0xFFF44336)
+                )
+            ),
+            onClick = onCustom
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = when {
+                followingSystem -> stringResource(Res.string.settings_accent_follow_system)
+                selectedArgb == 0 -> stringResource(Res.string.settings_accent_default)
+                customSelected -> "#" + "%06X".format(selectedArgb and 0xFFFFFF)
+                else -> ""
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun AccentSwatch(
+    selected: Boolean,
+    color: Color?,
+    brush: Brush? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .then(
+                when {
+                    brush != null -> Modifier.background(brush)
+                    color != null -> Modifier.background(color)
+                    else -> Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+                }
+            )
+            .border(
+                width = if (selected) 2.5.dp else 1.dp,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                shape = CircleShape
+            )
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                tint = when {
+                    color != null && color.relativeLuminance() > 0.35f -> Color.Black
+                    color != null -> Color.White
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CustomAccentDialog(
+    initialArgb: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var hue by remember {
+        mutableFloatStateOf(if (initialArgb != 0) hueOf(Color(initialArgb)) else 210f)
+    }
+    var hexText by remember {
+        mutableStateOf(if (initialArgb != 0) "%06X".format(initialArgb and 0xFFFFFF) else "")
+    }
+    val hexArgb = parseHexColor(hexText)
+    val preview = if (hexArgb != null) Color(hexArgb) else Color.hsv(hue, 0.65f, 0.92f)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.settings_accent_custom_title)) },
+        text = {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(preview)
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    stringResource(Res.string.settings_accent_hue),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Slider(
+                    value = hue,
+                    onValueChange = {
+                        hue = it
+                        hexText = ""
+                    },
+                    valueRange = 0f..360f
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = hexText,
+                    onValueChange = { input ->
+                        hexText = input.filter { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
+                            .take(6)
+                    },
+                    label = { Text(stringResource(Res.string.settings_accent_hex_hint)) },
+                    singleLine = true,
+                    isError = hexText.isNotEmpty() && hexArgb == null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (hexText.isNotEmpty() && hexArgb == null) {
+                    Text(
+                        stringResource(Res.string.settings_accent_invalid),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(preview.toArgb()) },
+                enabled = hexText.isEmpty() || hexArgb != null
+            ) { Text(stringResource(Res.string.common_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+        }
+    )
+}
+
+/** Parses a 6-digit hex colour (no '#') to an opaque ARGB int, or null when it isn't one. */
+private fun parseHexColor(text: String): Int? {
+    if (text.length != 6) return null
+    val rgb = text.toIntOrNull(16) ?: return null
+    return (0xFF shl 24) or rgb
+}
+
+/** The HSL hue of a colour, 0..360; 0 for grays. */
+private fun hueOf(color: Color): Float {
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    if (maxC == minC) return 0f
+    val delta = maxC - minC
+    var hue = when (maxC) {
+        r -> 60f * (((g - b) / delta) % 6f)
+        g -> 60f * ((b - r) / delta + 2f)
+        else -> 60f * ((r - g) / delta + 4f)
+    }
+    if (hue < 0f) hue += 360f
+    return hue
+}
+
+@Composable
+private fun InterfaceScaleRow(percent: Int, onChange: (Int) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    stringResource(Res.string.settings_interface_scale),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    stringResource(Res.string.settings_interface_scale_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                "$percent%",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Slider(
+            value = percent.toFloat(),
+            onValueChange = { onChange((it / 5f).roundToInt() * 5) },
+            valueRange = 80f..150f,
+            steps = 13
+        )
+    }
 }

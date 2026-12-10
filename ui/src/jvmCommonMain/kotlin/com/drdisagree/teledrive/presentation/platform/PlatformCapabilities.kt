@@ -18,6 +18,18 @@ interface PlatformCapabilities {
 
     /** Android file manager exposes a fixed touch-first bulk-selection action bar. */
     val supportsTouchSelectionActionBar: Boolean get() = false
+
+    /** Phase 9 (Part 11.2): the OS accent colour can be read and followed. Windows desktop. */
+    val supportsSystemAccent: Boolean get() = false
+
+    /** Phase 9 (Part 11.2): Windows 11 window background materials (Mica/Acrylic). */
+    val supportsWindowMaterials: Boolean get() = false
+
+    /** Phase 9 (Part 11.2): the interface-scale control applies to this shell. */
+    val supportsInterfaceScale: Boolean get() = false
+
+    /** Phase 9 (Part 11.1/11.2): a system default (external) PDF viewer choice exists here. */
+    val supportsPdfEngineChoice: Boolean get() = false
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {

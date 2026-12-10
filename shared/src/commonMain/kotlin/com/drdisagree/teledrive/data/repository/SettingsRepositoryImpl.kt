@@ -119,6 +119,17 @@ class SettingsRepositoryImpl(
             keyBackupCreated = this[PreferenceKeys.KEY_BACKUP_CREATED]
                 ?: defaults.keyBackupCreated,
             theme = enumOrDefault(this[PreferenceKeys.THEME], defaults.theme),
+            darkStyle = enumOrDefault(this[PreferenceKeys.DARK_STYLE], defaults.darkStyle),
+            accentColorArgb = this[PreferenceKeys.ACCENT_COLOR_ARGB]
+                ?: defaults.accentColorArgb,
+            followSystemAccent = this[PreferenceKeys.FOLLOW_SYSTEM_ACCENT]
+                ?: defaults.followSystemAccent,
+            interfaceScalePercent = this[PreferenceKeys.INTERFACE_SCALE_PERCENT]
+                ?: defaults.interfaceScalePercent,
+            windowMaterial = enumOrDefault(
+                this[PreferenceKeys.WINDOW_MATERIAL],
+                defaults.windowMaterial
+            ),
             language = AppLanguage.fromCode(this[PreferenceKeys.LANGUAGE]),
             dynamicColor = this[PreferenceKeys.DYNAMIC_COLOR] ?: defaults.dynamicColor,
             viewMode = enumOrDefault(this[PreferenceKeys.VIEW_MODE], defaults.viewMode),
@@ -169,6 +180,7 @@ class SettingsRepositoryImpl(
                 ?: defaults.backgroundPlayback,
             streamBeforeDownload = this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD]
                 ?: defaults.streamBeforeDownload,
+            pdfEngine = enumOrDefault(this[PreferenceKeys.PDF_ENGINE], defaults.pdfEngine),
             preferredAudioLanguage = this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE]
                 ?: defaults.preferredAudioLanguage,
             preferredSubtitleLanguage = this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE]
@@ -221,6 +233,11 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.KEY_BACKUP_CREATED] = prefs.keyBackupCreated
         this[PreferenceKeys.FOLDER_OWNERSHIP_REPAIRED] = prefs.folderOwnershipRepaired
         this[PreferenceKeys.THEME] = prefs.theme.name
+        this[PreferenceKeys.DARK_STYLE] = prefs.darkStyle.name
+        this[PreferenceKeys.ACCENT_COLOR_ARGB] = prefs.accentColorArgb
+        this[PreferenceKeys.FOLLOW_SYSTEM_ACCENT] = prefs.followSystemAccent
+        this[PreferenceKeys.INTERFACE_SCALE_PERCENT] = prefs.interfaceScalePercent
+        this[PreferenceKeys.WINDOW_MATERIAL] = prefs.windowMaterial.name
         this[PreferenceKeys.LANGUAGE] = prefs.language.code
         this[PreferenceKeys.DYNAMIC_COLOR] = prefs.dynamicColor
         this[PreferenceKeys.VIEW_MODE] = prefs.viewMode.name
@@ -246,6 +263,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.GALLERY_SORT_DIRECTION] = prefs.gallerySortDirection.name
         this[PreferenceKeys.BACKGROUND_PLAYBACK] = prefs.backgroundPlayback
         this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD] = prefs.streamBeforeDownload
+        this[PreferenceKeys.PDF_ENGINE] = prefs.pdfEngine.name
         this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE] = prefs.preferredAudioLanguage
         this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE] = prefs.preferredSubtitleLanguage
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications

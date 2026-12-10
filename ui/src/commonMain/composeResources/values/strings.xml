@@ -49,6 +49,29 @@
         <item quantity="one">%1$d encrypted file</item>
         <item quantity="other">%1$d encrypted files</item>
     </plurals>
+<string name="settings_dark_style">Dark style</string>
+    <string name="settings_accent">Accent colour</string>
+    <string name="settings_accent_default">Default</string>
+    <string name="settings_accent_follow_system">Follow Windows accent</string>
+    <string name="settings_accent_follow_system_subtitle">Use the accent colour set in Windows Settings</string>
+    <string name="settings_accent_custom">Custom colour</string>
+    <string name="settings_accent_custom_title">Custom accent colour</string>
+    <string name="settings_accent_hue">Hue</string>
+    <string name="settings_accent_hex_hint">Hex, e.g. 1B6EF3</string>
+    <string name="settings_accent_invalid">Enter 6 hex digits</string>
+    <string name="settings_window_material">Window material</string>
+    <string name="settings_window_material_subtitle">Windows 11 background effect for the window frame</string>
+    <string name="settings_material_none">None</string>
+    <string name="settings_material_mica">Mica</string>
+    <string name="settings_material_acrylic">Acrylic</string>
+    <string name="settings_interface_scale">Interface scale</string>
+    <string name="settings_interface_scale_subtitle">Scales every window and control, on top of the Windows display scale</string>
+    <string name="settings_pdf_engine">PDF viewer</string>
+    <string name="settings_pdf_engine_built_in">Built-in reader</string>
+    <string name="settings_pdf_engine_system">System default app</string>
+    <string name="settings_preferred_audio_language">Preferred audio language</string>
+    <string name="settings_preferred_subtitle_language">Preferred subtitle language</string>
+    <string name="settings_no_preference">No preference</string>
     <string name="home_favorite_rename">Rename favourite</string>
     <string name="home_favorite_rename_message">Shown in Favourites instead of the folder's real name (%1$s). The folder itself is not renamed.</string>
     <string name="home_favorite_remove">Remove from favourites</string>
@@ -835,6 +858,7 @@
     <string name="settings_tighter_list_rows_without">Tighter list rows without the size and date line</string>
     <string name="settings_use_wallpaper_colors_available">Use wallpaper colors when available</string>
     <string name="theme_dark">Dark</string>
+<string name="theme_dark_gray">Dark gray</string>
     <string name="theme_light">Light</string>
     <string name="theme_system">Follow system</string>
 
@@ -1070,6 +1094,7 @@
     <string-array name="theme_labels">
         <item>Light</item>
         <item>Dark</item>
+        <item>Dark gray</item>
         <item>Follow system</item>
     </string-array>
     <string-array name="language_labels">

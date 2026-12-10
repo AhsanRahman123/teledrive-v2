@@ -2,11 +2,15 @@ package com.drdisagree.teledrive.presentation
 
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.domain.model.AppLanguage
+import com.drdisagree.teledrive.domain.model.DarkStyle
 
 data class AppUiState(
     val loading: Boolean = true,
     val onboardingComplete: Boolean = false,
     val theme: AppTheme = AppTheme.SYSTEM,
+    val darkStyle: DarkStyle = DarkStyle.DARK,
+    val accentColorArgb: Int = 0,
+    val followSystemAccent: Boolean = false,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val compactLayout: Boolean = false,

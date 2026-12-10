@@ -93,7 +93,8 @@ import androidx.navigation.compose.rememberNavController
 import com.drdisagree.teledrive.core.common.NotificationDestinations
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.domain.model.AppLanguage
-import com.drdisagree.teledrive.domain.model.AppTheme
+import com.drdisagree.teledrive.domain.model.ResolvedTheme
+import com.drdisagree.teledrive.domain.model.ThemeResolution
 import com.drdisagree.teledrive.presentation.applock.LockScreen
 import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.components.LocalCompactLayout
@@ -172,11 +173,12 @@ fun TeleDriveApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val darkTheme = when (state.theme) {
-        AppTheme.LIGHT -> false
-        AppTheme.DARK -> true
-        AppTheme.SYSTEM -> systemDarkTheme()
-    }
+    val resolvedTheme = ThemeResolution.resolve(
+        theme = state.theme,
+        darkStyle = state.darkStyle,
+        systemDark = systemDarkTheme()
+    )
+    val darkTheme = resolvedTheme != ResolvedTheme.LIGHT
 
     val pendingUpdate by viewModel.pendingUpdate.collectAsStateWithLifecycle()
     val sessionBroken by viewModel.sessionBroken.collectAsStateWithLifecycle()
@@ -214,7 +216,12 @@ fun TeleDriveApp(
         true
     }
 
-    TeleDriveTheme(darkTheme = darkTheme, dynamicColor = state.dynamicColor) {
+    TeleDriveTheme(
+        resolvedTheme = resolvedTheme,
+        dynamicColor = state.dynamicColor,
+        accentColorArgb = state.accentColorArgb,
+        followSystemAccent = state.followSystemAccent
+    ) {
         CompositionLocalProvider(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
             LocalCompactLayout provides state.compactLayout

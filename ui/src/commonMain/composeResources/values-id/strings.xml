@@ -964,6 +964,7 @@
     <string-array name="theme_labels">
         <item>Terang</item>
         <item>Gelap</item>
+        <item>Abu-abu gelap</item>
         <item>Ikuti Sistem</item>
     </string-array>
     <string-array name="language_labels">

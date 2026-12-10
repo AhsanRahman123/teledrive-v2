@@ -26,6 +26,16 @@ data class UserPreferences(
     val folderOwnershipRepaired: Boolean = false,
 
     val theme: AppTheme = AppTheme.SYSTEM,
+    /** Which dark the SYSTEM theme choice wears when the OS is dark (Part 11.2). */
+    val darkStyle: DarkStyle = DarkStyle.DARK,
+    /** Accent colour as ARGB; 0 keeps the theme's own accent (Part 11.2). */
+    val accentColorArgb: Int = 0,
+    /** Desktop: take the accent from the Windows accent colour (Part 11.2). */
+    val followSystemAccent: Boolean = false,
+    /** Interface scale in percent, 80..150, on top of the OS scale (Part 11.2). Desktop-applied. */
+    val interfaceScalePercent: Int = 100,
+    /** Windows 11 window background material (Part 11.2). Desktop-applied. */
+    val windowMaterial: WindowMaterial = WindowMaterial.NONE,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val viewMode: ViewMode = ViewMode.GRID,
@@ -47,6 +57,8 @@ data class UserPreferences(
 
     val backgroundPlayback: Boolean = false,
     val streamBeforeDownload: Boolean = true,
+    /** Which engine opens PDFs (Part 11.2). Desktop honours SYSTEM; elsewhere built-in. */
+    val pdfEngine: PdfEngine = PdfEngine.BUILT_IN,
     val preferredAudioLanguage: String = "",
     val preferredSubtitleLanguage: String = "",
 

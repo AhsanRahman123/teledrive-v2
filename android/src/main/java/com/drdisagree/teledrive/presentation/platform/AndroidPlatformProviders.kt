@@ -51,7 +51,7 @@ fun ProvidePlatformActions(content: @Composable () -> Unit) {
     val prefs by settingsRepository.preferences.collectAsStateWithLifecycle(UserPreferences())
     val darkTheme = when (prefs.theme) {
         AppTheme.LIGHT -> false
-        AppTheme.DARK -> true
+        AppTheme.DARK, AppTheme.DARK_GRAY -> true
         AppTheme.SYSTEM -> isSystemInDarkTheme()
     }
 
