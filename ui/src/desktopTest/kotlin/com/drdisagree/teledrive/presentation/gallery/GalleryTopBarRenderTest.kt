@@ -16,6 +16,8 @@ import com.drdisagree.teledrive.presentation.FakeSettingsRepository
 import com.drdisagree.teledrive.presentation.FakeSyncRepository
 import com.drdisagree.teledrive.presentation.FakeTransferRepository
 import com.drdisagree.teledrive.presentation.FakeTrashRepository
+import com.drdisagree.teledrive.presentation.FakeFileImporter
+import com.drdisagree.teledrive.presentation.files.DropImporter
 import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.platform.DeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.FileSharer
@@ -53,7 +55,8 @@ class GalleryTopBarRenderTest {
             settingsRepository = FakeSettingsRepository(),
             syncRepository = FakeSyncRepository(),
             makeAvailableOffline = MakeAvailableOfflineUseCase(files, transfers),
-            clipboard = FileClipboard()
+            clipboard = FileClipboard(),
+            dropImporter = DropImporter(FakeFileImporter(), files, transfers)
         )
         setContent {
             MaterialTheme {

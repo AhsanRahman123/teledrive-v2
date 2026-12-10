@@ -94,7 +94,7 @@ class ArchiveBrowserState(
     var sortAscending by mutableStateOf(true)
         private set
 
-    fun setQuery(value: String) {
+    fun updateQuery(value: String) {
         query = value
     }
 

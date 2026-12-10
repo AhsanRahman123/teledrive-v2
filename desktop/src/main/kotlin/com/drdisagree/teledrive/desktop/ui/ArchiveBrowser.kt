@@ -313,12 +313,12 @@ private fun ArchiveHeader(
         ) {
             OutlinedTextField(
                 value = state.query,
-                onValueChange = { state.setQuery(it) },
+                onValueChange = { state.updateQuery(it) },
                 placeholder = { Text(stringResource(DesktopRes.string.archive_search_hint)) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (state.query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { state.setQuery("") }) {
+                        IconButton(onClick = { state.updateQuery("") }) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(
