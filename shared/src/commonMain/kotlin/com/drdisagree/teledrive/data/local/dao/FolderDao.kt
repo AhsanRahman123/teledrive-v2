@@ -232,9 +232,14 @@ interface FolderDao {
     )
     suspend fun moveToTrash(id: String, trashedAt: Long)
 
+    // Same root-fallback rule as the file restore: a pre-trash parent
+    // that has been permanently deleted resolves to NULL (the drive
+    // root) rather than failing the foreign key (failure class 9).
     @Query(
-        """UPDATE folders SET parentId = preTrashParentId, trashedAt = NULL, preTrashParentId = NULL,
-                  changedAt = :changedAt
+        """UPDATE folders
+           SET parentId = (SELECT id FROM folders WHERE id = folders.preTrashParentId),
+               trashedAt = NULL, preTrashParentId = NULL,
+               changedAt = :changedAt
            WHERE id = :id"""
     )
     suspend fun restoreFromTrash(id: String, changedAt: Long)

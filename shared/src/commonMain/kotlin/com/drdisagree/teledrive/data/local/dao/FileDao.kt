@@ -415,8 +415,15 @@ interface FileDao {
     )
     suspend fun moveToTrash(ids: List<String>, trashedAt: Long)
 
+    // The recorded original folder is resolved through a subquery: when
+    // it has been permanently deleted, the restore lands at the root
+    // (NULL) instead of pointing folderId at a row that no longer exists
+    // — which the foreign key would reject, failing the whole restore
+    // (failure class 9, found by TrashRestoreIntegrityTest).
     @Query(
-        """UPDATE files SET folderId = preTrashFolderId, trashedAt = NULL, preTrashFolderId = NULL
+        """UPDATE files
+           SET folderId = (SELECT id FROM folders WHERE id = files.preTrashFolderId),
+               trashedAt = NULL, preTrashFolderId = NULL
            WHERE id IN (:ids)"""
     )
     suspend fun restoreFromTrash(ids: List<String>)

@@ -182,6 +182,26 @@ class TrashRestoreIntegrityTest {
     }
 
     @Test
+    fun `restoring a folder lands at the root when its parent is gone for good`() = runBlocking {
+        folder("parent")
+        folder("child", parentId = "parent")
+        file("f1", "child")
+        // The child becomes a trash root of its own, then the parent is
+        // trashed and deleted for good — the child's recorded parent is
+        // now a row that no longer exists.
+        trash.moveFolderToTrash("child")
+        trash.moveFolderToTrash("parent")
+        assertTrue(trash.deleteFolderPermanently("parent") is AppResult.Success)
+
+        assertTrue(trash.restoreFolder("child") is AppResult.Success)
+
+        val child = db.folderDao().byId("child")!!
+        assertNull(child.parentId)
+        assertNull(child.trashedAt)
+        assertEquals(listOf("f1"), catalogueIds("child"))
+    }
+
+    @Test
     fun `restoring a file brings its trashed ancestors back with it`() = runBlocking {
         folder("parent")
         folder("child", parentId = "parent")
