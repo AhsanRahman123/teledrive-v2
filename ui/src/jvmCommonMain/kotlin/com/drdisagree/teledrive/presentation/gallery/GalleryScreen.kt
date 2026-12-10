@@ -10,6 +10,11 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.ZoomIn
@@ -58,6 +63,7 @@ import com.drdisagree.teledrive.resources.common_free_space
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_share
 import com.drdisagree.teledrive.resources.files_copy
+import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.resources.files_copy_to
 import com.drdisagree.teledrive.resources.files_delete_local
@@ -360,6 +366,8 @@ fun GalleryScreen(
     var advancedFiltersExpanded by remember { mutableStateOf(false) }
     val galleryFiltersScrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
     val infoTarget by viewModel.infoTarget.collectAsStateWithLifecycle()
 
@@ -674,6 +682,24 @@ fun GalleryScreen(
                                     ) { showCopyPicker = true }
                                 )
                                 if (state.selection.size == 1) {
+                                    add(
+                                        MenuAction(
+                                            label = stringResource(
+                                                Res.string.files_copy_link
+                                            ),
+                                            icon = Icons.Filled.Link
+                                        ) {
+                                            scope.launch {
+                                                val link = viewModel.linkForSelection()
+                                                if (link != null) {
+                                                    clipboardManager.setText(
+                                                        AnnotatedString(link)
+                                                    )
+                                                }
+                                                viewModel.notifyLinkCopied(link != null)
+                                            }
+                                        }
+                                    )
                                     add(
                                         MenuAction(
                                             label = stringResource(Res.string.info_details),

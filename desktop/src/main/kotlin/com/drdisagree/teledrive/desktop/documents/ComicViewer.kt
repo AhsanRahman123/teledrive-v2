@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
 import com.drdisagree.teledrive.desktop.documents.books.ComicPages
 import com.drdisagree.teledrive.desktop.resources.comic_next_page
 import com.drdisagree.teledrive.desktop.resources.comic_no_pages
@@ -66,7 +67,6 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import java.io.File
-import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -74,11 +74,13 @@ import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 
 /**
- * The comic reader (CBZ, spec Part 8.2): image entries are extracted in
- * natural order to a temp dir under the cache, then shown one page at a
- * time with the image viewer's zoom/pan transform, fit modes, prev/next
- * (buttons and arrow keys) and an RTL toggle that reverses the page
- * order. The temp dir is deleted when the viewer goes away.
+ * The comic reader (CBZ/CBR/CBT/CB7, spec Part 8.2): image entries are
+ * extracted in natural order to a temp dir under the cache through the
+ * archive engine (which sniffs the container, so every comic format
+ * opens the same way), then shown one page at a time with the image
+ * viewer's zoom/pan transform, fit modes, prev/next (buttons and arrow
+ * keys) and an RTL toggle that reverses the page order. The temp dir
+ * is deleted when the viewer goes away.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -108,14 +110,18 @@ fun ComicViewer(
                 tempDir.deleteRecursively()
                 tempDir.mkdirs()
                 val out = mutableListOf<File>()
-                ZipFile(path).use { zip ->
-                    val names = zip.entries().asSequence().map { it.name }.toList()
-                    for (name in ComicPages.sortedEntries(names)) {
-                        val entry = zip.getEntry(name) ?: continue
-                        val target = File(tempDir, name.substringAfterLast('/'))
-                        zip.getInputStream(entry).use { input ->
-                            target.outputStream().use { output -> input.copyTo(output) }
-                        }
+                ArchiveEngine.open(File(path), null).use { reader ->
+                    val names = reader.entries
+                        .filter { !it.isDirectory }
+                        .map { it.path }
+                    for ((index, name) in ComicPages.sortedEntries(names).withIndex()) {
+                        // Index-prefixed: two folders may hold a page
+                        // with the same leaf name.
+                        val target = File(
+                            tempDir,
+                            "%05d-%s".format(index, name.substringAfterLast('/'))
+                        )
+                        reader.extract(name, target)
                         out += target
                     }
                 }

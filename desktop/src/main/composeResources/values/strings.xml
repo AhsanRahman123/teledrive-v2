@@ -247,6 +247,11 @@
     <string name="player_next">Next</string>
     <string name="player_video_unplayable">This video could not be played by the built-in player.</string>
     <string name="player_zoom_value">Zoom %1$sx</string>
+    <string name="player_save_snapshot">Save snapshot</string>
+    <string name="player_snapshot_saved">Snapshot saved to %1$s</string>
+    <string name="player_snapshot_failed">Could not save the snapshot</string>
+    <string name="player_rotate_90">Rotate 90°</string>
+    <string name="player_mirror">Mirror</string>
     <string name="player_zoom_suffix">%1$sx zoom</string>
     <string name="player_brightness">Brightness</string>
     <string name="player_brightness_value">Brightness %1$d</string>

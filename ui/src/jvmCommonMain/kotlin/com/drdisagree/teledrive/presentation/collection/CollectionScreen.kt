@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -46,10 +47,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +97,8 @@ import com.drdisagree.teledrive.resources.collection_remove_from
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.files_copy_link
+import kotlinx.coroutines.launch
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
@@ -135,6 +141,8 @@ fun CollectionScreen(
     var confirmTrash by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
     // Window-level Ctrl+A (see WindowSelectAllRegistry); this surface
     // has no text field in its main window.
@@ -329,6 +337,38 @@ fun CollectionScreen(
                                     expanded = showSelectionOverflow,
                                     onDismissRequest = { showSelectionOverflow = false }
                                 ) {
+                                    if (selection.size == 1 && folderSelection.isEmpty()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        Res.string.files_copy_link
+                                                    )
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    Icons.Filled.Link,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showSelectionOverflow = false
+                                                scope.launch {
+                                                    val link =
+                                                        viewModel.linkForSelection()
+                                                    if (link != null) {
+                                                        clipboardManager.setText(
+                                                            AnnotatedString(link)
+                                                        )
+                                                    }
+                                                    viewModel.notifyLinkCopied(
+                                                        link != null
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Text(stringResource(Res.string.common_download))

@@ -5,20 +5,80 @@ object MimeTypes {
     const val GENERIC = "application/octet-stream"
 
     fun fromFileName(fileName: String): String {
+        val lowerName = fileName.lowercase()
+        // Compound archive names first: the last extension alone
+        // (.gz/.xz/.bz2/.zst) would lose the tar inside.
+        when {
+            lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") ->
+                return "application/x-compressed-tar"
+            lowerName.endsWith(".tar.xz") || lowerName.endsWith(".txz") ->
+                return "application/x-xz-compressed-tar"
+            lowerName.endsWith(".tar.bz2") || lowerName.endsWith(".tbz2") ||
+                lowerName.endsWith(".tbz") -> return "application/x-bzip-compressed-tar"
+            lowerName.endsWith(".tar.zst") -> return "application/x-zstd-compressed-tar"
+        }
         val extension = fileName.substringAfterLast('.', "").lowercase()
         if (extension.isEmpty()) return GENERIC
-        return platformMimeTypeFromExtension(extension) ?: when (extension) {
-            "mkv" -> "video/x-matroska"
-            "flac" -> "audio/flac"
-            "opus" -> "audio/opus"
-            "7z" -> "application/x-7z-compressed"
-            "rar" -> "application/vnd.rar"
-            "md" -> "text/markdown"
-            "json" -> "application/json"
-            "yml", "yaml" -> "application/yaml"
+        // The explicit table wins over the platform map: the desktop
+        // map (URLConnection) misses or mislabels several media types
+        // (webp, avif, m4a, ts, srt, log...), and an archive entry's
+        // viewer routing is judged from this name alone.
+        return when (extension) {
+            // Images
+            "jpg", "jpeg", "jfif" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "avif" -> "image/avif"
+            "bmp" -> "image/bmp"
+            "svg" -> "image/svg+xml"
+            "tif", "tiff" -> "image/tiff"
+            "ico" -> "image/x-icon"
             "heic" -> "image/heic"
             "heif" -> "image/heif"
-            "apk" -> "application/vnd.android.package-archive"
+            "jxl" -> "image/jxl"
+            // Video
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "mov" -> "video/quicktime"
+            "wmv" -> "video/x-ms-wmv"
+            "flv" -> "video/x-flv"
+            "mpg", "mpeg" -> "video/mpeg"
+            "3gp" -> "video/3gpp"
+            "3g2" -> "video/3gpp2"
+            "ts", "mts", "m2ts" -> "video/mp2t"
+            "vob" -> "video/x-ms-vob"
+            "ogv" -> "video/ogg"
+            "rm", "rmvb" -> "video/vnd.rn-realvideo"
+            "asf" -> "video/x-ms-asf"
+            // Audio
+            "mp3" -> "audio/mpeg"
+            "flac" -> "audio/flac"
+            "opus" -> "audio/opus"
+            "ogg", "oga" -> "audio/ogg"
+            "m4a", "m4b" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "wav" -> "audio/wav"
+            "wma" -> "audio/x-ms-wma"
+            "aif", "aiff" -> "audio/aiff"
+            "ape" -> "audio/x-ape"
+            "mka" -> "audio/x-matroska"
+            "mid", "midi" -> "audio/midi"
+            "amr" -> "audio/amr"
+            // Text / documents
+            "txt", "log", "ini", "cfg", "conf", "nfo" -> "text/plain"
+            "md", "markdown" -> "text/markdown"
+            "html", "htm" -> "text/html"
+            "css" -> "text/css"
+            "csv" -> "text/csv"
+            "srt" -> "text/plain"
+            "vtt" -> "text/vtt"
+            "xml" -> "application/xml"
+            "json" -> "application/json"
+            "yml", "yaml" -> "application/yaml"
+            "pdf" -> "application/pdf"
             "epub" -> "application/epub+zip"
             "fb2" -> "application/x-fictionbook+xml"
             "cbz" -> "application/x-cbz"
@@ -26,11 +86,21 @@ object MimeTypes {
             "cbt" -> "application/x-cbt"
             "cb7" -> "application/x-cb7"
             "mobi" -> "application/x-mobipocket-ebook"
-            "djvu" -> "image/vnd.djvu"
-            "djv" -> "image/vnd.djvu"
+            "djvu", "djv" -> "image/vnd.djvu"
             "xps" -> "application/oxps"
             "chm" -> "application/vnd.ms-htmlhelp"
-            else -> GENERIC
+            // Archives
+            "zip" -> "application/zip"
+            "7z" -> "application/x-7z-compressed"
+            "rar" -> "application/vnd.rar"
+            "tar" -> "application/x-tar"
+            "gz" -> "application/gzip"
+            "bz2" -> "application/x-bzip2"
+            "xz" -> "application/x-xz"
+            "zst" -> "application/zstd"
+            "iso" -> "application/x-iso9660-image"
+            "apk" -> "application/vnd.android.package-archive"
+            else -> platformMimeTypeFromExtension(extension) ?: GENERIC
         }
     }
 
@@ -116,10 +186,20 @@ object MimeTypes {
 
     fun isArchive(mimeType: String): Boolean = mimeType in setOf(
         "application/zip",
+        "application/x-zip-compressed",
         "application/x-7z-compressed",
         "application/vnd.rar",
+        "application/x-rar-compressed",
         "application/x-tar",
-        "application/gzip"
+        "application/gzip",
+        "application/x-gzip",
+        "application/x-bzip2",
+        "application/x-xz",
+        "application/zstd",
+        "application/x-compressed-tar",
+        "application/x-xz-compressed-tar",
+        "application/x-bzip-compressed-tar",
+        "application/x-zstd-compressed-tar"
     )
 }
 

@@ -164,6 +164,7 @@ import com.drdisagree.teledrive.resources.files_batch_rename
 import com.drdisagree.teledrive.resources.files_open_as_playlist
 import com.drdisagree.teledrive.resources.files_compress_zip
 import com.drdisagree.teledrive.resources.files_add_to_shelf
+import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_path
 import com.drdisagree.teledrive.resources.files_copy
 import com.drdisagree.teledrive.resources.common_storage_actions
@@ -2368,6 +2369,7 @@ private fun contextMenuLabelRes(id: String) = when (id) {
     ContextMenuConfig.COMPRESS -> Res.string.files_compress_zip
     ContextMenuConfig.SHELF -> Res.string.files_add_to_shelf
     ContextMenuConfig.COPY_PATH -> Res.string.files_copy_path
+    ContextMenuConfig.COPY_LINK -> Res.string.files_copy_link
     ContextMenuConfig.COPY -> Res.string.files_copy
     ContextMenuConfig.STORAGE -> Res.string.common_storage_actions
     ContextMenuConfig.ORGANIZE -> Res.string.common_organize

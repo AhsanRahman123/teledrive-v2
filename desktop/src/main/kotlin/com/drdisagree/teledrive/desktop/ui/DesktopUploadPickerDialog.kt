@@ -1,6 +1,10 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,8 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +64,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,7 +118,9 @@ import com.drdisagree.teledrive.resources.picker_sort_size
 import com.drdisagree.teledrive.resources.picker_sort_type
 import com.drdisagree.teledrive.resources.picker_up
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
@@ -148,12 +173,14 @@ private fun pickerEntryIcon(file: File): ImageVector = when (pickerFilterOf(file
 }
 
 /**
- * Built-in upload picker (parity item 30), restored in simplified form:
- * browse any drive, search the open folder, filter by kind, sort, toggle
- * hidden files and grid/list, tick files (or take the open folder), and
- * confirm. It feeds the same pick callbacks as the Windows native picker,
- * so every upload entry point works unchanged. Not restored from 1622b:
- * drag multi-select, image thumbnails, and the remembered last folder.
+ * Built-in upload picker (parity item 30): browse any drive, search the
+ * open folder, filter by kind, sort, toggle hidden files and grid/list,
+ * tick files (or take the open folder), and confirm. It remembers the
+ * last folder across sessions, answers the keyboard (arrows move,
+ * Enter opens/ticks, Backspace goes up, typing jumps by name), and a
+ * mouse drag paints a multi-selection. It feeds the same pick
+ * callbacks as the Windows native picker, so every upload entry point
+ * works unchanged.
  */
 @Composable
 internal fun DesktopUploadPickerDialog(
@@ -163,7 +190,9 @@ internal fun DesktopUploadPickerDialog(
     onPicked: (List<File>) -> Unit,
     onCancel: () -> Unit
 ) {
-    var currentDir by remember { mutableStateOf(initialDirectory) }
+    var currentDir by remember {
+        mutableStateOf(PickerMemory.lastDirectory() ?: initialDirectory)
+    }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(DesktopPickerFilter.ALL) }
@@ -173,6 +202,16 @@ internal fun DesktopUploadPickerDialog(
     var showHidden by remember { mutableStateOf(false) }
     var gridView by remember { mutableStateOf(false) }
     var entries by remember { mutableStateOf<List<File>?>(null) }
+    var focusedIndex by remember { mutableStateOf(0) }
+    var searchFocused by remember { mutableStateOf(false) }
+    var typeAhead by remember { mutableStateOf("") }
+    var typeAheadAt by remember { mutableStateOf(0L) }
+    var containerWidthPx by remember { mutableStateOf(0) }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val listFocusRequester = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { listFocusRequester.requestFocus() }
 
     LaunchedEffect(currentDir, showHidden) {
         entries = null
@@ -225,6 +264,45 @@ internal fun DesktopUploadPickerDialog(
     fun openDir(dir: File) {
         currentDir = dir
         search = ""
+        focusedIndex = 0
+        typeAhead = ""
+        PickerMemory.remember(dir)
+    }
+
+    fun moveFocus(delta: Int) {
+        if (visible.isEmpty()) return
+        focusedIndex = (focusedIndex + delta).coerceIn(0, visible.lastIndex)
+        scope.launch {
+            if (gridView) {
+                gridState.scrollToItem(focusedIndex)
+            } else {
+                listState.scrollToItem(focusedIndex)
+            }
+        }
+    }
+
+    fun activateFocused() {
+        val file = visible.getOrNull(focusedIndex) ?: return
+        if (file.isDirectory) openDir(file) else toggle(file)
+    }
+
+    fun typeAheadJump(char: Char) {
+        val now = System.currentTimeMillis()
+        typeAhead = if (now - typeAheadAt > TYPE_AHEAD_RESET_MS) {
+            char.toString()
+        } else {
+            typeAhead + char
+        }
+        typeAheadAt = now
+        val match = visible.indexOfFirst {
+            it.name.startsWith(typeAhead, ignoreCase = true)
+        }
+        if (match >= 0) {
+            focusedIndex = match
+            scope.launch {
+                if (gridView) gridState.scrollToItem(match) else listState.scrollToItem(match)
+            }
+        }
     }
 
     AlertDialog(
@@ -385,6 +463,7 @@ internal fun DesktopUploadPickerDialog(
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                        .onFocusChanged { searchFocused = it.isFocused }
                 )
                 if (mode == DesktopPickerMode.FILES) {
                     Spacer(Modifier.height(6.dp))
@@ -412,7 +491,118 @@ internal fun DesktopUploadPickerDialog(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Box(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(360.dp)
+                        .onSizeChanged { containerWidthPx = it.width }
+                        .focusRequester(listFocusRequester)
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (searchFocused || event.type != KeyEventType.KeyDown) {
+                                return@onPreviewKeyEvent false
+                            }
+                            val columns = if (gridView) {
+                                (containerWidthPx / GRID_CELL_PX).coerceAtLeast(1)
+                            } else {
+                                1
+                            }
+                            when (event.key) {
+                                Key.DirectionDown -> { moveFocus(columns); true }
+                                Key.DirectionUp -> { moveFocus(-columns); true }
+                                Key.DirectionRight -> { moveFocus(1); true }
+                                Key.DirectionLeft -> { moveFocus(-1); true }
+                                Key.PageDown -> { moveFocus(columns * PAGE_ROWS); true }
+                                Key.PageUp -> { moveFocus(-columns * PAGE_ROWS); true }
+                                Key.MoveHome -> { moveFocus(-visible.size); true }
+                                Key.MoveEnd -> { moveFocus(visible.size); true }
+                                Key.Enter, Key.NumPadEnter -> { activateFocused(); true }
+                                Key.Spacebar -> {
+                                    visible.getOrNull(focusedIndex)
+                                        ?.takeIf { it.isFile }
+                                        ?.let { toggle(it) }
+                                    true
+                                }
+
+                                Key.Backspace -> {
+                                    currentDir.parentFile?.let { openDir(it) }
+                                    true
+                                }
+
+                                else -> {
+                                    val char = pickerTypeAheadChar(event.key)
+                                    if (char != null &&
+                                        !event.isCtrlPressed && !event.isMetaPressed &&
+                                        !event.isAltPressed
+                                    ) {
+                                        typeAheadJump(char)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                            }
+                        }
+                        .pointerInput(visible, gridView, multiSelect, mode) {
+                            if (!multiSelect || mode != DesktopPickerMode.FILES) {
+                                return@pointerInput
+                            }
+                            fun indexAt(position: Offset): Int? =
+                                if (gridView) {
+                                    gridState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { item ->
+                                            position.x >= item.offset.x &&
+                                                position.x <= item.offset.x + item.size.width &&
+                                                position.y >= item.offset.y &&
+                                                position.y <= item.offset.y + item.size.height
+                                        }?.index
+                                } else {
+                                    listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { item ->
+                                            position.y >= item.offset &&
+                                                position.y <= item.offset + item.size
+                                        }?.index
+                                }
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                val anchor = indexAt(down.position)
+                                    ?: return@awaitEachGesture
+                                // A plain click must stay a click: only a
+                                // real drag past the touch slop paints.
+                                var dragging = false
+                                var total = Offset.Zero
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes
+                                        .firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    total += change.positionChange()
+                                    if (!dragging &&
+                                        (abs(total.x) > viewConfiguration.touchSlop ||
+                                            abs(total.y) > viewConfiguration.touchSlop)
+                                    ) {
+                                        dragging = true
+                                    }
+                                    if (dragging) {
+                                        change.consume()
+                                        val current = indexAt(change.position) ?: anchor
+                                        focusedIndex = current
+                                        val range = if (anchor <= current) {
+                                            anchor..current
+                                        } else {
+                                            current..anchor
+                                        }
+                                        val painted = range.mapNotNull {
+                                            visible.getOrNull(it)
+                                        }.filter { it.isFile }
+                                            .map { it.absolutePath }
+                                        selected = selected + painted
+                                    }
+                                }
+                            }
+                        }
+                ) {
                     when {
                         entries == null -> Text(
                             stringResource(Res.string.common_loading),
@@ -425,14 +615,28 @@ internal fun DesktopUploadPickerDialog(
                         )
 
                         gridView -> LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            gridItems(visible, key = { it.absolutePath }) { file ->
+                            gridItemsIndexed(
+                                visible,
+                                key = { _, file -> file.absolutePath }
+                            ) { index, file ->
                                 Column(
                                     modifier = Modifier
+                                        .background(
+                                            if (index == focusedIndex) {
+                                                MaterialTheme.colorScheme
+                                                    .secondaryContainer.copy(alpha = 0.55f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                                    .copy(alpha = 0f)
+                                            }
+                                        )
                                         .clickable {
+                                            focusedIndex = index
                                             if (file.isDirectory) openDir(file) else toggle(file)
                                         }
                                         .padding(8.dp),
@@ -460,12 +664,25 @@ internal fun DesktopUploadPickerDialog(
                             }
                         }
 
-                        else -> LazyColumn {
-                            items(visible, key = { it.absolutePath }) { file ->
+                        else -> LazyColumn(state = listState) {
+                            itemsIndexed(
+                                visible,
+                                key = { _, file -> file.absolutePath }
+                            ) { index, file ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .background(
+                                            if (index == focusedIndex) {
+                                                MaterialTheme.colorScheme
+                                                    .secondaryContainer.copy(alpha = 0.55f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
+                                                    .copy(alpha = 0f)
+                                            }
+                                        )
                                         .clickable {
+                                            focusedIndex = index
                                             if (file.isDirectory) openDir(file) else toggle(file)
                                         }
                                         .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -519,6 +736,7 @@ internal fun DesktopUploadPickerDialog(
             TextButton(
                 enabled = mode == DesktopPickerMode.FOLDER || selected.isNotEmpty(),
                 onClick = {
+                    PickerMemory.remember(currentDir)
                     if (mode == DesktopPickerMode.FOLDER) {
                         onPicked(listOf(currentDir))
                     } else {
@@ -543,4 +761,25 @@ internal fun DesktopUploadPickerDialog(
             }
         }
     )
+}
+
+private const val TYPE_AHEAD_RESET_MS = 900L
+private const val PAGE_ROWS = 8
+
+/** Rough grid column width in px, for arrow-key row jumps. */
+private const val GRID_CELL_PX = 140
+
+/** The character a key types for type-ahead, or null for non-printing keys. */
+internal fun pickerTypeAheadChar(key: Key): Char? = when (key) {
+    Key.A -> 'a'; Key.B -> 'b'; Key.C -> 'c'; Key.D -> 'd'; Key.E -> 'e'
+    Key.F -> 'f'; Key.G -> 'g'; Key.H -> 'h'; Key.I -> 'i'; Key.J -> 'j'
+    Key.K -> 'k'; Key.L -> 'l'; Key.M -> 'm'; Key.N -> 'n'; Key.O -> 'o'
+    Key.P -> 'p'; Key.Q -> 'q'; Key.R -> 'r'; Key.S -> 's'; Key.T -> 't'
+    Key.U -> 'u'; Key.V -> 'v'; Key.W -> 'w'; Key.X -> 'x'; Key.Y -> 'y'
+    Key.Z -> 'z'
+    Key.Zero -> '0'; Key.One -> '1'; Key.Two -> '2'; Key.Three -> '3'
+    Key.Four -> '4'; Key.Five -> '5'; Key.Six -> '6'; Key.Seven -> '7'
+    Key.Eight -> '8'; Key.Nine -> '9'
+    Key.Period -> '.'; Key.Minus -> '-'
+    else -> null
 }

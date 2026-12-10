@@ -1,0 +1,231 @@
+package com.drdisagree.teledrive.desktop.media
+
+import java.io.File
+
+/**
+ * Embedded cover art from a local audio file, read straight from the
+ * container headers — no decoder spin-up, so a song without art costs
+ * one small header read instead of a multi-second frame grab.
+ *
+ * Covers the three containers that carry art in practice: MP3 (ID3v2
+ * APIC), FLAC (PICTURE metadata block) and M4A/MP4 (covr atom).
+ * Anything else, or any malformed header, answers null and the caller
+ * falls back to Telegram's thumbnail or the plain icon.
+ */
+object EmbeddedCoverArt {
+
+    private const val MAX_HEADER_BYTES = 8 * 1024 * 1024
+    private const val MAX_ART_BYTES = 16 * 1024 * 1024
+
+    fun extract(file: File): ByteArray? {
+        if (!file.isFile || file.length() == 0L) return null
+        val head = runCatching {
+            file.inputStream().use { input ->
+                input.readNBytes(minOf(file.length(), MAX_HEADER_BYTES.toLong()).toInt())
+            }
+        }.getOrNull() ?: return null
+        return runCatching {
+            when {
+                head.startsWithAscii("ID3") -> id3Apic(head)
+                head.startsWithAscii("fLaC") -> flacPicture(head)
+                head.size >= 8 && head.asciiAt(4, 4) == "ftyp" -> mp4Covr(file)
+                else -> null
+            }
+        }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ART_BYTES }
+    }
+
+    // -- ID3v2 APIC ----------------------------------------------------
+
+    private fun id3Apic(bytes: ByteArray): ByteArray? {
+        if (bytes.size < 10) return null
+        val major = bytes[3].toInt() and 0xFF
+        val tagSize = synchsafe(bytes, 6) ?: return null
+        var offset = 10
+        val end = minOf(bytes.size, 10 + tagSize)
+        while (offset + 10 <= end) {
+            val frameId = bytes.asciiAt(offset, 4)
+            if (frameId.isBlank() || frameId[0] == '\u0000') break
+            val frameSize = if (major >= 4) {
+                synchsafe(bytes, offset + 4)
+            } else {
+                bytes.int32Be(offset + 4)
+            } ?: return null
+            val frameStart = offset + 10
+            if (frameSize <= 0 || frameStart + frameSize > bytes.size) return null
+            if (frameId == "APIC") {
+                return apicPicture(bytes, frameStart, frameSize)
+            }
+            offset = frameStart + frameSize
+        }
+        return null
+    }
+
+    /** APIC body: encoding byte, mime (NUL-ended), picture type, description (NUL-ended), image. */
+    private fun apicPicture(bytes: ByteArray, start: Int, size: Int): ByteArray? {
+        var cursor = start
+        val end = start + size
+        if (cursor >= end) return null
+        val encoding = bytes[cursor].toInt() and 0xFF
+        cursor++
+        // Mime type is always Latin-1, NUL terminated.
+        while (cursor < end && bytes[cursor] != 0.toByte()) cursor++
+        cursor++ // mime NUL
+        cursor++ // picture type
+        // Description terminator width follows the text encoding:
+        // UTF-16 (1/2) ends on a double NUL, the rest on a single NUL.
+        if (encoding == 1 || encoding == 2) {
+            while (cursor + 1 < end &&
+                !(bytes[cursor] == 0.toByte() && bytes[cursor + 1] == 0.toByte())
+            ) {
+                cursor += 2
+            }
+            cursor += 2
+        } else {
+            while (cursor < end && bytes[cursor] != 0.toByte()) cursor++
+            cursor++
+        }
+        if (cursor >= end) return null
+        return bytes.copyOfRange(cursor, end)
+    }
+
+    // -- FLAC PICTURE block --------------------------------------------
+
+    private fun flacPicture(bytes: ByteArray): ByteArray? {
+        var offset = 4
+        while (offset + 4 <= bytes.size) {
+            val header = bytes[offset].toInt() and 0xFF
+            val last = header and 0x80 != 0
+            val type = header and 0x7F
+            val length = bytes.int24Be(offset + 1) ?: return null
+            val blockStart = offset + 4
+            if (length < 0 || blockStart + length > bytes.size) return null
+            if (type == 6) return flacPictureData(bytes, blockStart, length)
+            if (last) return null
+            offset = blockStart + length
+        }
+        return null
+    }
+
+    /** PICTURE body: type, mime, description, dimensions, then the image. */
+    private fun flacPictureData(bytes: ByteArray, start: Int, size: Int): ByteArray? {
+        var cursor = start
+        val end = start + size
+        fun skipLengthPrefixed(): Boolean {
+            if (cursor + 4 > end) return false
+            val length = bytes.int32Be(cursor) ?: return false
+            cursor += 4 + length
+            return length >= 0 && cursor <= end
+        }
+        cursor += 4 // picture type
+        if (!skipLengthPrefixed()) return null // mime
+        if (!skipLengthPrefixed()) return null // description
+        cursor += 16 // width, height, depth, colours
+        if (cursor + 4 > end) return null
+        val dataLength = bytes.int32Be(cursor) ?: return null
+        cursor += 4
+        if (dataLength <= 0 || cursor + dataLength > end) return null
+        return bytes.copyOfRange(cursor, cursor + dataLength)
+    }
+
+    // -- MP4/M4A covr atom ---------------------------------------------
+    // The covr atom sits inside moov/udta/meta/ilst, which can live at
+    // the end of the file, so this walks atoms with seeks instead of
+    // trusting the header buffer.
+
+    private fun mp4Covr(file: File): ByteArray? {
+        val bytes = runCatching {
+            if (file.length() > MAX_HEADER_BYTES) {
+                // Whole-file read is too much for a thumbnail; only the
+                // common layout (moov near the head) is covered then.
+                file.inputStream().use { it.readNBytes(MAX_HEADER_BYTES) }
+            } else {
+                file.readBytes()
+            }
+        }.getOrNull() ?: return null
+        val covr = findAtom(bytes, 0, bytes.size, "covr") ?: return null
+        // covr holds one data atom: size, "data", type flags, locale, image.
+        val data = findAtom(bytes, covr.first, covr.second, "data") ?: return null
+        val imageStart = data.first + 8
+        if (imageStart >= data.second) return null
+        return bytes.copyOfRange(imageStart, data.second)
+    }
+
+    /** First atom named [name] in [start, end), as (payloadStart, atomEnd), searching containers. */
+    private fun findAtom(
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+        name: String
+    ): Pair<Int, Int>? {
+        var offset = start
+        while (offset + 8 <= end) {
+            var size = bytes.int32Be(offset)?.toLong() ?: return null
+            val type = bytes.asciiAt(offset + 4, 4)
+            var headerSize = 8
+            if (size == 1L) {
+                if (offset + 16 > end) return null
+                size = bytes.int64Be(offset + 8) ?: return null
+                headerSize = 16
+            } else if (size == 0L) {
+                size = (end - offset).toLong()
+            }
+            if (size < headerSize || offset + size > end) return null
+            val atomEnd = offset + size.toInt()
+            if (type == name) return (offset + headerSize) to atomEnd
+            if (type in CONTAINER_ATOMS) {
+                // meta carries 4 bytes of version/flags before its children.
+                val childStart = offset + headerSize + if (type == "meta") 4 else 0
+                findAtom(bytes, childStart, atomEnd, name)?.let { return it }
+            }
+            offset = atomEnd
+        }
+        return null
+    }
+
+    private val CONTAINER_ATOMS = setOf("moov", "udta", "meta", "ilst", "trak", "mdia")
+
+    // -- Byte helpers ----------------------------------------------------
+
+    private fun ByteArray.startsWithAscii(prefix: String): Boolean =
+        size >= prefix.length && asciiAt(0, prefix.length) == prefix
+
+    private fun ByteArray.asciiAt(offset: Int, length: Int): String {
+        if (offset < 0 || offset + length > size) return ""
+        return String(this, offset, length, Charsets.US_ASCII)
+    }
+
+    private fun ByteArray.int32Be(offset: Int): Int? {
+        if (offset < 0 || offset + 4 > size) return null
+        return ((this[offset].toInt() and 0xFF) shl 24) or
+            ((this[offset + 1].toInt() and 0xFF) shl 16) or
+            ((this[offset + 2].toInt() and 0xFF) shl 8) or
+            (this[offset + 3].toInt() and 0xFF)
+    }
+
+    private fun ByteArray.int24Be(offset: Int): Int? {
+        if (offset < 0 || offset + 3 > size) return null
+        return ((this[offset].toInt() and 0xFF) shl 16) or
+            ((this[offset + 1].toInt() and 0xFF) shl 8) or
+            (this[offset + 2].toInt() and 0xFF)
+    }
+
+    private fun ByteArray.int64Be(offset: Int): Long? {
+        if (offset < 0 || offset + 8 > size) return null
+        var value = 0L
+        for (i in 0 until 8) {
+            value = (value shl 8) or (this[offset + i].toInt() and 0xFF).toLong()
+        }
+        return value
+    }
+
+    private fun synchsafe(bytes: ByteArray, offset: Int): Int? {
+        if (offset < 0 || offset + 4 > bytes.size) return null
+        var value = 0
+        for (i in 0 until 4) {
+            val byte = bytes[offset + i].toInt() and 0xFF
+            if (byte and 0x80 != 0) return null
+            value = (value shl 7) or byte
+        }
+        return value
+    }
+}

@@ -51,6 +51,7 @@ import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
 import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
+import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
@@ -135,6 +136,10 @@ fun main() {
             getKoin().get<CacheRepository>()
                 .enforceLimit(prefs.maxCacheSizeMb.toLong() * 1024 * 1024)
         }
+        // The thumbnail queue's worker (audit item 255): Generate in
+        // the Thumbnail manager enqueues durable jobs; this drains
+        // them in the background, honouring pause/resume.
+        runCatching { getKoin().get<ThumbnailQueueWorker>().start(backgroundScope) }
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)

@@ -64,6 +64,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -155,7 +157,11 @@ import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.files_copy_here
+import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
+import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_to
+import com.drdisagree.teledrive.resources.files_link_copied
+import com.drdisagree.teledrive.resources.files_link_unavailable
 import com.drdisagree.teledrive.resources.files_hide
 import com.drdisagree.teledrive.resources.files_move_here
 import com.drdisagree.teledrive.resources.files_move_to
@@ -497,6 +503,7 @@ private fun PreviewOverflowMenu(
 ) {
     val fileRevealer = LocalFileRevealer.current
     val scope = rememberCoroutineScope()
+    val clipboardManager = LocalClipboardManager.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = {
@@ -548,6 +555,24 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
+        DropdownMenuItem(
+            text = { Text(stringResource(Res.string.files_copy_link)) },
+            onClick = {
+                onDismiss()
+                val link = TelegramMessageLink.of(file)
+                if (link != null) {
+                    clipboardManager.setText(AnnotatedString(link))
+                }
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        getString(
+                            if (link != null) Res.string.files_link_copied
+                            else Res.string.files_link_unavailable
+                        )
+                    )
+                }
+            }
+        )
         DropdownMenuItem(
             text = { Text(stringResource(Res.string.files_copy_to)) },
             onClick = {
@@ -832,15 +857,18 @@ private fun PreviewPane(
     // what triggers the outgoing viewer's own dispose-time teardown.
     val sessionManager = koinInject<ViewerSessionManager>()
     val streamServer = koinInject<MediaStreamServer>()
-    val kind = content.viewerKind()
+    // The effective content decides: an archive entry's viewer (video,
+    // audio, image...) owns the session while it is open, not the
+    // archive browser it was opened from.
+    val kind = effectiveContent.viewerKind()
     var session by remember(file.id) { mutableStateOf<ViewerSession?>(null) }
-    LaunchedEffect(file.id, kind, isCurrent) {
+    LaunchedEffect(effectiveFile.id, kind, isCurrent) {
         if (!isCurrent) return@LaunchedEffect
         if (kind == null) {
             sessionManager.releaseCurrent()
             session = null
         } else {
-            val acquired = sessionManager.acquire(kind, file.id)
+            val acquired = sessionManager.acquire(kind, effectiveFile.id)
             if (kind == ViewerKind.VIDEO || kind == ViewerKind.AUDIO) {
                 // No suspension between acquire and this registration, so the
                 // release step cannot be missed: a switched-away stream stops
@@ -1068,7 +1096,8 @@ private fun PreviewPane(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                DocumentKind.CBZ -> ComicViewer(
+                DocumentKind.CBZ, DocumentKind.CBR, DocumentKind.CBT,
+                DocumentKind.CB7 -> ComicViewer(
                     file = effectiveFile,
                     path = current.path,
                     modifier = Modifier.fillMaxSize()

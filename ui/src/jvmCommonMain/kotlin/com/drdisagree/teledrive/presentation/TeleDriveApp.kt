@@ -115,6 +115,9 @@ import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.presentation.components.CommandPalette
 import com.drdisagree.teledrive.presentation.components.ShellCommand
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.presentation.components.ItemDragState
+import com.drdisagree.teledrive.presentation.components.LocalItemDragState
+import com.drdisagree.teledrive.presentation.components.itemDropTarget
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
@@ -287,6 +290,12 @@ internal fun RailShell(
     onNewTab: () -> Unit,
     onToggleSplit: () -> Unit
 ) {
+    // Drag a file/folder onto a tab to move it there (audit item 54).
+    // The state lives in the shell: sources are the file lists, targets
+    // are the tab chips and the rail's Files/Trash destinations.
+    val itemDragState = remember { ItemDragState() }
+    CompositionLocalProvider(LocalItemDragState provides itemDragState) {
+    Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -308,6 +317,19 @@ internal fun RailShell(
                     val selected = destination.matches(backStackEntry)
                     NavigationRailItem(
                         selected = selected,
+                        modifier = when (destination) {
+                            // Drop targets: Files takes the items to the
+                            // root folder, Trash trashes them.
+                            TopLevelDestination.FILES -> Modifier.itemDropTarget(
+                                itemDragState, "rail-files"
+                            ) { payload -> payload.onDropFolder(null) }
+
+                            TopLevelDestination.TRASH -> Modifier.itemDropTarget(
+                                itemDragState, "rail-trash"
+                            ) { payload -> payload.onDropTrash() }
+
+                            else -> Modifier
+                        },
                         onClick = { if (!selected) navigateTopLevel(navController, destination) },
                         icon = {
                             Icon(
@@ -366,6 +388,35 @@ internal fun RailShell(
                 }
             }
         }
+    }
+    // The drag ghost follows the pointer above everything.
+    itemDragState.payload?.let { payload ->
+        val density = LocalDensity.current
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shadowElevation = 6.dp,
+            modifier = Modifier.offset(
+                x = with(density) { itemDragState.pointer.x.toDp() } + 12.dp,
+                y = with(density) { itemDragState.pointer.y.toDp() } + 12.dp
+            )
+        ) {
+            Text(
+                text = if (payload.count > 1) {
+                    "${payload.label} +${payload.count - 1}"
+                } else {
+                    payload.label
+                },
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = 220.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+    }
+    }
     }
 }
 
@@ -1052,20 +1103,33 @@ internal fun ShellTabStrip(
                 .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val itemDragState = LocalItemDragState.current
             tabs.forEach { tab ->
                 val active = tab.id == activeTabId
+                val tabFolderId = (tab.route as? Route.Files)?.folderId
+                val isDropTarget = tab.route is Route.Files
+                val hovered = itemDragState?.hoverTargetId == "tab-${tab.id}"
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainer
+                    color = when {
+                        hovered -> MaterialTheme.colorScheme.primaryContainer
+                        active -> MaterialTheme.colorScheme.secondaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceContainer
                     },
                     modifier = Modifier
                         .padding(end = 4.dp)
                         .semantics {
                             contentDescription = "shell-tab-chip"
                         }
+                        .then(
+                            if (isDropTarget) {
+                                Modifier.itemDropTarget(
+                                    itemDragState, "tab-${tab.id}"
+                                ) { payload -> payload.onDropFolder(tabFolderId) }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable { onActivate(tab) }
                 ) {
                     Row(

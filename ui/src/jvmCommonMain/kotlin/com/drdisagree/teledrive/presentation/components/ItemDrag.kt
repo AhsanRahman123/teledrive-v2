@@ -1,0 +1,188 @@
+package com.drdisagree.teledrive.presentation.components
+
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlin.math.abs
+
+/**
+ * Drag a file/folder onto a tab to move it there (audit item 54), with
+ * the rail's Files (root) and Trash destinations as drop targets too.
+ *
+ * This is an in-window drag, not OS drag-and-drop: the payload never
+ * leaves the app, so it carries the move/trash callbacks of the screen
+ * the drag started on. Sources are mouse-only — a touch drag keeps its
+ * scroll/drag-select meaning — and the whole mechanism is inert where
+ * no [ItemDragState] is provided (Android has no tab strip).
+ */
+class DragPayload(
+    val label: String,
+    val count: Int,
+    val onDropFolder: (targetFolderId: String?) -> Unit,
+    val onDropTrash: () -> Unit
+)
+
+class ItemDropTarget(
+    val id: String,
+    val bounds: Rect,
+    val onDrop: (DragPayload) -> Unit
+)
+
+class ItemDragState {
+
+    var payload by mutableStateOf<DragPayload?>(null)
+        private set
+
+    var pointer by mutableStateOf(Offset.Zero)
+        private set
+
+    var hoverTargetId by mutableStateOf<String?>(null)
+        private set
+
+    private val targets = mutableStateMapOf<String, ItemDropTarget>()
+
+    fun register(target: ItemDropTarget) {
+        targets[target.id] = target
+        refreshHover()
+    }
+
+    fun unregister(id: String) {
+        targets.remove(id)
+        refreshHover()
+    }
+
+    fun begin(payload: DragPayload, pointer: Offset) {
+        this.payload = payload
+        this.pointer = pointer
+        refreshHover()
+    }
+
+    fun move(pointer: Offset) {
+        this.pointer = pointer
+        refreshHover()
+    }
+
+    /** Ends the drag, delivering the payload to the hovered target if any. */
+    fun drop() {
+        val current = payload
+        val target = hoverTargetId?.let { targets[it] }
+        clear()
+        if (current != null && target != null) {
+            target.onDrop(current)
+        }
+    }
+
+    fun clear() {
+        payload = null
+        hoverTargetId = null
+    }
+
+    private fun refreshHover() {
+        hoverTargetId = if (payload == null) {
+            null
+        } else {
+            targets.values.firstOrNull { it.bounds.contains(pointer) }?.id
+        }
+    }
+}
+
+val LocalItemDragState = staticCompositionLocalOf<ItemDragState?> { null }
+
+/**
+ * Makes this item a drag source. [payload] is built when the drag
+ * actually starts, so it can capture the live selection. A press that
+ * never passes the touch slop stays an ordinary click.
+ */
+fun Modifier.itemDragSource(
+    state: ItemDragState?,
+    payload: () -> DragPayload
+): Modifier {
+    if (state == null) return this
+    return composed {
+        val currentPayload by rememberUpdatedState(payload)
+        var bounds by remember { mutableStateOf(Rect.Zero) }
+        Modifier
+            .onGloballyPositioned { coordinates ->
+                bounds = coordinates.boundsInWindow()
+            }
+            .pointerInput(state) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial
+                    )
+                    if (down.type != PointerType.Mouse) return@awaitEachGesture
+                    var dragging = false
+                    var total = Offset.Zero
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes
+                            .firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (dragging) state.drop()
+                            break
+                        }
+                        total += change.positionChange()
+                        if (!dragging &&
+                            (abs(total.x) > viewConfiguration.touchSlop ||
+                                abs(total.y) > viewConfiguration.touchSlop)
+                        ) {
+                            dragging = true
+                            state.begin(
+                                currentPayload(),
+                                bounds.topLeft + change.position
+                            )
+                        }
+                        if (dragging) {
+                            change.consume()
+                            state.move(bounds.topLeft + change.position)
+                        }
+                    }
+                    if (dragging && state.payload != null) state.clear()
+                }
+            }
+    }
+}
+
+/** Registers this element as a drop target while it is composed. */
+@Composable
+fun Modifier.itemDropTarget(
+    state: ItemDragState?,
+    id: String,
+    onDrop: (DragPayload) -> Unit
+): Modifier {
+    if (state == null) return this
+    val currentOnDrop by rememberUpdatedState(onDrop)
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    SideEffect {
+        if (bounds != Rect.Zero) {
+            state.register(ItemDropTarget(id, bounds) { currentOnDrop(it) })
+        }
+    }
+    DisposableEffect(state, id) {
+        onDispose { state.unregister(id) }
+    }
+    return this.onGloballyPositioned { coordinates ->
+        bounds = coordinates.boundsInWindow()
+        state.register(ItemDropTarget(id, bounds) { currentOnDrop(it) })
+    }
+}

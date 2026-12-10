@@ -340,6 +340,37 @@ internal class MpvEngine(
         setProperty(context, "panscan", panscan.toString())
     }
 
+    /** Quarter-turn rotation of the video (0/90/180/270 degrees). */
+    fun setVideoRotate(degrees: Int) = submit { context ->
+        setProperty(context, "video-rotate", (((degrees % 360) + 360) % 360).toString())
+    }
+
+    /** Horizontal mirror of the video picture (hflip filter toggle). */
+    fun setVideoMirror(mirrored: Boolean) = submit { context ->
+        // vf add/remove by name, so other video filters are untouched
+        // and re-applying the same state is harmless.
+        if (mirrored) {
+            command(context, "vf", "add", "@mirror:hflip")
+        } else {
+            command(context, "vf", "remove", "@mirror")
+        }
+    }
+
+    /**
+     * Saves the current frame (with subtitles, as shown) to [path] as
+     * PNG. [onResult] runs on the engine thread with whether the file
+     * actually landed — mpv's command is synchronous, so the check
+     * after it is truthful.
+     */
+    fun saveSnapshot(path: String, onResult: (Boolean) -> Unit) = submit { context ->
+        val result = lib.mpv_command(
+            context,
+            mpvArgs("screenshot-to-file", path, "subtitles")
+        )
+        val saved = result == 0 && java.io.File(path).let { it.isFile && it.length() > 0 }
+        onResult(saved)
+    }
+
     fun setAudioTrack(id: Int) = submit { context ->
         setProperty(context, "aid", if (id < 0) "no" else id.toString())
     }
