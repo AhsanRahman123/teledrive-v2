@@ -147,9 +147,7 @@ class ViewerOpenRenderTest {
             runDesktopComposeUiTest(width = 1280, height = 800) {
                 setContent {
                     MaterialTheme {
-                        CompositionLocalProvider(
-                            LocalUrlOpener provides UrlOpener { }
-                        ) {
+                        ProvideDesktopPlatformActions {
                             DesktopPreviewScreen(onBack = {}, viewModel = viewModel)
                         }
                     }
