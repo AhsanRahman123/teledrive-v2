@@ -535,7 +535,6 @@
     <string name="gallery_tab_photos">Photos</string>
     <string name="gallery_tab_videos">Videos</string>
     <string name="gallery_title">Gallery</string>
-    <string name="gallery_new_album">New album</string>
     <string name="gallery_view_grid">Grid view</string>
     <string name="gallery_view_list">List view</string>
     <string name="gallery_filter_backed_up">Backed up</string>
