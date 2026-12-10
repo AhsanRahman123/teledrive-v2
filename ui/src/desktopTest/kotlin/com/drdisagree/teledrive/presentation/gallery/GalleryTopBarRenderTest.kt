@@ -23,6 +23,8 @@ import com.drdisagree.teledrive.presentation.platform.DeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.FileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
+import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -62,7 +64,15 @@ class GalleryTopBarRenderTest {
             MaterialTheme {
                 CompositionLocalProvider(
                     LocalDeleteConsentLauncher provides DeleteConsentLauncher { _, _ -> },
-                    LocalFileSharer provides FileSharer { _, _, _ -> }
+                    LocalFileSharer provides FileSharer { _, _, _ -> },
+                    LocalPlatformCapabilities provides object : PlatformCapabilities {
+                        override val supportsAutoBackup = false
+                        override val requiresPermissions = false
+                        override val supportsPullToRefresh = false
+                        override val supportsAppLock = false
+                        override val supportsScreenCaptureBlocking = false
+                        override val supportsDynamicColor = false
+                    }
                 ) {
                     GalleryScreen(onOpenFile = { _, _ -> }, viewModel = viewModel)
                 }

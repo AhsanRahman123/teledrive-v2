@@ -333,7 +333,9 @@ class KeyboardCollectionTest {
                 }
             }
         }
-        rule.onNodeWithTag("item-1").requestFocus()
+        rule.onNodeWithTag("item-0").requestFocus()
+        rule.onNodeWithTag("item-0").performKeyInput { pressKey(Key.DirectionRight) }
+        rule.waitForIdle()
 
         rule.onNodeWithTag("item-1").performKeyInput {
             keyDown(Key.CtrlLeft)
