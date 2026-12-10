@@ -12,6 +12,8 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.album_not_in_folder
 import com.drdisagree.teledrive.presentation.channels.ChannelsScreen
 import com.drdisagree.teledrive.presentation.collection.CollectionScreen
+import com.drdisagree.teledrive.presentation.files.DuplicateManagerScreen
+import com.drdisagree.teledrive.presentation.files.EmptyItemsScreen
 import com.drdisagree.teledrive.presentation.files.FilesScreen
 import com.drdisagree.teledrive.presentation.gallery.GalleryScreen
 import com.drdisagree.teledrive.presentation.home.HomeScreen
@@ -120,6 +122,12 @@ fun AppNavHost(
                             Route.NoteEditor(fileId = fileId, title = title)
                         )
                     },
+                    onOpenDuplicates = { folderId ->
+                        navController.navigateOnce(Route.DuplicateManager(folderId))
+                    },
+                    onOpenEmptyItems = { folderId ->
+                        navController.navigateOnce(Route.EmptyItems(folderId))
+                    },
                     onBack = if (isRoot) null else ({ navController.popBackStackOnce() })
                 )
             }
@@ -160,6 +168,20 @@ fun AppNavHost(
                         Route.NoteEditor(fileId = fileId, title = title)
                     )
                 }
+            )
+        }
+        composable<Route.DuplicateManager> { entry ->
+            val route = entry.toRoute<Route.DuplicateManager>()
+            DuplicateManagerScreen(
+                folderId = route.folderId,
+                onBack = { navController.popBackStackOnce() }
+            )
+        }
+        composable<Route.EmptyItems> { entry ->
+            val route = entry.toRoute<Route.EmptyItems>()
+            EmptyItemsScreen(
+                folderId = route.folderId,
+                onBack = { navController.popBackStackOnce() }
             )
         }
         composable<Route.Transfers> {
