@@ -237,7 +237,7 @@ interface FolderDao {
     // root) rather than failing the foreign key (failure class 9).
     @Query(
         """UPDATE folders
-           SET parentId = (SELECT id FROM folders WHERE id = folders.preTrashParentId),
+           SET parentId = (SELECT p.id FROM folders p WHERE p.id = folders.preTrashParentId),
                trashedAt = NULL, preTrashParentId = NULL,
                changedAt = :changedAt
            WHERE id = :id"""

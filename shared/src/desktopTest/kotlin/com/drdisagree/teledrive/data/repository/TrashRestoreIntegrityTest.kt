@@ -186,12 +186,13 @@ class TrashRestoreIntegrityTest {
         folder("parent")
         folder("child", parentId = "parent")
         file("f1", "child")
-        // The child becomes a trash root of its own, then the parent is
-        // trashed and deleted for good — the child's recorded parent is
-        // now a row that no longer exists.
+        // The child becomes a trash root of its own (detached, with its
+        // original parent recorded). The parent row then goes away for
+        // good — arranged at the DAO level, as the file case above,
+        // because the repository's permanent delete rightly takes a
+        // trashed folder's whole recorded tree with it.
         trash.moveFolderToTrash("child")
-        trash.moveFolderToTrash("parent")
-        assertTrue(trash.deleteFolderPermanently("parent") is AppResult.Success)
+        db.folderDao().delete("parent")
 
         assertTrue(trash.restoreFolder("child") is AppResult.Success)
 
