@@ -74,6 +74,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
+        env:
+          # The ONNX Runtime tests run here; on the Linux runner the
+          # ORT native segfaults the shared test JVM (see
+          # OnnxMdxModelTest), so the Linux job leaves this unset.
+          TELEDRIVE_ONNX_TEST: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       # Room writes the exported schema JSONs into the source tree
@@ -194,6 +199,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
+        env:
+          TELEDRIVE_ONNX_TEST: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       - name: Package .dmg

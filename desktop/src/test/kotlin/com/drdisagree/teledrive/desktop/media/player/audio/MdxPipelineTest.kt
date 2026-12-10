@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 
 class FftTest {
@@ -196,7 +197,23 @@ class WavAudioTest {
     }
 }
 
+/**
+ * The real-runtime tests are gated on TELEDRIVE_ONNX_TEST=1 (set by
+ * the Windows and macOS CI jobs): loading the ONNX Runtime native
+ * library segfaults the shared Linux CI test JVM (SIGSEGV in
+ * libstdc++, reproduced twice on the ubuntu-latest runner), while
+ * the same tests pass on Windows, macOS, and local Linux runs. The
+ * gate keeps the runtime covered where the test JVM survives it;
+ * the full real-model separation proof is VocalSeparationProofTest.
+ */
 class OnnxMdxModelTest {
+
+    private fun assumeRuntimeEnabled() {
+        Assume.assumeTrue(
+            "ONNX Runtime tests need TELEDRIVE_ONNX_TEST=1",
+            System.getenv("TELEDRIVE_ONNX_TEST") == "1"
+        )
+    }
 
     private fun tinyModelFile(): File {
         val url = javaClass.getResource("/mdx/tiny_gain.onnx") ?: error("tiny model resource missing")
@@ -205,6 +222,7 @@ class OnnxMdxModelTest {
 
     @Test
     fun `tiny onnx model runs through the real runtime`() {
+        assumeRuntimeEnabled()
         val config = MdxConfig(
             nFft = 16, dimF = 8, dimT = 4, hop = 4,
             compensate = 1.0, primaryStem = MdxPrimaryStem.VOCALS
@@ -221,6 +239,7 @@ class OnnxMdxModelTest {
 
     @Test
     fun `model whose signature mismatches the config is refused`() {
+        assumeRuntimeEnabled()
         val wrong = MdxConfig(
             nFft = 7680, dimF = 3072, dimT = 256, hop = 1024,
             compensate = 1.0, primaryStem = MdxPrimaryStem.VOCALS
