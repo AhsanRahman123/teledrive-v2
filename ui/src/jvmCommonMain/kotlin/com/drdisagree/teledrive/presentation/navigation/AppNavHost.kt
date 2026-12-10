@@ -29,7 +29,6 @@ import com.drdisagree.teledrive.presentation.settings.ExclusionsScreen
 import com.drdisagree.teledrive.presentation.settings.SettingsScreen
 import com.drdisagree.teledrive.presentation.settings.SettingsSectionScreen
 import com.drdisagree.teledrive.presentation.settings.SettingsSectionType
-import com.drdisagree.teledrive.presentation.tags.TaggedItemsScreen
 import com.drdisagree.teledrive.presentation.transfers.TransfersScreen
 import com.drdisagree.teledrive.presentation.trash.TrashScreen
 
@@ -194,17 +193,6 @@ fun AppNavHost(
             TransfersScreen(
                 onBack = { navController.popBackStackOnce() },
                 onOpenFile = { id -> navController.navigateOnce(Route.Preview(id)) }
-            )
-        }
-        composable<Route.TaggedItems> {
-            TaggedItemsScreen(
-                onBack = { navController.popBackStackOnce() },
-                onOpenFile = { fileId, folderId ->
-                    navController.navigateOnce(Route.Files(folderId, fileId))
-                },
-                onOpenFolder = { folderId ->
-                    navController.navigateOnce(Route.Files(folderId))
-                }
             )
         }
         composable<Route.Search> {

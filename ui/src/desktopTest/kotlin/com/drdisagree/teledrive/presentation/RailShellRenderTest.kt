@@ -21,7 +21,6 @@ import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.ShelfRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
-import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
@@ -52,14 +51,14 @@ import org.koin.dsl.module
 
 /**
  * Regression test for the first delivered v2 build, in which every
- * base screen rendered blank over a healthy catalogue: the tag
- * section's divider (fillMaxWidth by default) inside the rail's
- * wrap-content column expanded the NavigationRail to the full window
- * width, pushing the content column entirely off-screen. The rail
- * rendered; destinations composed off-screen; only non-rail screens
- * (tag gather, startup skeleton) ever showed.
+ * base screen rendered blank over a healthy catalogue: a rail
+ * section's divider (fillMaxWidth by default, since removed with
+ * colour tagging) inside the rail's wrap-content column expanded the
+ * NavigationRail to the full window width, pushing the content
+ * column entirely off-screen. The rail rendered; destinations
+ * composed off-screen; only non-rail screens ever showed.
  *
- * This composes the REAL RailShell — rail, tag section, tab strip and
+ * This composes the REAL RailShell — rail, tab strip and
  * navigation host — over a populated fake catalogue, and asserts the
  * Files destination's items and its right-edge search action are
  * actually on screen. It fails on the shipped structure and must
@@ -102,7 +101,6 @@ class RailShellRenderTest {
             single<TransferRepository> { FakeTransferRepository() }
             single<SettingsRepository> { FakeSettingsRepository() }
             single<SyncRepository> { FakeSyncRepository() }
-            single<TagRepository> { FakeTagRepository() }
             single<ShelfRepository> { FakeShelfRepository() }
             single<FileImporter> { FakeFileImporter() }
             single<PendingShare> { FakePendingShare() }

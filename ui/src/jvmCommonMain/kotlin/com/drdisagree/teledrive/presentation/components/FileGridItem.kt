@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,8 +52,7 @@ fun FileGridItem(
     showSelectionCheckbox: Boolean = true,
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
-    selectionMode: Boolean = false,
-    tagColor: Color? = null
+    selectionMode: Boolean = false
 ) {
     val selectedLabel = stringResource(Res.string.common_content_description_selected)
     Column(
@@ -117,10 +115,6 @@ fun FileGridItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (tagColor != null) {
-                        Spacer(Modifier.width(4.dp))
-                        TagDot(tagColor)
-                    }
                     if (file.isFavorite && showFavorite) {
                         Spacer(Modifier.width(4.dp))
                         Icon(

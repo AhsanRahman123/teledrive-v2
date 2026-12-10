@@ -8,14 +8,11 @@ import com.drdisagree.teledrive.core.search.LocalContentSearch
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
-import com.drdisagree.teledrive.domain.model.TagColour
-import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
-import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.search.FuzzyMatcher
@@ -68,7 +65,6 @@ class SearchViewModel(
     savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
     private val settingsRepository: SettingsRepository,
-    private val tagRepository: TagRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
@@ -145,7 +141,6 @@ class SearchViewModel(
         folderResults,
         scope,
         scopeFolderName,
-        tagRepository.observeTags(),
         settingsRepository.preferences.map { it.searchRankFrequentFirst }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -161,8 +156,7 @@ class SearchViewModel(
             scopeFolderName = values[6] as String?,
             contentSearchActive = SearchQueryParser.parse(values[0] as String)
                 .contentTerms.isNotEmpty(),
-            rankFrequentFirst = values[8] as Boolean,
-            itemTags = values[7] as Map<TagItemRef, TagColour>
+            rankFrequentFirst = values[7] as Boolean
         ).let { state ->
             state.copy(
                 searched = state.query.isNotBlank() || state.filters != SearchFilters() ||

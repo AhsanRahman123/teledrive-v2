@@ -43,7 +43,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -52,8 +51,6 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
-import com.drdisagree.teledrive.domain.model.TagItemKind
-import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.ActionMenu
@@ -517,9 +514,6 @@ fun SearchScreen(
                         itemsIndexed(state.folders, key = { _, it -> "folder_${it.id}" }) { index, folder ->
                             FolderRow(
                                 folder = folder,
-                                tagColor = state.itemTags[
-                                    TagItemRef(TagItemKind.FOLDER, folder.id)
-                                ]?.let { Color(it.argb) },
                                 onClick = { onOpenFolder(folder.id, null) },
                                 modifier = Modifier
                                     .keyboardCollectionItem(keyboard, folderStart + index, index)
@@ -538,9 +532,6 @@ fun SearchScreen(
                     itemsIndexed(state.results, key = { _, it -> it.id }) { index, file ->
                         FileListItem(
                             file = file,
-                            tagColor = state.itemTags[
-                                TagItemRef(TagItemKind.FILE, file.id)
-                            ]?.let { Color(it.argb) },
                             selected = file.id in state.selection,
                             selectionMode = state.selectionMode,
                             location = rememberFolderLocation(file.folderId, viewModel::folderPath),

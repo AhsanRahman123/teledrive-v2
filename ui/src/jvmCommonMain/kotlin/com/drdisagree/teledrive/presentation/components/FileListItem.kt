@@ -54,8 +54,7 @@ fun FileListItem(
     location: String? = null,
     onToggleSelection: (() -> Unit)? = null,
     showSelectionCheckbox: Boolean = true,
-    prominentSelectionCheckbox: Boolean = false,
-    tagColor: Color? = null
+    prominentSelectionCheckbox: Boolean = false
 ) {
     val compact = LocalCompactLayout.current
     val selectedLabel = stringResource(Res.string.common_content_description_selected)
@@ -116,10 +115,6 @@ fun FileListItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                if (tagColor != null) {
-                    Spacer(Modifier.width(6.dp))
-                    TagDot(tagColor)
-                }
             }
             if (!compact) {
                 Text(

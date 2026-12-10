@@ -46,7 +46,6 @@ fun FolderRow(
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
     selectionMode: Boolean = false,
-    tagColor: Color? = null,
     /** A presentation alias (Part 10.2 favourite rename); the folder's real name is untouched. */
     displayName: String? = null
 ) {
@@ -106,10 +105,6 @@ fun FolderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        }
-        if (tagColor != null) {
-            TagDot(tagColor)
-            Spacer(Modifier.width(6.dp))
         }
         if (folder.isFavorite && showFavorite) {
             Icon(

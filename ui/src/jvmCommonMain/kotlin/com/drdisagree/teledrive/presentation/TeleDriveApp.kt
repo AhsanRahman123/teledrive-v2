@@ -115,7 +115,6 @@ import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.presentation.components.CommandPalette
 import com.drdisagree.teledrive.presentation.components.ShellCommand
 import com.drdisagree.teledrive.presentation.navigation.Route
-import com.drdisagree.teledrive.presentation.tags.TagRailSection
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
@@ -265,12 +264,12 @@ fun TeleDriveApp(
 }
 
 /**
- * The desktop rail shell: destinations and colour tags in the rail,
- * the tab strip and the navigation host beside it. Extracted from
- * MainScaffold so a render test can compose the real shell — the
- * first delivered v2 build rendered every destination off-screen
- * because the tag section's divider expanded the rail to the full
- * window width (see RailShellRenderTest).
+ * The desktop rail shell: destinations in the rail, the tab strip
+ * and the navigation host beside it. Extracted from MainScaffold so
+ * a render test can compose the real shell — the first delivered v2
+ * build rendered every destination off-screen because a since-removed
+ * rail section's divider expanded the rail to the full window width
+ * (see RailShellRenderTest).
  */
 @Composable
 internal fun RailShell(
@@ -294,10 +293,10 @@ internal fun RailShell(
             .background(MaterialTheme.colorScheme.background)
     ) {
         // The rail's width is fixed by the shell, never by its content:
-        // the tag section's divider is fillMaxWidth, and inside a
-        // wrap-content rail measured by the row it expanded the rail
-        // to the full window width, pushing every destination
-        // off-screen (the first delivered v2 build's blank screens).
+        // a fillMaxWidth divider inside a wrap-content rail measured by
+        // the row once expanded the rail to the full window width,
+        // pushing every destination off-screen (the first delivered v2
+        // build's blank screens).
         NavigationRail(
             modifier = Modifier.width(104.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainer
@@ -319,16 +318,6 @@ internal fun RailShell(
                         label = { Text(stringResource(destination.labelRes)) }
                     )
                 }
-                // Colour tags (spec §3.6): the sidebar gather lives
-                // under the destinations in the desktop rail.
-                TagRailSection(
-                    selectedColourKey = backStackEntry
-                        ?.takeIf { it.destination.hasRoute(Route.TaggedItems::class) }
-                        ?.let { runCatching { it.toRoute<Route.TaggedItems>().colourKey }.getOrNull() },
-                    onOpenColour = { colour ->
-                        navController.navigateOnce(Route.TaggedItems(colour.key))
-                    }
-                )
             }
         }
         // weight, not fillMaxSize: inside a Row, fillMaxSize measures
@@ -533,7 +522,6 @@ private fun MainScaffold(
             destination.hasRoute(Route.Transfers::class) -> Route.Transfers
             destination.hasRoute(Route.Settings::class) -> Route.Settings
             destination.hasRoute(Route.Collection::class) -> entry.toRoute<Route.Collection>()
-            destination.hasRoute(Route.TaggedItems::class) -> entry.toRoute<Route.TaggedItems>()
             destination.hasRoute(Route.Search::class) -> entry.toRoute<Route.Search>()
             else -> null
         }
@@ -1146,7 +1134,6 @@ private fun shellTabLabel(tab: ShellTab, folderNames: Map<String, String>): Stri
         is Route.Collection -> TopLevelDestination.entries
             .firstOrNull { it.name == route.type }
             ?.let { stringResource(it.labelRes) } ?: route.type
-        is Route.TaggedItems -> route.colourKey
         is Route.Search -> stringResource(Res.string.files_search)
         else -> "Tab"
     }

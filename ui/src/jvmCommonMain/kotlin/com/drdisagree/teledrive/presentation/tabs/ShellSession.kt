@@ -26,7 +26,6 @@ object ShellRouteKeys {
         Route.Transfers -> "transfers"
         Route.Settings -> "settings"
         is Route.Collection -> "collection:" + route.type
-        is Route.TaggedItems -> "tagged:" + route.colourKey
         is Route.Search -> "search:" + (route.folderId ?: "")
         else -> null
     }
@@ -40,7 +39,6 @@ object ShellRouteKeys {
         key == "transfers" -> Route.Transfers
         key == "settings" -> Route.Settings
         key.startsWith("collection:") -> Route.Collection(key.removePrefix("collection:"))
-        key.startsWith("tagged:") -> Route.TaggedItems(key.removePrefix("tagged:"))
         key.startsWith("search:") -> Route.Search(key.removePrefix("search:").ifEmpty { null })
         else -> null
     }
