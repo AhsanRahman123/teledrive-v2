@@ -1,9 +1,9 @@
 package com.drdisagree.teledrive.domain.model
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 
 /** Spec Part 11.1: context-menu order, hiding, and tolerant decoding. */
 class ContextMenuConfigTest {

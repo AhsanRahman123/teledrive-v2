@@ -1,7 +1,7 @@
 package com.drdisagree.teledrive.domain.model
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
+import org.junit.Test
+import org.junit.Assert.assertEquals
 
 /** Spec Part 11.2: theme resolution, including the system-following dark style. */
 class ThemeResolutionTest {
