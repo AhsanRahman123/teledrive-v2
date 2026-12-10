@@ -105,6 +105,10 @@ interface FileDao {
     @Query("SELECT COUNT(*) FROM files WHERE remoteMissing = 1")
     fun observeRemoteMissingCount(): Flow<Int>
 
+    /** Rows bound to exact channel messages — the primary identity sync matches on. */
+    @Query("SELECT * FROM files WHERE chatId = :chatId AND messageId IN (:messageIds)")
+    suspend fun byMessageIds(chatId: Long, messageIds: List<Long>): List<FileEntity>
+
     @Query("SELECT * FROM files WHERE id = :id")
     suspend fun byId(id: String): FileEntity?
 
