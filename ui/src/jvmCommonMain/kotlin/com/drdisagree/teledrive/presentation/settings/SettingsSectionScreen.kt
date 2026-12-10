@@ -92,6 +92,7 @@ import com.drdisagree.teledrive.resources.keyboard_unassigned
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -2495,6 +2496,7 @@ private fun AdvancedSection(
     onOpenProxy: () -> Unit
 ) {
     val prefs = state.preferences
+    val capabilities = LocalPlatformCapabilities.current
     SettingsGroup {
         add {
             SettingsClickRow(
@@ -2545,7 +2547,7 @@ private fun AdvancedSection(
         }
         // Hidden where the OS cannot report a metered connection
         // (desktop): the gate could never engage there.
-        add(visible = LocalPlatformCapabilities.current.supportsMeteredTransferGate) {
+        add(visible = capabilities.supportsMeteredTransferGate) {
             SettingsSwitchRow(
                 title = stringResource(Res.string.settings_transfers_wi_fi_only),
                 subtitle = stringResource(Res.string.settings_transfers_wi_fi_only_summary),
