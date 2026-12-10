@@ -74,7 +74,17 @@ import coil3.compose.AsyncImagePainter
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.desktop.archive.ArchiveEntryInfo
+import com.drdisagree.teledrive.desktop.archive.ArchiveExtractionQueue
+import com.drdisagree.teledrive.desktop.archive.ArchiveFormats
+import com.drdisagree.teledrive.desktop.ui.ArchiveBrowserPane
+import com.drdisagree.teledrive.desktop.ui.ArchiveBrowserState
+import com.drdisagree.teledrive.desktop.ui.ArchiveEntryBackChip
+import com.drdisagree.teledrive.domain.model.BackupState
+import com.drdisagree.teledrive.domain.model.FileCategory
+import java.io.File
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.files.DocumentKind
 import com.drdisagree.teledrive.desktop.documents.BookViewer
@@ -453,6 +463,96 @@ private fun DirectLookPane(
         }
     }
 
+    // Phase 9 (closing the Phase 8 gap): DirectLook browses archives with
+    // the same browser as the full preview instead of the flat listing —
+    // an opened entry is extracted and pushed as a synthetic file, and
+    // this pane re-renders as that entry's viewer through the same
+    // resolver and the session seam below (which keys on the pane's
+    // file, exactly as in DesktopPreviewScreen). Back walks out one
+    // archive at a time via the chip row above the viewer.
+    val storagePaths = koinInject<AppStoragePaths>()
+    val extractionQueue = koinInject<ArchiveExtractionQueue>()
+    var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
+    val entryFile = entryStack.lastOrNull()
+    val effectiveFile = entryFile ?: file
+    var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
+    LaunchedEffect(entryFile?.id) {
+        entryContent = null
+        val target = entryFile ?: return@LaunchedEffect
+        resolver.resolve(target).collect { entryContent = it }
+    }
+    val effectiveContent: PreviewContent =
+        if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
+    val effectiveArchivePath = remember(effectiveFile.id, effectiveFile.localPath) {
+        val candidate = effectiveFile.localPath?.takeIf { File(it).exists() }
+            ?: if (entryFile == null) {
+                File(File(storagePaths.cacheDir, "previews"), "${file.id}-${file.name}")
+                    .takeIf { it.exists() }?.absolutePath
+            } else {
+                null
+            }
+        val isArchive = candidate != null &&
+            MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
+            (ArchiveFormats.detectName(effectiveFile.name) != null ||
+                MimeTypes.isArchive(effectiveFile.mimeType))
+        if (isArchive) candidate else null
+    }
+    val showArchiveBrowser = effectiveArchivePath != null &&
+        (effectiveContent is PreviewContent.Archive ||
+            effectiveContent is PreviewContent.Unsupported)
+    val archiveState = remember(effectiveArchivePath) {
+        effectiveArchivePath?.let { path ->
+            ArchiveBrowserState(
+                archivePath = path,
+                tempRoot = File(
+                    storagePaths.cacheDir,
+                    "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
+                ),
+                queue = extractionQueue,
+                scope = scope
+            )
+        }
+    }
+    LaunchedEffect(archiveState, showArchiveBrowser) {
+        if (showArchiveBrowser) archiveState?.start()
+    }
+    DisposableEffect(archiveState) {
+        val held = archiveState
+        onDispose { held?.dispose() }
+    }
+
+    fun pushEntry(entry: ArchiveEntryInfo, extracted: File) {
+        val entryName = entry.path.substringAfterLast('/')
+        val mime = MimeTypes.fromFileName(entryName)
+        entryStack = entryStack + DriveFile(
+            id = "archive-entry:${file.id}:${entry.path}",
+            folderId = null,
+            name = entryName,
+            sizeBytes = entry.sizeBytes,
+            mimeType = mime,
+            category = FileCategory.fromMimeType(mime),
+            localPath = extracted.absolutePath,
+            contentHash = null,
+            chatId = null,
+            messageId = null,
+            remoteFileId = null,
+            remoteUniqueId = null,
+            backupState = BackupState.NONE,
+            isHidden = false,
+            isArchived = false,
+            isFavorite = false,
+            isEncrypted = false,
+            width = null,
+            height = null,
+            durationMs = null,
+            trashedAt = null,
+            createdAt = 0,
+            modifiedAt = entry.modifiedAtMillis ?: 0,
+            addedAt = 0
+        )
+    }
+
+
     // Spec §0.7 resource handover, same discipline as the full preview
     // destination: heavy content lives only while this pane owns the
     // shell's one viewer session, and acquiring the session first
@@ -491,17 +591,44 @@ private fun DirectLookPane(
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .wheelZoom(
-                imageContent = content is PreviewContent.Image,
-                onWheelZoom = onWheelZoom
-            )
-    ) {
-        if (!heavyReady) {
-            Box(modifier = Modifier.fillMaxSize())
-        } else when (val current = content) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (entryFile != null) {
+            // Viewing an entry from inside an archive: the way back sits
+            // in its own row above the viewer, never over it (the full
+            // preview's chip, same rule).
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            ) {
+                ArchiveEntryBackChip(
+                    archiveName = file.name,
+                    onBack = { entryStack = entryStack.dropLast(1) }
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .wheelZoom(
+                    imageContent = effectiveContent is PreviewContent.Image,
+                    onWheelZoom = onWheelZoom
+                )
+        ) {
+            if (!heavyReady) {
+                Box(modifier = Modifier.fillMaxSize())
+            } else if (showArchiveBrowser && archiveState != null) {
+                // The archive as a virtual folder; opening an entry pushes
+                // it onto the entry stack and this pane re-renders as that
+                // entry's viewer. The flat listing below remains only as
+                // the fallback for an archive whose bytes are not local.
+                ArchiveBrowserPane(
+                    archiveName = effectiveFile.name,
+                    state = archiveState,
+                    queue = extractionQueue,
+                    onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else when (val current = effectiveContent) {
             is PreviewContent.Loading -> LoadingState()
 
             is PreviewContent.DownloadProgress -> Column(
@@ -510,7 +637,7 @@ private fun DirectLookPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(Res.string.preview_preparing, file.name),
+                    text = stringResource(Res.string.preview_preparing, effectiveFile.name),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -542,7 +669,7 @@ private fun DirectLookPane(
 
             is PreviewContent.Image -> DirectLookImage(
                 model = current.model,
-                fileName = file.name,
+                fileName = effectiveFile.name,
                 zoomFactor = zoomFactor
             )
 
@@ -550,12 +677,17 @@ private fun DirectLookPane(
                 TrackLanguagePlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
-                    title = file.name,
-                    fileId = file.id,
-                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    title = effectiveFile.name,
+                    fileId = effectiveFile.id,
+                    queueItems = if (current.isAudio && entryFile == null) {
+                        audioQueueItems
+                    } else {
+                        emptyList()
+                    },
                     startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null,
-                    videoPlaylist = if (!current.isAudio && current.path in localVideoPaths) {
+                    mrlResolver = if (current.isAudio && entryFile == null) audioResolver else null,
+                    videoPlaylist = if (!current.isAudio && entryFile == null &&
+                        current.path in localVideoPaths) {
                         localVideoPaths
                     } else {
                         emptyList()
@@ -569,7 +701,7 @@ private fun DirectLookPane(
             } else {
                 OpenExternallyState(
                     icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     snackbarHostState = snackbarHostState
                 )
@@ -577,15 +709,19 @@ private fun DirectLookPane(
 
             is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
                 TrackLanguageStreamPlayer(
-                    file = file,
+                    file = effectiveFile,
                     content = current,
-                    queueItems = if (current.isAudio) audioQueueItems else emptyList(),
+                    queueItems = if (current.isAudio && entryFile == null) {
+                        audioQueueItems
+                    } else {
+                        emptyList()
+                    },
                     startIndex = audioStartIndex,
                     mrlResolver = if (current.isAudio) audioResolver else null
                 )
             } else {
                 StreamState(
-                    file = file,
+                    file = effectiveFile,
                     content = current,
                     onDownload = onDownload,
                     snackbarHostState = snackbarHostState
@@ -598,7 +734,7 @@ private fun DirectLookPane(
             // catalogue file with its current injections, and the full
             // viewer — which can — is one open-full away.
             is PreviewContent.Pdf -> PdfViewer(
-                file = file,
+                file = effectiveFile,
                 path = current.path,
                 showSaveAnnotatedCopy = false,
                 modifier = Modifier.fillMaxSize()
@@ -606,20 +742,20 @@ private fun DirectLookPane(
 
             is PreviewContent.Document -> when (current.kind) {
                 DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     kind = current.kind,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 DocumentKind.CBZ -> ComicViewer(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 else -> DocumentUnavailableState(
-                    file = file,
+                    file = effectiveFile,
                     path = current.path,
                     kind = current.kind,
                     snackbarHostState = snackbarHostState,
@@ -634,7 +770,7 @@ private fun DirectLookPane(
                         .verticalScroll(rememberScrollState())
                         .padding(24.dp)
                 ) {
-                    if (MimeTypes.isMarkdown(file.mimeType)) {
+                    if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
                         MarkdownText(
                             text = current.text,
                             onOpenUrl = { url -> urlOpener.open(url) }
@@ -707,11 +843,12 @@ private fun DirectLookPane(
                 icon = Icons.Outlined.Description,
                 title = stringResource(Res.string.preview_no_preview),
                 description = stringResource(current.reasonRes),
-                actionLabel = if (file.hasLocalCopy) null else stringResource(Res.string.common_download),
-                onAction = if (file.hasLocalCopy) null else onDownload
+                actionLabel = if (effectiveFile.hasLocalCopy) null else stringResource(Res.string.common_download),
+                onAction = if (effectiveFile.hasLocalCopy) null else onDownload
             )
 
             is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+            }
         }
     }
 }
