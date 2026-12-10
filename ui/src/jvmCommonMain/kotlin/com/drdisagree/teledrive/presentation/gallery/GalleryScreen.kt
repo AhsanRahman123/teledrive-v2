@@ -42,12 +42,18 @@ import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
 import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
+import com.drdisagree.teledrive.presentation.components.TextInputFocusTracker
+import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
+import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
+import com.drdisagree.teledrive.presentation.components.trackTextInputFocus
+import com.drdisagree.teledrive.resources.common_create
+import com.drdisagree.teledrive.resources.gallery_new_album
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.resources.collection_favorites_title
 import com.drdisagree.teledrive.resources.collection_offline_title
-import com.drdisagree.teledrive.resources.common_create
 import com.drdisagree.teledrive.resources.common_free_space
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_share
@@ -159,7 +165,6 @@ import com.drdisagree.teledrive.resources.gallery_filter_backed_up
 import com.drdisagree.teledrive.resources.gallery_filter_no_thumbnail
 import com.drdisagree.teledrive.resources.gallery_filter_not_backed_up
 import com.drdisagree.teledrive.resources.gallery_filter_with_thumbnail
-import com.drdisagree.teledrive.resources.gallery_new_album
 import com.drdisagree.teledrive.resources.gallery_search_hint
 import com.drdisagree.teledrive.resources.gallery_view_grid
 import com.drdisagree.teledrive.resources.gallery_view_list
@@ -342,6 +347,7 @@ fun GalleryScreen(
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
+    var showCreateAlbum by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
@@ -370,6 +376,26 @@ fun GalleryScreen(
                 if (granted) viewModel.retryLocalCopyRemoval()
             }
         }
+    // Window-level Ctrl+A (see WindowSelectAllRegistry); the search
+    // field keeps its own select-all-text meaning through the tracker.
+    val searchFocus = remember { TextInputFocusTracker() }
+    val selectAllRegistration = RegisterWindowSelectAll(
+        isTextInputFocused = { searchFocus.anyFocused },
+        onToggleSelectAll = { viewModel.toggleSelectAll(); true }
+    )
+    val commandFocusRequester = rememberCollectionCommandFocusRequester()
+
+    if (showCreateAlbum) {
+        RenameDialog(
+            title = stringResource(Res.string.gallery_new_album),
+            initialValue = "",
+            confirmLabel = stringResource(Res.string.common_create),
+            onConfirm = {
+                showCreateAlbum = false
+                viewModel.createAlbum(it)
+            },
+            onDismiss = { showCreateAlbum = false }
+        )
     }
 
     if (showMovePicker) {
@@ -848,6 +874,36 @@ fun GalleryScreen(
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
                 .nestedScroll(tabScrollConnection)
+                .collectionCommandShortcuts(
+                    focusRequester = commandFocusRequester,
+                    onSelectAll = {
+                        if (searchFocus.anyFocused) false
+                        else { viewModel.toggleSelectAll(); true }
+                    },
+                    onCopy = {
+                        if (searchFocus.anyFocused) false
+                        else viewModel.copyToClipboardSelected()
+                    },
+                    onCut = {
+                        if (searchFocus.anyFocused) false
+                        else viewModel.cutSelected()
+                    },
+                    onPaste = { if (searchFocus.anyFocused) false else viewModel.paste() },
+                    onNewFolder = {
+                        if (searchFocus.anyFocused) false
+                        else { showCreateAlbum = true; true }
+                    },
+                    onDelete = {
+                        if (!searchFocus.anyFocused && viewModel.hasSelection()) {
+                            confirmTrash = true
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onSurfaceActivated = { selectAllRegistration.activate() },
+                    requestFocusOnPress = false
+                )
         ) {
             if (!selectionMode) {
                 OutlinedTextField(
@@ -879,6 +935,7 @@ fun GalleryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .trackTextInputFocus(searchFocus)
                 )
             }
 
@@ -1065,16 +1122,22 @@ fun GalleryScreen(
             }
             val shortcuts = CollectionShortcuts(
                 onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
-                onSelectAll = viewModel::selectAll,
+                onSelectAll = viewModel::toggleSelectAll,
                 onDelete = { index ->
                     selectIfNone(index)
                     if (viewModel.hasSelection()) confirmTrash = true
                 },
                 onRename = { index -> mediaIdAt(index)?.let(viewModel::requestRename) },
+                onCopy = { index ->
+                    selectIfNone(index)
+                    viewModel.copyToClipboardSelected()
+                },
                 onCut = { index ->
                     selectIfNone(index)
                     viewModel.cutSelected()
                 },
+                onPaste = { viewModel.paste() },
+                onNewFolder = { showCreateAlbum = true },
                 onBack = onBack,
                 onClear = if (selectionMode) viewModel::clearSelection else null
             )

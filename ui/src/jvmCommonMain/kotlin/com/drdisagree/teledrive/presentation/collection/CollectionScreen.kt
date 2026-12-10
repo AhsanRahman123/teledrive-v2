@@ -7,6 +7,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -36,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,9 +47,15 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
+import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
+import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
+import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
+import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
+import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.FolderRow
@@ -99,6 +108,14 @@ fun CollectionScreen(
     val offline = viewModel.type == CollectionType.AVAILABLE_OFFLINE
     var confirmTrash by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    // Window-level Ctrl+A (see WindowSelectAllRegistry); this surface
+    // has no text field in its main window.
+    val selectAllRegistration = RegisterWindowSelectAll(
+        onToggleSelectAll = { viewModel.toggleSelectAll(); true }
+    )
+    val commandFocusRequester = rememberCollectionCommandFocusRequester()
 
     AppBackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
@@ -120,6 +137,7 @@ fun CollectionScreen(
     val lifted by rememberToolbarLift(listState)
 
     Scaffold(
+        snackbarHost = { BottomBarSnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
@@ -329,14 +347,41 @@ fun CollectionScreen(
         }
         val shortcuts = CollectionShortcuts(
             onToggleSelect = toggleAt,
-            onSelectAll = viewModel::selectAll,
+            onSelectAll = viewModel::toggleSelectAll,
             onDelete = { index ->
                 if (!selectionMode) toggleAt(index)
                 confirmTrash = true
             },
+            onCopy = { index ->
+                if (!selectionMode) toggleAt(index)
+                viewModel.copyToClipboardSelected()
+            },
+            onCut = { index ->
+                if (!selectionMode) toggleAt(index)
+                viewModel.cutSelected()
+            },
             onBack = onBack,
             onClear = if (selectionMode) viewModel::clearSelection else null
         )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .collectionCommandShortcuts(
+                    focusRequester = commandFocusRequester,
+                    onSelectAll = { viewModel.toggleSelectAll(); true },
+                    onCopy = { viewModel.copyToClipboardSelected() },
+                    onCut = { viewModel.cutSelected() },
+                    onDelete = {
+                        if (viewModel.hasSelection()) {
+                            confirmTrash = true
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onSurfaceActivated = { selectAllRegistration.activate() }
+                )
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -405,6 +450,11 @@ fun CollectionScreen(
                         .animateItem()
                 )
             }
+        }
+        DesktopVerticalScrollbar(
+            state = listState,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
         }
     }
 }

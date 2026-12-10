@@ -66,6 +66,8 @@ object PreferenceKeys {
     val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
     val BACKUP_NOTIFICATIONS = booleanPreferencesKey("backup_notifications")
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
+    val TRANSFER_NOTIFICATIONS = booleanPreferencesKey("transfer_notifications")
+    val SHOW_TRANSFER_WIDGET = booleanPreferencesKey("show_transfer_widget")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
     val TRANSFERS_SORT_ORDER = stringPreferencesKey("transfers_sort_order")

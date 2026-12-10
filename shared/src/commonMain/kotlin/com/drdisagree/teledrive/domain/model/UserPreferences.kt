@@ -66,6 +66,10 @@ data class UserPreferences(
 
     val backupNotifications: Boolean = true,
     val failureNotifications: Boolean = true,
+    /** Desktop tray balloon when a batch of downloads/uploads finishes. */
+    val transferNotifications: Boolean = true,
+    /** The floating transfer strip over the desktop shell. */
+    val showTransferWidget: Boolean = true,
 
     val transferConcurrency: Int = 2,
     /** Transfers screen sort (STATUS/PRIORITY/LARGEST/SMALLEST/NEWEST/OLDEST/NAME). */

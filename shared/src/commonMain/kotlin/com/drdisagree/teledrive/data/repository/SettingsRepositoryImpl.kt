@@ -193,6 +193,10 @@ class SettingsRepositoryImpl(
                 ?: defaults.backupNotifications,
             failureNotifications = this[PreferenceKeys.FAILURE_NOTIFICATIONS]
                 ?: defaults.failureNotifications,
+            transferNotifications = this[PreferenceKeys.TRANSFER_NOTIFICATIONS]
+                ?: defaults.transferNotifications,
+            showTransferWidget = this[PreferenceKeys.SHOW_TRANSFER_WIDGET]
+                ?: defaults.showTransferWidget,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
             transfersSortOrder = this[PreferenceKeys.TRANSFERS_SORT_ORDER]
@@ -279,6 +283,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE] = prefs.preferredSubtitleLanguage
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications
         this[PreferenceKeys.FAILURE_NOTIFICATIONS] = prefs.failureNotifications
+        this[PreferenceKeys.TRANSFER_NOTIFICATIONS] = prefs.transferNotifications
+        this[PreferenceKeys.SHOW_TRANSFER_WIDGET] = prefs.showTransferWidget
         this[PreferenceKeys.TRANSFER_CONCURRENCY] = prefs.transferConcurrency
         this[PreferenceKeys.TRANSFERS_SORT_ORDER] = prefs.transfersSortOrder
         this[PreferenceKeys.TRANSFER_RETRY_COUNT] = prefs.transferRetryCount

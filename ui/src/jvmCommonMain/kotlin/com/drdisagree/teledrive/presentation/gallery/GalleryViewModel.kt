@@ -17,6 +17,7 @@ import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_drive_root
+import com.drdisagree.teledrive.resources.files_copied_to_clipboard
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
@@ -484,6 +485,7 @@ class GalleryViewModel(
     }
 
     fun createAlbum(name: String) {
+        if (name.isBlank()) return
         viewModelScope.launch {
             createFolderIn(parentId = null, name = name)
         }
@@ -659,12 +661,57 @@ class GalleryViewModel(
         _infoTarget.value = null
     }
 
-    fun cutSelected() {
+    fun cutSelected(): Boolean {
         val ids = selection.value.toList()
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return false
         clearSelection()
         clipboard.cut(CutItems(ids, emptyList()))
         _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, ids.size))
+        return true
+    }
+
+    /** Ctrl+C: pick the selection up as a copy for Ctrl+V in Files or an album. */
+    fun copyToClipboardSelected(): Boolean {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return false
+        clearSelection()
+        clipboard.copy(CutItems(ids, emptyList(), isCut = false))
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_to_clipboard, ids.size))
+        return true
+    }
+
+    fun hasClipboardItems(): Boolean = clipboard.peek() != null
+
+    /**
+     * Ctrl+V inside an album: a cut payload moves here (and is cleared
+     * once the move ran), a copy payload copies here and stays picked
+     * up. Outside an album there is no destination folder, so the key
+     * is not consumed.
+     */
+    fun paste(): Boolean {
+        if (!isAlbumView) return false
+        val items = clipboard.peek() ?: return false
+        viewModelScope.launch {
+            if (items.isCut) {
+                val moved = fileRepository.moveFiles(items.fileIds, albumFolderId)
+                items.folderIds.forEach { fileRepository.moveFolder(it, albumFolderId) }
+                moved.reportFailure()
+                if (moved is AppResult.Success) clipboard.clearIfMatches(items)
+            } else {
+                fileRepository.copyFiles(items.fileIds, albumFolderId).reportFailure()
+            }
+        }
+        return true
+    }
+
+    fun toggleSelectAll() {
+        if (_allSelected.value) {
+            clearSelection()
+        } else {
+            // Optimistic flip, as in Files: a rapid second Ctrl+A deselects.
+            _allSelected.update { true }
+            selectAll()
+        }
     }
 
     fun trashSelected() {

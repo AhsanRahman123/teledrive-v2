@@ -69,10 +69,12 @@ object SettingsResets {
 
             ResettableSettingsPage.NOTIFICATIONS -> prefs.copy(
                 backupNotifications = defaults.backupNotifications,
-                failureNotifications = defaults.failureNotifications
+                failureNotifications = defaults.failureNotifications,
+                transferNotifications = defaults.transferNotifications
             )
 
             ResettableSettingsPage.ADVANCED -> prefs.copy(
+                showTransferWidget = defaults.showTransferWidget,
                 transferConcurrency = defaults.transferConcurrency,
                 transferRetryCount = defaults.transferRetryCount,
                 allowMeteredTransfers = defaults.allowMeteredTransfers,

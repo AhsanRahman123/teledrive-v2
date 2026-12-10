@@ -169,6 +169,9 @@ import com.drdisagree.teledrive.presentation.components.TagDot
 import com.drdisagree.teledrive.presentation.components.BlockingProgressDialog
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
+import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
+import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ctrlClickSelect
@@ -505,10 +508,46 @@ fun FilesScreen(
     val fabLift by animateDpAsState(targetValue = snackbarHeight, label = "fabLift")
 
     val shortcutBindings by viewModel.shortcutBindings.collectAsStateWithLifecycle()
+    // Window-level Ctrl+A: the key must land even when focus sits on
+    // toolbar chrome or nowhere (after an Alt-Tab round trip). Files
+    // has no inline text field — its inputs live in dialogs, which the
+    // dispatcher's dialog-window rule covers.
+    val selectAllRegistration = RegisterWindowSelectAll(
+        onToggleSelectAll = { viewModel.toggleSelectAll(); true }
+    )
+    val commandFocusRequester = rememberCollectionCommandFocusRequester()
     FileDropArea(onDropped = { references -> viewModel.importAndUpload(references) }) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .collectionCommandShortcuts(
+                    focusRequester = commandFocusRequester,
+                    onSelectAll = { viewModel.toggleSelectAll(); true },
+                    onCopy = { viewModel.copyToClipboardSelected() },
+                    onCut = { viewModel.cutSelected() },
+                    onPaste = {
+                        if (viewModel.hasClipboardItems()) {
+                            viewModel.paste()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    onNewFolder = { showCreateFolder = true; true },
+                    onDelete = {
+                        if (state.selectionCount > 0) {
+                            confirmTrash = true
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                    // No inline text editor in this workspace (edit
+                    // dialogs are separate windows), so commands win
+                    // over row/button children.
+                    interceptBeforeChildren = true,
+                    onSurfaceActivated = { selectAllRegistration.activate() }
+                )
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val chord = event.toChord() ?: return@onPreviewKeyEvent false
@@ -1232,6 +1271,7 @@ fun FilesScreen(
                                 onOpenFolder = onOpenFolder,
                                 onOpenFile = onOpenFile,
                                 onRequestTrash = { confirmTrash = true },
+                                onNewFolder = { showCreateFolder = true },
                                 onBack = onBack,
                                 viewModel = viewModel,
                                 itemTags = itemTags,
@@ -1564,6 +1604,7 @@ private fun FilesContent(
     onOpenFolder: (String) -> Unit,
     onOpenFile: (String, PreviewSequence) -> Unit,
     onRequestTrash: () -> Unit,
+    onNewFolder: () -> Unit,
     onBack: (() -> Unit)?,
     viewModel: FilesViewModel,
     itemTags: Map<TagItemRef, com.drdisagree.teledrive.domain.model.TagColour>,
@@ -1618,7 +1659,7 @@ private fun FilesContent(
     val shortcuts = CollectionShortcuts(
         onToggleSelect = toggleAt,
         onPreview = previewAt,
-        onSelectAll = viewModel::selectAll,
+        onSelectAll = viewModel::toggleSelectAll,
         onProperties = { index ->
             selectIfNone(index)
             viewModel.showInfoForSelection()
@@ -1637,11 +1678,16 @@ private fun FilesContent(
                 files.peek(index - state.folders.size)?.let { viewModel.requestRename(it.id, null) }
             }
         },
+        onCopy = { index ->
+            selectIfNone(index)
+            viewModel.copyToClipboardSelected()
+        },
         onCut = { index ->
             selectIfNone(index)
             viewModel.cutSelected()
         },
         onPaste = viewModel::paste,
+        onNewFolder = onNewFolder,
         onBack = onBack,
         onClear = if (selectionMode) viewModel::clearSelection else null
     )

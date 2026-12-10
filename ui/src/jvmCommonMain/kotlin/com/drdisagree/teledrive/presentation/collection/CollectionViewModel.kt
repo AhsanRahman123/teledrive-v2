@@ -19,10 +19,18 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.folderPathOrNull
+import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.files.CutItems
+import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copied_to_clipboard
+import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,8 +47,12 @@ class CollectionViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
+    private val clipboard: FileClipboard,
     settingsRepository: SettingsRepository
 ) : ViewModel() {
+
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
+    val messages = _messages.asSharedFlow()
 
     val type: CollectionType = runCatching {
         CollectionType.valueOf(savedStateHandle.toRoute<Route.Collection>().type)
@@ -220,6 +232,45 @@ class CollectionViewModel(
                 .distinct()
             ids.forEach { transferRepository.enqueueDownload(it) }
         }
+    }
+
+    fun hasSelection(): Boolean =
+        _selection.value.isNotEmpty() || _folderSelection.value.isNotEmpty()
+
+    fun toggleSelectAll() {
+        if (_allSelected.value) {
+            clearSelection()
+        } else {
+            // Optimistic flip, as in Files: a rapid second Ctrl+A deselects.
+            _allSelected.update { true }
+            selectAll()
+        }
+    }
+
+    /** Ctrl+C: pick the selection up as a copy for Ctrl+V in Files. */
+    fun copyToClipboardSelected(): Boolean {
+        val items = CutItems(
+            _selection.value.toList(),
+            _folderSelection.value.toList(),
+            isCut = false
+        )
+        val total = items.fileIds.size + items.folderIds.size
+        if (total == 0) return false
+        clearSelection()
+        clipboard.copy(items)
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_to_clipboard, total))
+        return true
+    }
+
+    /** Ctrl+X: pick the selection up as a move for Ctrl+V in Files. */
+    fun cutSelected(): Boolean {
+        val items = CutItems(_selection.value.toList(), _folderSelection.value.toList())
+        val total = items.fileIds.size + items.folderIds.size
+        if (total == 0) return false
+        clearSelection()
+        clipboard.cut(items)
+        _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, total))
+        return true
     }
 
     fun trashSelected() {

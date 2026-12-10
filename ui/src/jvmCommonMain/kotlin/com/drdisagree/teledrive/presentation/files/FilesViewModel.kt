@@ -59,6 +59,8 @@ import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
 import com.drdisagree.teledrive.resources.files_compress_left_out
 import com.drdisagree.teledrive.resources.files_compress_none_local
+import com.drdisagree.teledrive.resources.files_copied_to_clipboard
+import com.drdisagree.teledrive.resources.files_copy_into_itself
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_import_copied
 import com.drdisagree.teledrive.resources.files_import_duplicates
@@ -807,7 +809,7 @@ class FilesViewModel(
             val ids = shelfRepository.fileIds()
             if (ids.isEmpty()) return@launch
             beginTransfer(ids, emptyList(), targetFolderId, moving = false) { choices ->
-                executeCopy(ids, targetFolderId, choices)
+                executeCopy(ids, emptyList(), targetFolderId, choices)
             }
         }
     }
@@ -1127,41 +1129,136 @@ class FilesViewModel(
 
     private suspend fun executeCopy(
         ids: List<String>,
+        folderIds: List<String>,
         targetFolderId: String?,
         choices: Map<String, ConflictChoice>
     ) {
         _copying.update { true }
         try {
-            when (val result = fileRepository.copyFilesWithConflicts(ids, targetFolderId, choices)) {
-                is AppResult.Success -> {
-                    val settled = result.value
-                    if (settled.copiedIds.isNotEmpty()) {
-                        var currentCopied = settled.copiedIds
-                        recordHistory(
-                            HistoryEntry(
-                                label = UiText.Resource(
-                                    Res.string.files_copied_all,
-                                    settled.copiedIds.size
-                                ),
-                                undo = { trashRepository.moveFilesToTrash(currentCopied) },
-                                redo = {
-                                    val again = fileRepository.copyFilesWithConflicts(
-                                        ids, targetFolderId, choices
-                                    )
-                                    if (again is AppResult.Success) {
-                                        currentCopied = again.value.copiedIds
-                                    }
-                                }
-                            )
-                        )
+            var currentCopied: List<String> = emptyList()
+            var currentFolders: List<String> = emptyList()
+            suspend fun performCopy(): Boolean {
+                val copiedFiles = mutableListOf<String>()
+                val createdTopFolders = mutableListOf<String>()
+                if (ids.isNotEmpty()) {
+                    when (val result =
+                        fileRepository.copyFilesWithConflicts(ids, targetFolderId, choices)) {
+                        is AppResult.Success -> copiedFiles += result.value.copiedIds
+                        is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
                     }
                 }
-
-                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+                for (folderId in folderIds) {
+                    copyFolderTree(
+                        sourceId = folderId,
+                        targetParentId = targetFolderId,
+                        choices = choices,
+                        copiedFiles = copiedFiles,
+                        createdTopFolders = createdTopFolders,
+                        topLevel = true
+                    )
+                }
+                currentCopied = copiedFiles
+                currentFolders = createdTopFolders
+                return copiedFiles.isNotEmpty() || createdTopFolders.isNotEmpty()
+            }
+            if (performCopy()) {
+                recordHistory(
+                    HistoryEntry(
+                        label = UiText.Resource(
+                            Res.string.files_copied_all,
+                            currentCopied.size + currentFolders.size
+                        ),
+                        undo = {
+                            if (currentCopied.isNotEmpty()) {
+                                trashRepository.moveFilesToTrash(currentCopied)
+                            }
+                            currentFolders.forEach { trashRepository.moveFolderToTrash(it) }
+                        },
+                        redo = { performCopy() }
+                    )
+                )
             }
         } finally {
             _copying.update { false }
         }
+    }
+
+    /**
+     * Deep-copies one folder tree (Ctrl+C paste and Copy to…): a new
+     * folder beside the target, its files copied server-side, then
+     * every subfolder the same way. Hidden and archived items ride
+     * along — a copy that silently dropped them would not be a copy.
+     * A folder is never copied into itself or its own subtree: the
+     * traversal would chase the folders it creates forever.
+     */
+    private suspend fun copyFolderTree(
+        sourceId: String,
+        targetParentId: String?,
+        choices: Map<String, ConflictChoice>,
+        copiedFiles: MutableList<String>,
+        createdTopFolders: MutableList<String>,
+        topLevel: Boolean
+    ) {
+        val folder = fileRepository.getFolder(sourceId) ?: return
+        if (topLevel && isInSubtree(targetParentId, sourceId)) {
+            _messages.tryEmit(UiText.Resource(Res.string.files_copy_into_itself, folder.name))
+            return
+        }
+        var name = folder.name
+        if (topLevel) {
+            val choice = NameConflicts.effectiveChoice(
+                ConflictingItem(sourceId, folder.name, isFolder = true),
+                choices[sourceId] ?: ConflictChoice.KEEP_BOTH
+            )
+            if (choice == ConflictChoice.SKIP) return
+            val targetNames = fileRepository.folderNamesIn(targetParentId)
+            if (targetNames.any { it.equals(name, ignoreCase = true) }) {
+                name = FileNameUtils.uniqueName(name) { candidate ->
+                    targetNames.any { it.equals(candidate, ignoreCase = true) }
+                }
+            }
+        }
+        val created = when (val result = fileRepository.createFolder(targetParentId, name)) {
+            is AppResult.Success -> result.value
+            is AppResult.Failure -> {
+                _messages.tryEmit(result.error.toUiText())
+                return
+            }
+        }
+        if (topLevel) createdTopFolders += created.id
+        val fileIds = fileRepository.fileIds(
+            FileQuerySpec(
+                folderId = sourceId,
+                filterByFolder = true,
+                showHidden = true,
+                showArchived = true
+            )
+        )
+        if (fileIds.isNotEmpty()) {
+            when (val result =
+                fileRepository.copyFilesWithConflicts(fileIds, created.id, emptyMap())) {
+                is AppResult.Success -> copiedFiles += result.value.copiedIds
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+        val children = fileRepository.observeFolders(
+            sourceId,
+            showHidden = true,
+            showArchived = true
+        ).first()
+        for (child in children) {
+            copyFolderTree(child.id, created.id, choices, copiedFiles, createdTopFolders, false)
+        }
+    }
+
+    /** True when [folderId] is [ancestorId] itself or sits inside its subtree. */
+    private suspend fun isInSubtree(folderId: String?, ancestorId: String): Boolean {
+        var current = folderId
+        while (current != null) {
+            if (current == ancestorId) return true
+            current = fileRepository.getFolder(current)?.parentId
+        }
+        return false
     }
 
     fun moveSelected(targetFolderId: String?) {
@@ -1171,23 +1268,45 @@ class FilesViewModel(
         move(ids, folderIds, targetFolderId)
     }
 
-    fun cutSelected() {
+    fun cutSelected(): Boolean {
         val items = CutItems(selection.value.toList(), folderSelection.value.toList())
         val total = items.fileIds.size + items.folderIds.size
-        if (total == 0) return
+        if (total == 0) return false
         clearSelection()
         clipboard.cut(items)
         _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, total))
+        return true
     }
 
+    /** Ctrl+C: pick the selection up as a copy; Ctrl+V pastes it, repeatedly. */
+    fun copyToClipboardSelected(): Boolean {
+        val items = CutItems(
+            selection.value.toList(),
+            folderSelection.value.toList(),
+            isCut = false
+        )
+        val total = items.fileIds.size + items.folderIds.size
+        if (total == 0) return false
+        clearSelection()
+        clipboard.copy(items)
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_to_clipboard, total))
+        return true
+    }
+
+    fun hasClipboardItems(): Boolean = clipboard.peek() != null
+
     fun paste() {
-        val items = clipboard.take() ?: return
+        val items = clipboard.peek() ?: return
         if (items.isCut) {
-            move(items.fileIds, items.folderIds, folderId)
+            // The cut payload is cleared only once the move has run, so a
+            // conflict dialog or a failure never loses the picked-up items.
+            beginTransfer(items.fileIds, items.folderIds, folderId, moving = true) { choices ->
+                executeMove(items.fileIds, items.folderIds, folderId, choices)
+                clipboard.clearIfMatches(items)
+            }
         } else {
-            // Copy paste (duplicate manager): files only, like copySelected.
-            beginTransfer(items.fileIds, emptyList(), folderId, moving = false) { choices ->
-                executeCopy(items.fileIds, folderId, choices)
+            beginTransfer(items.fileIds, items.folderIds, folderId, moving = false) { choices ->
+                executeCopy(items.fileIds, items.folderIds, folderId, choices)
             }
         }
     }
@@ -1200,9 +1319,10 @@ class FilesViewModel(
 
     fun copySelected(targetFolderId: String?) {
         val ids = selection.value.toList()
+        val folderIds = folderSelection.value.toList()
         clearSelection()
-        beginTransfer(ids, emptyList(), targetFolderId, moving = false) { choices ->
-            executeCopy(ids, targetFolderId, choices)
+        beginTransfer(ids, folderIds, targetFolderId, moving = false) { choices ->
+            executeCopy(ids, folderIds, targetFolderId, choices)
         }
     }
 
