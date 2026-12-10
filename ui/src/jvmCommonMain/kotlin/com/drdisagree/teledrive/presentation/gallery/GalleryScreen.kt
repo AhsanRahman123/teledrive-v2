@@ -1152,11 +1152,9 @@ fun GalleryScreen(
                 toggleAt = toggleAt
             )
             val shortcuts = CollectionShortcuts(
-                onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
-                onSelectAll = viewModel::toggleSelectAll,
                 onToggleSelect = toggleAt,
+                onSelectAll = viewModel::toggleSelectAll,
                 onPreview = previewAt,
-                onSelectAll = viewModel::selectAll,
                 onDelete = { index ->
                     selectIfNone(index)
                     if (viewModel.hasSelection()) confirmTrash = true
@@ -1172,10 +1170,6 @@ fun GalleryScreen(
                 },
                 onPaste = { viewModel.paste() },
                 onNewFolder = { showCreateAlbum = true },
-                onCopy = { index ->
-                    selectIfNone(index)
-                    viewModel.copySelected()
-                },
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
                 onBack = onBack,

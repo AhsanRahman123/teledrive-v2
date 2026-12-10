@@ -16,6 +16,7 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.common_drive_root
 import com.drdisagree.teledrive.resources.files_copied_to_clipboard
 import com.drdisagree.teledrive.resources.files_cut_count
@@ -746,7 +747,7 @@ class GalleryViewModel(
         clipboard.copy(CutItems(ids, emptyList()))
         _messages.tryEmit(
             UiText.Resource(
-                com.drdisagree.teledrive.resources.Res.string.files_copied_count,
+                Res.string.files_copied_count,
                 ids.size
             )
         )

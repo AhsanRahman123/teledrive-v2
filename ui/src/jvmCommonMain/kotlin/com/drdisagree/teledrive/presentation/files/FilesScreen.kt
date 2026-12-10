@@ -1707,10 +1707,6 @@ private fun FilesContent(
             selectIfNone(index)
             viewModel.cutSelected()
         },
-        onCopy = { index ->
-            selectIfNone(index)
-            viewModel.copySelectionToClipboard()
-        },
         onPaste = viewModel::paste,
         onNewFolder = onNewFolder,
         onBack = onBack,

@@ -82,6 +82,7 @@ import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
@@ -1070,9 +1071,18 @@ private fun TransferRow(
     val interactionSource = remember { MutableInteractionSource() }
     val actions = Modifier.focusProperties { canFocus = actionsFocusable }
     var showRowMenu by remember { mutableStateOf(false) }
+    val hasRowMenu = onPriorityChange != null || onMoveToTop != null ||
+        onOpenInApp != null || onShowInFolder != null || onDetails != null
     Card(
         shape = MaterialTheme.shapes.large,
         modifier = modifier
+            .then(
+                if (hasRowMenu) {
+                    Modifier.onDesktopContextClick { showRowMenu = true }
+                } else {
+                    Modifier
+                }
+            )
             .semantics(mergeDescendants = true) {}
             .clip(MaterialTheme.shapes.large)
             .indication(interactionSource, ripple())

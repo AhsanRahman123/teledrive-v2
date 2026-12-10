@@ -16,8 +16,6 @@ class CollectionShortcuts(
     /** Ctrl+C — copy the selection (or the focused item) to the file clipboard. */
     val onCopy: ((Int) -> Unit)? = null,
     val onCut: ((Int) -> Unit)? = null,
-    /** Ctrl+C — copy the selection (or the focused item) to the file clipboard. */
-    val onCopy: ((Int) -> Unit)? = null,
     val onPaste: (() -> Unit)? = null,
     /** Ctrl+N — new folder in Files, new album in Gallery. */
     val onNewFolder: (() -> Unit)? = null,
