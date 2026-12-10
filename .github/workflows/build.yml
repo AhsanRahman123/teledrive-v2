@@ -92,6 +92,16 @@ jobs:
           path: shared/schemas/**
           if-no-files-found: ignore
 
+      # Full test XML (stack traces) for diagnosing test failures; the
+      # console log only carries the truncated cause chain.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-windows
+          path: "**/build/test-results/**/TEST-*.xml"
+          if-no-files-found: ignore
+
       - name: Cache VLC natives
         uses: actions/cache@v6
         with:
