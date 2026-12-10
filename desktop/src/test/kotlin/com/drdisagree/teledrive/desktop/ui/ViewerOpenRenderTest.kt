@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.desktop.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.lifecycle.SavedStateHandle
@@ -143,6 +144,7 @@ class ViewerOpenRenderTest {
                 settingsRepository = koin.get<SettingsRepository>(),
                 contentResolver = koin.get<PreviewContentResolver>()
             )
+            println("ViewerOpenRenderTest opening ${fixture.name}")
             runDesktopComposeUiTest(width = 1280, height = 800) {
                 setContent {
                     MaterialTheme {
@@ -151,15 +153,16 @@ class ViewerOpenRenderTest {
                         }
                     }
                 }
-                // Bounded clock advance instead of waitForIdle: player
-                // panes keep perpetual work (mpv loop, spinners) and
-                // never go idle on Windows CI.
-                mainClock.autoAdvance = false
-                mainClock.advanceTimeBy(3_000)
+                // Bounded wait instead of waitForIdle: player panes keep
+                // perpetual work (mpv loop, spinners) and never go idle.
+                waitUntil(timeoutMillis = 15_000) {
+                    onAllNodesWithText(fixture.name, substring = true)
+                        .fetchSemanticsNodes().isNotEmpty()
+                }
                 onNodeWithText(fixture.name, substring = true).assertExists()
                 setContent { }
-                mainClock.advanceTimeBy(500)
             }
+            println("ViewerOpenRenderTest opened ${fixture.name}")
         }
         root.deleteRecursively()
     }
