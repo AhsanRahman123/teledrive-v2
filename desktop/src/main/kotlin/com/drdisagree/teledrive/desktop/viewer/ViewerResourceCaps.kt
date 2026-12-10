@@ -11,8 +11,8 @@ package com.drdisagree.teledrive.desktop.viewer
  * - **Shared on-disk stores** (thumbnails, preview/stream/temp cache entries, managed by
  *   `CacheRepository.enforceLimit`): bounded by the user's own cache-size setting
  *   (`UserPreferences.maxCacheSizeMb`, default 1024 MB). Android enforces it from its
- *   cleanup worker; on desktop it is enforced once at startup from `Main`'s deferred
- *   startup action, the one place the desktop shell runs housekeeping today.
+ *   cleanup worker; on desktop it is enforced at startup from `Main`'s deferred
+ *   startup action and again the moment the setting changes (SettingsViewModel).
  * - **Preview text**: a single text preview never holds more than the resolver's
  *   256 KB `TEXT_LIMIT` (shared code, unchanged).
  * - The desktop `ThumbnailMemoryCache` stays a no-op by design: Coil's capped memory

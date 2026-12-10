@@ -82,4 +82,5 @@ object PreferenceKeys {
     val INTERFACE_SCALE_PERCENT = intPreferencesKey("interface_scale_percent")
     val WINDOW_MATERIAL = stringPreferencesKey("window_material")
     val PDF_ENGINE = stringPreferencesKey("pdf_engine")
+    val CONTEXT_MENU_CONFIG = stringPreferencesKey("context_menu_config")
 }

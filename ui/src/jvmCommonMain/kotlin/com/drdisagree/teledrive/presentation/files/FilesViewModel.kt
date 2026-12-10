@@ -350,7 +350,8 @@ class FilesViewModel(
             sortDirection = view.sortDirection,
             showHidden = prefs.showHiddenFiles,
             loaded = true,
-            capabilities = capabilities
+            capabilities = capabilities,
+            contextMenuConfig = prefs.contextMenuConfig
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
 

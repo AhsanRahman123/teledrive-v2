@@ -1,12 +1,14 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import org.jetbrains.compose.resources.StringResource
+import com.drdisagree.teledrive.domain.model.ResettableSettingsPage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
@@ -17,6 +19,8 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.settings_section_about_subtitle
+import com.drdisagree.teledrive.resources.settings_section_context_menu_subtitle
+import com.drdisagree.teledrive.resources.settings_section_context_menu_title
 import com.drdisagree.teledrive.resources.settings_section_about_title
 import com.drdisagree.teledrive.resources.settings_section_account_subtitle
 import com.drdisagree.teledrive.resources.settings_section_account_title
@@ -44,7 +48,9 @@ import com.drdisagree.teledrive.resources.settings_section_storage_title
 enum class SettingsSectionType(
     val titleRes: StringResource,
     val subtitleRes: StringResource,
-    val icon: ImageVector
+    val icon: ImageVector,
+    /** The Part 11.1 reset page this section maps to, when it has one. */
+    val resetPage: ResettableSettingsPage? = null
 ) {
     ACCOUNT(
         Res.string.settings_section_account_title,
@@ -59,7 +65,8 @@ enum class SettingsSectionType(
     STORAGE(
         Res.string.settings_section_storage_title,
         Res.string.settings_section_storage_subtitle,
-        Icons.Filled.Storage
+        Icons.Filled.Storage,
+        ResettableSettingsPage.STORAGE
     ),
     PERMISSIONS(
         Res.string.settings_section_permissions_title,
@@ -74,32 +81,42 @@ enum class SettingsSectionType(
     APPEARANCE(
         Res.string.settings_section_appearance_title,
         Res.string.settings_section_appearance_subtitle,
-        Icons.Filled.Palette
+        Icons.Filled.Palette,
+        ResettableSettingsPage.APPEARANCE
     ),
     PLAYBACK(
         Res.string.settings_section_playback_title,
         Res.string.settings_section_playback_subtitle,
-        Icons.Filled.PlayCircle
+        Icons.Filled.PlayCircle,
+        ResettableSettingsPage.PLAYBACK
     ),
     KEYBOARD(
         Res.string.settings_section_keyboard_title,
         Res.string.settings_section_keyboard_subtitle,
-        Icons.Filled.Keyboard
+        Icons.Filled.Keyboard,
+        ResettableSettingsPage.KEYBOARD
     ),
     NOTIFICATIONS(
         Res.string.settings_section_notifications_title,
         Res.string.settings_section_notifications_subtitle,
-        Icons.Filled.Notifications
+        Icons.Filled.Notifications,
+        ResettableSettingsPage.NOTIFICATIONS
     ),
     ADVANCED(
         Res.string.settings_section_advanced_title,
         Res.string.settings_section_advanced_subtitle,
-        Icons.Filled.Tune
+        Icons.Filled.Tune,
+        ResettableSettingsPage.ADVANCED
     ),
     DIAGNOSTICS(
         Res.string.settings_section_diagnostics_title,
         Res.string.settings_section_diagnostics_subtitle,
         Icons.Filled.BugReport
+    ),
+    CONTEXT_MENU(
+        Res.string.settings_section_context_menu_title,
+        Res.string.settings_section_context_menu_subtitle,
+        Icons.Filled.Menu
     ),
     ABOUT(
         Res.string.settings_section_about_title,

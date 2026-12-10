@@ -143,6 +143,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.ContextMenuConfig
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -607,6 +608,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.common_share),
+                                                id = ContextMenuConfig.SHARE,
                                                     icon = Icons.Filled.Share
                                                 ) { viewModel.shareSelected() }
                                             )
@@ -615,6 +617,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.common_rename),
+                                                id = ContextMenuConfig.RENAME,
                                                     icon = Icons.Filled.DriveFileRenameOutline
                                                 ) { viewModel.requestRenameSelected() }
                                             )
@@ -623,6 +626,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_batch_rename),
+                                                id = ContextMenuConfig.BATCH_RENAME,
                                                     icon = Icons.Filled.DriveFileRenameOutline
                                                 ) { viewModel.requestBatchRename() }
                                             )
@@ -631,6 +635,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_open_as_playlist),
+                                                id = ContextMenuConfig.PLAYLIST,
                                                     icon = Icons.Filled.PlaylistPlay
                                                 ) { viewModel.openSelectionAsPlaylist(onOpenFile) }
                                             )
@@ -639,12 +644,14 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_compress_zip),
+                                                id = ContextMenuConfig.COMPRESS,
                                                     icon = Icons.Filled.Archive
                                                 ) { viewModel.compressSelectedToZip() }
                                             )
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_add_to_shelf),
+                                                id = ContextMenuConfig.SHELF,
                                                     icon = Icons.Filled.BookmarkAdd
                                                 ) { viewModel.addSelectedToShelf() }
                                             )
@@ -653,6 +660,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_copy_path),
+                                                id = ContextMenuConfig.COPY_PATH,
                                                     icon = Icons.Filled.ContentCopy
                                                 ) {
                                                     scope.launch {
@@ -669,6 +677,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.files_copy),
+                                                id = ContextMenuConfig.COPY,
                                                     icon = Icons.Filled.ContentCopy
                                                 ) { showCopyPicker = true }
                                             )
@@ -677,6 +686,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.common_storage_actions),
+                                                id = ContextMenuConfig.STORAGE,
                                                     icon = Icons.Filled.Storage,
                                                     children = storage
                                                 )
@@ -685,6 +695,7 @@ fun FilesScreen(
                                         add(
                                             MenuAction(
                                                 label = stringResource(Res.string.common_organize),
+                                                id = ContextMenuConfig.ORGANIZE,
                                                 icon = Icons.Filled.Tune,
                                                 children = organize
                                             )
@@ -693,6 +704,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.note_edit_action),
+                                                id = ContextMenuConfig.EDIT_NOTE,
                                                     icon = Icons.Filled.EditNote
                                                 ) { viewModel.editSelectedNote() }
                                             )
@@ -701,6 +713,7 @@ fun FilesScreen(
                                             add(
                                                 MenuAction(
                                                     label = stringResource(Res.string.info_details),
+                                                id = ContextMenuConfig.DETAILS,
                                                     icon = Icons.Outlined.Info
                                                 ) { viewModel.showInfoForSelection() }
                                             )
@@ -708,6 +721,7 @@ fun FilesScreen(
                                         add(
                                             MenuAction(
                                                 label = stringResource(Res.string.common_move_trash),
+                                                id = ContextMenuConfig.TRASH,
                                                 icon = Icons.Filled.DeleteOutline
                                             ) { confirmTrash = true }
                                         )
@@ -716,7 +730,13 @@ fun FilesScreen(
                                     ActionMenu(
                                         expanded = showSelectionOverflow,
                                         onDismissRequest = { showSelectionOverflow = false },
-                                        actions = actions
+                                        // Part 11.1: the user's context-menu
+                                        // order and hidden entries, from
+                                        // Settings > Context menu.
+                                        actions = ContextMenuConfig.applied(
+                                            state.contextMenuConfig,
+                                            actions
+                                        ) { it.id }
                                     )
                                     // Colour tags (spec §3.6): the GDrive form —
                                     // one row of colour dots; picking one gives

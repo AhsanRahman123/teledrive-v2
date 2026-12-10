@@ -80,6 +80,8 @@ data class UserPreferences(
 
     /** Favourite folder order + display aliases (Part 10.2), encoded by [FavouritePresentation]. */
     val favoritePresentation: String = "",
+    /** Files context-menu order + hidden entries, encoded by ContextMenuConfig (Part 11.1). */
+    val contextMenuConfig: String = "",
 
     /** Desktop shell session — open tabs, active tab, split view (Part 2). */
     val shellSession: String = "",

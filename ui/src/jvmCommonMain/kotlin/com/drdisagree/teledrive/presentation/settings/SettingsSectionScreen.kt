@@ -69,6 +69,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material3.Switch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,6 +98,9 @@ import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.presentation.theme.relativeLuminance
 import com.drdisagree.teledrive.domain.model.AppLanguage
+import com.drdisagree.teledrive.domain.model.ContextMenuConfig
+import com.drdisagree.teledrive.domain.model.ResettableSettingsPage
+import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.domain.model.DarkStyle
 import com.drdisagree.teledrive.domain.model.PdfEngine
 import com.drdisagree.teledrive.domain.model.WindowMaterial
@@ -118,6 +128,26 @@ import com.drdisagree.teledrive.resources.language_spanish
 import com.drdisagree.teledrive.resources.language_portuguese_br
 import com.drdisagree.teledrive.resources.language_russian
 import com.drdisagree.teledrive.resources.language_system
+import com.drdisagree.teledrive.resources.settings_reset_page
+import com.drdisagree.teledrive.resources.settings_reset_page_message
+import com.drdisagree.teledrive.resources.settings_reset_all
+import com.drdisagree.teledrive.resources.settings_reset_all_message
+import com.drdisagree.teledrive.resources.settings_reset_action
+import com.drdisagree.teledrive.resources.settings_context_menu_reset
+import com.drdisagree.teledrive.resources.settings_context_menu_explainer
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.common_rename
+import com.drdisagree.teledrive.resources.files_batch_rename
+import com.drdisagree.teledrive.resources.files_open_as_playlist
+import com.drdisagree.teledrive.resources.files_compress_zip
+import com.drdisagree.teledrive.resources.files_add_to_shelf
+import com.drdisagree.teledrive.resources.files_copy_path
+import com.drdisagree.teledrive.resources.files_copy
+import com.drdisagree.teledrive.resources.common_storage_actions
+import com.drdisagree.teledrive.resources.common_organize
+import com.drdisagree.teledrive.resources.note_edit_action
+import com.drdisagree.teledrive.resources.info_details
+import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.settings_language
 import com.drdisagree.teledrive.resources.backup_folder_remove_message
 import com.drdisagree.teledrive.resources.backup_folder_subtitle
@@ -298,6 +328,8 @@ fun SettingsSectionScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmLogout by remember { mutableStateOf(false) }
     var confirmClearCache by remember { mutableStateOf(false) }
+    var confirmResetPage by remember { mutableStateOf(false) }
+    var confirmResetAll by remember { mutableStateOf(false) }
 
     val deleteConsentLauncher = LocalDeleteConsentLauncher.current
 
@@ -384,7 +416,36 @@ fun SettingsSectionScreen(
 
                 SettingsSectionType.KEYBOARD -> KeyboardShortcutsSection(state, viewModel)
 
+                SettingsSectionType.CONTEXT_MENU -> ContextMenuSection(state, viewModel)
+
                 SettingsSectionType.ABOUT -> AboutSection(state, viewModel)
+            }
+            // Part 11.1: per-page reset, offered only while the page
+            // actually differs from the defaults (the changed mark);
+            // the full reset lives on Advanced beside the other
+            // whole-app actions. Keyboard has its own reset-all in-page.
+            val resetPage = section.resetPage
+                .takeIf { section != SettingsSectionType.KEYBOARD }
+            val pageDiffers = resetPage != null &&
+                SettingsResets.pageChanged(state.preferences, resetPage)
+            val anyDiffers = SettingsResets.anyChanged(state.preferences)
+            if (resetPage != null && (pageDiffers || (section == SettingsSectionType.ADVANCED && anyDiffers))) {
+                SettingsGroup {
+                    add(visible = pageDiffers) {
+                        SettingsClickRow(
+                            title = stringResource(Res.string.settings_reset_page),
+                            titleColor = MaterialTheme.colorScheme.error,
+                            onClick = { confirmResetPage = true }
+                        )
+                    }
+                    add(visible = section == SettingsSectionType.ADVANCED && anyDiffers) {
+                        SettingsClickRow(
+                            title = stringResource(Res.string.settings_reset_all),
+                            titleColor = MaterialTheme.colorScheme.error,
+                            onClick = { confirmResetAll = true }
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(24.dp + padding.calculateBottomPadding()))
         }
@@ -403,6 +464,35 @@ fun SettingsSectionScreen(
             onDismiss = { confirmLogout = false }
         )
     }
+    if (confirmResetPage) {
+        val page = section.resetPage
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_reset_page),
+            message = stringResource(Res.string.settings_reset_page_message),
+            confirmLabel = stringResource(Res.string.settings_reset_action),
+            destructive = true,
+            onConfirm = {
+                confirmResetPage = false
+                if (page != null) viewModel.resetPage(page)
+            },
+            onDismiss = { confirmResetPage = false }
+        )
+    }
+
+    if (confirmResetAll) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_reset_all),
+            message = stringResource(Res.string.settings_reset_all_message),
+            confirmLabel = stringResource(Res.string.settings_reset_action),
+            destructive = true,
+            onConfirm = {
+                confirmResetAll = false
+                viewModel.resetAllSettings()
+            },
+            onDismiss = { confirmResetAll = false }
+        )
+    }
+
     if (confirmClearCache) {
         ConfirmDialog(
             title = stringResource(Res.string.settings_clear_cache_title),
@@ -2040,6 +2130,147 @@ private fun InterfaceScaleRow(percent: Int, onChange: (Int) -> Unit) {
             onValueChange = { onChange((it / 5f).roundToInt() * 5) },
             valueRange = 80f..150f,
             steps = 13
+        )
+    }
+}
+
+/** Display labels for the context-menu entries, keyed by ContextMenuConfig id. */
+private fun contextMenuLabelRes(id: String) = when (id) {
+    ContextMenuConfig.SHARE -> Res.string.common_share
+    ContextMenuConfig.RENAME -> Res.string.common_rename
+    ContextMenuConfig.BATCH_RENAME -> Res.string.files_batch_rename
+    ContextMenuConfig.PLAYLIST -> Res.string.files_open_as_playlist
+    ContextMenuConfig.COMPRESS -> Res.string.files_compress_zip
+    ContextMenuConfig.SHELF -> Res.string.files_add_to_shelf
+    ContextMenuConfig.COPY_PATH -> Res.string.files_copy_path
+    ContextMenuConfig.COPY -> Res.string.files_copy
+    ContextMenuConfig.STORAGE -> Res.string.common_storage_actions
+    ContextMenuConfig.ORGANIZE -> Res.string.common_organize
+    ContextMenuConfig.EDIT_NOTE -> Res.string.note_edit_action
+    ContextMenuConfig.DETAILS -> Res.string.info_details
+    else -> Res.string.common_move_trash
+}
+
+/**
+ * Settings > Context menu (spec Part 11.1): the Files selection menu's
+ * top-level entries, reorderable by dragging, individually hideable,
+ * with a Reset back to the built-in order.
+ */
+@Composable
+private fun ContextMenuSection(state: SettingsUiState, viewModel: SettingsViewModel) {
+    val prefs = state.preferences
+    val encoded = prefs.contextMenuConfig
+    val ids = ContextMenuConfig.allIdsInOrder(encoded)
+    Text(
+        text = stringResource(Res.string.settings_context_menu_explainer),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+    SettingsGroup {
+        ids.forEachIndexed { index, id ->
+            add {
+                ContextMenuEntryRow(
+                    label = stringResource(contextMenuLabelRes(id)),
+                    index = index,
+                    count = ids.size,
+                    hidden = ContextMenuConfig.isHidden(encoded, id),
+                    onMove = { target ->
+                        val reordered = ids.toMutableList()
+                        reordered.removeAt(index)
+                        reordered.add(target.coerceIn(0, reordered.size), id)
+                        viewModel.update {
+                            it.copy(
+                                contextMenuConfig = ContextMenuConfig.withOrder(
+                                    encoded, reordered
+                                )
+                            )
+                        }
+                    },
+                    onHiddenChange = { hidden ->
+                        viewModel.update {
+                            it.copy(
+                                contextMenuConfig = ContextMenuConfig.withHidden(
+                                    encoded, id, hidden
+                                )
+                            )
+                        }
+                    }
+                )
+            }
+        }
+        add(visible = encoded.isNotBlank()) {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_context_menu_reset),
+                titleColor = MaterialTheme.colorScheme.error,
+                onClick = { viewModel.update { it.copy(contextMenuConfig = "") } }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContextMenuEntryRow(
+    label: String,
+    index: Int,
+    count: Int,
+    hidden: Boolean,
+    onMove: (Int) -> Unit,
+    onHiddenChange: (Boolean) -> Unit
+) {
+    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    val rowHeightPx = with(LocalDensity.current) { 56.dp.toPx() }
+    val dragging = dragOffsetPx != 0f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer { translationY = dragOffsetPx }
+            .background(
+                if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh
+                else Color.Transparent
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.DragHandle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .size(22.dp)
+                .pointerInput(index, count) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            val steps = (dragOffsetPx / rowHeightPx).roundToInt()
+                            dragOffsetPx = 0f
+                            if (steps != 0) onMove(index + steps)
+                        },
+                        onDragCancel = { dragOffsetPx = 0f },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragOffsetPx = (dragOffsetPx + dragAmount.y).coerceIn(
+                                -index * rowHeightPx,
+                                (count - 1 - index) * rowHeightPx
+                            )
+                        }
+                    )
+                }
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (hidden) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = !hidden,
+            onCheckedChange = { visible -> onHiddenChange(!visible) }
         )
     }
 }

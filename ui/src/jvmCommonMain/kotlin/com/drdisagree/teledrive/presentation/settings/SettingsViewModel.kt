@@ -18,6 +18,8 @@ import com.drdisagree.teledrive.data.repository.LocalDataWiper
 import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSnapshot
 import com.drdisagree.teledrive.domain.diagnostics.DiagnosticsSource
 import com.drdisagree.teledrive.domain.model.BackupTrigger
+import com.drdisagree.teledrive.domain.model.ResettableSettingsPage
+import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.BackupRepository
 import com.drdisagree.teledrive.domain.repository.CacheRepository
@@ -129,6 +131,16 @@ class SettingsViewModel(
         }
     }
 
+    /** Part 11.1: restore one settings page to its defaults. */
+    fun resetPage(page: ResettableSettingsPage) {
+        update { SettingsResets.resetPage(it, page) }
+    }
+
+    /** Part 11.1: restore every settings page; account/security/backup/connection state is kept. */
+    fun resetAllSettings() {
+        update { SettingsResets.resetAll(it) }
+    }
+
     fun update(transform: (UserPreferences) -> UserPreferences) {
         viewModelScope.launch {
             val previous = settingsRepository.preferences.first()
@@ -136,6 +148,12 @@ class SettingsViewModel(
             val current = settingsRepository.preferences.first()
             if (current.linkPreviews != previous.linkPreviews) {
                 cacheRepository.clearLinkThumbnails()
+            }
+            if (current.maxCacheSizeMb != previous.maxCacheSizeMb) {
+                // The cap is real the moment it changes (Part 11.2), not
+                // only at the next startup enforcement.
+                cacheRepository.enforceLimit(current.maxCacheSizeMb.toLong() * 1024 * 1024)
+                cacheRepository.refreshStats()
             }
             if (current.allowMeteredTransfers != previous.allowMeteredTransfers ||
                 current.backupChargingOnly != previous.backupChargingOnly ||

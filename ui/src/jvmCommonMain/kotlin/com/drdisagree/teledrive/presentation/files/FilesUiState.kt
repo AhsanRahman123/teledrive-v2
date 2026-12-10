@@ -20,7 +20,9 @@ data class FilesUiState(
     val sortDirection: SortDirection = SortDirection.ASCENDING,
     val showHidden: Boolean = false,
     val loaded: Boolean = false,
-    val capabilities: SelectionCapabilities = SelectionCapabilities()
+    val capabilities: SelectionCapabilities = SelectionCapabilities(),
+    /** Encoded context-menu configuration (Part 11.1), applied to the selection menu. */
+    val contextMenuConfig: String = ""
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty() || folderSelection.isNotEmpty()
     val selectionCount: Int get() = selection.size + folderSelection.size

@@ -205,7 +205,9 @@ class SettingsRepositoryImpl(
             shellSession = this[PreferenceKeys.SHELL_SESSION]
                 ?: defaults.shellSession,
             favoritePresentation = this[PreferenceKeys.FAVORITE_PRESENTATION]
-                ?: defaults.favoritePresentation
+                ?: defaults.favoritePresentation,
+            contextMenuConfig = this[PreferenceKeys.CONTEXT_MENU_CONFIG]
+                ?: defaults.contextMenuConfig
         )
     }
 
@@ -277,6 +279,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.SHORTCUT_OVERRIDES] = prefs.shortcutOverrides
         this[PreferenceKeys.SHELL_SESSION] = prefs.shellSession
         this[PreferenceKeys.FAVORITE_PRESENTATION] = prefs.favoritePresentation
+        this[PreferenceKeys.CONTEXT_MENU_CONFIG] = prefs.contextMenuConfig
     }
 
     override suspend fun exportSettingsBackup(): String {
