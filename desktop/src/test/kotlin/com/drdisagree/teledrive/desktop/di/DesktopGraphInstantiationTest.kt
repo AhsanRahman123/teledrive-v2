@@ -95,6 +95,7 @@ class DesktopGraphInstantiationTest {
             "com.drdisagree.teledrive.domain.repository.FileRepository",
             "com.drdisagree.teledrive.domain.repository.TagRepository",
             "com.drdisagree.teledrive.domain.repository.CacheRepository",
+            "com.drdisagree.teledrive.domain.repository.StorageExplorerRepository",
             "com.drdisagree.teledrive.domain.repository.TrashRepository",
             "com.drdisagree.teledrive.domain.repository.DuplicateManagerRepository",
             "com.drdisagree.teledrive.presentation.files.StorageAuditLoader",

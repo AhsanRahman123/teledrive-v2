@@ -31,6 +31,10 @@ interface CacheDao {
     @Query("SELECT * FROM cache_entries WHERE type = :type")
     suspend fun byType(type: CacheEntryType): List<CacheEntryEntity>
 
+    /** Whole inventory for the cache manager (parity item 34); no schema change. */
+    @Query("SELECT * FROM cache_entries")
+    suspend fun all(): List<CacheEntryEntity>
+
     @Query("DELETE FROM cache_entries WHERE path = :path")
     suspend fun delete(path: String)
 

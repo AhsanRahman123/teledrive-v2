@@ -11,6 +11,8 @@ val daosModule = module {
     single { get<TeleDriveDatabase>().exclusionDao() }
     single { get<TeleDriveDatabase>().thumbnailDao() }
     single { get<TeleDriveDatabase>().cacheDao() }
+    single { get<TeleDriveDatabase>().thumbnailJobDao() }
+    single { get<TeleDriveDatabase>().thumbnailPolicyDao() }
     single { get<TeleDriveDatabase>().pendingDeleteDao() }
     single { get<TeleDriveDatabase>().filePartDao() }
     single { get<TeleDriveDatabase>().proxyDao() }

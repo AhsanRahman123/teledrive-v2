@@ -490,6 +490,10 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE messageId IS NOT NULL")
     suspend fun filesWithRemote(): List<FileEntity>
 
+    /** Whole index for settings inventories (parity items 33/36); no schema change. */
+    @Query("SELECT * FROM files")
+    suspend fun allFiles(): List<FileEntity>
+
     @Query("SELECT localPath FROM files WHERE localPath IS NOT NULL")
     suspend fun allLocalPaths(): List<String>
 

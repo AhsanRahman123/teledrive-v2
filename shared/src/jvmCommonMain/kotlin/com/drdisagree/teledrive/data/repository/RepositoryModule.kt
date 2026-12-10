@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.domain.repository.KeyBackupRepository
 import com.drdisagree.teledrive.domain.repository.ProxyRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.ShelfRepository
+import com.drdisagree.teledrive.domain.repository.StorageExplorerRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TagRepository
 import com.drdisagree.teledrive.domain.repository.TelegramAuthRepository
@@ -56,4 +57,5 @@ val repositoryModule = module {
     singleOf(::TagRepositoryImpl) bind TagRepository::class
     singleOf(::ShelfRepositoryImpl) bind ShelfRepository::class
     singleOf(::DuplicateManagerRepositoryImpl) bind DuplicateManagerRepository::class
+    singleOf(::StorageExplorerRepositoryImpl) bind StorageExplorerRepository::class
 }

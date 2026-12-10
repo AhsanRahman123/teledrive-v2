@@ -1,0 +1,1034 @@
+package com.drdisagree.teledrive.presentation.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.domain.model.FileQuerySpec
+import com.drdisagree.teledrive.domain.repository.CacheEntryUsage
+import com.drdisagree.teledrive.domain.repository.CacheFolderUsage
+import com.drdisagree.teledrive.domain.repository.CacheManagerSummary
+import com.drdisagree.teledrive.domain.repository.CacheRepository
+import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.domain.repository.StorageExplorerRepository
+import com.drdisagree.teledrive.domain.repository.StorageExplorerSnapshot
+import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_cancel
+import com.drdisagree.teledrive.resources.common_clear
+import com.drdisagree.teledrive.resources.common_clear_selection
+import com.drdisagree.teledrive.resources.common_drive_root
+import com.drdisagree.teledrive.resources.common_free_space
+import com.drdisagree.teledrive.resources.common_refresh
+import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.settings_tools_cache_all
+import com.drdisagree.teledrive.resources.settings_tools_cache_breakdown
+import com.drdisagree.teledrive.resources.settings_tools_cache_empty
+import com.drdisagree.teledrive.resources.settings_tools_cache_entries
+import com.drdisagree.teledrive.resources.settings_tools_cache_preview
+import com.drdisagree.teledrive.resources.settings_tools_cache_stream
+import com.drdisagree.teledrive.resources.settings_tools_cache_temp
+import com.drdisagree.teledrive.resources.settings_tools_cache_total
+import com.drdisagree.teledrive.resources.settings_tools_cache_untracked
+import com.drdisagree.teledrive.resources.settings_tools_clear_all_cache
+import com.drdisagree.teledrive.resources.settings_tools_clear_all_cache_message
+import com.drdisagree.teledrive.resources.settings_tools_clear_all_cache_title
+import com.drdisagree.teledrive.resources.settings_tools_clear_other_cache
+import com.drdisagree.teledrive.resources.settings_tools_clear_other_cache_message
+import com.drdisagree.teledrive.resources.settings_tools_clear_other_cache_title
+import com.drdisagree.teledrive.resources.settings_tools_clear_telegram_cache
+import com.drdisagree.teledrive.resources.settings_tools_clear_telegram_cache_message
+import com.drdisagree.teledrive.resources.settings_tools_clear_telegram_cache_title
+import com.drdisagree.teledrive.resources.settings_tools_clear_thumbnails
+import com.drdisagree.teledrive.resources.settings_tools_copy_path
+import com.drdisagree.teledrive.resources.settings_tools_delete_selected
+import com.drdisagree.teledrive.resources.settings_tools_delete_selected_message
+import com.drdisagree.teledrive.resources.settings_tools_delete_selected_title
+import com.drdisagree.teledrive.resources.settings_tools_entry_count
+import com.drdisagree.teledrive.resources.settings_tools_folders
+import com.drdisagree.teledrive.resources.settings_tools_free_selected
+import com.drdisagree.teledrive.resources.settings_tools_free_selected_message
+import com.drdisagree.teledrive.resources.settings_tools_free_selected_title
+import com.drdisagree.teledrive.resources.settings_tools_load_more
+import com.drdisagree.teledrive.resources.settings_tools_local_empty
+import com.drdisagree.teledrive.resources.settings_tools_local_missing
+import com.drdisagree.teledrive.resources.settings_tools_local_total
+import com.drdisagree.teledrive.resources.settings_tools_modified
+import com.drdisagree.teledrive.resources.settings_tools_remove_selected
+import com.drdisagree.teledrive.resources.settings_tools_remove_selected_cache_message
+import com.drdisagree.teledrive.resources.settings_tools_remove_selected_cache_title
+import com.drdisagree.teledrive.resources.settings_tools_reveal_copy
+import com.drdisagree.teledrive.resources.settings_tools_search_cache
+import com.drdisagree.teledrive.resources.settings_tools_search_local
+import com.drdisagree.teledrive.resources.settings_tools_search_storage
+import com.drdisagree.teledrive.resources.settings_tools_select_matching
+import com.drdisagree.teledrive.resources.settings_tools_select_visible
+import com.drdisagree.teledrive.resources.settings_tools_selected_count
+import com.drdisagree.teledrive.resources.settings_tools_sort
+import com.drdisagree.teledrive.resources.settings_tools_sort_largest
+import com.drdisagree.teledrive.resources.settings_tools_sort_name_asc
+import com.drdisagree.teledrive.resources.settings_tools_sort_name_desc
+import com.drdisagree.teledrive.resources.settings_tools_sort_newest
+import com.drdisagree.teledrive.resources.settings_tools_sort_oldest
+import com.drdisagree.teledrive.resources.settings_tools_sort_smallest
+import com.drdisagree.teledrive.resources.settings_tools_storage_empty
+import com.drdisagree.teledrive.resources.settings_tools_storage_filter_all
+import com.drdisagree.teledrive.resources.settings_tools_storage_filter_cache
+import com.drdisagree.teledrive.resources.settings_tools_storage_filter_deletable
+import com.drdisagree.teledrive.resources.settings_tools_storage_items
+import com.drdisagree.teledrive.resources.settings_tools_storage_locations
+import com.drdisagree.teledrive.resources.settings_tools_storage_total
+import com.drdisagree.teledrive.resources.settings_tools_up
+import java.io.File
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
+
+/**
+ * Settings tools restored for parity (items 34-36): cache manager,
+ * Storage Explorer and the local-copy inventory. They render inside
+ * the v2 settings section shell, full height, because their lists
+ * cannot live in the section screen's scrolling column.
+ */
+
+internal const val TOOL_PAGE_SIZE = 100
+
+@Composable
+internal fun ToolSummaryLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+    )
+}
+
+@Composable
+internal fun ToolSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        singleLine = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+internal fun ToolActionRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        content()
+    }
+}
+
+@Composable
+internal fun ToolSortButton(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(
+                stringResource(
+                    Res.string.settings_tools_sort,
+                    options.firstOrNull { it.first == selected }?.second ?: selected
+                )
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        onSelect(value)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ToolLoading() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        CircularProgressIndicator()
+    }
+}
+
+@Composable
+internal fun ToolEmpty(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+    )
+}
+
+// ---------------------------------------------------------------------
+// Cache manager (item 34)
+// ---------------------------------------------------------------------
+
+@Composable
+fun CacheManagerSection() {
+    val repository = koinInject<CacheRepository>()
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf<CacheManagerSummary?>(null) }
+    var folders by remember { mutableStateOf<List<CacheFolderUsage>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<CacheEntryUsage>>(emptyList()) }
+    var stack by remember { mutableStateOf<List<Pair<String?, String>>>(emptyList()) }
+    var query by remember { mutableStateOf("") }
+    var typeFilter by remember { mutableStateOf("ALL") }
+    var sort by remember { mutableStateOf("LARGEST") }
+    var pageLimit by remember { mutableStateOf(TOOL_PAGE_SIZE) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(true) }
+    var confirmRemove by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
+    var confirmClearOther by remember { mutableStateOf(false) }
+    var confirmClearThumbnails by remember { mutableStateOf(false) }
+    val folderId = stack.lastOrNull()?.first
+    val rootLabel = stringResource(Res.string.common_drive_root)
+
+    fun reload() {
+        scope.launch {
+            loading = true
+            summary = repository.cacheManagerSummary()
+            folders = if (query.isBlank()) {
+                repository.cacheFolders(folderId, sort)
+            } else {
+                emptyList()
+            }
+            entries = repository.cacheEntries(
+                folderId = folderId,
+                offset = 0,
+                limit = pageLimit,
+                typeFilter = typeFilter,
+                searchQuery = query,
+                sortOrder = sort
+            )
+            loading = false
+        }
+    }
+
+    LaunchedEffect(folderId, query, typeFilter, sort, pageLimit) { reload() }
+
+    if (confirmRemove) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_remove_selected_cache_title),
+            message = stringResource(Res.string.settings_tools_remove_selected_cache_message),
+            confirmLabel = stringResource(Res.string.settings_tools_remove_selected),
+            destructive = true,
+            onConfirm = {
+                confirmRemove = false
+                scope.launch {
+                    repository.removeCacheEntries(selected.toList())
+                    selected = emptySet()
+                    reload()
+                }
+            },
+            onDismiss = { confirmRemove = false }
+        )
+    }
+    if (confirmClearAll) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_clear_all_cache_title),
+            message = stringResource(Res.string.settings_tools_clear_all_cache_message),
+            confirmLabel = stringResource(Res.string.common_clear),
+            destructive = true,
+            onConfirm = {
+                confirmClearAll = false
+                scope.launch {
+                    repository.clearAll()
+                    selected = emptySet()
+                    reload()
+                }
+            },
+            onDismiss = { confirmClearAll = false }
+        )
+    }
+    if (confirmClearOther) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_clear_other_cache_title),
+            message = stringResource(Res.string.settings_tools_clear_other_cache_message),
+            confirmLabel = stringResource(Res.string.common_clear),
+            destructive = true,
+            onConfirm = {
+                confirmClearOther = false
+                scope.launch {
+                    repository.clearUntrackedCache()
+                    reload()
+                }
+            },
+            onDismiss = { confirmClearOther = false }
+        )
+    }
+    if (confirmClearThumbnails) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_clear_thumbnails),
+            message = stringResource(Res.string.settings_tools_remove_selected_cache_message),
+            confirmLabel = stringResource(Res.string.common_clear),
+            destructive = true,
+            onConfirm = {
+                confirmClearThumbnails = false
+                scope.launch {
+                    repository.clearThumbnails()
+                    reload()
+                }
+            },
+            onDismiss = { confirmClearThumbnails = false }
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        summary?.let { current ->
+            ToolSummaryLine(
+                stringResource(
+                    Res.string.settings_tools_cache_total,
+                    Formatters.bytes(current.totalBytes)
+                )
+            )
+            ToolSummaryLine(
+                stringResource(
+                    Res.string.settings_tools_cache_breakdown,
+                    Formatters.bytes(current.previewBytes),
+                    Formatters.bytes(current.streamBytes),
+                    Formatters.bytes(current.tempBytes),
+                    Formatters.bytes(current.thumbnailBytes)
+                )
+            )
+            if (current.untrackedBytes > 0) {
+                ToolSummaryLine(
+                    stringResource(
+                        Res.string.settings_tools_cache_untracked,
+                        Formatters.bytes(current.untrackedBytes)
+                    )
+                )
+            }
+        }
+        ToolSearchField(query, { query = it }, stringResource(Res.string.settings_tools_search_cache))
+        ToolActionRow {
+            listOf(
+                "ALL" to stringResource(Res.string.settings_tools_cache_all),
+                "PREVIEW" to stringResource(Res.string.settings_tools_cache_preview),
+                "STREAM" to stringResource(Res.string.settings_tools_cache_stream),
+                "TEMP" to stringResource(Res.string.settings_tools_cache_temp)
+            ).forEach { (value, label) ->
+                FilterChip(
+                    selected = typeFilter == value,
+                    onClick = { typeFilter = value },
+                    label = { Text(label) }
+                )
+            }
+            ToolSortButton(
+                options = listOf(
+                    "LARGEST" to stringResource(Res.string.settings_tools_sort_largest),
+                    "SMALLEST" to stringResource(Res.string.settings_tools_sort_smallest),
+                    "NEWEST" to stringResource(Res.string.settings_tools_sort_newest),
+                    "OLDEST" to stringResource(Res.string.settings_tools_sort_oldest),
+                    "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc),
+                    "NAME_DESC" to stringResource(Res.string.settings_tools_sort_name_desc)
+                ),
+                selected = sort,
+                onSelect = { sort = it }
+            )
+            IconButton(onClick = { reload() }) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = stringResource(Res.string.common_refresh)
+                )
+            }
+        }
+        ToolActionRow {
+            if (stack.isNotEmpty()) {
+                OutlinedButton(onClick = { stack = stack.dropLast(1) }) {
+                    Text(stringResource(Res.string.settings_tools_up))
+                }
+            }
+            Text(
+                text = stack.joinToString(" / ") { it.second }
+                    .ifBlank { rootLabel },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (selected.isNotEmpty()) {
+            ToolActionRow {
+                Text(
+                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(onClick = { confirmRemove = true }) {
+                    Text(stringResource(Res.string.settings_tools_remove_selected))
+                }
+                TextButton(onClick = { selected = emptySet() }) {
+                    Text(stringResource(Res.string.common_clear_selection))
+                }
+            }
+        }
+        ToolActionRow {
+            OutlinedButton(onClick = {
+                selected = selected + entries.map { it.path }
+            }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
+            OutlinedButton(onClick = {
+                scope.launch {
+                    selected = selected + repository.cacheEntryPathsMatching(
+                        folderId, typeFilter, query
+                    )
+                }
+            }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
+            OutlinedButton(onClick = { confirmClearThumbnails = true }) {
+                Text(stringResource(Res.string.settings_tools_clear_thumbnails))
+            }
+            OutlinedButton(onClick = { confirmClearOther = true }) {
+                Text(stringResource(Res.string.settings_tools_clear_other_cache))
+            }
+            OutlinedButton(onClick = { confirmClearAll = true }) {
+                Text(stringResource(Res.string.settings_tools_clear_all_cache))
+            }
+        }
+        if (loading && entries.isEmpty() && folders.isEmpty()) {
+            ToolLoading()
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                if (folders.isNotEmpty()) {
+                    item {
+                        SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
+                    }
+                    items(folders, key = { "folder-" + it.id }) { folder ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { stack = stack + (folder.id to folder.name) }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    folder.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    stringResource(
+                                        Res.string.settings_tools_entry_count,
+                                        folder.entryCount
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                Formatters.bytes(folder.totalBytes),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+                item {
+                    SettingsSectionTitle(
+                        stringResource(Res.string.settings_tools_cache_entries)
+                    )
+                }
+                if (entries.isEmpty()) {
+                    item {
+                        ToolEmpty(stringResource(Res.string.settings_tools_cache_empty))
+                    }
+                }
+                items(entries, key = { it.path }) { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selected = if (entry.path in selected) {
+                                    selected - entry.path
+                                } else {
+                                    selected + entry.path
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = entry.path in selected,
+                            onCheckedChange = { checked ->
+                                selected = if (checked) {
+                                    selected + entry.path
+                                } else {
+                                    selected - entry.path
+                                }
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                entry.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                listOf(entry.type, entry.folderPath)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            Formatters.bytes(entry.sizeBytes),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                if (entries.size >= pageLimit) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            OutlinedButton(onClick = { pageLimit += TOOL_PAGE_SIZE }) {
+                                Text(stringResource(Res.string.settings_tools_load_more))
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Storage Explorer (item 35)
+// ---------------------------------------------------------------------
+
+@Composable
+fun StorageExplorerSection() {
+    val repository = koinInject<StorageExplorerRepository>()
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    var snapshot by remember { mutableStateOf<StorageExplorerSnapshot?>(null) }
+    var query by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("ALL") }
+    var sort by remember { mutableStateOf("LARGEST") }
+    var rootId by remember { mutableStateOf<String?>(null) }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var loading by remember { mutableStateOf(true) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmTelegram by remember { mutableStateOf(false) }
+    var infoPath by remember { mutableStateOf<String?>(null) }
+    val progress by repository.scanProgress.collectAsStateWithLifecycle()
+
+    fun reload() {
+        scope.launch {
+            loading = true
+            snapshot = repository.scan()
+            loading = false
+        }
+    }
+
+    LaunchedEffect(Unit) { reload() }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_delete_selected_title),
+            message = stringResource(Res.string.settings_tools_delete_selected_message),
+            confirmLabel = stringResource(Res.string.settings_tools_delete_selected),
+            destructive = true,
+            onConfirm = {
+                confirmDelete = false
+                scope.launch {
+                    repository.delete(selected.toList())
+                    selected = emptySet()
+                    reload()
+                }
+            },
+            onDismiss = { confirmDelete = false }
+        )
+    }
+    if (confirmTelegram) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_clear_telegram_cache_title),
+            message = stringResource(Res.string.settings_tools_clear_telegram_cache_message),
+            confirmLabel = stringResource(Res.string.common_clear),
+            destructive = true,
+            onConfirm = {
+                confirmTelegram = false
+                scope.launch {
+                    repository.clearTelegramDownloads()
+                    reload()
+                }
+            },
+            onDismiss = { confirmTelegram = false }
+        )
+    }
+    infoPath?.let { path ->
+        AlertDialog(
+            onDismissRequest = { infoPath = null },
+            title = { Text(File(path).name) },
+            text = { Text(path) },
+            confirmButton = {
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(path))
+                    infoPath = null
+                }) { Text(stringResource(Res.string.settings_tools_copy_path)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { infoPath = null }) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+            }
+        )
+    }
+
+    val current = snapshot
+    val visibleEntries = remember(current, query, filter, sort, rootId) {
+        val all = current?.entries.orEmpty()
+        val filtered = all.filter { entry ->
+            (rootId == null || entry.rootId == rootId) &&
+                (filter == "ALL" ||
+                    (filter == "CACHE" && entry.category == "Cache") ||
+                    (filter == "DELETABLE" && entry.canDelete)) &&
+                (query.isBlank() ||
+                    entry.name.contains(query, ignoreCase = true) ||
+                    entry.path.contains(query, ignoreCase = true))
+        }
+        when (sort) {
+            "SMALLEST" -> filtered.sortedBy { it.sizeBytes }
+            "NEWEST" -> filtered.sortedByDescending { it.lastModifiedAt }
+            "NAME_ASC" -> filtered.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> filtered.sortedByDescending { it.name.lowercase() }
+            else -> filtered.sortedByDescending { it.sizeBytes }
+        }.take(500)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        current?.let {
+            ToolSummaryLine(
+                stringResource(
+                    Res.string.settings_tools_storage_total,
+                    Formatters.bytes(it.totalBytes)
+                )
+            )
+            it.warnings.forEach { warning -> ToolSummaryLine(warning) }
+        }
+        progress?.let { ToolSummaryLine(it) }
+        ToolSearchField(
+            query,
+            { query = it },
+            stringResource(Res.string.settings_tools_search_storage)
+        )
+        ToolActionRow {
+            listOf(
+                "ALL" to stringResource(Res.string.settings_tools_storage_filter_all),
+                "CACHE" to stringResource(Res.string.settings_tools_storage_filter_cache),
+                "DELETABLE" to stringResource(Res.string.settings_tools_storage_filter_deletable)
+            ).forEach { (value, label) ->
+                FilterChip(
+                    selected = filter == value,
+                    onClick = { filter = value },
+                    label = { Text(label) }
+                )
+            }
+            ToolSortButton(
+                options = listOf(
+                    "LARGEST" to stringResource(Res.string.settings_tools_sort_largest),
+                    "SMALLEST" to stringResource(Res.string.settings_tools_sort_smallest),
+                    "NEWEST" to stringResource(Res.string.settings_tools_sort_newest),
+                    "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc),
+                    "NAME_DESC" to stringResource(Res.string.settings_tools_sort_name_desc)
+                ),
+                selected = sort,
+                onSelect = { sort = it }
+            )
+            IconButton(onClick = { reload() }) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = stringResource(Res.string.common_refresh)
+                )
+            }
+        }
+        if (selected.isNotEmpty()) {
+            ToolActionRow {
+                Text(
+                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(onClick = { confirmDelete = true }) {
+                    Text(stringResource(Res.string.settings_tools_delete_selected))
+                }
+                TextButton(onClick = { selected = emptySet() }) {
+                    Text(stringResource(Res.string.common_clear_selection))
+                }
+            }
+        }
+        ToolActionRow {
+            OutlinedButton(onClick = {
+                selected = selected + visibleEntries.filter { it.canDelete }.map { it.path }
+            }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
+            OutlinedButton(onClick = { confirmTelegram = true }) {
+                Text(stringResource(Res.string.settings_tools_clear_telegram_cache))
+            }
+        }
+        if (loading && current == null) {
+            ToolLoading()
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item {
+                    SettingsSectionTitle(
+                        stringResource(Res.string.settings_tools_storage_locations)
+                    )
+                }
+                items(current?.roots.orEmpty(), key = { it.id }) { root ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                rootId = if (rootId == root.id) null else root.id
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = if (rootId == root.id) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(root.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                root.path,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            root.protectionReason?.let { reason ->
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Text(
+                            Formatters.bytes(root.sizeBytes),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                item {
+                    SettingsSectionTitle(
+                        stringResource(Res.string.settings_tools_storage_items)
+                    )
+                }
+                if (visibleEntries.isEmpty()) {
+                    item { ToolEmpty(stringResource(Res.string.settings_tools_storage_empty)) }
+                }
+                items(visibleEntries, key = { it.rootId + "|" + it.path }) { entry ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { infoPath = entry.path }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = entry.path in selected,
+                            enabled = entry.canDelete,
+                            onCheckedChange = { checked ->
+                                selected = if (checked) {
+                                    selected + entry.path
+                                } else {
+                                    selected - entry.path
+                                }
+                            }
+                        )
+                        Icon(
+                            if (entry.isDirectory) {
+                                Icons.Filled.Folder
+                            } else {
+                                Icons.AutoMirrored.Filled.InsertDriveFile
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                entry.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                entry.path,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                stringResource(
+                                    Res.string.settings_tools_modified,
+                                    Formatters.date(entry.lastModifiedAt)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            Formatters.bytes(entry.sizeBytes),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Local-copy inventory (item 36)
+// ---------------------------------------------------------------------
+
+@Composable
+fun LocalCopiesSection() {
+    val fileRepository = koinInject<FileRepository>()
+    val scope = rememberCoroutineScope()
+    val revealer = LocalFileRevealer.current
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmFree by remember { mutableStateOf(false) }
+    val files by fileRepository.observeFiles(
+        FileQuerySpec(showHidden = true, showArchived = true)
+    ).collectAsStateWithLifecycle(emptyList())
+
+    val localCopies = remember(files) {
+        files.filter { it.hasLocalCopy && it.hasRemoteCopy && !it.isTrashed }
+            .sortedByDescending { it.sizeBytes }
+    }
+    val visible = remember(localCopies, query) {
+        if (query.isBlank()) {
+            localCopies
+        } else {
+            localCopies.filter {
+                it.name.contains(query, ignoreCase = true) ||
+                    (it.localPath?.contains(query, ignoreCase = true) == true)
+            }
+        }
+    }
+    val existingBytes = remember(visible) {
+        visible.sumOf { file ->
+            file.localPath?.let { path ->
+                val onDisk = File(path)
+                if (onDisk.exists()) onDisk.length() else 0L
+            } ?: 0L
+        }
+    }
+
+    if (confirmFree) {
+        ConfirmDialog(
+            title = stringResource(Res.string.settings_tools_free_selected_title),
+            message = stringResource(Res.string.settings_tools_free_selected_message),
+            confirmLabel = stringResource(Res.string.common_free_space),
+            destructive = true,
+            onConfirm = {
+                confirmFree = false
+                scope.launch {
+                    fileRepository.deleteLocalCopy(selected.toList())
+                    selected = emptySet()
+                }
+            },
+            onDismiss = { confirmFree = false }
+        )
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ToolSummaryLine(
+            stringResource(
+                Res.string.settings_tools_local_total,
+                visible.size,
+                Formatters.bytes(existingBytes)
+            )
+        )
+        ToolSearchField(
+            query,
+            { query = it },
+            stringResource(Res.string.settings_tools_search_local)
+        )
+        ToolActionRow {
+            OutlinedButton(onClick = {
+                selected = selected + visible.map { it.id }
+            }) { Text(stringResource(Res.string.common_select_all)) }
+            if (selected.isNotEmpty()) {
+                Text(
+                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedButton(onClick = { confirmFree = true }) {
+                    Text(stringResource(Res.string.settings_tools_free_selected))
+                }
+                TextButton(onClick = { selected = emptySet() }) {
+                    Text(stringResource(Res.string.common_clear_selection))
+                }
+            }
+        }
+        if (visible.isEmpty()) {
+            ToolEmpty(stringResource(Res.string.settings_tools_local_empty))
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(visible, key = { it.id }) { file ->
+                    val path = file.localPath.orEmpty()
+                    val exists = remember(path) { File(path).exists() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selected = if (file.id in selected) {
+                                    selected - file.id
+                                } else {
+                                    selected + file.id
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = file.id in selected,
+                            onCheckedChange = { checked ->
+                                selected = if (checked) {
+                                    selected + file.id
+                                } else {
+                                    selected - file.id
+                                }
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                file.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (exists) {
+                                    path
+                                } else {
+                                    stringResource(Res.string.settings_tools_local_missing) +
+                                        " · " + path
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (revealer != null && exists) {
+                            TextButton(onClick = { revealer.reveal(path) }) {
+                                Text(stringResource(Res.string.settings_tools_reveal_copy))
+                            }
+                        }
+                        Text(
+                            Formatters.bytes(file.sizeBytes),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}

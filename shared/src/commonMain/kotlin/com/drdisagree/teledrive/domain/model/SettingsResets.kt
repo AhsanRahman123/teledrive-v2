@@ -32,6 +32,7 @@ object SettingsResets {
             ResettableSettingsPage.APPEARANCE -> prefs.copy(
                 theme = defaults.theme,
                 darkStyle = defaults.darkStyle,
+                previewBackgroundMode = defaults.previewBackgroundMode,
                 accentColorArgb = defaults.accentColorArgb,
                 followSystemAccent = defaults.followSystemAccent,
                 interfaceScalePercent = defaults.interfaceScalePercent,

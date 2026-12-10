@@ -120,6 +120,10 @@ class SettingsRepositoryImpl(
                 ?: defaults.keyBackupCreated,
             theme = enumOrDefault(this[PreferenceKeys.THEME], defaults.theme),
             darkStyle = enumOrDefault(this[PreferenceKeys.DARK_STYLE], defaults.darkStyle),
+            previewBackgroundMode = enumOrDefault(
+                this[PreferenceKeys.PREVIEW_BACKGROUND_MODE],
+                defaults.previewBackgroundMode
+            ),
             accentColorArgb = this[PreferenceKeys.ACCENT_COLOR_ARGB]
                 ?: defaults.accentColorArgb,
             followSystemAccent = this[PreferenceKeys.FOLLOW_SYSTEM_ACCENT]
@@ -240,6 +244,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.FOLDER_OWNERSHIP_REPAIRED] = prefs.folderOwnershipRepaired
         this[PreferenceKeys.THEME] = prefs.theme.name
         this[PreferenceKeys.DARK_STYLE] = prefs.darkStyle.name
+        this[PreferenceKeys.PREVIEW_BACKGROUND_MODE] = prefs.previewBackgroundMode.name
         this[PreferenceKeys.ACCENT_COLOR_ARGB] = prefs.accentColorArgb
         this[PreferenceKeys.FOLLOW_SYSTEM_ACCENT] = prefs.followSystemAccent
         this[PreferenceKeys.INTERFACE_SCALE_PERCENT] = prefs.interfaceScalePercent
