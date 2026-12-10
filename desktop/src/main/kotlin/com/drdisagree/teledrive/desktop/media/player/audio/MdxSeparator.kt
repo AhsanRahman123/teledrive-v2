@@ -63,7 +63,18 @@ fun interface MdxModelRunner {
 class MdxSeparator(
     private val config: MdxConfig,
     private val runner: MdxModelRunner
-) {
+) : java.io.Closeable {
+
+    /** Releases the model session when the runner holds one. */
+    override fun close() {
+        (runner as? java.io.Closeable)?.close()
+    }
+
+    /** The execution provider the runner engaged (e.g. DirectML
+     *  or CPU), when the runner can say — reported so a CPU run
+     *  never reads as a DirectML one. */
+    val runnerProvider: String?
+        get() = (runner as? OnnxMdxModel)?.providerName
 
     private val stft = MdxStft(config)
 

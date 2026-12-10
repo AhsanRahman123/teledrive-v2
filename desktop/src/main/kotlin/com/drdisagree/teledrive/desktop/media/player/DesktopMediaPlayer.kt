@@ -134,7 +134,14 @@ fun DesktopMediaPlayer(
         MpvAudioPlayer(
             fileId = fileId,
             title = title,
-            queueItems = queueItems.ifEmpty { listOf(AudioQueueItem(fileId, title)) },
+            queueItems = queueItems.ifEmpty {
+                listOf(
+                    AudioQueueItem(
+                        fileId, title,
+                        localPath = mrl.takeIf { java.io.File(it).isFile }
+                    )
+                )
+            },
             startIndex = startIndex,
             modifier = modifier
         )

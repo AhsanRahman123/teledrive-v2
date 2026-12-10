@@ -691,7 +691,7 @@ private fun PreviewPane(
     // the stream server serves one file at a time and the playing
     // track's stream is never disturbed for a preload.
     val audioQueueItems = remember(audioQueueFiles) {
-        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L) }
+        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L, localPath = it.localPath) }
     }
     val audioStartIndex = remember(audioQueueFiles, file.id) {
         audioQueueFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)

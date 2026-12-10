@@ -293,7 +293,7 @@
     <string name="player_quick_karaoke">Quick karaoke (CPU vocal reducer)</string>
     <string name="player_prepare_karaoke">Prepare karaoke for this song</string>
     <string name="player_karaoke_cache">Karaoke cache: %1$s</string>
-    <string name="player_uvr_explainer">High-quality vocal removal (UVR) prepares the current song and the next two in the background. Its model package is not published for this build yet, so preparation reports that honestly instead of pretending — quick karaoke above works now.</string>
+    <string name="player_uvr_explainer">High-quality vocal removal (UVR) prepares the current song and the next two in the background. First use downloads the chosen model from the UVR project's official release (about 51–64 MB); separation then runs on this PC — DirectML where available, CPU otherwise — and the stems are kept in the karaoke cache. Songs must be downloaded on this PC first. Models: Ultimate Vocal Remover by Anjok07 and aufr33 (MIT).</string>
     <string name="player_vocal_tier_light">Light (CPU)</string>
     <string name="player_vocal_tier_balanced">Balanced (CPU / DirectML)</string>
     <string name="player_vocal_tier_quality">Quality (DirectML)</string>

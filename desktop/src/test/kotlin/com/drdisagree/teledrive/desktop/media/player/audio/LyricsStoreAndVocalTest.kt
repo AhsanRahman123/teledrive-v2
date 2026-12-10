@@ -95,15 +95,141 @@ class VocalRemovalTest {
     }
 
     @Test
-    fun `jobs end unavailable when no model package is published`() {
+    fun `jobs fail honestly when the song is not downloaded on this PC`() {
         val dir = Files.createTempDirectory("vocal-jobs-test").toFile()
         val service = VocalRemovalService(
             cache = VocalCache(File(dir, "cache"), capBytes = 1_000_000),
             modelsDir = File(dir, "models")
         )
         service.prepare(listOf("a" to "Song A", "b" to "Song B", "c" to "Song C"), 0, VocalTier.BALANCED)
-        assertEquals(VocalJobState.UNAVAILABLE, service.jobFor("a")?.state)
-        assertEquals(VocalJobState.UNAVAILABLE, service.jobFor("c")?.state)
+        assertEquals(VocalJobState.FAILED, service.jobFor("a")?.state)
+        assertEquals(VocalJobState.FAILED, service.jobFor("c")?.state)
+        assertTrue(service.jobFor("a")!!.message.contains("Not downloaded on this PC"))
         assertNull(service.jobFor("missing"))
+    }
+
+    private fun sha256Hex(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun awaitState(
+        service: VocalRemovalService, fileId: String,
+        state: VocalJobState, timeoutMs: Long = 20_000
+    ): VocalJob {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val job = service.jobFor(fileId)
+            if (job?.state == state) return job
+            Thread.sleep(25)
+        }
+        return service.jobFor(fileId) ?: error("no job for $fileId")
+    }
+
+    /** A service whose model store trusts a dummy model file and
+     *  whose separator is a tiny-config identity model — the whole
+     *  job flow without the 64 MB download or the real runtime. */
+    private fun flowService(
+        dir: File,
+        factory: (File, VocalTier) -> MdxSeparator?
+    ): Pair<VocalRemovalService, File> {
+        val modelsDir = File(dir, "models")
+        val dummy = File(modelsDir, VocalTier.BALANCED.modelFileName).apply {
+            parentFile.mkdirs()
+            writeBytes(ByteArray(2048) { 3 })
+        }
+        val store = VocalModelStore(modelsDir, expectedSha256 = { sha256Hex(dummy) })
+        val song = File(dir, "song.wav")
+        val frames = 44100
+        WavAudio.write(
+            song,
+            StereoPcm(
+                44100,
+                FloatArray(frames) { kotlin.math.sin(it * 0.05).toFloat() * 0.4f },
+                FloatArray(frames) { kotlin.math.sin(it * 0.05).toFloat() * 0.3f }
+            )
+        )
+        val service = VocalRemovalService(
+            cache = VocalCache(File(dir, "cache"), capBytes = 100_000_000),
+            modelsDir = modelsDir,
+            modelStore = store,
+            separatorFactory = factory
+        )
+        service.localFileResolver = { id -> if (id == "a") song else null }
+        return service to song
+    }
+
+    @Test
+    fun `prepare separates a downloaded song end to end`() {
+        val dir = Files.createTempDirectory("vocal-flow-test").toFile()
+        val (service, _) = flowService(dir) { _, tier ->
+            val tiny = tier.config.copy(nFft = 256, dimF = 100, dimT = 8, hop = 64)
+            MdxSeparator(tiny) { it.copyOf() }
+        }
+        service.prepare(listOf("a" to "Song A", "b" to "Song B"), 0, VocalTier.BALANCED)
+        val job = awaitState(service, "a", VocalJobState.DONE)
+        assertEquals(VocalJobState.DONE, job.state)
+        assertTrue(File(job.vocalsPath!!).isFile)
+        assertTrue(File(job.instrumentalPath!!).isFile)
+        // The prepared stems are real WAV the player can open.
+        assertTrue(WavAudio.read(File(job.vocalsPath!!))!!.frames > 0)
+        // Song B was never downloaded on this PC: honest failure, no job run.
+        assertEquals(VocalJobState.FAILED, service.jobFor("b")?.state)
+    }
+
+    @Test
+    fun `cached stems complete a later prepare instantly`() {
+        val dir = Files.createTempDirectory("vocal-cached-test").toFile()
+        val (service, _) = flowService(dir) { _, tier ->
+            val tiny = tier.config.copy(nFft = 256, dimF = 100, dimT = 8, hop = 64)
+            MdxSeparator(tiny) { it.copyOf() }
+        }
+        val queue = listOf("a" to "Song A")
+        service.prepare(queue, 0, VocalTier.BALANCED)
+        awaitState(service, "a", VocalJobState.DONE)
+        // A fresh service over the same cache sees the stems and is DONE synchronously.
+        val (again, _) = flowService(dir) { _, _ -> null }
+        again.prepare(queue, 0, VocalTier.BALANCED)
+        assertEquals(VocalJobState.DONE, again.jobFor("a")?.state)
+    }
+
+    @Test
+    fun `an engine that cannot start reports unavailable`() {
+        val dir = Files.createTempDirectory("vocal-engine-test").toFile()
+        val (service, _) = flowService(dir) { _, _ -> null }
+        service.prepare(listOf("a" to "Song A"), 0, VocalTier.BALANCED)
+        val job = awaitState(service, "a", VocalJobState.UNAVAILABLE)
+        assertEquals(VocalJobState.UNAVAILABLE, job.state)
+    }
+
+    @Test
+    fun `a model that fails its integrity check fails the job`() {
+        val dir = Files.createTempDirectory("vocal-integrity-test").toFile()
+        val modelsDir = File(dir, "models")
+        val store = VocalModelStore(
+            modelsDir,
+            download = { _, dest, _ -> dest.parentFile.mkdirs(); dest.writeBytes(byteArrayOf(1, 2, 3)); true },
+            expectedSha256 = { "00".repeat(32) }
+        )
+        val song = File(dir, "song.wav")
+        WavAudio.write(song, StereoPcm(44100, FloatArray(1000) { 0.1f }, FloatArray(1000) { 0.1f }))
+        val service = VocalRemovalService(
+            cache = VocalCache(File(dir, "cache"), capBytes = 100_000_000),
+            modelsDir = modelsDir,
+            modelStore = store,
+            separatorFactory = { _, _ -> error("factory must not be reached") }
+        )
+        service.localFileResolver = { song }
+        service.prepare(listOf("a" to "Song A"), 0, VocalTier.BALANCED)
+        val job = awaitState(service, "a", VocalJobState.FAILED)
+        assertTrue(job.message.contains("integrity check"))
     }
 }

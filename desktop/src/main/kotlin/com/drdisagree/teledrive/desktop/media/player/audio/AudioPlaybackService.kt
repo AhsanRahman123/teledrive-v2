@@ -24,7 +24,11 @@ import kotlinx.coroutines.launch
 data class AudioQueueItem(
     val fileId: String,
     val title: String,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    /** The downloaded local copy's path, when this song is on the
+     *  PC's disk — the vocal separator works from local copies and
+     *  reports streamed-only songs honestly instead of pretending. */
+    val localPath: String? = null
 )
 
 internal data class AudioSessionState(

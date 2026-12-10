@@ -208,6 +208,15 @@ internal fun MpvAudioPlayer(
             modelsDir = File(storagePaths.filesDir, "uvr-models")
         )
     }
+    // The separator works from downloaded local copies: hand it the
+    // queue's local paths (streamed-only songs answer null and their
+    // jobs say they need downloading first).
+    LaunchedEffect(queueItems) {
+        val localPaths = queueItems.associate { it.fileId to it.localPath }
+        vocalService.localFileResolver = { fileId ->
+            localPaths[fileId]?.let(::File)?.takeIf { it.isFile }
+        }
+    }
 
     // Hand the folder sequence to the service (workstream A remainder):
     // opening a song from a folder plays the folder's songs, in order.
