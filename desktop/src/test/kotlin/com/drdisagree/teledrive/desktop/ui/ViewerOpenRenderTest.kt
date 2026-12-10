@@ -98,6 +98,10 @@ class ViewerOpenRenderTest {
     @Test
     fun everyViewerTypeOpensThroughRealGraph() {
         Dispatchers.setMain(Dispatchers.Unconfined)
+        // Headless CI has no GPU/audio stack; native libmpv load wedges
+        // there. The gate proves the open path + DI graph + preview
+        // composition for every type; engine playback is PC-proven.
+        System.setProperty("teledrive.disableMpv", "true")
         val root = Files.createTempDirectory("teledrive-viewer-test").toFile()
         val fixtures = seed(root)
         val fakePaths = object : AppStoragePaths {

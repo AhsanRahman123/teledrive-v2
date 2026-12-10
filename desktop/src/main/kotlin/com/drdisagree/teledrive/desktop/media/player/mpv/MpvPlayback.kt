@@ -28,6 +28,9 @@ object MpvPlayback {
     internal fun library(): LibMpv? = lib
 
     private fun createLib(): LibMpv? {
+        // Diagnostics / headless-CI kill switch: native load can wedge
+        // on machines without a usable GPU/audio stack.
+        if (System.getProperty("teledrive.disableMpv") == "true") return null
         if (!widSupported()) return null
         bundledDir()?.let { dir ->
             NativeLibrary.addSearchPath("libmpv-2", dir.absolutePath)
