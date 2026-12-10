@@ -44,6 +44,7 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.ListPosition
+import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.UiText
 import com.drdisagree.teledrive.presentation.common.toUiText
 import com.drdisagree.teledrive.presentation.components.GridZoomLevel
@@ -1325,6 +1326,10 @@ class FilesViewModel(
             executeCopy(ids, folderIds, targetFolderId, choices)
         }
     }
+
+    /** Full Drive folder path for the info sheet's location line. */
+    suspend fun folderPath(folderId: String): String? =
+        fileRepository.folderPathOrNull(folderId)
 
     suspend fun childFolders(parentId: String?): List<DriveFolder> =
         fileRepository.observeFolders(parentId, showHidden = true, showArchived = true).first()

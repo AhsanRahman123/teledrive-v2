@@ -21,10 +21,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -33,6 +35,7 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_content_description_favorite
+import com.drdisagree.teledrive.resources.common_content_description_selected
 import com.drdisagree.teledrive.resources.common_select
 import org.jetbrains.compose.resources.stringResource
 
@@ -53,6 +56,7 @@ fun FileGridItem(
     selectionMode: Boolean = false,
     tagColor: Color? = null
 ) {
+    val selectedLabel = stringResource(Res.string.common_content_description_selected)
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.large)
@@ -65,7 +69,13 @@ fun FileGridItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .then(if (compact) Modifier.semantics { tileRole() } else Modifier)
+            .semantics {
+                if (compact) tileRole()
+                if (selected) {
+                    this.selected = true
+                    contentDescription = selectedLabel
+                }
+            }
     ) {
         Box {
             FileThumbnail(

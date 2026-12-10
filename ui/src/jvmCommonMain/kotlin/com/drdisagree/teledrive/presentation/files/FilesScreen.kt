@@ -162,6 +162,7 @@ import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.common.load
+import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.rememberPosition
 import com.drdisagree.teledrive.presentation.common.resolve
 import com.drdisagree.teledrive.presentation.components.ActionMenu
@@ -1494,6 +1495,7 @@ fun FilesScreen(
     infoTarget?.let { file ->
         FileInfoSheet(
             file = file,
+            folderPath = rememberFolderLocation(file.folderId, viewModel::folderPath),
             hashInfo = fileHashInfo,
             computedHash = computedHash,
             onComputeHash = viewModel::computeHashForInfo,

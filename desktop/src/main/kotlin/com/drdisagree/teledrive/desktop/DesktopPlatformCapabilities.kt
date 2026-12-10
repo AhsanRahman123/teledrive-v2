@@ -12,7 +12,7 @@ class DesktopPlatformCapabilities : PlatformCapabilities {
 
     override val supportsAppLock: Boolean = false
 
-    override val supportsScreenCaptureBlocking: Boolean = false
+    override val supportsScreenCaptureBlocking: Boolean = true
 
     override val supportsDynamicColor: Boolean = false
 

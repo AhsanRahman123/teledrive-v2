@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.presentation.trash
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,11 +25,14 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +81,7 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.trash_restore_here
 import com.drdisagree.teledrive.resources.trash_restore_to
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
+import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
@@ -121,6 +126,7 @@ fun TrashScreen(
     var showRestoreToPicker by remember { mutableStateOf(false) }
 
     var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var showSelectionOverflow by remember { mutableStateOf(false) }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
@@ -222,6 +228,44 @@ fun TrashScreen(
                                 Icons.Filled.DeleteForever,
                                 contentDescription = stringResource(Res.string.common_delete_forever)
                             )
+                        }
+                        // Cosmetic parity (item 52): the same actions in
+                        // an overflow menu, as the old app had them.
+                        Box {
+                            IconButton(onClick = { showSelectionOverflow = true }) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = stringResource(Res.string.common_actions)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSelectionOverflow,
+                                onDismissRequest = { showSelectionOverflow = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.common_restore)) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        viewModel.restoreSelected()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.trash_restore_to)) },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        showRestoreToPicker = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(stringResource(Res.string.common_delete_forever))
+                                    },
+                                    onClick = {
+                                        showSelectionOverflow = false
+                                        confirmDeleteSelected = true
+                                    }
+                                )
+                            }
                         }
                     }
                 )

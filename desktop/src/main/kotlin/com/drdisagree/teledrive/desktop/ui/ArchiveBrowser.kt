@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.desktop.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,10 +15,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,6 +38,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +76,17 @@ import com.drdisagree.teledrive.desktop.resources.archive_password_title
 import com.drdisagree.teledrive.desktop.resources.archive_password_wrong
 import com.drdisagree.teledrive.desktop.resources.archive_pause
 import com.drdisagree.teledrive.desktop.resources.archive_resume
+import com.drdisagree.teledrive.desktop.resources.archive_download_selected
+import com.drdisagree.teledrive.desktop.resources.archive_no_results
+import com.drdisagree.teledrive.desktop.resources.archive_search_clear
+import com.drdisagree.teledrive.desktop.resources.archive_search_hint
+import com.drdisagree.teledrive.desktop.resources.archive_sort
+import com.drdisagree.teledrive.desktop.resources.archive_sort_ascending
+import com.drdisagree.teledrive.desktop.resources.archive_sort_date
+import com.drdisagree.teledrive.desktop.resources.archive_sort_descending
+import com.drdisagree.teledrive.desktop.resources.archive_sort_name
+import com.drdisagree.teledrive.desktop.resources.archive_sort_size
+import com.drdisagree.teledrive.desktop.resources.archive_sort_type
 import com.drdisagree.teledrive.desktop.resources.archive_root
 import com.drdisagree.teledrive.desktop.resources.archive_try_again
 import com.drdisagree.teledrive.presentation.common.Formatters
@@ -146,6 +169,12 @@ internal fun ArchiveBrowserPane(
                                 state.extract(state.selection.toList(), File(result.path), archiveName)
                             }
                         }
+                    },
+                    onDownloadSelected = {
+                        // Straight to the Downloads folder, no picker —
+                        // the old app's "Download selected" behaviour.
+                        val downloads = File(System.getProperty("user.home"), "Downloads")
+                        state.extract(state.selection.toList(), downloads, archiveName)
                     }
                 )
                 state.openError?.let { message ->
@@ -169,6 +198,14 @@ internal fun ArchiveBrowserPane(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
+                if (state.query.isNotBlank() && state.rows().isEmpty()) {
+                    Text(
+                        text = stringResource(DesktopRes.string.archive_no_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
@@ -187,6 +224,7 @@ internal fun ArchiveBrowserPane(
 
                             is ArchiveRow.Entry -> ArchiveEntryRow(
                                 entry = row.info,
+                                showFullPath = state.query.isNotBlank(),
                                 selected = row.info.path in state.selection,
                                 onToggleSelection = { state.toggleSelection(row.info.path) },
                                 onOpen = {
@@ -223,7 +261,8 @@ private fun ArchiveHeader(
     state: ArchiveBrowserState,
     entryCount: Int,
     onExtractAll: () -> Unit,
-    onExtractSelected: () -> Unit
+    onExtractSelected: () -> Unit,
+    onDownloadSelected: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -247,6 +286,14 @@ private fun ArchiveHeader(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (state.selection.isNotEmpty()) {
+                OutlinedButton(onClick = onDownloadSelected) {
+                    Text(
+                        stringResource(
+                            DesktopRes.string.archive_download_selected,
+                            state.selection.size
+                        )
+                    )
+                }
                 Button(onClick = onExtractSelected) {
                     Text(
                         stringResource(
@@ -259,6 +306,34 @@ private fun ArchiveHeader(
             OutlinedButton(onClick = onExtractAll) {
                 Text(stringResource(DesktopRes.string.archive_extract_all))
             }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = { state.setQuery(it) },
+                placeholder = { Text(stringResource(DesktopRes.string.archive_search_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (state.query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { state.setQuery("") }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.archive_search_clear
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            ArchiveSortMenu(state)
         }
         // Breadcrumb: root + one chip per folder segment.
         Row(
@@ -275,6 +350,70 @@ private fun ArchiveHeader(
                     Text(segment)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveSortMenu(state: ArchiveBrowserState) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Sort,
+                contentDescription = stringResource(DesktopRes.string.archive_sort)
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ArchiveSort.entries.forEach { sort ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                when (sort) {
+                                    ArchiveSort.NAME -> DesktopRes.string.archive_sort_name
+                                    ArchiveSort.SIZE -> DesktopRes.string.archive_sort_size
+                                    ArchiveSort.DATE -> DesktopRes.string.archive_sort_date
+                                    ArchiveSort.TYPE -> DesktopRes.string.archive_sort_type
+                                }
+                            )
+                        )
+                    },
+                    leadingIcon = if (state.sort == sort) {
+                        { Text("✓") }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        state.setSort(sort, state.sortAscending)
+                        expanded = false
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(DesktopRes.string.archive_sort_ascending)) },
+                leadingIcon = if (state.sortAscending) {
+                    { Text("✓") }
+                } else {
+                    null
+                },
+                onClick = {
+                    state.setSort(state.sort, true)
+                    expanded = false
+                }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(DesktopRes.string.archive_sort_descending)) },
+                leadingIcon = if (!state.sortAscending) {
+                    { Text("✓") }
+                } else {
+                    null
+                },
+                onClick = {
+                    state.setSort(state.sort, false)
+                    expanded = false
+                }
+            )
         }
     }
 }
@@ -305,6 +444,7 @@ private fun ArchiveFolderRow(name: String, onClick: () -> Unit) {
 @Composable
 private fun ArchiveEntryRow(
     entry: ArchiveEntryInfo,
+    showFullPath: Boolean = false,
     selected: Boolean,
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
@@ -324,7 +464,7 @@ private fun ArchiveEntryRow(
         )
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
-                text = entry.path.substringAfterLast('/'),
+                text = if (showFullPath) entry.path else entry.path.substringAfterLast('/'),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -366,6 +506,8 @@ private fun ArchiveEntryRow(
 @Composable
 private fun ArchivePasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> Unit) {
     var password by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -398,7 +540,12 @@ private fun ArchivePasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> 
             onValueChange = { password = it },
             label = { Text(stringResource(DesktopRes.string.archive_password_label)) },
             visualTransformation = PasswordVisualTransformation(),
-            singleLine = true
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(
+                onDone = { if (password.isNotEmpty()) onSubmit(password) }
+            ),
+            modifier = Modifier.focusRequester(focusRequester)
         )
         Button(
             onClick = { onSubmit(password) },
@@ -416,6 +563,8 @@ private fun ArchivePasswordDialog(
     onDismiss: () -> Unit
 ) {
     var password by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(DesktopRes.string.archive_password_title)) },
@@ -433,7 +582,12 @@ private fun ArchivePasswordDialog(
                     onValueChange = { password = it },
                     label = { Text(stringResource(DesktopRes.string.archive_password_label)) },
                     visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (password.isNotEmpty()) onSubmit(password) }
+                    ),
+                    modifier = Modifier.focusRequester(focusRequester)
                 )
             }
         },

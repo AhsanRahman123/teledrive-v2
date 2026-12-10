@@ -7,7 +7,8 @@ import java.util.prefs.Preferences
  * [com.drdisagree.teledrive.domain.model.UserPreferences] model — kept in
  * a desktop-only prefs node so the shared schema (and Android) is
  * untouched. Today: the seek-interval (the −/+ step is a setting, not a
- * fixed 10 s — spec Part 6.2).
+ * fixed 10 s — spec Part 6.2), the remembered video volume, and how long
+ * the video controls stay up before auto-hiding (0 = never hide).
  */
 internal object PlayerSettings {
 
@@ -28,8 +29,42 @@ internal object PlayerSettings {
             }
         }
 
+    /** Volume the video player starts at, remembered across sessions. */
+    var videoVolume: Int
+        get() = clampVideoVolume(preferences.getInt("video_volume", DEFAULT_VIDEO_VOLUME))
+        set(value) {
+            runCatching {
+                preferences.putInt("video_volume", clampVideoVolume(value))
+                preferences.flush()
+            }
+        }
+
+    /** Seconds before the video controls auto-hide; 0 keeps them up. */
+    var controlsAutoHideSeconds: Int
+        get() = clampAutoHideSeconds(
+            preferences.getInt("controls_auto_hide_seconds", DEFAULT_AUTO_HIDE_SECONDS)
+        )
+        set(value) {
+            runCatching {
+                preferences.putInt("controls_auto_hide_seconds", clampAutoHideSeconds(value))
+                preferences.flush()
+            }
+        }
+
+    const val DEFAULT_VIDEO_VOLUME = 100
+    const val MAX_VIDEO_VOLUME = 150
+    const val DEFAULT_AUTO_HIDE_SECONDS = 3
+    const val MAX_AUTO_HIDE_SECONDS = 30
+    val AUTO_HIDE_CHOICES = listOf(0, 2, 3, 5, 10)
+
     const val DEFAULT_SEEK_INTERVAL_SECONDS = 10
     const val MIN_SEEK_INTERVAL_SECONDS = 1
     const val MAX_SEEK_INTERVAL_SECONDS = 120
     val SEEK_INTERVAL_CHOICES = listOf(5, 10, 15, 30, 60)
 }
+
+internal fun clampVideoVolume(volume: Int): Int =
+    volume.coerceIn(0, PlayerSettings.MAX_VIDEO_VOLUME)
+
+internal fun clampAutoHideSeconds(seconds: Int): Int =
+    seconds.coerceIn(0, PlayerSettings.MAX_AUTO_HIDE_SECONDS)

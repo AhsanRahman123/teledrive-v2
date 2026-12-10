@@ -34,6 +34,7 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.toUiText
 import com.drdisagree.teledrive.presentation.navigation.Route
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -439,4 +440,8 @@ class PreviewViewModel(
     }
 
     fun dismissInfo() = _infoTarget.update { null }
+
+    /** Full Drive folder path for the info sheet's location line. */
+    suspend fun folderPath(folderId: String): String? =
+        fileRepository.folderPathOrNull(folderId)
 }

@@ -29,7 +29,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -177,6 +188,14 @@ fun FolderPickerDialog(
 
     if (naming && onCreateFolder != null) {
         var name by remember { mutableStateOf("") }
+        val nameFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) { runCatching { nameFocusRequester.requestFocus() } }
+        val createFolder = {
+            if (name.isNotBlank()) {
+                onCreateFolder(currentId, name.trim())
+                naming = false
+            }
+        }
         AlertDialog(
             onDismissRequest = { naming = false },
             title = { Text(stringResource(Res.string.files_new_folder)) },
@@ -186,15 +205,26 @@ fun FolderPickerDialog(
                     onValueChange = { name = it },
                     label = { Text(stringResource(Res.string.common_folder_name)) },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { createFolder() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(nameFocusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.key == Key.Enter
+                            ) {
+                                createFolder()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        onCreateFolder(currentId, name.trim())
-                        naming = false
-                    },
+                    onClick = { createFolder() },
                     enabled = name.isNotBlank(),
                     shapes = ButtonDefaults.shapes()
                 ) { Text(stringResource(Res.string.common_create)) }
