@@ -12,8 +12,6 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -89,13 +87,10 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 /**
- * Regression test for the delivered-build failure in which every base
- * screen rendered blank over a healthy catalogue: the REAL AppNavHost
- * and the REAL Files destination, composed in the rail shell structure,
- * backed by a populated fake catalogue. The folder and file names must
- * be visible. (Bisect round 4: structure, branch switching and typed
- * routes/transitions already render in isolation, so this exercises
- * the real destinations and their ViewModels.)
+ * The REAL AppNavHost and the REAL Files destination over a populated
+ * fake catalogue: the folder and file names must be visible. The
+ * shell-level regression test for the delivered blank-screens failure
+ * is RailShellRenderTest; this one guards the destination itself.
  */
 @OptIn(ExperimentalTestApi::class)
 class FilesDestinationRenderTest {
@@ -210,109 +205,6 @@ class FilesDestinationRenderTest {
         onNodeWithText("annual-report.pdf").assertIsDisplayed()
     }
 
-    /**
-     * Bisect round 5: the real startup sequence — the non-rail branch
-     * composes first (entry unresolved), then the shell switches to the
-     * rail branch around the same controller, then a peer navigation
-     * (Files root -> Files folder, vertical tab motion) happens. The
-     * real graph and destination must stay visible through all of it.
-     */
-    @Test
-    fun filesSurvivesBranchSwitchAndPeerNavigation() = runDesktopComposeUiTest(width = 1280, height = 800) {
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        val insideFile = DriveFile(
-            id = "file-inside", folderId = "folder-music", name = "inside-folder.mp3",
-            sizeBytes = 8192L, mimeType = "audio/mpeg", category = FileCategory.AUDIO,
-            localPath = null, contentHash = null, chatId = -1001L, messageId = 13L,
-            remoteFileId = "rf3", remoteUniqueId = "ru3", backupState = BackupState.BACKED_UP,
-            isHidden = false, isArchived = false, isFavorite = false, isEncrypted = false,
-            width = null, height = null, durationMs = 180000L, trashedAt = null,
-            createdAt = 1L, modifiedAt = 1L, addedAt = 1L
-        )
-        val fakeFiles = FakeFileRepository(rootFolders, rootFiles + insideFile)
-        val testModule = module {
-            single<FileRepository> { fakeFiles }
-            single<TrashRepository> { FakeTrashRepository() }
-            single<TransferRepository> { FakeTransferRepository() }
-            single<SettingsRepository> { FakeSettingsRepository() }
-            single<SyncRepository> { FakeSyncRepository() }
-            single<TagRepository> { FakeTagRepository() }
-            single<ShelfRepository> { FakeShelfRepository() }
-            single<FileImporter> { FakeFileImporter() }
-            single<PendingShare> { FakePendingShare() }
-            single<AppStoragePaths> { FakeStoragePaths() }
-            single { FileClipboard() }
-            single { MakeAvailableOfflineUseCase(get(), get()) }
-            viewModelOf(::FilesViewModel)
-        }
-        lateinit var controller: androidx.navigation.NavHostController
-        setContent {
-            KoinApplication(application = { modules(testModule) }) {
-                MaterialTheme {
-                    CompositionLocalProvider(
-                        LocalPlatformCapabilities provides object : PlatformCapabilities {
-                            override val supportsAutoBackup = false
-                            override val requiresPermissions = false
-                            override val supportsPullToRefresh = false
-                            override val supportsAppLock = false
-                            override val supportsScreenCaptureBlocking = false
-                            override val supportsDynamicColor = false
-                        },
-                        LocalDeleteConsentLauncher provides DeleteConsentLauncher { _, _ -> },
-                        LocalFileSharer provides FileSharer { _, _, _ -> },
-                        LocalFolderPicker provides FolderPicker { },
-                        LocalMultiFilePicker provides MultiFilePicker { }
-                    ) {
-                        controller = rememberNavController()
-                        var rail by androidx.compose.runtime.remember {
-                            androidx.compose.runtime.mutableStateOf(false)
-                        }
-                        if (rail) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                NavigationRail {
-                                    NavigationRailItem(
-                                        selected = true,
-                                        onClick = {},
-                                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                                        label = { Text("Files") }
-                                    )
-                                }
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    Row(modifier = Modifier.fillMaxSize()) {
-                                        AppNavHost(
-                                            navController = controller,
-                                            startDestination = Route.Files(),
-                                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                                            verticalTabMotion = true
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                AppNavHost(
-                                    navController = controller,
-                                    startDestination = Route.Files(),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                        androidx.compose.runtime.LaunchedEffect(Unit) { rail = true }
-                    }
-                }
-            }
-        }
-        waitForIdle()
-        onNodeWithText("Music Player Apks").assertIsDisplayed()
-        runOnIdle { controller.navigate(Route.Files(folderId = "folder-music")) }
-        waitForIdle()
-        onNodeWithText("inside-folder.mp3").assertIsDisplayed()
-        runOnIdle { controller.navigate(Route.Files()) }
-        waitForIdle()
-        onNodeWithText("Music Player Apks").assertIsDisplayed()
-    }
 }
 
 internal class FakeFileRepository(

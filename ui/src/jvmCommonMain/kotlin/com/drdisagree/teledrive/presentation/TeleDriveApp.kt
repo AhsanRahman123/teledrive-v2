@@ -290,7 +290,15 @@ internal fun RailShell(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        // The rail's width is fixed by the shell, never by its content:
+        // the tag section's divider is fillMaxWidth, and inside a
+        // wrap-content rail measured by the row it expanded the rail
+        // to the full window width, pushing every destination
+        // off-screen (the first delivered v2 build's blank screens).
+        NavigationRail(
+            modifier = Modifier.width(104.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ) {
             // All ten destinations must stay reachable in short windows
             // (the desktop minimum height is 600dp), so the rail scrolls.
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -320,7 +328,10 @@ internal fun RailShell(
                 )
             }
         }
-        Column(modifier = Modifier.fillMaxSize()) {
+        // weight, not fillMaxSize: inside a Row, fillMaxSize measures
+        // at the full row width and shifts the content past the right
+        // edge by the rail's width.
+        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             if (tabsReady && shellTabs.isNotEmpty()) {
                 ShellTabStrip(
                     tabs = shellTabs,
