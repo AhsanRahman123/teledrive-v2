@@ -24,6 +24,7 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
+import com.drdisagree.teledrive.domain.model.PdfEngine
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -169,6 +170,11 @@ class PreviewViewModel(
     val preferredSubtitleLanguage: StateFlow<String> = settingsRepository.preferences
         .map { it.preferredSubtitleLanguage }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")
+
+    /** The PDF engine choice (Part 11.2); the desktop preview honours SYSTEM. */
+    val pdfEngine: StateFlow<PdfEngine> = settingsRepository.preferences
+        .map { it.pdfEngine }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PdfEngine.BUILT_IN)
 
     fun setBackgroundPlayback(enabled: Boolean) {
         viewModelScope.launch {

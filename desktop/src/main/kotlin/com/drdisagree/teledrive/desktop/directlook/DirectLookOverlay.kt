@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
@@ -84,6 +85,7 @@ import com.drdisagree.teledrive.desktop.ui.ArchiveBrowserState
 import com.drdisagree.teledrive.desktop.ui.ArchiveEntryBackChip
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.PdfEngine
 import java.io.File
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.files.DocumentKind
@@ -450,6 +452,7 @@ private fun DirectLookPane(
     val settingsRepository = koinInject<SettingsRepository>()
     val preferences by settingsRepository.preferences.collectAsState(initial = null)
     val backgroundPlayback = preferences?.backgroundPlayback ?: false
+    val pdfEngine = preferences?.pdfEngine ?: PdfEngine.BUILT_IN
     val urlOpener = LocalUrlOpener.current
     val transferRepository = koinInject<TransferRepository>()
     val scope = rememberCoroutineScope()
@@ -732,13 +735,24 @@ private fun DirectLookPane(
             // preview. The annotated-copy upload is hidden here
             // (showSaveAnnotatedCopy = false): the overlay cannot import a
             // catalogue file with its current injections, and the full
-            // viewer — which can — is one open-full away.
-            is PreviewContent.Pdf -> PdfViewer(
-                file = effectiveFile,
-                path = current.path,
-                showSaveAnnotatedCopy = false,
-                modifier = Modifier.fillMaxSize()
-            )
+            // viewer — which can — is one open-full away. With the system
+            // PDF engine chosen (Part 11.2), the open-externally state
+            // takes its place, as in the full preview.
+            is PreviewContent.Pdf -> if (pdfEngine == PdfEngine.SYSTEM) {
+                OpenExternallyState(
+                    icon = Icons.Filled.PictureAsPdf,
+                    file = effectiveFile,
+                    path = current.path,
+                    snackbarHostState = snackbarHostState
+                )
+            } else {
+                PdfViewer(
+                    file = effectiveFile,
+                    path = current.path,
+                    showSaveAnnotatedCopy = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             is PreviewContent.Document -> when (current.kind) {
                 DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(

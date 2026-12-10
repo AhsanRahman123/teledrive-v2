@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -116,6 +117,7 @@ import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.PdfEngine
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -543,6 +545,7 @@ private fun PreviewPane(
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
+    val pdfEngine by viewModel.pdfEngine.collectAsState()
     val textScale by viewModel.textScale.collectAsState()
 
     // The folder's media sequences (workstream A remainder): opening a
@@ -878,42 +881,51 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.Pdf -> PdfViewer(
-                file = effectiveFile,
-                path = current.path,
-                folderDocuments = if (entryFile == null) folderPdfFiles else emptyList(),
-                onOpenDocument = if (entryFile == null) {
-                    { opened -> onOpenImage(opened.id) }
-                } else {
-                    { }
-                },
-                onUploadCopy = { copy ->
-                    paneScope.launch {
-                        val imported = fileRepository.importLocalFile(
-                            copy.absolutePath, file.folderId, copy.name
-                        )
-                        val message = when (imported) {
-                            is AppResult.Success -> when (
-                                transferRepository.enqueueUpload(imported.value.id)
-                            ) {
-                                is AppResult.Success -> getString(
-                                    DesktopRes.string.pdf_copy_upload_queued
-                                )
+            is PreviewContent.Pdf -> if (pdfEngine == PdfEngine.SYSTEM) {
+                OpenExternallyState(
+                    icon = Icons.Filled.PictureAsPdf,
+                    file = effectiveFile,
+                    path = current.path,
+                    snackbarHostState = snackbarHostState
+                )
+            } else {
+                PdfViewer(
+                    file = effectiveFile,
+                    path = current.path,
+                    folderDocuments = if (entryFile == null) folderPdfFiles else emptyList(),
+                    onOpenDocument = if (entryFile == null) {
+                        { opened -> onOpenImage(opened.id) }
+                    } else {
+                        { }
+                    },
+                    onUploadCopy = { copy ->
+                        paneScope.launch {
+                            val imported = fileRepository.importLocalFile(
+                                copy.absolutePath, file.folderId, copy.name
+                            )
+                            val message = when (imported) {
+                                is AppResult.Success -> when (
+                                    transferRepository.enqueueUpload(imported.value.id)
+                                ) {
+                                    is AppResult.Success -> getString(
+                                        DesktopRes.string.pdf_copy_upload_queued
+                                    )
+
+                                    is AppResult.Failure -> getString(
+                                        DesktopRes.string.pdf_copy_upload_failed
+                                    )
+                                }
 
                                 is AppResult.Failure -> getString(
                                     DesktopRes.string.pdf_copy_upload_failed
                                 )
                             }
-
-                            is AppResult.Failure -> getString(
-                                DesktopRes.string.pdf_copy_upload_failed
-                            )
+                            snackbarHostState.showSnackbar(message)
                         }
-                        snackbarHostState.showSnackbar(message)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             is PreviewContent.Document -> when (current.kind) {
                 DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
