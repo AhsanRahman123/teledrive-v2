@@ -56,6 +56,11 @@ dependencies {
     implementation(libs.koin.compose)
     implementation(libs.jna.platform)
     implementation(libs.vlcj)
+    // UVR vocal separation (spec §7.2): ONNX Runtime runs the MDX-Net
+    // models on-device. The Windows build of this artifact carries the
+    // DirectML execution provider; where DirectML is unavailable the
+    // separator falls back to the CPU provider (the guaranteed floor).
+    implementation(libs.onnxruntime)
     // Phase 8 (Archives): the P7-proven engine set — SevenZipJBinding for
     // unencrypted formats + split volumes, Commons Compress for encrypted
     // 7z and two-stage tar.*, zip4j for encrypted ZIP.
