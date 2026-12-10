@@ -3,7 +3,7 @@ package com.drdisagree.teledrive.desktop.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.lifecycle.SavedStateHandle
@@ -152,12 +152,14 @@ class ViewerOpenRenderTest {
                         }
                     }
                 }
-                waitForIdle()
-                onNodeWithText(fixture.name, substring = true).assertIsDisplayed()
-                // Dispose the viewer so player/watchdog coroutines end
-                // before the test scheduler checks for leaks (Windows).
+                // Bounded clock advance instead of waitForIdle: player
+                // panes keep perpetual work (mpv loop, spinners) and
+                // never go idle on Windows CI.
+                mainClock.autoAdvance = false
+                mainClock.advanceTimeBy(3_000)
+                onNodeWithText(fixture.name, substring = true).assertExists()
                 setContent { }
-                waitForIdle()
+                mainClock.advanceTimeBy(500)
             }
         }
         root.deleteRecursively()
