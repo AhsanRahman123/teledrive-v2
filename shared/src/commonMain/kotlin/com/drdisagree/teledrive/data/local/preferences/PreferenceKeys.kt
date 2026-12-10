@@ -77,6 +77,7 @@ object PreferenceKeys {
     val SHELL_SESSION = stringPreferencesKey("shell_session")
     val FAVORITE_PRESENTATION = stringPreferencesKey("favorite_presentation")
     val DARK_STYLE = stringPreferencesKey("dark_style")
+    val PREVIEW_BACKGROUND_MODE = stringPreferencesKey("preview_background_mode")
     val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
     val FOLLOW_SYSTEM_ACCENT = booleanPreferencesKey("follow_system_accent")
     val INTERFACE_SCALE_PERCENT = intPreferencesKey("interface_scale_percent")

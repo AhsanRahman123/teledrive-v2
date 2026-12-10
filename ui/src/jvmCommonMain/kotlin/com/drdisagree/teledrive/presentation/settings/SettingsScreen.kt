@@ -80,7 +80,12 @@ import com.drdisagree.teledrive.resources.settings_parallel_transfers
 import com.drdisagree.teledrive.resources.settings_pdf_engine
 import com.drdisagree.teledrive.resources.settings_preferred_audio_language
 import com.drdisagree.teledrive.resources.settings_preferred_subtitle_language
+import com.drdisagree.teledrive.resources.settings_preview_background
 import com.drdisagree.teledrive.resources.settings_proxy
+import com.drdisagree.teledrive.resources.settings_section_cache_manager_title
+import com.drdisagree.teledrive.resources.settings_section_local_copies_title
+import com.drdisagree.teledrive.resources.settings_section_storage_explorer_title
+import com.drdisagree.teledrive.resources.settings_section_thumbnail_manager_title
 import com.drdisagree.teledrive.resources.settings_recent_files
 import com.drdisagree.teledrive.resources.settings_rebuild_index_telegram
 import com.drdisagree.teledrive.resources.settings_report_problem
@@ -233,6 +238,11 @@ private fun settingsSearchIndex(): List<SettingsSearchEntry> {
             SettingsSearchEntry(SettingsSectionType.SECURITY, Res.string.settings_encrypt_thumbnails),
             SettingsSearchEntry(SettingsSectionType.SECURITY, Res.string.settings_change_passphrase),
             SettingsSearchEntry(SettingsSectionType.SECURITY, Res.string.settings_delete_after_upload),
+            SettingsSearchEntry(SettingsSectionType.CACHE_MANAGER, Res.string.settings_section_cache_manager_title),
+            SettingsSearchEntry(SettingsSectionType.STORAGE_EXPLORER, Res.string.settings_section_storage_explorer_title),
+            SettingsSearchEntry(SettingsSectionType.LOCAL_COPIES, Res.string.settings_section_local_copies_title),
+            SettingsSearchEntry(SettingsSectionType.THUMBNAIL_MANAGER, Res.string.settings_section_thumbnail_manager_title),
+            SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_preview_background),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_theme),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_dark_style),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_language),

@@ -11,7 +11,11 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
@@ -44,6 +48,14 @@ import com.drdisagree.teledrive.resources.settings_section_security_subtitle
 import com.drdisagree.teledrive.resources.settings_section_security_title
 import com.drdisagree.teledrive.resources.settings_section_storage_subtitle
 import com.drdisagree.teledrive.resources.settings_section_storage_title
+import com.drdisagree.teledrive.resources.settings_section_cache_manager_subtitle
+import com.drdisagree.teledrive.resources.settings_section_cache_manager_title
+import com.drdisagree.teledrive.resources.settings_section_local_copies_subtitle
+import com.drdisagree.teledrive.resources.settings_section_local_copies_title
+import com.drdisagree.teledrive.resources.settings_section_storage_explorer_subtitle
+import com.drdisagree.teledrive.resources.settings_section_storage_explorer_title
+import com.drdisagree.teledrive.resources.settings_section_thumbnail_manager_subtitle
+import com.drdisagree.teledrive.resources.settings_section_thumbnail_manager_title
 
 enum class SettingsSectionType(
     val titleRes: StringResource,
@@ -67,6 +79,26 @@ enum class SettingsSectionType(
         Res.string.settings_section_storage_subtitle,
         Icons.Filled.Storage,
         ResettableSettingsPage.STORAGE
+    ),
+    CACHE_MANAGER(
+        Res.string.settings_section_cache_manager_title,
+        Res.string.settings_section_cache_manager_subtitle,
+        Icons.Filled.CleaningServices
+    ),
+    STORAGE_EXPLORER(
+        Res.string.settings_section_storage_explorer_title,
+        Res.string.settings_section_storage_explorer_subtitle,
+        Icons.Filled.SdCard
+    ),
+    LOCAL_COPIES(
+        Res.string.settings_section_local_copies_title,
+        Res.string.settings_section_local_copies_subtitle,
+        Icons.Filled.FolderOpen
+    ),
+    THUMBNAIL_MANAGER(
+        Res.string.settings_section_thumbnail_manager_title,
+        Res.string.settings_section_thumbnail_manager_subtitle,
+        Icons.Filled.Photo
     ),
     PERMISSIONS(
         Res.string.settings_section_permissions_title,

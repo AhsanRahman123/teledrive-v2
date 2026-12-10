@@ -25,6 +25,7 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.PdfEngine
+import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -158,6 +159,16 @@ class PreviewViewModel(
             }
         }
     }
+
+    /** Image/video preview background (parity item 45). */
+    val previewBackgroundMode: StateFlow<PreviewBackgroundMode> =
+        settingsRepository.preferences
+            .map { it.previewBackgroundMode }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                PreviewBackgroundMode.THEME
+            )
 
     val backgroundPlayback: StateFlow<Boolean> = settingsRepository.preferences
         .map { it.backgroundPlayback }

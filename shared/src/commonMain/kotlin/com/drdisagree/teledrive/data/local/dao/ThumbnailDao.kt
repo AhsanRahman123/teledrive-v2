@@ -34,6 +34,10 @@ interface ThumbnailDao {
     )
     suspend fun textFileThumbnails(): List<ThumbnailEntity>
 
+    /** Whole inventory for the thumbnail manager (parity item 33); no schema change. */
+    @Query("SELECT * FROM thumbnails")
+    suspend fun all(): List<ThumbnailEntity>
+
     @Query("DELETE FROM thumbnails WHERE fileId = :fileId")
     suspend fun delete(fileId: String)
 

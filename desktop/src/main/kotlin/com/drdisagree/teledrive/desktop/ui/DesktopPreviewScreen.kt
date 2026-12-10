@@ -64,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -121,6 +122,7 @@ import com.drdisagree.teledrive.desktop.resources.preview_stream
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.PdfEngine
+import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -221,6 +223,7 @@ fun DesktopPreviewScreen(
         if (current != null && !MimeTypes.isImage(current.mimeType)) slideshow.pause()
     }
     val infoTarget by viewModel.infoTarget.collectAsState()
+    val previewBackgroundMode by viewModel.previewBackgroundMode.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
     var trashTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -232,8 +235,18 @@ fun DesktopPreviewScreen(
         viewModel.messages.collect { snackbarHostState.showSnackbar(it.load()) }
     }
 
+    // Parity item 45: black background behind image/video previews
+    // when chosen in Appearance; everything else follows the theme.
+    val blackPreview = previewBackgroundMode == PreviewBackgroundMode.BLACK &&
+        file != null &&
+        (MimeTypes.isImage(file.mimeType) || MimeTypes.isVideo(file.mimeType))
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = if (blackPreview) {
+            Color.Black
+        } else {
+            MaterialTheme.colorScheme.background
+        }
     ) { padding ->
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(state.ready) { if (state.ready) focusRequester.requestFocus() }

@@ -49,6 +49,8 @@ data class UserPreferences(
     val showRecentFiles: Boolean = true,
     val linkPreviews: Boolean = true,
     val textPreviewScale: Float = 1f,
+    /** Image/video preview background (parity item 45). */
+    val previewBackgroundMode: PreviewBackgroundMode = PreviewBackgroundMode.THEME,
 
     val sortField: FileSortField = FileSortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASCENDING,

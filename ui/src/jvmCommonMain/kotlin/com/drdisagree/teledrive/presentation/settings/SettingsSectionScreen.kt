@@ -125,6 +125,7 @@ import com.drdisagree.teledrive.domain.model.ResettableSettingsPage
 import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.domain.model.DarkStyle
 import com.drdisagree.teledrive.domain.model.PdfEngine
+import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.domain.model.WindowMaterial
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
 import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
@@ -171,6 +172,9 @@ import com.drdisagree.teledrive.resources.note_edit_action
 import com.drdisagree.teledrive.resources.info_details
 import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.settings_language
+import com.drdisagree.teledrive.resources.settings_preview_background
+import com.drdisagree.teledrive.resources.settings_preview_background_black
+import com.drdisagree.teledrive.resources.settings_preview_background_theme
 import com.drdisagree.teledrive.resources.backup_folder_remove_message
 import com.drdisagree.teledrive.resources.backup_folder_subtitle
 import com.drdisagree.teledrive.resources.backup_interval_labels
@@ -396,6 +400,29 @@ fun SettingsSectionScreen(
             LoadingState(modifier = Modifier.padding(padding))
             return@Scaffold
         }
+        // Restored settings tools (parity items 33-36) own lazy lists,
+        // so they render full height instead of inside the scrolling
+        // column below.
+        val toolSection: (@Composable () -> Unit)? = when (section) {
+            SettingsSectionType.CACHE_MANAGER -> ({ CacheManagerSection() })
+            SettingsSectionType.STORAGE_EXPLORER -> ({ StorageExplorerSection() })
+            SettingsSectionType.LOCAL_COPIES -> ({ LocalCopiesSection() })
+            SettingsSectionType.THUMBNAIL_MANAGER -> ({ ThumbnailManagerSection() })
+            else -> null
+        }
+        if (toolSection != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = padding.calculateTopPadding(),
+                        bottom = padding.calculateBottomPadding()
+                    )
+            ) {
+                toolSection()
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -442,6 +469,11 @@ fun SettingsSectionScreen(
                 SettingsSectionType.CONTEXT_MENU -> ContextMenuSection(state, viewModel)
 
                 SettingsSectionType.ABOUT -> AboutSection(state, viewModel)
+                // Tool sections return early above; listed for exhaustiveness.
+                SettingsSectionType.CACHE_MANAGER,
+                SettingsSectionType.STORAGE_EXPLORER,
+                SettingsSectionType.LOCAL_COPIES,
+                SettingsSectionType.THUMBNAIL_MANAGER -> Unit
             }
             // Part 11.1: per-page reset, offered only while the page
             // actually differs from the defaults (the changed mark);
@@ -1271,6 +1303,7 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
     var showDarkStyleDialog by remember { mutableStateOf(false) }
     var showMaterialDialog by remember { mutableStateOf(false) }
     var showAccentDialog by remember { mutableStateOf(false) }
+    var showPreviewBackgroundDialog by remember { mutableStateOf(false) }
 
     if (showThemeDialog) {
         ChoiceDialog(
@@ -1326,6 +1359,24 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 viewModel.update { it.copy(accentColorArgb = argb, followSystemAccent = false) }
             },
             onDismiss = { showAccentDialog = false }
+        )
+    }
+
+    if (showPreviewBackgroundDialog) {
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_preview_background),
+            options = listOf(
+                PreviewBackgroundMode.THEME to
+                    stringResource(Res.string.settings_preview_background_theme),
+                PreviewBackgroundMode.BLACK to
+                    stringResource(Res.string.settings_preview_background_black)
+            ),
+            selected = prefs.previewBackgroundMode,
+            onSelect = { mode ->
+                showPreviewBackgroundDialog = false
+                viewModel.update { it.copy(previewBackgroundMode = mode) }
+            },
+            onDismiss = { showPreviewBackgroundDialog = false }
         )
     }
 
@@ -1387,6 +1438,18 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 subtitle = stringResource(Res.string.settings_use_wallpaper_colors_available),
                 checked = prefs.dynamicColor,
                 onChange = { value -> viewModel.update { it.copy(dynamicColor = value) } }
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_preview_background),
+                subtitle = when (prefs.previewBackgroundMode) {
+                    PreviewBackgroundMode.THEME ->
+                        stringResource(Res.string.settings_preview_background_theme)
+                    PreviewBackgroundMode.BLACK ->
+                        stringResource(Res.string.settings_preview_background_black)
+                },
+                onClick = { showPreviewBackgroundDialog = true }
             )
         }
         add {

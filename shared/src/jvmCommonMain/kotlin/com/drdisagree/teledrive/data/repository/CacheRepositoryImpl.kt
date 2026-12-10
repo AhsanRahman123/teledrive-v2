@@ -6,10 +6,30 @@ import com.drdisagree.teledrive.core.files.StorageInspector
 import com.drdisagree.teledrive.core.media.ThumbnailMemoryCache
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.data.local.dao.CacheDao
+import com.drdisagree.teledrive.data.local.dao.FileDao
+import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailDao
+import com.drdisagree.teledrive.data.local.dao.ThumbnailJobDao
+import com.drdisagree.teledrive.data.local.dao.ThumbnailPolicyDao
 import com.drdisagree.teledrive.data.local.entity.CacheEntryType
+import com.drdisagree.teledrive.data.local.entity.FileEntity
+import com.drdisagree.teledrive.data.local.entity.FolderEntity
+import com.drdisagree.teledrive.data.local.entity.ThumbnailJobEntity
+import com.drdisagree.teledrive.data.local.entity.ThumbnailPolicyEntity
+import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.ThumbnailPolicy
+import com.drdisagree.teledrive.domain.repository.CacheEntryUsage
+import com.drdisagree.teledrive.domain.repository.CacheFolderUsage
+import com.drdisagree.teledrive.domain.repository.CacheManagerSummary
+import com.drdisagree.teledrive.domain.repository.CacheRemovalResult
 import com.drdisagree.teledrive.domain.repository.CacheRepository
 import com.drdisagree.teledrive.domain.repository.CacheStats
+import com.drdisagree.teledrive.domain.repository.ThumbnailEnqueueResult
+import com.drdisagree.teledrive.domain.repository.ThumbnailFileUsage
+import com.drdisagree.teledrive.domain.repository.ThumbnailFolderUsage
+import com.drdisagree.teledrive.domain.repository.ThumbnailManagerSummary
+import com.drdisagree.teledrive.domain.repository.ThumbnailQueueItem
+import com.drdisagree.teledrive.domain.repository.ThumbnailTargetType
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +40,11 @@ class CacheRepositoryImpl(
     private val cacheDao: CacheDao,
     private val thumbnailDao: ThumbnailDao,
     private val storageInspector: StorageInspector,
-    private val thumbnailMemoryCache: ThumbnailMemoryCache
+    private val thumbnailMemoryCache: ThumbnailMemoryCache,
+    private val fileDao: FileDao,
+    private val folderDao: FolderDao,
+    private val thumbnailJobDao: ThumbnailJobDao,
+    private val thumbnailPolicyDao: ThumbnailPolicyDao
 ) : CacheRepository {
 
     private val stats = MutableStateFlow(CacheStats(0, 0, 0, 0, 0))
@@ -99,6 +123,644 @@ class CacheRepositoryImpl(
         refreshStats()
     }
 
+    // ---- Cache manager (parity item 34) ----
+    // Inventories are computed from the existing cache/thumbnail tables
+    // plus the file/folder index; no schema change. Personal-library
+    // scale makes in-memory aggregation exact and simple.
+
+    override suspend fun cacheManagerSummary(): CacheManagerSummary {
+        val entries = cacheDao.all()
+        val thumbnails = thumbnailDao.all()
+        val tracked = entries.sumOf { it.sizeBytes } + thumbnails.sumOf { it.sizeBytes }
+        val onDisk = storageInspector.directorySize(storagePaths.cacheDir) +
+            (storagePaths.externalCacheDir?.let { storageInspector.directorySize(it) } ?: 0L)
+        return CacheManagerSummary(
+            totalBytes = maxOf(tracked, onDisk),
+            entryCount = entries.size,
+            previewBytes = entries.filter { it.type == CacheEntryType.PREVIEW }
+                .sumOf { it.sizeBytes },
+            streamBytes = entries.filter { it.type == CacheEntryType.STREAM }
+                .sumOf { it.sizeBytes },
+            tempBytes = entries.filter { it.type == CacheEntryType.TEMP }
+                .sumOf { it.sizeBytes },
+            thumbnailBytes = thumbnails.sumOf { it.sizeBytes },
+            thumbnailEntries = thumbnails.size,
+            untrackedBytes = (onDisk - tracked).coerceAtLeast(0L)
+        )
+    }
+
+    override suspend fun cacheFolders(
+        parentId: String?,
+        sortOrder: String
+    ): List<CacheFolderUsage> {
+        val folders = folderDao.allFoldersAnyOwner().filter { it.trashedAt == null }
+        val filesById = fileDao.allFiles().associateBy { it.id }
+        val entries = cacheDao.all()
+        val children = folders.filter { it.parentId == parentId }
+        val usages = children.map { folder ->
+            val subtree = subtreeFolderIds(folder.id, folders)
+            val owned = entries.filter { entry ->
+                val file = entry.fileId?.let(filesById::get)
+                file != null && effectiveFolderId(file) in subtree
+            }
+            CacheFolderUsage(
+                id = folder.id,
+                name = folder.name,
+                parentId = folder.parentId,
+                totalBytes = owned.sumOf { it.sizeBytes },
+                entryCount = owned.size
+            )
+        }
+        return when (sortOrder) {
+            "SMALLEST" -> usages.sortedBy { it.totalBytes }
+            "NAME_ASC" -> usages.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> usages.sortedByDescending { it.name.lowercase() }
+            else -> usages.sortedByDescending { it.totalBytes }
+        }
+    }
+
+    override suspend fun cacheEntries(
+        folderId: String?,
+        offset: Int,
+        limit: Int,
+        typeFilter: String,
+        searchQuery: String,
+        sortOrder: String
+    ): List<CacheEntryUsage> =
+        matchingCacheEntries(folderId, typeFilter, searchQuery)
+            .let { rows ->
+                when (sortOrder) {
+                    "SMALLEST" -> rows.sortedBy { it.sizeBytes }
+                    "NEWEST" -> rows.sortedByDescending { it.createdAt }
+                    "OLDEST" -> rows.sortedBy { it.lastAccessAt }
+                    "NAME_ASC" -> rows.sortedBy { it.name.lowercase() }
+                    "NAME_DESC" -> rows.sortedByDescending { it.name.lowercase() }
+                    else -> rows.sortedByDescending { it.sizeBytes }
+                }
+            }
+            .drop(offset.coerceAtLeast(0))
+            .take(limit.coerceAtLeast(0))
+
+    override suspend fun cacheEntryPathsMatching(
+        folderId: String?,
+        typeFilter: String,
+        searchQuery: String
+    ): List<String> = matchingCacheEntries(folderId, typeFilter, searchQuery).map { it.path }
+
+    override suspend fun cacheEntryPathsInFolderTree(
+        folderId: String,
+        typeFilter: String,
+        searchQuery: String
+    ): List<String> {
+        val folders = folderDao.allFoldersAnyOwner()
+        val subtree = subtreeFolderIds(folderId, folders)
+        val filesById = fileDao.allFiles().associateBy { it.id }
+        return cacheDao.all()
+            .filter { entry ->
+                (typeFilter == "ALL" || entry.type.name == typeFilter) &&
+                    (searchQuery.isBlank() ||
+                        (entry.fileId?.let(filesById::get)?.name ?: File(entry.path).name)
+                            .contains(searchQuery, ignoreCase = true))
+            }
+            .filter { entry ->
+                val file = entry.fileId?.let(filesById::get)
+                file != null && effectiveFolderId(file) in subtree
+            }
+            .map { it.path }
+    }
+
+    override suspend fun removeCacheEntries(paths: List<String>): CacheRemovalResult {
+        var removed = 0
+        var bytes = 0L
+        val byPath = cacheDao.all().associateBy { it.path }
+        for (path in paths.distinct()) {
+            val entry = byPath[path] ?: continue
+            File(entry.path).delete()
+            cacheDao.delete(entry.path)
+            removed++
+            bytes += entry.sizeBytes
+        }
+        refreshStats()
+        return CacheRemovalResult(removed, bytes)
+    }
+
+    override suspend fun clearUntrackedCache() {
+        val tracked = cacheDao.all().map { File(it.path).absolutePath }.toSet() +
+            thumbnailDao.all().map { File(it.path).absolutePath }.toSet()
+        for (root in listOfNotNull(storagePaths.cacheDir, storagePaths.externalCacheDir)) {
+            if (!root.exists()) continue
+            root.walkBottomUp().forEach { file ->
+                if (file.isFile && file.absolutePath !in tracked) file.delete()
+            }
+        }
+        refreshStats()
+    }
+
+    private suspend fun matchingCacheEntries(
+        folderId: String?,
+        typeFilter: String,
+        searchQuery: String
+    ): List<CacheEntryUsage> {
+        val folders = folderDao.allFoldersAnyOwner()
+        val foldersById = folders.associateBy { it.id }
+        val filesById = fileDao.allFiles().associateBy { it.id }
+        return cacheDao.all()
+            .filter { typeFilter == "ALL" || it.type.name == typeFilter }
+            .map { entry ->
+                val file = entry.fileId?.let(filesById::get)
+                CacheEntryUsage(
+                    path = entry.path,
+                    fileId = entry.fileId,
+                    type = entry.type.name,
+                    sizeBytes = entry.sizeBytes,
+                    encrypted = entry.encrypted,
+                    createdAt = entry.createdAt,
+                    lastAccessAt = entry.lastAccessAt,
+                    name = file?.name ?: File(entry.path).name,
+                    mimeType = file?.mimeType ?: "",
+                    category = file?.category?.name ?: "",
+                    folderId = file?.let(::effectiveFolderId),
+                    folderPath = file?.let {
+                        folderPath(effectiveFolderId(it), foldersById)
+                    } ?: ""
+                )
+            }
+            .filter { row ->
+                // A search looks everywhere; browsing stays in the folder.
+                if (searchQuery.isNotBlank()) {
+                    row.name.contains(searchQuery, ignoreCase = true) ||
+                        row.folderPath.contains(searchQuery, ignoreCase = true)
+                } else {
+                    row.folderId == folderId
+                }
+            }
+    }
+
+    // ---- Thumbnail manager + queue (parity item 33) ----
+    // v2 generates thumbnails on demand when browsing; the durable
+    // queue/policy tables from the modified line are the substrate.
+    // "Generate" therefore records explicit forced jobs (and the queue
+    // view manages them); browsing still materialises previews.
+
+    override suspend fun thumbnailManagerSummary(): ThumbnailManagerSummary {
+        val thumbnails = thumbnailDao.all()
+        val filesById = fileDao.allFiles().associateBy { it.id }
+        val unfiled = thumbnails.filter {
+            val file = filesById[it.fileId]
+            file != null && effectiveFolderId(file) == null
+        }
+        val orphaned = thumbnails.filter { it.fileId !in filesById }
+        return ThumbnailManagerSummary(
+            totalBytes = thumbnails.sumOf { it.sizeBytes },
+            cachedFiles = thumbnails.size,
+            pendingJobs = thumbnailJobDao.count(),
+            unfiledBytes = unfiled.sumOf { it.sizeBytes },
+            unfiledCachedFiles = unfiled.size,
+            orphanedBytes = orphaned.sumOf { it.sizeBytes },
+            orphanedCachedFiles = orphaned.size
+        )
+    }
+
+    override suspend fun thumbnailFolders(
+        parentId: String?,
+        sortOrder: String
+    ): List<ThumbnailFolderUsage> {
+        val folders = folderDao.allFoldersAnyOwner().filter { it.trashedAt == null }
+        val foldersById = folders.associateBy { it.id }
+        val files = fileDao.allFiles().filter { it.trashedAt == null && isThumbnailEligible(it) }
+        val thumbnailsById = thumbnailDao.all().associateBy { it.fileId }
+        val usages = folders.filter { it.parentId == parentId }.map { folder ->
+            val subtree = subtreeFolderIds(folder.id, folders)
+            val inTree = files.filter { effectiveFolderId(it) in subtree }
+            val direct = files.filter { effectiveFolderId(it) == folder.id }
+            val generated = inTree.filter { it.id in thumbnailsById }
+            val policy = folderPolicy(folder.id)
+            ThumbnailFolderUsage(
+                id = folder.id,
+                name = folder.name,
+                parentId = folder.parentId,
+                totalBytes = generated.sumOf { thumbnailsById.getValue(it.id).sizeBytes },
+                cachedFiles = generated.size,
+                directBytes = direct.filter { it.id in thumbnailsById }
+                    .sumOf { thumbnailsById.getValue(it.id).sizeBytes },
+                directCachedFiles = direct.count { it.id in thumbnailsById },
+                eligibleFiles = inTree.size,
+                generatedFiles = generated.size,
+                missingFiles = inTree.size - generated.size,
+                policy = policy,
+                effectivePolicy = effectiveFolderPolicy(folder, foldersById),
+                isTrashed = folder.trashedAt != null
+            )
+        }
+        return when (sortOrder) {
+            "MOST_GENERATED" -> usages.sortedByDescending { it.generatedFiles }
+            "CACHE_LARGEST" -> usages.sortedByDescending { it.totalBytes }
+            "CACHE_SMALLEST" -> usages.sortedBy { it.totalBytes }
+            "NAME_ASC" -> usages.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> usages.sortedByDescending { it.name.lowercase() }
+            "GENERATED_FIRST" -> usages.sortedByDescending { it.generatedFiles > 0 }
+            "MISSING_FIRST" -> usages.sortedByDescending { it.missingFiles > 0 }
+            else -> usages.sortedByDescending { it.missingFiles }
+        }
+    }
+
+    override suspend fun thumbnailFiles(
+        folderId: String?,
+        offset: Int,
+        limit: Int,
+        cacheFilter: String,
+        policyFilter: String,
+        effectivePolicyFilter: String,
+        searchQuery: String,
+        sortOrder: String
+    ): List<ThumbnailFileUsage> {
+        val rows = matchingThumbnailFiles(
+            folderId, cacheFilter, policyFilter, effectivePolicyFilter, searchQuery
+        )
+        val sorted = when (sortOrder) {
+            "THUMBNAIL_SMALLEST" -> rows.sortedBy { it.thumbnailSizeBytes ?: Long.MAX_VALUE }
+            "SOURCE_LARGEST" -> rows.sortedByDescending { it.fileSizeBytes }
+            "SOURCE_SMALLEST" -> rows.sortedBy { it.fileSizeBytes }
+            "GENERATED_NEWEST" -> rows.sortedByDescending { it.generatedAt ?: 0L }
+            "LAST_VIEWED_OLDEST" -> rows.sortedBy { it.lastAccessAt ?: Long.MAX_VALUE }
+            "NAME_ASC" -> rows.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> rows.sortedByDescending { it.name.lowercase() }
+            "GENERATED_FIRST" -> rows.sortedByDescending { it.isCached }
+            "MISSING_FIRST" -> rows.sortedBy { it.isCached }
+            else -> rows.sortedByDescending { it.thumbnailSizeBytes ?: -1L }
+        }
+        return sorted.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(0))
+    }
+
+    override suspend fun thumbnailFileIdsMatching(
+        folderId: String?,
+        cacheFilter: String,
+        policyFilter: String,
+        effectivePolicyFilter: String,
+        searchQuery: String
+    ): List<String> = matchingThumbnailFiles(
+        folderId, cacheFilter, policyFilter, effectivePolicyFilter, searchQuery
+    ).map { it.fileId }
+
+    override suspend fun thumbnailAllMissingFileIds(): List<String> {
+        val cached = thumbnailDao.all().map { it.fileId }.toSet()
+        return fileDao.allFiles()
+            .filter { it.trashedAt == null && isThumbnailEligible(it) && it.id !in cached }
+            .map { it.id }
+    }
+
+    override suspend fun thumbnailFileIds(
+        folderId: String?,
+        offset: Int,
+        limit: Int
+    ): List<String> = fileDao.allFiles()
+        .filter {
+            it.trashedAt == null && isThumbnailEligible(it) &&
+                effectiveFolderId(it) == folderId
+        }
+        .map { it.id }
+        .drop(offset.coerceAtLeast(0))
+        .take(limit.coerceAtLeast(0))
+
+    override suspend fun setThumbnailPolicy(
+        targetType: ThumbnailTargetType,
+        targetId: String,
+        policy: ThumbnailPolicy
+    ) {
+        if (policy == ThumbnailPolicy.INHERIT) {
+            thumbnailPolicyDao.delete(targetType.name, targetId)
+        } else {
+            thumbnailPolicyDao.upsert(
+                ThumbnailPolicyEntity(
+                    targetType = targetType.name,
+                    targetId = targetId,
+                    policy = policy.name,
+                    changedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    override suspend fun setThumbnailPolicies(
+        fileIds: List<String>,
+        policy: ThumbnailPolicy
+    ) {
+        if (policy == ThumbnailPolicy.INHERIT) {
+            fileIds.chunked(400).forEach { thumbnailPolicyDao.deleteFileOverrides(it) }
+        } else {
+            val now = System.currentTimeMillis()
+            thumbnailPolicyDao.upsert(
+                fileIds.map {
+                    ThumbnailPolicyEntity("FILE", it, policy.name, now)
+                }
+            )
+        }
+    }
+
+    override suspend fun thumbnailPolicy(
+        targetType: ThumbnailTargetType,
+        targetId: String
+    ): ThumbnailPolicy = parsePolicy(
+        thumbnailPolicyDao.policy(targetType.name, targetId)
+    ) ?: ThumbnailPolicy.INHERIT
+
+    override suspend fun generateThumbnail(fileId: String) {
+        generateThumbnails(listOf(fileId))
+    }
+
+    override suspend fun generateThumbnails(
+        fileIds: List<String>
+    ): ThumbnailEnqueueResult {
+        val cached = thumbnailDao.all().map { it.fileId }.toSet()
+        val missing = fileIds.distinct().filter { it !in cached }
+        if (missing.isEmpty()) return ThumbnailEnqueueResult()
+        val already = missing.chunked(400)
+            .flatMap { thumbnailJobDao.existingFileIds(it) }
+            .toSet()
+        val now = System.currentTimeMillis()
+        thumbnailJobDao.enqueue(
+            missing.map { ThumbnailJobEntity(it, now, attempts = 0, force = true) }
+        )
+        return ThumbnailEnqueueResult(
+            newlyQueued = missing.size - already.size,
+            alreadyQueued = already.size
+        )
+    }
+
+    override suspend fun generateFolderThumbnails(
+        folderId: String?
+    ): ThumbnailEnqueueResult {
+        val folders = folderDao.allFoldersAnyOwner()
+        val subtree = folderId?.let { subtreeFolderIds(it, folders) }
+        val cached = thumbnailDao.all().map { it.fileId }.toSet()
+        val missing = fileDao.allFiles()
+            .filter { file ->
+                file.trashedAt == null && isThumbnailEligible(file) &&
+                    file.id !in cached &&
+                    (if (subtree == null) {
+                        effectiveFolderId(file) == null
+                    } else {
+                        effectiveFolderId(file) in subtree
+                    })
+            }
+            .map { it.id }
+        return generateThumbnails(missing)
+    }
+
+    override suspend fun generateAllThumbnails(): ThumbnailEnqueueResult =
+        generateThumbnails(thumbnailAllMissingFileIds())
+
+    override suspend fun thumbnailQueue(
+        offset: Int,
+        limit: Int,
+        sortOrder: String
+    ): List<ThumbnailQueueItem> {
+        val foldersById = folderDao.allFoldersAnyOwner().associateBy { it.id }
+        val filesById = fileDao.allFiles().associateBy { it.id }
+        val paused = thumbnailPolicyDao.pausedQueueItemIds().toSet()
+        val items = thumbnailJobDao.next(MAX_QUEUE_ROWS).map { job ->
+            val file = filesById[job.fileId]
+            ThumbnailQueueItem(
+                fileId = job.fileId,
+                name = file?.name ?: job.fileId,
+                mimeType = file?.mimeType ?: "",
+                fileSizeBytes = file?.sizeBytes ?: 0L,
+                folderPath = file?.let {
+                    folderPath(effectiveFolderId(it), foldersById)
+                } ?: "",
+                queuedAt = job.queuedAt,
+                attempts = job.attempts,
+                isForced = job.force,
+                isPaused = job.fileId in paused
+            )
+        }
+        val sorted = when (sortOrder) {
+            "NEWEST_FIRST" -> items.sortedByDescending { it.queuedAt }
+            "NAME_ASC" -> items.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> items.sortedByDescending { it.name.lowercase() }
+            "SOURCE_LARGEST" -> items.sortedByDescending { it.fileSizeBytes }
+            "SOURCE_SMALLEST" -> items.sortedBy { it.fileSizeBytes }
+            "FAILED_FIRST" -> items.sortedByDescending { it.attempts }
+            else -> items.sortedBy { it.queuedAt }
+        }
+        return sorted.drop(offset.coerceAtLeast(0)).take(limit.coerceAtLeast(0))
+    }
+
+    override suspend fun thumbnailQueueCount(): Int = thumbnailJobDao.count()
+
+    override suspend fun thumbnailQueueFileIds(offset: Int, limit: Int): List<String> =
+        thumbnailJobDao.fileIdsPage(offset, limit)
+
+    override suspend fun thumbnailQueueAllFileIds(): List<String> =
+        thumbnailJobDao.allFileIds()
+
+    override suspend fun thumbnailQueueFailedFileIds(): List<String> =
+        thumbnailJobDao.failedFileIds()
+
+    override suspend fun thumbnailQueuePaused(): Boolean =
+        thumbnailPolicyDao.isQueuePaused()
+
+    override suspend fun pauseThumbnailJobs(fileIds: List<String>) {
+        val now = System.currentTimeMillis()
+        thumbnailPolicyDao.upsert(
+            fileIds.map { ThumbnailPolicyEntity("QUEUE_ITEM", it, "PAUSED", now) }
+        )
+    }
+
+    override suspend fun resumeThumbnailJobs(fileIds: List<String>) {
+        fileIds.chunked(400).forEach { thumbnailPolicyDao.clearQueueItemPauses(it) }
+    }
+
+    override suspend fun pauseAllThumbnailJobs() {
+        thumbnailPolicyDao.upsert(
+            ThumbnailPolicyEntity(
+                "QUEUE", "GLOBAL", "PAUSED", System.currentTimeMillis()
+            )
+        )
+    }
+
+    override suspend fun resumeAllThumbnailJobs() {
+        thumbnailPolicyDao.clearGlobalQueuePause()
+        thumbnailPolicyDao.clearAllQueueItemPauses()
+    }
+
+    override suspend fun cancelThumbnailJobs(fileIds: List<String>) {
+        fileIds.chunked(400).forEach {
+            thumbnailJobDao.delete(it)
+            thumbnailPolicyDao.clearQueueItemPauses(it)
+        }
+    }
+
+    override suspend fun cancelAllThumbnailJobs() {
+        thumbnailJobDao.deleteAll()
+        thumbnailPolicyDao.clearAllQueueItemPauses()
+        thumbnailPolicyDao.clearGlobalQueuePause()
+    }
+
+    override suspend fun retryThumbnailJobs(fileIds: List<String>) {
+        val now = System.currentTimeMillis()
+        fileIds.chunked(400).forEach { chunk ->
+            thumbnailJobDao.retry(chunk, now)
+            thumbnailPolicyDao.clearQueueItemPauses(chunk)
+        }
+    }
+
+    override suspend fun removeThumbnail(fileId: String) {
+        thumbnailDao.byFileId(fileId)?.let { File(it.path).delete() }
+        thumbnailDao.delete(fileId)
+        thumbnailMemoryCache.remove(fileId)
+        refreshStats()
+    }
+
+    override suspend fun removeThumbnails(fileIds: List<String>) {
+        val byId = thumbnailDao.all().associateBy { it.fileId }
+        for (fileId in fileIds.distinct()) {
+            byId[fileId]?.let { File(it.path).delete() }
+            thumbnailDao.delete(fileId)
+            thumbnailMemoryCache.remove(fileId)
+        }
+        refreshStats()
+    }
+
+    override suspend fun removeFolderThumbnails(folderId: String) {
+        val subtree = subtreeFolderIds(folderId, folderDao.allFoldersAnyOwner())
+        val ids = fileDao.allFiles()
+            .filter { effectiveFolderId(it) in subtree }
+            .map { it.id }
+        removeThumbnails(ids)
+    }
+
+    override suspend fun clearOrphanedThumbnails() {
+        val known = fileDao.allFiles().map { it.id }.toSet()
+        val orphaned = thumbnailDao.all().filter { it.fileId !in known }
+        for (thumbnail in orphaned) {
+            File(thumbnail.path).delete()
+            thumbnailDao.delete(thumbnail.fileId)
+            thumbnailMemoryCache.remove(thumbnail.fileId)
+        }
+        refreshStats()
+    }
+
+    private suspend fun matchingThumbnailFiles(
+        folderId: String?,
+        cacheFilter: String,
+        policyFilter: String,
+        effectivePolicyFilter: String,
+        searchQuery: String
+    ): List<ThumbnailFileUsage> {
+        val foldersById = folderDao.allFoldersAnyOwner().associateBy { it.id }
+        val thumbnailsById = thumbnailDao.all().associateBy { it.fileId }
+        val rows = fileDao.allFiles()
+            .filter {
+                it.trashedAt == null && isThumbnailEligible(it) &&
+                    (searchQuery.isNotBlank() || effectiveFolderId(it) == folderId) &&
+                    (searchQuery.isBlank() ||
+                        it.name.contains(searchQuery, ignoreCase = true))
+            }
+            .map { file ->
+                val thumbnail = thumbnailsById[file.id]
+                val explicit = parsePolicy(
+                    thumbnailPolicyDao.policy("FILE", file.id)
+                ) ?: ThumbnailPolicy.INHERIT
+                val effective = parsePolicy(
+                    thumbnailPolicyDao.effectivePolicy(file.id)
+                ) ?: ThumbnailPolicy.MANUAL_ONLY
+                ThumbnailFileUsage(
+                    fileId = file.id,
+                    name = file.name,
+                    mimeType = file.mimeType,
+                    category = file.category.name,
+                    fileSizeBytes = file.sizeBytes,
+                    thumbnailSizeBytes = thumbnail?.sizeBytes,
+                    generatedAt = thumbnail?.generatedAt,
+                    lastAccessAt = thumbnail?.lastAccessAt,
+                    encrypted = thumbnail?.encrypted,
+                    policy = explicit,
+                    effectivePolicy = effective,
+                    isTrashed = file.trashedAt != null
+                )
+            }
+        return rows.filter { row ->
+            val cacheOk = when (cacheFilter) {
+                "GENERATED" -> row.isCached
+                "MISSING" -> !row.isCached
+                else -> true
+            }
+            val policyOk = when (policyFilter) {
+                "INHERITED" -> row.policy == ThumbnailPolicy.INHERIT
+                "EXPLICIT_AUTOMATIC" -> row.policy == ThumbnailPolicy.AUTOMATIC
+                "EXPLICIT_MANUAL_ONLY" -> row.policy == ThumbnailPolicy.MANUAL_ONLY
+                else -> true
+            }
+            val effectiveOk = when (effectivePolicyFilter) {
+                "AUTOMATIC" -> row.effectivePolicy == ThumbnailPolicy.AUTOMATIC
+                "MANUAL_ONLY" -> row.effectivePolicy == ThumbnailPolicy.MANUAL_ONLY
+                else -> true
+            }
+            cacheOk && policyOk && effectiveOk
+        }
+    }
+
+    private suspend fun folderPolicy(folderId: String): ThumbnailPolicy =
+        parsePolicy(thumbnailPolicyDao.policy("FOLDER", folderId))
+            ?: ThumbnailPolicy.INHERIT
+
+    private suspend fun effectiveFolderPolicy(
+        folder: FolderEntity,
+        foldersById: Map<String, FolderEntity>
+    ): ThumbnailPolicy {
+        var current: FolderEntity? = folder
+        while (current != null) {
+            parsePolicy(thumbnailPolicyDao.policy("FOLDER", current.id))
+                ?.let { return it }
+            current = current.parentId?.let(foldersById::get)
+        }
+        return ThumbnailPolicy.MANUAL_ONLY
+    }
+
+    private fun parsePolicy(value: String?): ThumbnailPolicy? =
+        value?.let { runCatching { ThumbnailPolicy.valueOf(it) }.getOrNull() }
+            ?.takeIf { it != ThumbnailPolicy.INHERIT }
+
+    private fun isThumbnailEligible(file: FileEntity): Boolean =
+        file.category == FileCategory.IMAGE ||
+            file.category == FileCategory.VIDEO ||
+            file.mimeType == "application/vnd.android.package-archive"
+
+    private fun effectiveFolderId(file: FileEntity): String? =
+        file.folderId ?: file.preTrashFolderId
+
+    private fun subtreeFolderIds(
+        rootId: String,
+        folders: List<FolderEntity>
+    ): Set<String> {
+        val childrenByParent = folders.groupBy { it.parentId }
+        val result = mutableSetOf<String>()
+        val stack = ArrayDeque<String>()
+        stack.add(rootId)
+        while (stack.isNotEmpty()) {
+            val id = stack.removeLast()
+            if (result.add(id)) {
+                childrenByParent[id]?.forEach { stack.add(it.id) }
+            }
+        }
+        return result
+    }
+
+    private fun folderPath(
+        folderId: String?,
+        foldersById: Map<String, FolderEntity>
+    ): String {
+        if (folderId == null) return ""
+        val names = mutableListOf<String>()
+        var current = foldersById[folderId]
+        while (current != null) {
+            names.add(current.name)
+            current = current.parentId?.let(foldersById::get)
+        }
+        return names.asReversed().joinToString(" / ")
+    }
+
     private suspend fun clearType(type: CacheEntryType) {
         for (entry in cacheDao.byType(type)) {
             File(entry.path).delete()
@@ -124,5 +786,6 @@ class CacheRepositoryImpl(
 
     private companion object {
         const val TAG = "CacheRepository"
+        const val MAX_QUEUE_ROWS = 10_000
     }
 }
