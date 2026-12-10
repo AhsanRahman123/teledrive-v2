@@ -850,3 +850,8 @@ val packageAppImage = tasks.register("packageAppImage") {
         check(exitCode == 0) { "build-appimage.sh failed with exit code $exitCode" }
     }
 }
+
+tasks.withType<Test>().configureEach {
+    // Headless CI has no GPU/audio stack; native libmpv load wedges there.
+    systemProperty("teledrive.disableMpv", "true")
+}

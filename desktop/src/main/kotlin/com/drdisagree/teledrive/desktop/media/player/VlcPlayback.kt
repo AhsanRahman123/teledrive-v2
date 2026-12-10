@@ -21,6 +21,10 @@ object VlcPlayback {
     val available: Boolean get() = factory != null
 
     private fun createFactory(): MediaPlayerFactory {
+        // Same headless-CI kill switch as libmpv (see MpvPlayback).
+        check(System.getProperty("teledrive.disableMpv") != "true") {
+            "native playback disabled by teledrive.disableMpv"
+        }
         val bundle = bundled()
         return if (bundle != null) {
             bundle.plugins?.let { setPluginPath(it) }
