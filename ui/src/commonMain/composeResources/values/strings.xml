@@ -1060,6 +1060,7 @@
     <string name="error_no_internet">No internet connection</string>
     <string name="error_no_local_copy">File has no local copy</string>
     <string name="error_no_remote_copy">File has no remote copy</string>
+    <string name="error_remote_missing">The Telegram copy of %1$s is missing</string>
     <string name="error_not_found">Not found</string>
     <string name="error_not_supported">Not supported</string>
     <string name="error_backup_folders_unreadable">Cannot read the selected backup folders. Grant All files access in Settings.</string>
