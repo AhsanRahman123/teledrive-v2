@@ -108,9 +108,11 @@ import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarHeight
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.domain.model.KeyChord
 import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.model.CustomCommands
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.keyboard.FileOperationBus
 import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.presentation.components.CommandPalette
 import com.drdisagree.teledrive.presentation.components.ShellCommand
@@ -527,8 +529,11 @@ private fun MainScaffold(
     val settingsRepository = koinInject<SettingsRepository>()
     val appPreferences by settingsRepository.preferences
         .collectAsState(UserPreferences())
-    val shortcutMap = remember(appPreferences.shortcutOverrides) {
-        ShortcutCatalog.effective(appPreferences.shortcutOverrides)
+    val customCommands = remember(appPreferences.customCommands) {
+        CustomCommands.decode(appPreferences.customCommands)
+    }
+    val shortcutMap = remember(appPreferences.shortcutOverrides, customCommands) {
+        ShortcutCatalog.effective(appPreferences.shortcutOverrides, customCommands)
     }
     val transferRepository = koinInject<TransferRepository>()
     val publishScheduler = koinInject<PublishScheduler>()
@@ -644,6 +649,100 @@ private fun MainScaffold(
         navController.navigateOnce(route) { launchSingleTop = true }
     }
 
+    /**
+     * Runs one operation from the app's operation list — a built-in
+     * command or the operation behind a custom command (parity 287).
+     * A target folder applies where it means something: Files opens
+     * that folder, Search scopes to it, a new tab lands in it.
+     * Returns false for an operation the shell does not own.
+     */
+    fun runShellOperation(operationId: String, targetFolderId: String? = null): Boolean {
+        when (operationId) {
+            ShortcutCatalog.OPEN_PALETTE -> showPalette = true
+            ShortcutCatalog.OPEN_SEARCH ->
+                navController.navigateOnce(Route.Search(targetFolderId))
+            ShortcutCatalog.NEW_TAB -> {
+                if (targetFolderId == null) {
+                    openNewTab()
+                } else {
+                    val tab = ShellTab(nextTabId++, Route.Files(targetFolderId))
+                    shellTabs = shellTabs + tab
+                    activeTabId = tab.id
+                    navController.navigateOnce(Route.Files(targetFolderId)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+            ShortcutCatalog.CLOSE_TAB ->
+                shellTabs.firstOrNull { it.id == activeTabId }?.let { closeTab(it) }
+            ShortcutCatalog.REOPEN_CLOSED_TAB -> reopenClosedTab()
+            ShortcutCatalog.TOGGLE_SPLIT_VIEW -> splitOpen = !splitOpen
+            ShortcutCatalog.UNDO_FILE_OPERATION -> {
+                if (!FileOperationBus.undo()) {
+                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    paletteScope.launch {
+                        delay(350)
+                        FileOperationBus.undo()
+                    }
+                }
+            }
+            ShortcutCatalog.REDO_FILE_OPERATION -> {
+                if (!FileOperationBus.redo()) {
+                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    paletteScope.launch {
+                        delay(350)
+                        FileOperationBus.redo()
+                    }
+                }
+            }
+            ShortcutCatalog.NAV_HOME ->
+                navigateTopLevel(navController, TopLevelDestination.HOME)
+            ShortcutCatalog.NAV_FILES -> {
+                if (targetFolderId == null) {
+                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                } else {
+                    navController.navigateOnce(Route.Files(targetFolderId)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+            ShortcutCatalog.NAV_FAVORITES ->
+                navigateTopLevel(navController, TopLevelDestination.FAVORITES)
+            ShortcutCatalog.NAV_OFFLINE ->
+                navigateTopLevel(navController, TopLevelDestination.OFFLINE)
+            ShortcutCatalog.NAV_ARCHIVED ->
+                navigateTopLevel(navController, TopLevelDestination.ARCHIVED)
+            ShortcutCatalog.NAV_HIDDEN ->
+                navigateTopLevel(navController, TopLevelDestination.HIDDEN)
+            ShortcutCatalog.NAV_TRANSFERS ->
+                navigateTopLevel(navController, TopLevelDestination.TRANSFERS)
+            ShortcutCatalog.NAV_TRASH ->
+                navigateTopLevel(navController, TopLevelDestination.TRASH)
+            ShortcutCatalog.NAV_GALLERY ->
+                navigateTopLevel(navController, TopLevelDestination.GALLERY)
+            ShortcutCatalog.NAV_SETTINGS ->
+                navigateTopLevel(navController, TopLevelDestination.SETTINGS)
+            ShortcutCatalog.NAV_CHANNELS ->
+                navController.navigateOnce(Route.Channels)
+            ShortcutCatalog.TRANSFERS_PAUSE_ALL ->
+                paletteScope.launch { transferRepository.pauseAll() }
+            ShortcutCatalog.TRANSFERS_RESUME_ALL ->
+                paletteScope.launch { transferRepository.resumeAll() }
+            ShortcutCatalog.TRANSFERS_CLEAR_FINISHED ->
+                paletteScope.launch { transferRepository.clearFinished() }
+            ShortcutCatalog.TRANSFERS_PUBLISH_NOW -> publishScheduler.kick()
+            else -> return false
+        }
+        return true
+    }
+
+    // Custom commands join the palette under Pranto's own names.
+    val allPaletteCommands = paletteCommands + customCommands.map { custom ->
+        ShellCommand(id = custom.id, label = custom.name) {
+            runShellOperation(custom.operationId, custom.targetFolderId)
+        }
+    }
+
     var pendingPaneKey by remember { mutableStateOf<String?>(null) }
     var paneRestored by remember { mutableStateOf(false) }
 
@@ -744,97 +843,17 @@ private fun MainScaffold(
             // palette also keeps its second named surface, Ctrl+Shift+P.
             // Every catalogue command dispatches here (2026-12-10: the
             // full operation list is bindable, several keys per command).
-            when (ShortcutCatalog.commandForChord(shortcutMap, chord)) {
-                ShortcutCatalog.OPEN_PALETTE -> {
+            val commandId = ShortcutCatalog.commandForChord(shortcutMap, chord)
+            val custom = customCommands.firstOrNull { it.id == commandId }
+            when {
+                custom != null ->
+                    runShellOperation(custom.operationId, custom.targetFolderId)
+                commandId != null -> runShellOperation(commandId)
+                chord == PALETTE_ALIAS_CHORD -> {
                     showPalette = true
                     true
                 }
-                ShortcutCatalog.OPEN_SEARCH -> {
-                    navController.navigateOnce(Route.Search())
-                    true
-                }
-                ShortcutCatalog.NEW_TAB -> {
-                    openNewTab()
-                    true
-                }
-                ShortcutCatalog.CLOSE_TAB -> {
-                    shellTabs.firstOrNull { it.id == activeTabId }?.let { closeTab(it) }
-                    true
-                }
-                ShortcutCatalog.REOPEN_CLOSED_TAB -> {
-                    reopenClosedTab()
-                    true
-                }
-                ShortcutCatalog.TOGGLE_SPLIT_VIEW -> {
-                    splitOpen = !splitOpen
-                    true
-                }
-                ShortcutCatalog.NAV_HOME -> {
-                    navigateTopLevel(navController, TopLevelDestination.HOME)
-                    true
-                }
-                ShortcutCatalog.NAV_FILES -> {
-                    navigateTopLevel(navController, TopLevelDestination.FILES)
-                    true
-                }
-                ShortcutCatalog.NAV_FAVORITES -> {
-                    navigateTopLevel(navController, TopLevelDestination.FAVORITES)
-                    true
-                }
-                ShortcutCatalog.NAV_OFFLINE -> {
-                    navigateTopLevel(navController, TopLevelDestination.OFFLINE)
-                    true
-                }
-                ShortcutCatalog.NAV_ARCHIVED -> {
-                    navigateTopLevel(navController, TopLevelDestination.ARCHIVED)
-                    true
-                }
-                ShortcutCatalog.NAV_HIDDEN -> {
-                    navigateTopLevel(navController, TopLevelDestination.HIDDEN)
-                    true
-                }
-                ShortcutCatalog.NAV_TRANSFERS -> {
-                    navigateTopLevel(navController, TopLevelDestination.TRANSFERS)
-                    true
-                }
-                ShortcutCatalog.NAV_TRASH -> {
-                    navigateTopLevel(navController, TopLevelDestination.TRASH)
-                    true
-                }
-                ShortcutCatalog.NAV_GALLERY -> {
-                    navigateTopLevel(navController, TopLevelDestination.GALLERY)
-                    true
-                }
-                ShortcutCatalog.NAV_SETTINGS -> {
-                    navigateTopLevel(navController, TopLevelDestination.SETTINGS)
-                    true
-                }
-                ShortcutCatalog.NAV_CHANNELS -> {
-                    navController.navigateOnce(Route.Channels)
-                    true
-                }
-                ShortcutCatalog.TRANSFERS_PAUSE_ALL -> {
-                    paletteScope.launch { transferRepository.pauseAll() }
-                    true
-                }
-                ShortcutCatalog.TRANSFERS_RESUME_ALL -> {
-                    paletteScope.launch { transferRepository.resumeAll() }
-                    true
-                }
-                ShortcutCatalog.TRANSFERS_CLEAR_FINISHED -> {
-                    paletteScope.launch { transferRepository.clearFinished() }
-                    true
-                }
-                ShortcutCatalog.TRANSFERS_PUBLISH_NOW -> {
-                    publishScheduler.kick()
-                    true
-                }
-                else -> if (chord == PALETTE_ALIAS_CHORD) {
-                    showPalette = true
-                    true
-                } else {
-                    false
-                }
+                else -> false
             }
         }
     ) {
@@ -916,7 +935,7 @@ private fun MainScaffold(
     }
         if (showPalette) {
             CommandPalette(
-                commands = paletteCommands,
+                commands = allPaletteCommands,
                 onDismiss = { showPalette = false }
             )
         }

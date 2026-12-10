@@ -19,6 +19,7 @@ import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.dispatchers.DispatcherProvider
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.ApkIconExtractor
+import com.drdisagree.teledrive.core.media.ApkInspector
 import com.drdisagree.teledrive.core.media.MediaPart
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
@@ -173,8 +174,17 @@ class PreviewContentResolver(
     private fun readApk(path: String): PreviewContent = runCatching {
         val file = File(path)
         val iconBytes = ApkIconExtractor.extractIconBytes(file)
-        if (iconBytes != null) {
-            PreviewContent.Image(iconBytes)
+        val info = ApkInspector.inspect(file)
+        if (iconBytes != null || info != null) {
+            PreviewContent.Apk(
+                iconBytes = iconBytes,
+                label = info?.label,
+                packageName = info?.packageName,
+                versionName = info?.versionName,
+                versionCode = info?.versionCode,
+                minSdk = info?.minSdk,
+                targetSdk = info?.targetSdk
+            )
         } else {
             PreviewContent.Unsupported(Res.string.preview_no_preview_for_type)
         }

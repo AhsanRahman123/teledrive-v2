@@ -1,6 +1,9 @@
 package com.drdisagree.teledrive.desktop.media.player.audio
 
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.desktop.media.player.MediaKeyHub
+import com.drdisagree.teledrive.desktop.media.player.PlaybackPositions
+import com.drdisagree.teledrive.desktop.media.player.SleepTimer
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlaybackState
@@ -15,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** One playable entry of the audio queue: a TeleDrive file. The actual
@@ -43,7 +47,11 @@ internal data class AudioSessionState(
     val loudnessNormalization: Boolean = false,
     val karaokeQuick: Boolean = false,
     val pitchPercent: Int = 100,
-    val podcastMode: Boolean = false
+    val podcastMode: Boolean = false,
+    /** Sleep timer (parity 165): minutes or end-of-track. */
+    val sleepTimer: SleepTimer = SleepTimer.Off,
+    /** Set when playback resumed mid-track (parity 145), for the restart offer. */
+    val resumedPositionMs: Long? = null
 ) {
     val currentItem: AudioQueueItem? get() = queue.getOrNull(currentIndex)
     val hasSession: Boolean get() = queue.isNotEmpty() && currentIndex >= 0
@@ -83,6 +91,11 @@ internal class AudioPlaybackService internal constructor(
     private var order: PlaybackOrder = PlaybackOrder(0)
     private var pendingNextIndex: Int? = null
     private var watchersStarted = false
+    private var sleepJob: Job? = null
+    private var unregisterMediaKeys: (() -> Unit)? = null
+    /** Resume seek waiting for the engine to know the track's duration. */
+    private var pendingResume: Pair<String, Long>? = null
+    private var lastSavedPosition: Pair<String, Long>? = null
 
     /**
      * Resolves a queued file's playable address. The host (preview /
@@ -112,7 +125,10 @@ internal class AudioPlaybackService internal constructor(
         if (!watchersStarted) {
             watchersStarted = true
             scope.launch {
-                created.state.collect { state -> _engineState.value = state }
+                created.state.collect { state ->
+                    _engineState.value = state
+                    onEngineStateForResume(state)
+                }
             }
             scope.launch {
                 created.state.map { it.playlistPos }.distinctUntilChanged()
@@ -124,6 +140,88 @@ internal class AudioPlaybackService internal constructor(
             }
         }
         return created
+    }
+
+    /**
+     * Resume bookkeeping (parity 145): persist the playing position
+     * as it moves (throttled), and apply a pending resume seek once
+     * the engine knows the duration.
+     */
+    private fun onEngineStateForResume(state: MpvPlaybackState) {
+        val item = _session.value.currentItem ?: return
+        val pending = pendingResume
+        if (pending != null && pending.first == item.fileId) {
+            if (state.durationMs > 0) {
+                pendingResume = null
+                if (pending.second < state.durationMs) {
+                    engine?.seekTo(pending.second)
+                    _session.value = _session.value.copy(
+                        resumedPositionMs = pending.second
+                    )
+                }
+            }
+            return
+        }
+        if (state.positionMs <= 0) return
+        val last = lastSavedPosition
+        if (last != null && last.first == item.fileId &&
+            kotlin.math.abs(state.positionMs - last.second) < POSITION_SAVE_STEP_MS &&
+            !state.ended
+        ) {
+            return
+        }
+        lastSavedPosition = item.fileId to state.positionMs
+        PlaybackPositions.save(item.fileId, state.positionMs, state.durationMs)
+    }
+
+    /** Restart offer accepted: back to the beginning, resume forgotten. */
+    fun restartCurrent() {
+        val item = _session.value.currentItem ?: return
+        PlaybackPositions.clear(item.fileId)
+        pendingResume = null
+        lastSavedPosition = null
+        _session.value = _session.value.copy(resumedPositionMs = null)
+        ensureEngine()?.seekTo(0)
+    }
+
+    fun dismissResumeNotice() {
+        _session.value = _session.value.copy(resumedPositionMs = null)
+    }
+
+    /**
+     * Arms/clears the sleep timer. Minutes pause after the delay;
+     * end-of-track drops the preloaded next track and the repeat-one
+     * loop so playback truly stops at this track's end.
+     */
+    fun setSleepTimer(timer: SleepTimer) {
+        sleepJob?.cancel()
+        sleepJob = null
+        _session.value = _session.value.copy(sleepTimer = timer)
+        when (timer) {
+            SleepTimer.Off -> {
+                ensureEngine()?.setLoopFile(
+                    _session.value.repeatMode == RepeatMode.ONE
+                )
+                scope.launch { refreshNext() }
+            }
+            is SleepTimer.Minutes -> {
+                sleepJob = scope.launch {
+                    delay(timer.minutes * 60_000L)
+                    ensureEngine()?.setPaused(true)
+                    _session.value = _session.value.copy(sleepTimer = SleepTimer.Off)
+                }
+            }
+            SleepTimer.EndOfTrack -> {
+                ensureEngine()?.setLoopFile(false)
+                val engine = engine
+                if (engine != null && _engineState.value.playlistCount > 1 &&
+                    _engineState.value.playlistPos == 0
+                ) {
+                    engine.playlistRemove(1)
+                    pendingNextIndex = null
+                }
+            }
+        }
     }
 
     // -- Queue control. --
@@ -141,6 +239,17 @@ internal class AudioPlaybackService internal constructor(
             currentIndex = start,
             finished = false
         )
+        if (unregisterMediaKeys == null) {
+            unregisterMediaKeys = MediaKeyHub.register(
+                this,
+                MediaKeyHub.Handlers(
+                    onPlayPause = { togglePlay() },
+                    onNext = { next() },
+                    onPrevious = { previous() },
+                    onStop = { stop() }
+                )
+            )
+        }
         scope.launch { loadWindow(start) }
     }
 
@@ -260,7 +369,10 @@ internal class AudioPlaybackService internal constructor(
     fun setRepeatMode(mode: RepeatMode) {
         order.repeatMode = mode
         _session.value = _session.value.copy(repeatMode = mode)
-        ensureEngine()?.setLoopFile(mode == RepeatMode.ONE)
+        ensureEngine()?.setLoopFile(
+            mode == RepeatMode.ONE &&
+                _session.value.sleepTimer != SleepTimer.EndOfTrack
+        )
         scope.launch { refreshNext() }
     }
 
@@ -275,6 +387,16 @@ internal class AudioPlaybackService internal constructor(
 
     /** Explicit close: stops the engine and clears the session. */
     fun stop() {
+        val item = _session.value.currentItem
+        val state = _engineState.value
+        if (item != null && state.positionMs > 0) {
+            PlaybackPositions.save(item.fileId, state.positionMs, state.durationMs)
+        }
+        sleepJob?.cancel()
+        sleepJob = null
+        pendingResume = null
+        unregisterMediaKeys?.invoke()
+        unregisterMediaKeys = null
         ensureEngine()?.stopPlayback()
         pendingNextIndex = null
         _session.value = AudioSessionState(
@@ -345,7 +467,16 @@ internal class AudioPlaybackService internal constructor(
             }
             return
         }
-        engine.setLoopFile(state.repeatMode == RepeatMode.ONE)
+        engine.setLoopFile(
+            state.repeatMode == RepeatMode.ONE &&
+                state.sleepTimer != SleepTimer.EndOfTrack
+        )
+        // Resume where this file was left (parity 145); the seek
+        // lands once the engine reports the duration.
+        pendingResume = PlaybackPositions.load(item.fileId)?.let { item.fileId to it }
+        if (_session.value.resumedPositionMs != null) {
+            _session.value = _session.value.copy(resumedPositionMs = null)
+        }
         val nextIndex = computeNext(index)
         val nextMrl = nextIndex?.let { next ->
             state.queue.getOrNull(next)?.let { resolver(it.fileId, true) }
@@ -374,6 +505,7 @@ internal class AudioPlaybackService internal constructor(
 
     private fun computeNext(index: Int): Int? {
         if (_session.value.repeatMode == RepeatMode.ONE) return null
+        if (_session.value.sleepTimer == SleepTimer.EndOfTrack) return null
         return order.onEnded(index)
     }
 
@@ -409,6 +541,13 @@ internal class AudioPlaybackService internal constructor(
             if (!state.hasSession || state.finished) return@launch
             if (pendingNextIndex != null) return@launch
             if (!_engineState.value.ended) return@launch
+            if (state.sleepTimer == SleepTimer.EndOfTrack) {
+                _session.value = state.copy(
+                    finished = true,
+                    sleepTimer = SleepTimer.Off
+                )
+                return@launch
+            }
             val next = order.onEnded(state.currentIndex)
             if (next == null) {
                 _session.value = state.copy(finished = true)
@@ -428,6 +567,7 @@ internal class AudioPlaybackService internal constructor(
     companion object {
         private const val TAG = "AudioPlayback"
         private const val ENDED_RECHECK_MS = 600L
+        private const val POSITION_SAVE_STEP_MS = 5_000L
 
         /** The one process-lifetime instance. */
         val instance: AudioPlaybackService by lazy {

@@ -95,6 +95,7 @@ import com.drdisagree.teledrive.domain.model.ConflictChoice
 import com.drdisagree.teledrive.domain.model.ConflictingItem
 import com.drdisagree.teledrive.domain.model.NameConflicts
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
+import com.drdisagree.teledrive.presentation.keyboard.FileOperationBus
 import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.resources.files_conflict_apply_all
 import com.drdisagree.teledrive.resources.files_conflict_file
@@ -111,6 +112,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -503,6 +505,15 @@ fun FilesScreen(
     val fabLift by animateDpAsState(targetValue = snackbarHeight, label = "fabLift")
 
     val shortcutBindings by viewModel.shortcutBindings.collectAsStateWithLifecycle()
+    // Shell/custom commands reach this screen's undo/redo stacks.
+    DisposableEffect(viewModel) {
+        val unregister = FileOperationBus.register(
+            viewModel,
+            undo = { viewModel.undo() },
+            redo = { viewModel.redo() }
+        )
+        onDispose { unregister() }
+    }
     // Window-level Ctrl+A: the key must land even when focus sits on
     // toolbar chrome or nowhere (after an Alt-Tab round trip). Files
     // has no inline text field — its inputs live in dialogs, which the

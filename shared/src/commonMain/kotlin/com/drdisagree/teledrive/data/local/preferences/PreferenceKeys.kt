@@ -81,6 +81,7 @@ object PreferenceKeys {
     val USE_NATIVE_FILE_PICKER = booleanPreferencesKey("use_native_file_picker")
     val FOLDER_VIEW_MEMORY = stringPreferencesKey("folder_view_memory")
     val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
+    val CUSTOM_COMMANDS = stringPreferencesKey("custom_commands")
     val SHELL_SESSION = stringPreferencesKey("shell_session")
     val FAVORITE_PRESENTATION = stringPreferencesKey("favorite_presentation")
     val DARK_STYLE = stringPreferencesKey("dark_style")

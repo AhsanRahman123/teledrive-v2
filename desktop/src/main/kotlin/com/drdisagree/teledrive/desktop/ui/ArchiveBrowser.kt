@@ -69,6 +69,9 @@ import com.drdisagree.teledrive.desktop.resources.archive_job_failures
 import com.drdisagree.teledrive.desktop.resources.archive_open_button
 import com.drdisagree.teledrive.desktop.resources.archive_open_failed_title
 import com.drdisagree.teledrive.desktop.resources.archive_open_with_default
+import com.drdisagree.teledrive.desktop.resources.archive_packed_summary
+import com.drdisagree.teledrive.desktop.resources.archive_packed_summary_saved
+import com.drdisagree.teledrive.desktop.resources.archive_remote_browsing_note
 import com.drdisagree.teledrive.desktop.resources.archive_password_label
 import com.drdisagree.teledrive.desktop.resources.archive_password_message
 import com.drdisagree.teledrive.desktop.resources.archive_password_title
@@ -139,7 +142,7 @@ internal fun ArchiveBrowserPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ErrorState(message = load.message)
-                if (load.unsupported) {
+                if (load.unsupported && !state.isRemote) {
                     Button(onClick = {
                         runCatching { java.awt.Desktop.getDesktop().open(File(state.archivePath)) }
                     }) {
@@ -156,6 +159,7 @@ internal fun ArchiveBrowserPane(
                     archiveName = archiveName,
                     state = state,
                     entryCount = load.entries.count { !it.isDirectory },
+                    packedSummary = archivePackedSummary(load.entries),
                     onExtractAll = {
                         folderPicker.pick { result ->
                             if (result is PickResult.Picked) {
@@ -177,6 +181,14 @@ internal fun ArchiveBrowserPane(
                         state.extract(state.selection.toList(), downloads, archiveName)
                     }
                 )
+                if (state.isRemote) {
+                    Text(
+                        text = stringResource(DesktopRes.string.archive_remote_browsing_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    )
+                }
                 state.openError?.let { message ->
                     Text(
                         text = message,
@@ -260,6 +272,7 @@ private fun ArchiveHeader(
     archiveName: String,
     state: ArchiveBrowserState,
     entryCount: Int,
+    packedSummary: ArchivePackedSummary?,
     onExtractAll: () -> Unit,
     onExtractSelected: () -> Unit,
     onDownloadSelected: () -> Unit
@@ -280,11 +293,33 @@ private fun ArchiveHeader(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = stringResource(DesktopRes.string.archive_entries_count, entryCount),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = stringResource(DesktopRes.string.archive_entries_count, entryCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (packedSummary != null) {
+                    Text(
+                        text = if (packedSummary.savedPercent != null) {
+                            stringResource(
+                                DesktopRes.string.archive_packed_summary_saved,
+                                Formatters.bytes(packedSummary.packedBytes),
+                                Formatters.bytes(packedSummary.unpackedBytes),
+                                packedSummary.savedPercent
+                            )
+                        } else {
+                            stringResource(
+                                DesktopRes.string.archive_packed_summary,
+                                Formatters.bytes(packedSummary.packedBytes),
+                                Formatters.bytes(packedSummary.unpackedBytes)
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             if (state.selection.isNotEmpty()) {
                 OutlinedButton(onClick = onDownloadSelected) {
                     Text(

@@ -354,12 +354,12 @@ class TransferRepositoryImpl(
     override suspend fun setPriority(id: String, priority: Int) {
         val transfer = transferDao.byId(id) ?: return
         if (transfer.state.isTerminal) return
-        if (transfer.type.isIncoming && priority - transfer.priority in -1..1 &&
+        if (priority - transfer.priority in -1..1 &&
             priority != transfer.priority
         ) {
             // The row menu sends +/-1: a relative move in the saved queue, since
             // drag ordering assigns larger rank values than a single step.
-            val current = transferDao.incomingQueueOrder()
+            val current = queueOrder(transfer.type.isIncoming)
             val fromIndex = current.indexOfFirst { it.id == id }
             if (fromIndex >= 0) {
                 val toIndex = (fromIndex - (priority - transfer.priority))
@@ -367,7 +367,7 @@ class TransferRepositoryImpl(
                 if (toIndex != fromIndex) {
                     val ordered = current.toMutableList()
                     ordered.add(toIndex, ordered.removeAt(fromIndex))
-                    persistDownloadOrder(ordered)
+                    persistQueueOrder(ordered)
                 }
             }
         } else {
@@ -376,25 +376,34 @@ class TransferRepositoryImpl(
         if (transfer.state == TransferState.QUEUED) kickWorker()
     }
 
-    override suspend fun reorderDownloads(orderedIds: List<String>) {
-        val current = transferDao.incomingQueueOrder()
+    override suspend fun reorderDownloads(orderedIds: List<String>) =
+        reorderTransfers(orderedIds, incoming = true)
+
+    override suspend fun reorderTransfers(orderedIds: List<String>, incoming: Boolean) {
+        val current = queueOrder(incoming)
         if (current.isEmpty()) return
         val byId = current.associateBy { it.id }
         val requested = orderedIds.distinct().mapNotNull(byId::get)
         val requestedIds = requested.map { it.id }.toSet()
         val ordered = requested + current.filterNot { it.id in requestedIds }
-        persistDownloadOrder(ordered)
+        persistQueueOrder(ordered)
         if (ordered.any { it.state == TransferState.QUEUED }) kickWorker()
     }
 
-    override suspend fun moveDownloadToTop(id: String) {
-        val current = transferDao.incomingQueueOrder()
+    override suspend fun moveDownloadToTop(id: String) = moveTransferToTop(id)
+
+    override suspend fun moveTransferToTop(id: String) {
+        val transfer = transferDao.byId(id) ?: return
+        val current = queueOrder(transfer.type.isIncoming)
         val target = current.firstOrNull { it.id == id } ?: return
-        persistDownloadOrder(listOf(target) + current.filterNot { it.id == id })
+        persistQueueOrder(listOf(target) + current.filterNot { it.id == id })
         if (target.state == TransferState.QUEUED) kickWorker()
     }
 
-    private suspend fun persistDownloadOrder(ordered: List<TransferEntity>) {
+    private suspend fun queueOrder(incoming: Boolean): List<TransferEntity> =
+        if (incoming) transferDao.incomingQueueOrder() else transferDao.outgoingQueueOrder()
+
+    private suspend fun persistQueueOrder(ordered: List<TransferEntity>) {
         val now = System.currentTimeMillis()
         val firstPriority = ordered.size + 100
         ordered.forEachIndexed { index, transfer ->

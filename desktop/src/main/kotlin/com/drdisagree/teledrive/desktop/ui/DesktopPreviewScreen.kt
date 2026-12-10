@@ -89,6 +89,8 @@ import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.MediaByteSource
+import com.drdisagree.teledrive.core.media.MediaPart
+import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -145,6 +147,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
+import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.resources.Res
@@ -795,19 +798,87 @@ private fun PreviewPane(
                 MimeTypes.isArchive(effectiveFile.mimeType))
         if (isArchive) candidate else null
     }
-    val showArchiveBrowser = effectiveArchivePath != null &&
-        (effectiveContent is PreviewContent.Archive || effectiveContent is PreviewContent.Unsupported)
-    val archiveState = remember(effectiveArchivePath) {
-        effectiveArchivePath?.let { path ->
-            ArchiveBrowserState(
-                archivePath = path,
-                tempRoot = File(
-                    storagePaths.cacheDir,
-                    "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
-                ),
+    // Remote ZIP browsing (parity 188): a ZIP that only lives on
+    // Telegram opens from its central directory over the ranged byte
+    // source — listing first, entry bytes on open, never the whole
+    // file just to look inside.
+    val isRemoteZip = entryFile == null && effectiveArchivePath == null &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
+        (effectiveFile.name.endsWith(".zip", ignoreCase = true) ||
+            effectiveFile.mimeType == "application/zip")
+    val filePartDao = koinInject<FilePartDao>()
+    val telegramClientForArchive = koinInject<TelegramClient>()
+    val streamCryptoForArchive = koinInject<StreamCrypto>()
+    val wrappedKeysForArchive = koinInject<WrappedKeyRepository>()
+    var remoteParts by remember(effectiveFile.id) {
+        mutableStateOf<List<MediaPart>?>(null)
+    }
+    LaunchedEffect(isRemoteZip, effectiveFile.id) {
+        if (!isRemoteZip) return@LaunchedEffect
+        remoteParts = runCatching {
+            filePartDao.partsOf(effectiveFile.id).mapNotNull { part ->
+                part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
+            }
+        }.getOrDefault(emptyList())
+    }
+    val showArchiveBrowser = (effectiveArchivePath != null &&
+        (effectiveContent is PreviewContent.Archive ||
+            effectiveContent is PreviewContent.Unsupported)) ||
+        (isRemoteZip && remoteParts != null &&
+            (effectiveContent is PreviewContent.RequiresDownload ||
+                effectiveContent is PreviewContent.Unsupported))
+    val archiveState = remember(effectiveArchivePath, isRemoteZip, remoteParts) {
+        val tempRoot = File(
+            storagePaths.cacheDir,
+            "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
+        )
+        when {
+            effectiveArchivePath != null -> ArchiveBrowserState(
+                archivePath = effectiveArchivePath,
+                tempRoot = tempRoot,
                 queue = extractionQueue,
                 scope = paneScope
             )
+            isRemoteZip && remoteParts != null -> {
+                val parts = remoteParts.orEmpty()
+                val remoteFileId = effectiveFile.remoteFileId.orEmpty()
+                val encrypted = effectiveFile.isEncrypted
+                val sizeBytes = effectiveFile.sizeBytes
+                ArchiveBrowserState(
+                    archivePath = effectiveFile.name,
+                    tempRoot = tempRoot,
+                    queue = extractionQueue,
+                    scope = paneScope,
+                    remoteSourceFactory = {
+                        when {
+                            parts.isNotEmpty() -> PartedMediaByteSource(
+                                telegramClient = telegramClientForArchive,
+                                streamCrypto = streamCryptoForArchive,
+                                parts = parts,
+                                encrypted = encrypted,
+                                contentKey = if (encrypted) {
+                                    wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                                } else {
+                                    null
+                                }
+                            )
+                            encrypted -> PartedMediaByteSource(
+                                telegramClient = telegramClientForArchive,
+                                streamCrypto = streamCryptoForArchive,
+                                parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
+                                encrypted = true,
+                                contentKey = wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                            )
+                            else -> TelegramMediaByteSource(
+                                telegramClientForArchive,
+                                remoteFileId
+                            )
+                        }
+                    }
+                )
+            }
+            else -> null
         }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
@@ -916,7 +987,11 @@ private fun PreviewPane(
                 // stream — the service, not this pane, owns it now.
                 val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
                         AudioPlaybackService.instance.isPlayingFile(file.id)
-                if (!keepAudioStream) {
+                // Background video (parity 141) likewise keeps its
+                // stream: the background session reloads the same
+                // served address when this pane leaves.
+                val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
+                if (!keepAudioStream && !keepVideoStream) {
                     acquired.onRelease { streamServer.shutdownActive() }
                 }
             }
@@ -1268,6 +1343,11 @@ private fun PreviewPane(
                 }
             }
 
+            is PreviewContent.Apk -> ApkPreview(
+                content = current,
+                fallbackName = effectiveFile.name
+            )
+
             is PreviewContent.RequiresDownload -> DownloadState(
                 sizeBytes = current.sizeBytes,
                 onDownload = { viewModel.download(file) }
@@ -1568,6 +1648,7 @@ internal fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
     is PreviewContent.Document -> ViewerKind.DOCUMENT
     is PreviewContent.PlainText -> ViewerKind.TEXT
     is PreviewContent.Archive -> ViewerKind.ARCHIVE
+    is PreviewContent.Apk -> ViewerKind.IMAGE
     else -> null
 }
 

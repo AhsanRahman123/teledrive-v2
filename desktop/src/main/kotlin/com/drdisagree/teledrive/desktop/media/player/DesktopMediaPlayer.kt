@@ -1,5 +1,17 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.resources.player_resumed_at
+import com.drdisagree.teledrive.desktop.resources.player_restart
+import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -162,7 +174,8 @@ fun DesktopMediaPlayer(
             backgroundPlayback = backgroundPlayback,
             onBackgroundPlaybackChange = onBackgroundPlaybackChange,
             onControlsVisibilityChange = onControlsVisibilityChange,
-            seekPreviewFile = seekPreviewFile
+            seekPreviewFile = seekPreviewFile,
+            resumeKey = fileId
         )
         return
     }
@@ -236,9 +249,33 @@ fun DesktopMediaPlayer(
     }
 
     val fullscreenController = LocalFullscreenController.current
+    val resumeIdentity = fileId.ifBlank { mrl }
+    var vlcResumeApplied by remember(mrl) { mutableStateOf(false) }
+    var vlcResumedNoticeMs by remember(mrl) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(durationMs) {
+        if (!vlcResumeApplied && durationMs > 0) {
+            vlcResumeApplied = true
+            PlaybackPositions.load(resumeIdentity)?.let { target ->
+                if (target < durationMs) {
+                    player.controls().setTime(target)
+                    vlcResumedNoticeMs = target
+                }
+            }
+        }
+    }
+    LaunchedEffect(timeMs) {
+        if (timeMs > 0) {
+            PlaybackPositions.save(resumeIdentity, timeMs, durationMs)
+        }
+    }
+    val latestTimeMs by rememberUpdatedState(timeMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
     DisposableEffect(mrl) {
         player.media().play(mrl)
         onDispose {
+            if (latestTimeMs > 0) {
+                PlaybackPositions.save(resumeIdentity, latestTimeMs, latestDurationMs)
+            }
             runCatching {
                 player.controls().stop()
                 player.release()
@@ -290,10 +327,58 @@ fun DesktopMediaPlayer(
             )
         )
     }
+    val vlcFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { vlcFocusRequester.requestFocus() }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(vlcFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                interactionTick++
+                when (event.key) {
+                    Key.Spacebar, Key.K, Key.MediaPlayPause -> {
+                        if (playing) player.controls().pause() else player.controls().play()
+                        true
+                    }
+                    Key.DirectionRight, Key.L ->
+                        { player.controls().setTime(timeMs + 10_000); true }
+                    Key.DirectionLeft, Key.J ->
+                        { player.controls().setTime((timeMs - 10_000).coerceAtLeast(0)); true }
+                    Key.M -> {
+                        muted = !muted
+                        player.audio().isMute = muted
+                        true
+                    }
+                    Key.F -> { fullscreenController?.toggle(); true }
+                    Key.Plus, Key.Equals, Key.NumPadAdd, Key.DirectionUp -> {
+                        player.audio().setVolume(
+                            (player.audio().volume() + 5).coerceAtMost(200)
+                        )
+                        true
+                    }
+                    Key.Minus, Key.NumPadSubtract, Key.DirectionDown -> {
+                        player.audio().setVolume(
+                            (player.audio().volume() - 5).coerceAtLeast(0)
+                        )
+                        true
+                    }
+                    Key.LeftBracket -> {
+                        rate = (rate / 1.1f).coerceAtLeast(0.25f)
+                        player.controls().setRate(rate)
+                        true
+                    }
+                    Key.RightBracket -> {
+                        rate = (rate * 1.1f).coerceAtMost(3f)
+                        player.controls().setRate(rate)
+                        true
+                    }
+                    Key.MediaStop -> { player.controls().pause(); true }
+                    else -> false
+                }
+            }
             .pointerHoverIcon(if (controlsVisible) PointerIcon.Default else blankCursor)
             .pointerInput(Unit) {
                 var lastPosition = Offset.Unspecified
@@ -339,6 +424,36 @@ fun DesktopMediaPlayer(
 
         if (buffering && !finished) {
             CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
+        }
+
+        vlcResumedNoticeMs?.let { resumedAt ->
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), CircleShape)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(
+                        DesktopRes.string.player_resumed_at,
+                        com.drdisagree.teledrive.presentation.common.Formatters
+                            .duration(resumedAt)
+                    ),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                TextButton(onClick = {
+                    PlaybackPositions.clear(resumeIdentity)
+                    player.controls().setTime(0)
+                    vlcResumedNoticeMs = null
+                }) {
+                    Text(
+                        stringResource(DesktopRes.string.player_restart),
+                        color = Color.White
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(

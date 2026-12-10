@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
@@ -90,6 +91,9 @@ import com.drdisagree.teledrive.desktop.resources.player_shaders_drop_hint
 import com.drdisagree.teledrive.desktop.resources.player_shaders_missing
 import com.drdisagree.teledrive.desktop.resources.player_shaders_off
 import com.drdisagree.teledrive.desktop.resources.player_shuffle
+import com.drdisagree.teledrive.desktop.resources.player_restart
+import com.drdisagree.teledrive.desktop.resources.player_resumed_at
+import com.drdisagree.teledrive.desktop.resources.player_sleep_end_of_video
 import com.drdisagree.teledrive.desktop.resources.player_sleep_timer
 import com.drdisagree.teledrive.desktop.resources.player_starting
 import com.drdisagree.teledrive.desktop.resources.player_stats_overlay
@@ -150,6 +154,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -231,7 +236,8 @@ internal fun MpvVideoPlayer(
     backgroundPlayback: Boolean = false,
     onBackgroundPlaybackChange: (Boolean) -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit = {},
-    seekPreviewFile: File? = null
+    seekPreviewFile: File? = null,
+    resumeKey: String = ""
 ) {
     val lib = MpvPlayback.library() ?: return
     val engine = remember { MpvEngine(lib) }
@@ -266,7 +272,13 @@ internal fun MpvVideoPlayer(
     var showAspect by remember { mutableStateOf(false) }
     var showBrightness by remember { mutableStateOf(false) }
     var seekInterval by remember { mutableIntStateOf(PlayerSettings.seekIntervalSeconds) }
-    var sleepMinutes by remember { mutableIntStateOf(0) }
+    var sleepTimer by remember { mutableStateOf<SleepTimer>(SleepTimer.Off) }
+    var sleepDeadlineMs by remember { mutableLongStateOf(0L) }
+    var resumedNoticeMs by remember { mutableStateOf<Long?>(null) }
+    var resumeAppliedFor by remember { mutableStateOf<String?>(null) }
+    // Reclaim a background video of this same file (parity 141): its
+    // live position wins over the saved resume position.
+    val reclaimedPositionMs = remember(mrl) { VideoBackgroundSession.claim(mrl) }
     var languagesAppliedFor by remember { mutableStateOf<String?>(null) }
     var appearance by remember { mutableStateOf(SubtitleAppearanceStore.load()) }
     val focusRequester = remember { FocusRequester() }
@@ -325,10 +337,100 @@ internal fun MpvVideoPlayer(
         }
     }
 
+    fun resumeIdentity(forMrl: String): String =
+        if (forMrl == mrl && resumeKey.isNotBlank()) resumeKey else forMrl
+
+    val latestState by rememberUpdatedState(state)
+    val latestBackground by rememberUpdatedState(backgroundPlayback)
+    val latestIndex by rememberUpdatedState(currentIndex)
+    val latestSleep by rememberUpdatedState(sleepTimer)
+    val latestSleepDeadline by rememberUpdatedState(sleepDeadlineMs)
     DisposableEffect(Unit) {
         onDispose {
+            val leaving = latestState
+            val leavingMrl = playlist.getOrElse(latestIndex) { mrl }
+            if (leaving.positionMs > 0) {
+                PlaybackPositions.save(
+                    resumeIdentity(leavingMrl),
+                    leaving.positionMs,
+                    leaving.durationMs
+                )
+            }
+            // Background playback (parity 141): leaving with the
+            // toggle on hands the video to the background session,
+            // which keeps it playing; otherwise the pipeline ends.
+            if (latestBackground && !leaving.ended && !leaving.failed &&
+                leaving.positionMs > 0
+            ) {
+                VideoBackgroundSession.park(
+                    ParkedVideo(
+                        title = title,
+                        playlist = playlist,
+                        index = latestIndex,
+                        positionMs = leaving.positionMs,
+                        volume = volumeUi,
+                        rate = leaving.rate,
+                        resumeKey = resumeIdentity(leavingMrl),
+                        sleepTimer = latestSleep,
+                        sleepDeadlineMs = latestSleepDeadline
+                    )
+                )
+            }
             engine.destroy()
             ScreenAwake.keepAwake(false)
+        }
+    }
+    // Media keys reach this player while it is on screen (parity 156).
+    DisposableEffect(engine) {
+        val unregister = MediaKeyHub.register(
+            engine,
+            MediaKeyHub.Handlers(
+                onPlayPause = {
+                    engine.setPaused(latestState.playing)
+                },
+                onNext = {
+                    if (latestIndex < playlist.lastIndex) currentIndex = latestIndex + 1
+                },
+                onPrevious = {
+                    if (latestIndex > 0) currentIndex = latestIndex - 1
+                },
+                onStop = { engine.setPaused(true) }
+            )
+        )
+        onDispose { unregister() }
+    }
+    // Persist the position as it moves (parity 145), throttled.
+    var lastSavedPositionMs by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(state.positionMs, currentMrl) {
+        if (state.positionMs > 0 &&
+            kotlin.math.abs(state.positionMs - lastSavedPositionMs) >= 5_000L
+        ) {
+            lastSavedPositionMs = state.positionMs
+            PlaybackPositions.save(
+                resumeIdentity(currentMrl),
+                state.positionMs,
+                state.durationMs
+            )
+        }
+    }
+    // Resume on open (parity 145): reclaim position first, then the
+    // saved one; the restart offer rides along.
+    LaunchedEffect(currentMrl, state.durationMs) {
+        if (state.durationMs <= 0L || resumeAppliedFor == currentMrl) {
+            return@LaunchedEffect
+        }
+        resumeAppliedFor = currentMrl
+        val target = (if (currentMrl == mrl) reclaimedPositionMs else null)
+            ?: PlaybackPositions.load(resumeIdentity(currentMrl))
+        if (target != null && target in 1 until state.durationMs) {
+            engine.seekTo(target)
+            resumedNoticeMs = target
+        }
+    }
+    LaunchedEffect(resumedNoticeMs) {
+        if (resumedNoticeMs != null) {
+            delay(10_000L)
+            resumedNoticeMs = null
         }
     }
     LaunchedEffect(Unit) {
@@ -365,22 +467,33 @@ internal fun MpvVideoPlayer(
         if (!volumeTouched) volumeUi = state.volume
     }
     LaunchedEffect(shuffle) { order.shuffle = shuffle }
-    LaunchedEffect(repeatMode) {
+    LaunchedEffect(repeatMode, sleepTimer) {
         order.repeatMode = repeatMode
-        engine.setLoopFile(repeatMode == RepeatMode.ONE)
+        engine.setLoopFile(
+            repeatMode == RepeatMode.ONE && sleepTimer != SleepTimer.EndOfTrack
+        )
     }
+    val latestSleepTimer by rememberUpdatedState(sleepTimer)
     DisposableEffect(engine) {
         engine.onEnded = {
-            if (repeatMode != RepeatMode.ONE) {
-                order.onEnded(currentIndex)?.let { next -> currentIndex = next }
+            when {
+                latestSleepTimer == SleepTimer.EndOfTrack -> {
+                    sleepTimer = SleepTimer.Off
+                    engine.setPaused(true)
+                }
+                repeatMode != RepeatMode.ONE ->
+                    order.onEnded(currentIndex)?.let { next -> currentIndex = next }
             }
         }
         onDispose { engine.onEnded = null }
     }
-    LaunchedEffect(sleepMinutes) {
-        if (sleepMinutes > 0) {
-            delay(sleepMinutes * 60_000L)
+    LaunchedEffect(sleepTimer) {
+        val timer = sleepTimer
+        if (timer is SleepTimer.Minutes) {
+            sleepDeadlineMs = System.currentTimeMillis() + timer.minutes * 60_000L
+            delay(timer.minutes * 60_000L)
             engine.setPaused(true)
+            sleepTimer = SleepTimer.Off
         }
     }
     DisposableEffect(state.playing) {
@@ -448,6 +561,34 @@ internal fun MpvVideoPlayer(
                     Key.L -> { engine.seekBy(seekInterval * 1000L); interactionTick++; true }
                     Key.M -> { engine.setMuted(!state.muted); true }
                     Key.F -> { fullscreen?.toggle(); true }
+                    Key.Plus, Key.Equals, Key.NumPadAdd -> {
+                        val next = (volumeUi + 5).coerceAtMost(150)
+                        volumeUi = next; volumeTouched = true; engine.setVolume(next)
+                        PlayerSettings.videoVolume = next; interactionTick++; true
+                    }
+                    Key.Minus, Key.NumPadSubtract -> {
+                        val next = (volumeUi - 5).coerceAtLeast(0)
+                        volumeUi = next; volumeTouched = true; engine.setVolume(next)
+                        PlayerSettings.videoVolume = next; interactionTick++; true
+                    }
+                    Key.LeftBracket -> {
+                        engine.setRate((state.rate / 1.1f).coerceAtLeast(0.25f))
+                        interactionTick++; true
+                    }
+                    Key.RightBracket -> {
+                        engine.setRate((state.rate * 1.1f).coerceAtMost(3f))
+                        interactionTick++; true
+                    }
+                    Key.MediaPlayPause -> { togglePlay(); true }
+                    Key.MediaNext -> {
+                        if (currentIndex < playlist.lastIndex) currentIndex++
+                        true
+                    }
+                    Key.MediaPrevious -> {
+                        if (currentIndex > 0) currentIndex--
+                        true
+                    }
+                    Key.MediaStop -> { engine.setPaused(true); true }
                     Key.R -> {
                         videoRotate = (videoRotate +
                             if (event.isShiftPressed) 270 else 90) % 360
@@ -522,6 +663,39 @@ internal fun MpvVideoPlayer(
                     .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             )
+        }
+
+        resumedNoticeMs?.let { resumedAt ->
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(
+                        Res.string.player_resumed_at,
+                        Formatters.duration(resumedAt)
+                    ),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                TextButton(onClick = {
+                    PlaybackPositions.clear(resumeIdentity(currentMrl))
+                    engine.seekTo(0)
+                    resumedNoticeMs = null
+                }) {
+                    Text(stringResource(Res.string.player_restart), color = Color.White)
+                }
+                IconButton(onClick = { resumedNoticeMs = null }) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(Res.string.player_close),
+                        tint = Color.White
+                    )
+                }
+            }
         }
 
         AnimatedVisibility(
@@ -923,8 +1097,8 @@ internal fun MpvVideoPlayer(
                     seekInterval = value
                     PlayerSettings.seekIntervalSeconds = value
                 },
-                sleepMinutes = sleepMinutes,
-                onSleepMinutes = { sleepMinutes = it },
+                sleepTimer = sleepTimer,
+                onSleepTimer = { sleepTimer = it },
                 backgroundPlayback = backgroundPlayback,
                 onBackgroundPlaybackChange = onBackgroundPlaybackChange,
                 controlsAutoHideSeconds = controlsAutoHideSeconds,
@@ -1148,8 +1322,8 @@ private fun SettingsPanel(
     state: com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlaybackState,
     seekInterval: Int,
     onSeekInterval: (Int) -> Unit,
-    sleepMinutes: Int,
-    onSleepMinutes: (Int) -> Unit,
+    sleepTimer: SleepTimer,
+    onSleepTimer: (SleepTimer) -> Unit,
     backgroundPlayback: Boolean,
     onBackgroundPlaybackChange: (Boolean) -> Unit,
     controlsAutoHideSeconds: Int,
@@ -1187,11 +1361,25 @@ private fun SettingsPanel(
                     }
                     Text(stringResource(Res.string.player_sleep_timer), color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 15, 30, 45, 60).forEach { minutes ->
+                        SleepTimer.CHOICES.forEach { choice ->
                             FilterChip(
-                                selected = sleepMinutes == minutes,
-                                onClick = { onSleepMinutes(minutes) },
-                                label = { Text(if (minutes == 0) stringResource(Res.string.player_off) else stringResource(Res.string.player_minutes_value, minutes)) }
+                                selected = sleepTimer == choice,
+                                onClick = { onSleepTimer(choice) },
+                                label = {
+                                    Text(
+                                        when (choice) {
+                                            SleepTimer.Off ->
+                                                stringResource(Res.string.player_off)
+                                            is SleepTimer.Minutes -> stringResource(
+                                                Res.string.player_minutes_value,
+                                                choice.minutes
+                                            )
+                                            SleepTimer.EndOfTrack -> stringResource(
+                                                Res.string.player_sleep_end_of_video
+                                            )
+                                        }
+                                    )
+                                }
                             )
                         }
                     }

@@ -93,6 +93,64 @@ class ShortcutBindingsTest {
     }
 
     @Test
+    fun `custom commands round trip and bind keys like built-ins`() {
+        val custom = listOf(
+            CustomCommand(
+                id = "custom-abc",
+                name = "Movies\t2026",
+                operationId = ShortcutCatalog.NAV_FILES,
+                targetFolderId = "folder-1",
+                targetFolderName = "Movies"
+            ),
+            CustomCommand(
+                id = "custom-def",
+                name = "Pause everything",
+                operationId = ShortcutCatalog.TRANSFERS_PAUSE_ALL
+            )
+        )
+        assertEquals(custom, CustomCommands.decode(CustomCommands.encode(custom)))
+
+        var encoded = ShortcutCatalog.withAddedBinding(
+            "", "custom-abc", KeyChord("M", ctrl = true, alt = true), custom
+        )
+        encoded = ShortcutCatalog.withAddedBinding(
+            encoded, ShortcutCatalog.NEW_TAB, KeyChord("M", ctrl = true, alt = true), custom
+        )
+        val effective = ShortcutCatalog.effective(encoded, custom)
+        assertEquals(
+            listOf(KeyChord("M", ctrl = true, alt = true)),
+            effective["custom-abc"]
+        )
+        assertEquals(emptyList<KeyChord>(), effective["custom-def"])
+        // The built-in 23 are untouched by custom bindings.
+        assertEquals(23, ShortcutCatalog.commands.size)
+        assertEquals(
+            listOf(KeyChord("K", ctrl = true)),
+            effective[ShortcutCatalog.OPEN_PALETTE]
+        )
+        // Conflict detection sees custom commands too.
+        val conflicts = ShortcutCatalog.conflicts(effective)
+        assertTrue("custom-abc" in conflicts[KeyChord("M", ctrl = true, alt = true)].orEmpty())
+
+        encoded = ShortcutCatalog.withRemovedBinding(
+            encoded, "custom-abc", KeyChord("M", ctrl = true, alt = true), custom
+        )
+        assertEquals(
+            emptyList<KeyChord>(),
+            ShortcutCatalog.effective(encoded, custom)["custom-abc"]
+        )
+    }
+
+    @Test
+    fun `custom commands with unknown operations are dropped`() {
+        val decoded = CustomCommands.decode(
+            "custom-x\tBad\tno-such-operation\t\t\n" +
+                "custom-y\tGood\t${ShortcutCatalog.NAV_HOME}\t\t"
+        )
+        assertEquals(listOf("custom-y"), decoded.map { it.id })
+    }
+
+    @Test
     fun `unknown commands and malformed lines are ignored`() {
         val decoded = ShortcutCatalog.decodeOverrides("nope=Ctrl+K\nopen-palette=Ctrl+O\nbroken")
         assertEquals(listOf(KeyChord("O", ctrl = true)), decoded[ShortcutCatalog.OPEN_PALETTE])

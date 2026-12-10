@@ -124,6 +124,7 @@ import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
+import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
@@ -586,7 +587,11 @@ private fun DirectLookPane(
                 // a song the audio service is playing keeps its stream.
                 val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
                         AudioPlaybackService.instance.isPlayingFile(file.id)
-                if (!keepAudioStream) {
+                // Background video (parity 141) likewise keeps its
+                // stream: the background session reloads the same
+                // served address when this pane leaves.
+                val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
+                if (!keepAudioStream && !keepVideoStream) {
                     acquired.onRelease { streamServer.shutdownActive() }
                 }
             }
@@ -853,6 +858,11 @@ private fun DirectLookPane(
                     }
                 }
             }
+
+            is PreviewContent.Apk -> ApkPreview(
+                content = current,
+                fallbackName = effectiveFile.name
+            )
 
             is PreviewContent.RequiresDownload -> DownloadState(
                 sizeBytes = current.sizeBytes,

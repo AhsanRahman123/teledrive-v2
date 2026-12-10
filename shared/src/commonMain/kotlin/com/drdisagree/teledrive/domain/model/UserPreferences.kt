@@ -93,6 +93,9 @@ data class UserPreferences(
     /** Shortcut overrides (Part 2), encoded by [ShortcutCatalog]. */
     val shortcutOverrides: String = "",
 
+    /** User-defined commands (parity 287), encoded by [CustomCommands]. */
+    val customCommands: String = "",
+
     /** Favourite folder order + display aliases (Part 10.2), encoded by [FavouritePresentation]. */
     val favoritePresentation: String = "",
     /** Files context-menu order + hidden entries, encoded by ContextMenuConfig (Part 11.1). */

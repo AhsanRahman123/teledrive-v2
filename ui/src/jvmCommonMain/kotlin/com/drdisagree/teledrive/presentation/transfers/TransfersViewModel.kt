@@ -116,6 +116,12 @@ class TransfersViewModel(
     fun moveDownloadToTop(id: String) =
         launch { transferRepository.moveDownloadToTop(id) }
 
+    fun reorderTransfers(orderedIds: List<String>, incoming: Boolean) =
+        launch { transferRepository.reorderTransfers(orderedIds, incoming) }
+
+    fun moveTransferToTop(id: String) =
+        launch { transferRepository.moveTransferToTop(id) }
+
     fun pauseSelected(ids: List<String>) = launch { ids.forEach { transferRepository.pause(it) } }
 
     fun resumeSelected(ids: List<String>) = launch { ids.forEach { transferRepository.resume(it) } }

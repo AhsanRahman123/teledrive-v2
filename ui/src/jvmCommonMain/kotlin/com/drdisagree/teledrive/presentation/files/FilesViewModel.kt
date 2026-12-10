@@ -31,6 +31,7 @@ import com.drdisagree.teledrive.domain.model.FolderViewMemory
 import com.drdisagree.teledrive.domain.model.FolderViewState
 import com.drdisagree.teledrive.domain.model.KeyChord
 import com.drdisagree.teledrive.domain.model.NameConflicts
+import com.drdisagree.teledrive.domain.model.CustomCommands
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
@@ -1058,7 +1059,12 @@ class FilesViewModel(
     /** The shortcut registry in force, for the Files key dispatch (Part 2). */
     val shortcutBindings: StateFlow<Map<String, List<KeyChord>>> =
         settingsRepository.preferences
-            .map { ShortcutCatalog.effective(it.shortcutOverrides) }
+            .map {
+                ShortcutCatalog.effective(
+                    it.shortcutOverrides,
+                    CustomCommands.decode(it.customCommands)
+                )
+            }
             .stateIn(
                 viewModelScope,
                 SharingStarted.Eagerly,
