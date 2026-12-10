@@ -66,6 +66,8 @@ data class UserPreferences(
     val failureNotifications: Boolean = true,
 
     val transferConcurrency: Int = 2,
+    /** Transfers screen sort (STATUS/PRIORITY/LARGEST/SMALLEST/NEWEST/OLDEST/NAME). */
+    val transfersSortOrder: String = "STATUS",
     val transferRetryCount: Int = 3,
     val allowMeteredTransfers: Boolean = true,
     val debugLogging: Boolean = false,

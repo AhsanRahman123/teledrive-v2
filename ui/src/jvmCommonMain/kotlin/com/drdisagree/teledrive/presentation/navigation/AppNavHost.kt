@@ -163,7 +163,10 @@ fun AppNavHost(
             )
         }
         composable<Route.Transfers> {
-            TransfersScreen(onBack = { navController.popBackStackOnce() })
+            TransfersScreen(
+                onBack = { navController.popBackStackOnce() },
+                onOpenFile = { id -> navController.navigateOnce(Route.Preview(id)) }
+            )
         }
         composable<Route.TaggedItems> {
             TaggedItemsScreen(

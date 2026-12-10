@@ -48,5 +48,13 @@ interface TransferRepository {
 
     suspend fun clearFinished()
 
+    /** Row-menu priority step; incoming transfers move within the saved queue order. */
+    suspend fun setPriority(id: String, priority: Int) = Unit
+
+    /** Persist a drag-reordered incoming queue (ids in the new claim order). */
+    suspend fun reorderDownloads(orderedIds: List<String>) = Unit
+
+    suspend fun moveDownloadToTop(id: String) = Unit
+
     suspend fun recoverOrphanedTransfers()
 }
