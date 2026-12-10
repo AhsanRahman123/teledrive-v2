@@ -45,7 +45,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -162,6 +161,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private enum class AudioPanel { NONE, LYRICS, QUEUE, EFFECTS }
 
@@ -492,7 +492,9 @@ internal fun MpvAudioPlayer(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { service.setMuted(!engineState.muted) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_volume),
+                    onClick = { service.setMuted(!engineState.muted) }) {
                     Icon(
                         imageVector = if (engineState.muted || volumeUi == 0) {
                             Icons.AutoMirrored.Filled.VolumeOff
@@ -518,34 +520,48 @@ internal fun MpvAudioPlayer(
                     modifier = Modifier.width(44.dp)
                 )
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { service.previous() }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_previous),
+                    onClick = { service.previous() }) {
                     Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
                 }
-                IconButton(onClick = { service.seekBy(-seekStepMs) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_back),
+                    onClick = { service.seekBy(-seekStepMs) }) {
                     Icon(Icons.Filled.Replay10, contentDescription = stringResource(Res.string.player_back))
                 }
-                IconButton(onClick = togglePlay) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_play_pause),
+                    onClick = togglePlay) {
                     Icon(
                         imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = stringResource(Res.string.player_play_pause),
                         modifier = Modifier.size(36.dp)
                     )
                 }
-                IconButton(onClick = { service.seekBy(seekStepMs) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_forward),
+                    onClick = { service.seekBy(seekStepMs) }) {
                     Icon(Icons.Filled.Forward10, contentDescription = stringResource(Res.string.player_forward))
                 }
-                IconButton(onClick = { service.next() }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_next),
+                    onClick = { service.next() }) {
                     Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
                 }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { service.setShuffle(!session.shuffle) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_shuffle),
+                    onClick = { service.setShuffle(!session.shuffle) }) {
                     Icon(
                         Icons.Filled.Shuffle, contentDescription = stringResource(Res.string.player_shuffle),
                         tint = if (session.shuffle) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = { service.cycleRepeatMode() }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_repeat, session.repeatMode),
+                    onClick = { service.cycleRepeatMode() }) {
                     Icon(
                         imageVector = if (session.repeatMode == RepeatMode.ONE) {
                             Icons.Filled.RepeatOne
@@ -578,7 +594,9 @@ internal fun MpvAudioPlayer(
                         }
                     }
                 }
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_lyrics),
+                    onClick = {
                     panel = if (panel == AudioPanel.LYRICS) AudioPanel.NONE else AudioPanel.LYRICS
                 }) {
                     Icon(
@@ -587,7 +605,9 @@ internal fun MpvAudioPlayer(
                         else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_queue),
+                    onClick = {
                     panel = if (panel == AudioPanel.QUEUE) AudioPanel.NONE else AudioPanel.QUEUE
                 }) {
                     Icon(
@@ -596,7 +616,9 @@ internal fun MpvAudioPlayer(
                         else MaterialTheme.colorScheme.onSurface
                     )
                 }
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_effects_karaoke),
+                    onClick = {
                     panel = if (panel == AudioPanel.EFFECTS) AudioPanel.NONE else AudioPanel.EFFECTS
                 }) {
                     Icon(
@@ -685,7 +707,9 @@ private fun LyricsPanel(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(Res.string.player_lyrics), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onOpenEditor) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_lyrics_improve),
+                onClick = onOpenEditor) {
                 Icon(Icons.Filled.Edit, contentDescription = stringResource(Res.string.player_lyrics_improve))
             }
         }
@@ -705,13 +729,17 @@ private fun LyricsPanel(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { onNudge(-100) }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_earlier),
+                onClick = { onNudge(-100) }) {
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_earlier))
             }
             TextButton(onClick = onResetNudge) {
                 Text("%+.2f s".format(nudgeMs / 1000.0))
             }
-            IconButton(onClick = { onNudge(100) }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_later),
+                onClick = { onNudge(100) }) {
                 Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_later))
             }
         }
@@ -888,13 +916,19 @@ private fun QueuePanel(
                             )
                         }
                     }
-                    IconButton(onClick = { service.moveItem(index, index - 1) }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_move_up),
+                        onClick = { service.moveItem(index, index - 1) }) {
                         Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_move_up))
                     }
-                    IconButton(onClick = { service.moveItem(index, index + 1) }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_move_down),
+                        onClick = { service.moveItem(index, index + 1) }) {
                         Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_move_down))
                     }
-                    IconButton(onClick = { service.removeItem(index) }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_remove_from_queue),
+                        onClick = { service.removeItem(index) }) {
                         Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_remove_from_queue))
                     }
                 }
@@ -998,7 +1032,9 @@ private fun EffectsPanel(
                     label = { Text(name) },
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_delete_preset, name),
+                    onClick = {
                     presetStore.delete(name)
                     savedPresets = presetStore.all()
                 }) {

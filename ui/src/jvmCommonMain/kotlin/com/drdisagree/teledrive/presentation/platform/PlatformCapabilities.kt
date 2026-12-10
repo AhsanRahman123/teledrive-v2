@@ -36,6 +36,12 @@ interface PlatformCapabilities {
      * menu offers each explicitly via the ExplicitPickers locals.
      */
     val supportsExplicitPickerChoice: Boolean get() = false
+
+    /** App lock unlocks with an in-app PIN/password instead of a device gate (desktop). */
+    val appLockUsesPin: Boolean get() = false
+
+    /** The OS reports metered connections, so a Wi-Fi-only transfer gate can engage. */
+    val supportsMeteredTransferGate: Boolean get() = true
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {

@@ -403,7 +403,8 @@ class SettingsViewModel(
                     "Stream before download" to prefs.streamBeforeDownload.toString(),
                     "Background playback" to prefs.backgroundPlayback.toString(),
                     "Search ranks frequent first" to prefs.searchRankFrequentFirst.toString(),
-                    "Transfer concurrency" to prefs.transferConcurrency.toString()
+                    "Upload concurrency" to prefs.uploadConcurrency.toString(),
+                    "Download concurrency" to prefs.downloadConcurrency.toString()
                 )
             )
         }

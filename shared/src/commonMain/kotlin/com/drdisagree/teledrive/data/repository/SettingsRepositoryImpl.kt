@@ -107,6 +107,7 @@ class SettingsRepositoryImpl(
             blockScreenCapture = this[PreferenceKeys.BLOCK_SCREEN_CAPTURE]
                 ?: defaults.blockScreenCapture,
             appLockEnabled = this[PreferenceKeys.APP_LOCK_ENABLED] ?: defaults.appLockEnabled,
+            appLockPinHash = this[PreferenceKeys.APP_LOCK_PIN_HASH] ?: defaults.appLockPinHash,
             autoLockTimeoutMinutes = this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES]
                 ?: defaults.autoLockTimeoutMinutes,
             encryptFiles = this[PreferenceKeys.ENCRYPT_FILES] ?: defaults.encryptFiles,
@@ -199,6 +200,14 @@ class SettingsRepositoryImpl(
                 ?: defaults.showTransferWidget,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
+            // Migration: installs from before the split have only the
+            // combined limit; both directions inherit it until changed.
+            uploadConcurrency = this[PreferenceKeys.UPLOAD_CONCURRENCY]
+                ?: this[PreferenceKeys.TRANSFER_CONCURRENCY]
+                ?: defaults.uploadConcurrency,
+            downloadConcurrency = this[PreferenceKeys.DOWNLOAD_CONCURRENCY]
+                ?: this[PreferenceKeys.TRANSFER_CONCURRENCY]
+                ?: defaults.downloadConcurrency,
             transfersSortOrder = this[PreferenceKeys.TRANSFERS_SORT_ORDER]
                 ?: defaults.transfersSortOrder,
             transferRetryCount = this[PreferenceKeys.TRANSFER_RETRY_COUNT]
@@ -240,6 +249,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.TRASH_AUTO_CLEAR_DAYS] = prefs.trashAutoClearDays
         this[PreferenceKeys.BLOCK_SCREEN_CAPTURE] = prefs.blockScreenCapture
         this[PreferenceKeys.APP_LOCK_ENABLED] = prefs.appLockEnabled
+        this[PreferenceKeys.APP_LOCK_PIN_HASH] = prefs.appLockPinHash
         this[PreferenceKeys.AUTO_LOCK_TIMEOUT_MINUTES] = prefs.autoLockTimeoutMinutes
         this[PreferenceKeys.ENCRYPT_FILES] = prefs.encryptFiles
         this[PreferenceKeys.DELETE_AFTER_UPLOAD] = prefs.deleteAfterUpload
@@ -285,7 +295,12 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.FAILURE_NOTIFICATIONS] = prefs.failureNotifications
         this[PreferenceKeys.TRANSFER_NOTIFICATIONS] = prefs.transferNotifications
         this[PreferenceKeys.SHOW_TRANSFER_WIDGET] = prefs.showTransferWidget
-        this[PreferenceKeys.TRANSFER_CONCURRENCY] = prefs.transferConcurrency
+        // Keep the legacy key in step (the larger direction) so an older
+        // build reading this store still gets a sane combined limit.
+        this[PreferenceKeys.TRANSFER_CONCURRENCY] =
+            maxOf(prefs.uploadConcurrency, prefs.downloadConcurrency)
+        this[PreferenceKeys.UPLOAD_CONCURRENCY] = prefs.uploadConcurrency
+        this[PreferenceKeys.DOWNLOAD_CONCURRENCY] = prefs.downloadConcurrency
         this[PreferenceKeys.TRANSFERS_SORT_ORDER] = prefs.transfersSortOrder
         this[PreferenceKeys.TRANSFER_RETRY_COUNT] = prefs.transferRetryCount
         this[PreferenceKeys.ALLOW_METERED_TRANSFERS] = prefs.allowMeteredTransfers

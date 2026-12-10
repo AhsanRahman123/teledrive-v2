@@ -25,7 +25,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -98,6 +97,7 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import org.jetbrains.compose.resources.stringResource
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * The archive as a virtual folder (spec §9.1): navigate inside it, open
@@ -318,7 +318,9 @@ private fun ArchiveHeader(
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (state.query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { state.updateQuery("") }) {
+                        TooltipIconButton(
+                            tooltip = stringResource( DesktopRes.string.archive_search_clear ),
+                            onClick = { state.updateQuery("") }) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(
@@ -358,7 +360,9 @@ private fun ArchiveHeader(
 private fun ArchiveSortMenu(state: ArchiveBrowserState) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }) {
+        TooltipIconButton(
+            tooltip = stringResource(DesktopRes.string.archive_sort),
+            onClick = { expanded = true }) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Sort,
                 contentDescription = stringResource(DesktopRes.string.archive_sort)
@@ -494,7 +498,9 @@ private fun ArchiveEntryRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp)
         )
-        IconButton(onClick = onExtract) {
+        TooltipIconButton(
+            tooltip = stringResource(DesktopRes.string.archive_extract_entry),
+            onClick = onExtract) {
             Icon(
                 imageVector = Icons.Filled.Download,
                 contentDescription = stringResource(DesktopRes.string.archive_extract_entry)

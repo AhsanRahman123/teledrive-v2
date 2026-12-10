@@ -14,5 +14,7 @@ data class AppUiState(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val dynamicColor: Boolean = true,
     val compactLayout: Boolean = false,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    /** Salted app-lock PIN hash (desktop); empty when no PIN is set. */
+    val appLockPinHash: String = ""
 )

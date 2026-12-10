@@ -43,7 +43,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -135,6 +134,7 @@ import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
@@ -142,6 +142,7 @@ import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
@@ -155,6 +156,9 @@ import com.drdisagree.teledrive.resources.common_free_space
 import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_rename_file
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.files_share_copied
+import com.drdisagree.teledrive.resources.files_share_needs_local
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
@@ -194,6 +198,7 @@ import java.awt.Desktop
 import java.io.File
 import kotlinx.coroutines.delay
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * Media never plays in the window; anything the shared resolver cannot render inline opens in the
@@ -295,7 +300,9 @@ fun DesktopPreviewScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_back),
+                        onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -304,14 +311,18 @@ fun DesktopPreviewScreen(
                 },
                 actions = {
                     file?.let { currentFile ->
-                        IconButton(onClick = { viewModel.showInfo(currentFile) }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.preview_file_info),
+                            onClick = { viewModel.showInfo(currentFile) }) {
                             Icon(
                                 Icons.Filled.Info,
                                 contentDescription = stringResource(Res.string.preview_file_info)
                             )
                         }
                         Box {
-                            IconButton(onClick = { showOverflow = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_actions),
+                                onClick = { showOverflow = true }) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = stringResource(Res.string.common_actions)
@@ -502,6 +513,8 @@ private fun PreviewOverflowMenu(
     onEditNote: (String, String) -> Unit
 ) {
     val fileRevealer = LocalFileRevealer.current
+    val fileSharer = LocalFileSharer.current
+    val shareTitle = stringResource(Res.string.common_share)
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -518,6 +531,28 @@ private fun PreviewOverflowMenu(
             }
         )
         val localPath = file.localPath
+        // Share copies the local file to the clipboard as a file list,
+        // ready to paste into Explorer or another app.
+        DropdownMenuItem(
+            text = { Text(stringResource(Res.string.common_share)) },
+            onClick = {
+                onDismiss()
+                if (localPath != null && File(localPath).exists()) {
+                    fileSharer.share(listOf(localPath), file.mimeType, shareTitle)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            getString(Res.string.files_share_copied)
+                        )
+                    }
+                } else {
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            getString(Res.string.files_share_needs_local)
+                        )
+                    }
+                }
+            }
+        )
         if (fileRevealer != null && localPath != null) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.files_show_in_file_manager)) },
@@ -663,10 +698,11 @@ private fun PreviewPagerButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    TooltipAnchor(tooltip = contentDescription, modifier = modifier) {
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.size(48.dp),
+        modifier = Modifier.size(48.dp),
         colors = IconButtonDefaults.filledIconButtonColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -674,6 +710,7 @@ private fun PreviewPagerButton(
         )
     ) {
         Icon(imageVector = icon, contentDescription = contentDescription)
+    }
     }
 }
 

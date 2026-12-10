@@ -205,6 +205,7 @@ import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.presentation.common.rememberPosition
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @Composable
 private fun DayHeaderRow(dayStartMillis: Long, modifier: Modifier = Modifier) {
@@ -281,6 +282,10 @@ private fun AlbumGrid(
     if (viewMode == ViewMode.LIST) {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val listKeyboard = rememberKeyboardCollection(listState)
+        DesktopVerticalScrollContainer(
+            state = listState,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -307,10 +312,15 @@ private fun AlbumGrid(
                 )
             }
         }
+        }
         return
     }
     val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
+    DesktopVerticalScrollContainer(
+        state = gridState,
+        modifier = Modifier.fillMaxSize()
+    ) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
@@ -339,6 +349,7 @@ private fun AlbumGrid(
                     .animateItem()
             )
         }
+    }
     }
 }
 
@@ -1229,7 +1240,11 @@ fun GalleryScreen(
                         description = stringResource(Res.string.gallery_photos_videos_appear_here)
                     )
 
-                    state.viewMode == ViewMode.LIST -> LazyColumn(
+                    state.viewMode == ViewMode.LIST -> DesktopVerticalScrollContainer(
+                        state = mediaListState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LazyColumn(
                         state = mediaListState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -1297,6 +1312,7 @@ fun GalleryScreen(
                                             )
                                             .onDesktopContextClick {
                                                 viewModel.selectForContext(file.id)
+                                                showSelectionOverflow = true
                                             }
                                     )
                                 }
@@ -1305,8 +1321,13 @@ fun GalleryScreen(
                             }
                         }
                     }
+                    }
 
-                    else -> LazyVerticalGrid(
+                    else -> DesktopVerticalScrollContainer(
+                        state = mediaGridState,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LazyVerticalGrid(
                         state = mediaGridState,
                         columns = GridCells.Fixed(state.gridSize),
                         modifier = Modifier
@@ -1385,6 +1406,7 @@ fun GalleryScreen(
                                             )
                                             .onDesktopContextClick {
                                                 viewModel.selectForContext(file.id)
+                                                showSelectionOverflow = true
                                             }
                                     )
                                 }
@@ -1392,6 +1414,7 @@ fun GalleryScreen(
                                 null -> Unit
                             }
                         }
+                    }
                     }
                 }
             }

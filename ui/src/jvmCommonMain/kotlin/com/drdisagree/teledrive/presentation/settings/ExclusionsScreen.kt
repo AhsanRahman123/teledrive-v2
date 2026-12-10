@@ -35,7 +35,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -99,6 +98,7 @@ import com.drdisagree.teledrive.resources.settings_remove_exclusion
 import com.drdisagree.teledrive.resources.settings_skips_every_file_folder
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,7 +133,9 @@ fun ExclusionsScreen(
                 colors = liftedTopAppBarColors(lifted),
                 title = { Text(stringResource(Res.string.settings_exclusions)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_back),
+                        onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -208,7 +210,9 @@ fun ExclusionsScreen(
                         onCheckedChange = { viewModel.setEnabled(exclusion.id, it) },
                         modifier = actions.semantics { contentDescription = exclusionLabel }
                     )
-                    IconButton(onClick = { exclusionToRemove = exclusion }, modifier = actions) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.settings_remove),
+                        onClick = { exclusionToRemove = exclusion }, modifier = actions) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = stringResource(Res.string.settings_remove)

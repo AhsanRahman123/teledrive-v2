@@ -34,7 +34,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -131,7 +130,9 @@ fun FileSystemFolderPickerDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (parentPath != null) {
-                    IconButton(onClick = { currentPath = parentPath }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_one_level),
+                        onClick = { currentPath = parentPath }) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_one_level)
@@ -144,7 +145,9 @@ fun FileSystemFolderPickerDialog(
                     modifier = Modifier.weight(1f)
                 )
                 if (createSubfolder != null && resultState is FolderListResult.Success) {
-                    IconButton(onClick = { naming = true }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.files_new_folder),
+                        onClick = { naming = true }) {
                         Icon(
                             Icons.Filled.CreateNewFolder,
                             contentDescription = stringResource(Res.string.files_new_folder)

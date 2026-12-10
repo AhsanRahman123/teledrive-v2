@@ -28,7 +28,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -129,6 +128,7 @@ import java.io.File
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * Settings tools restored for parity (items 34-36): cache manager,
@@ -399,7 +399,9 @@ fun CacheManagerSection() {
                 selected = sort,
                 onSelect = { sort = it }
             )
-            IconButton(onClick = { reload() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_refresh),
+                onClick = { reload() }) {
                 Icon(
                     Icons.Filled.Refresh,
                     contentDescription = stringResource(Res.string.common_refresh)
@@ -722,7 +724,9 @@ fun StorageExplorerSection() {
                 selected = sort,
                 onSelect = { sort = it }
             )
-            IconButton(onClick = { reload() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_refresh),
+                onClick = { reload() }) {
                 Icon(
                     Icons.Filled.Refresh,
                     contentDescription = stringResource(Res.string.common_refresh)

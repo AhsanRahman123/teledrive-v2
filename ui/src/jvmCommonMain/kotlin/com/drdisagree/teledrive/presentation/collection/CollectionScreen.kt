@@ -37,7 +37,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -115,6 +114,9 @@ import com.drdisagree.teledrive.resources.files_view_grid
 import com.drdisagree.teledrive.resources.files_view_list
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.DesktopScrollEdgeControls
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -206,7 +208,8 @@ fun CollectionScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(
+                    TooltipIconButton(
+                        tooltip = if (selectionMode) stringResource(Res.string.common_clear_selection) else stringResource( Res.string.common_back ),
                         onClick = { if (selectionMode) viewModel.clearSelection() else onBack() }
                     ) {
                         Icon(
@@ -223,7 +226,9 @@ fun CollectionScreen(
                 },
                 actions = {
                     if (!selectionMode) {
-                        IconButton(onClick = onOpenSearch) {
+                        TooltipIconButton(
+                            tooltip = stringResource( Res.string.app_search_files ),
+                            onClick = onOpenSearch) {
                             Icon(
                                 Icons.Filled.Search,
                                 contentDescription = stringResource(
@@ -232,7 +237,9 @@ fun CollectionScreen(
                             )
                         }
                         Box {
-                            IconButton(onClick = { showSortMenu = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.files_sort),
+                                onClick = { showSortMenu = true }) {
                                 Icon(
                                     Icons.Filled.Sort,
                                     contentDescription = stringResource(Res.string.files_sort)
@@ -249,7 +256,9 @@ fun CollectionScreen(
                                 }
                             )
                         }
-                        IconButton(onClick = { gridView = !gridView }) {
+                        TooltipIconButton(
+                            tooltip = stringResource( if (gridView) Res.string.files_view_list else Res.string.files_view_grid ),
+                            onClick = { gridView = !gridView }) {
                             Icon(
                                 imageVector = if (gridView) {
                                     Icons.Filled.ViewList
@@ -268,7 +277,9 @@ fun CollectionScreen(
                         enter = fadeIn() + scaleIn(),
                         exit = fadeOut() + scaleOut()
                     ) {
-                        IconButton(onClick = viewModel::downloadMissing) {
+                        TooltipIconButton(
+                            tooltip = stringResource( Res.string.collection_offline_download_missing ),
+                            onClick = viewModel::downloadMissing) {
                             Icon(
                                 Icons.Filled.CloudDownload,
                                 contentDescription = stringResource(
@@ -278,7 +289,9 @@ fun CollectionScreen(
                         }
                     }
                     if (!selectionMode) {
-                        IconButton(onClick = viewModel::startSelectionMode) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_select),
+                            onClick = viewModel::startSelectionMode) {
                             Icon(
                                 Icons.Filled.CheckBoxOutlineBlank,
                                 contentDescription = stringResource(Res.string.common_select)
@@ -286,7 +299,8 @@ fun CollectionScreen(
                         }
                     }
                     if (selectionMode) {
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = if (allSelected) { stringResource(Res.string.common_deselect_all) } else { stringResource(Res.string.common_select_all) },
                             onClick = {
                                 if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
                             }
@@ -305,7 +319,8 @@ fun CollectionScreen(
                             )
                         }
                         if (selectionCount > 0) {
-                            if (viewModel.type.category == null) IconButton(
+                            if (viewModel.type.category == null) TooltipIconButton(
+                                                                     tooltip = stringResource( Res.string.collection_remove_from, stringResource(viewModel.type.titleRes) ),
                                 onClick = viewModel::removeFromCollection
                             ) {
                                 Icon(
@@ -316,7 +331,9 @@ fun CollectionScreen(
                                     )
                                 )
                             }
-                            IconButton(onClick = { confirmTrash = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_move_trash),
+                                onClick = { confirmTrash = true }) {
                                 Icon(
                                     Icons.Filled.Delete,
                                     contentDescription = stringResource(Res.string.common_move_trash)
@@ -325,7 +342,9 @@ fun CollectionScreen(
                         }
                         if (selectionCount > 0) {
                             Box {
-                                IconButton(onClick = { showSelectionOverflow = true }) {
+                                TooltipIconButton(
+                                    tooltip = stringResource( Res.string.common_actions ),
+                                    onClick = { showSelectionOverflow = true }) {
                                     Icon(
                                         Icons.Filled.MoreVert,
                                         contentDescription = stringResource(
@@ -573,6 +592,10 @@ fun CollectionScreen(
                 )
         ) {
         if (gridView) {
+            DesktopVerticalScrollContainer(
+                state = gridState,
+                modifier = Modifier.fillMaxSize()
+            ) {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(GRID_COLUMNS),
@@ -620,6 +643,7 @@ fun CollectionScreen(
                             )
                             .onDesktopContextClick {
                                 viewModel.selectFolderForContext(folder.id)
+                                showSelectionOverflow = true
                             }
                     )
                 }
@@ -654,9 +678,11 @@ fun CollectionScreen(
                             )
                             .onDesktopContextClick {
                                 viewModel.selectFileForContext(file.id)
+                                showSelectionOverflow = true
                             }
                     )
                 }
+            }
             }
             return@Scaffold
         }
@@ -699,7 +725,7 @@ fun CollectionScreen(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
-                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
+                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id); showSelectionOverflow = true }
                 )
             }
             items(
@@ -744,13 +770,17 @@ fun CollectionScreen(
                                 )
                             }
                         )
-                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .onDesktopContextClick { viewModel.selectFileForContext(file.id); showSelectionOverflow = true }
                 )
             }
         }
         DesktopVerticalScrollbar(
             state = listState,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
+        DesktopScrollEdgeControls(
+            state = listState,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )
         }
     }

@@ -42,7 +42,7 @@ fun TooltipAnchor(
 
 @Composable
 fun TooltipIconButton(
-    tooltip: String,
+    tooltip: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,

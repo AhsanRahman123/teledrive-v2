@@ -75,7 +75,6 @@ import com.drdisagree.teledrive.resources.keyboard_unassigned
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -188,7 +187,13 @@ import com.drdisagree.teledrive.resources.common_storage_channels
 import com.drdisagree.teledrive.resources.lock_timeout_labels
 import com.drdisagree.teledrive.resources.rebuild_indexed_files
 import com.drdisagree.teledrive.resources.settings_add_another_folder
+import com.drdisagree.teledrive.core.security.AppLockPin
+import com.drdisagree.teledrive.presentation.applock.AppLockPinDialog
 import com.drdisagree.teledrive.resources.settings_app_lock
+import com.drdisagree.teledrive.resources.settings_app_lock_change_pin
+import com.drdisagree.teledrive.resources.settings_app_lock_pin_summary
+import com.drdisagree.teledrive.resources.settings_app_lock_set_pin
+import com.drdisagree.teledrive.resources.settings_app_lock_turn_off_pin
 import com.drdisagree.teledrive.resources.settings_archived_shortcut
 import com.drdisagree.teledrive.resources.settings_auto_clear_trash
 import com.drdisagree.teledrive.resources.settings_auto_lock
@@ -238,7 +243,8 @@ import com.drdisagree.teledrive.resources.settings_log_telegram
 import com.drdisagree.teledrive.resources.settings_no_folders_selected
 import com.drdisagree.teledrive.resources.settings_no_recovery_passphrase
 import com.drdisagree.teledrive.resources.settings_only_charging
-import com.drdisagree.teledrive.resources.settings_parallel_transfers
+import com.drdisagree.teledrive.resources.settings_parallel_downloads
+import com.drdisagree.teledrive.resources.settings_parallel_uploads
 import com.drdisagree.teledrive.resources.settings_show_transfer_bubble
 import com.drdisagree.teledrive.resources.settings_show_transfer_bubble_subtitle
 import com.drdisagree.teledrive.resources.settings_transfer_notifications
@@ -345,6 +351,8 @@ import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.resources.settings_block_screenshots_app_lock
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -392,7 +400,9 @@ fun SettingsSectionScreen(
                 colors = liftedTopAppBarColors(lifted),
                 title = { Text(stringResource(section.titleRes)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_back),
+                        onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -429,10 +439,15 @@ fun SettingsSectionScreen(
             }
             return@Scaffold
         }
-        Column(
+        DesktopVerticalScrollContainer(
+            state = scrollState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
+        ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
                 .verticalScroll(scrollState)
         ) {
             Spacer(Modifier.height(8.dp))
@@ -509,6 +524,7 @@ fun SettingsSectionScreen(
                 }
             }
             Spacer(Modifier.height(24.dp + padding.calculateBottomPadding()))
+        }
         }
     }
 
@@ -1111,6 +1127,8 @@ private fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewModel
     val lockPromptTitle = stringResource(Res.string.settings_turn_off_app_lock)
     val lockPromptSubtitle = stringResource(Res.string.settings_confirm_removing_lock)
     var showLockTimeoutDialog by remember { mutableStateOf(false) }
+    // Desktop app lock: set/change/verify the PIN (see AppLockPinDialog).
+    var pinDialog by remember { mutableStateOf<PinDialogMode?>(null) }
     var showKeyBackupDialog by remember { mutableStateOf(false) }
     var showKeyRestoreDialog by remember { mutableStateOf(false) }
     val keyHint by viewModel.keyHint.collectAsStateWithLifecycle()
@@ -1170,17 +1188,68 @@ private fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewModel
     }
 
     val capabilities = LocalPlatformCapabilities.current
+    pinDialog?.let { mode ->
+        AppLockPinDialog(
+            title = stringResource(
+                when (mode) {
+                    PinDialogMode.SET_AND_ENABLE -> Res.string.settings_app_lock_set_pin
+                    PinDialogMode.CHANGE -> Res.string.settings_app_lock_change_pin
+                    PinDialogMode.VERIFY_DISABLE ->
+                        Res.string.settings_app_lock_turn_off_pin
+                }
+            ),
+            currentPinHash = if (mode == PinDialogMode.SET_AND_ENABLE) {
+                ""
+            } else {
+                prefs.appLockPinHash
+            },
+            setNewPin = mode != PinDialogMode.VERIFY_DISABLE,
+            onConfirmed = { pin ->
+                pinDialog = null
+                when (mode) {
+                    PinDialogMode.SET_AND_ENABLE -> viewModel.update {
+                        it.copy(
+                            appLockEnabled = true,
+                            appLockPinHash = AppLockPin.hash(pin)
+                        )
+                    }
+
+                    PinDialogMode.CHANGE -> viewModel.update {
+                        it.copy(appLockPinHash = AppLockPin.hash(pin))
+                    }
+
+                    PinDialogMode.VERIFY_DISABLE -> viewModel.update {
+                        it.copy(appLockEnabled = false)
+                    }
+                }
+            },
+            onDismiss = { pinDialog = null }
+        )
+    }
     SettingsGroup {
         add(visible = capabilities.supportsAppLock) {
             SettingsSwitchRow(
                 title = stringResource(Res.string.settings_app_lock),
-                subtitle = stringResource(Res.string.settings_require_fingerprint_screen_lock),
+                subtitle = stringResource(
+                    if (capabilities.appLockUsesPin) {
+                        Res.string.settings_app_lock_pin_summary
+                    } else {
+                        Res.string.settings_require_fingerprint_screen_lock
+                    }
+                ),
                 checked = prefs.appLockEnabled,
                 onChange = { value ->
-                    if (value) {
-                        viewModel.update { it.copy(appLockEnabled = true) }
-                    } else {
-                        deviceOwnerGate.require(
+                    when {
+                        value && capabilities.appLockUsesPin &&
+                            prefs.appLockPinHash.isEmpty() ->
+                            pinDialog = PinDialogMode.SET_AND_ENABLE
+
+                        value -> viewModel.update { it.copy(appLockEnabled = true) }
+                        capabilities.appLockUsesPin &&
+                            prefs.appLockPinHash.isNotEmpty() ->
+                            pinDialog = PinDialogMode.VERIFY_DISABLE
+
+                        else -> deviceOwnerGate.require(
                             title = lockPromptTitle,
                             subtitle = lockPromptSubtitle,
                             onDenied = { error ->
@@ -1191,6 +1260,15 @@ private fun SecuritySection(state: SettingsUiState, viewModel: SettingsViewModel
                         }
                     }
                 }
+            )
+        }
+        add(
+            visible = capabilities.supportsAppLock && capabilities.appLockUsesPin &&
+                prefs.appLockEnabled && prefs.appLockPinHash.isNotEmpty()
+        ) {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_app_lock_change_pin),
+                onClick = { pinDialog = PinDialogMode.CHANGE }
             )
         }
         add(visible = capabilities.supportsAppLock && prefs.appLockEnabled) {
@@ -1866,7 +1944,8 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
                                             text = chord.display(),
                                             style = MaterialTheme.typography.bodyMedium
                                         )
-                                        IconButton(
+                                        TooltipIconButton(
+                                            tooltip = stringResource(Res.string.keyboard_clear),
                                             onClick = {
                                                 viewModel.update { current ->
                                                     current.copy(
@@ -2023,11 +2102,21 @@ private fun AdvancedSection(
         }
         add {
             SettingsSliderRow(
-                title = stringResource(Res.string.settings_parallel_transfers),
-                value = prefs.transferConcurrency,
+                title = stringResource(Res.string.settings_parallel_uploads),
+                value = prefs.uploadConcurrency,
                 range = 1..6,
                 onChange = { value ->
-                    viewModel.update { it.copy(transferConcurrency = value) }
+                    viewModel.update { it.copy(uploadConcurrency = value) }
+                }
+            )
+        }
+        add {
+            SettingsSliderRow(
+                title = stringResource(Res.string.settings_parallel_downloads),
+                value = prefs.downloadConcurrency,
+                range = 1..6,
+                onChange = { value ->
+                    viewModel.update { it.copy(downloadConcurrency = value) }
                 }
             )
         }
@@ -2041,7 +2130,9 @@ private fun AdvancedSection(
                 }
             )
         }
-        add {
+        // Hidden where the OS cannot report a metered connection
+        // (desktop): the gate could never engage there.
+        add(visible = LocalPlatformCapabilities.current.supportsMeteredTransferGate) {
             SettingsSwitchRow(
                 title = stringResource(Res.string.settings_transfers_wi_fi_only),
                 subtitle = stringResource(Res.string.settings_transfers_wi_fi_only_summary),
@@ -2501,3 +2592,5 @@ private fun ContextMenuEntryRow(
         )
     }
 }
+
+private enum class PinDialogMode { SET_AND_ENABLE, CHANGE, VERIFY_DISABLE }

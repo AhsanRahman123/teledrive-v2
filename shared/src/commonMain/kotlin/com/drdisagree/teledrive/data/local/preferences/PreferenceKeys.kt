@@ -27,6 +27,7 @@ object PreferenceKeys {
 
     val BLOCK_SCREEN_CAPTURE = booleanPreferencesKey("block_screen_capture")
     val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+    val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
     val AUTO_LOCK_TIMEOUT_MINUTES = intPreferencesKey("auto_lock_timeout_minutes")
     val ENCRYPT_FILES = booleanPreferencesKey("encrypt_files")
     val DELETE_AFTER_UPLOAD = booleanPreferencesKey("delete_after_upload")
@@ -70,6 +71,8 @@ object PreferenceKeys {
     val SHOW_TRANSFER_WIDGET = booleanPreferencesKey("show_transfer_widget")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
+    val UPLOAD_CONCURRENCY = intPreferencesKey("upload_concurrency")
+    val DOWNLOAD_CONCURRENCY = intPreferencesKey("download_concurrency")
     val TRANSFERS_SORT_ORDER = stringPreferencesKey("transfers_sort_order")
     val TRANSFER_RETRY_COUNT = intPreferencesKey("transfer_retry_count")
     val ALLOW_METERED_TRANSFERS = booleanPreferencesKey("allow_metered_transfers")

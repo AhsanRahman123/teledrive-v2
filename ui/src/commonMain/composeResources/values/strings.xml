@@ -178,6 +178,7 @@
     <string name="common_select">Select</string>
     <string name="common_selection_count">%1$d selected</string>
     <string name="common_share">Share</string>
+    <string name="files_share_copied">Copied to the clipboard — paste it into Explorer or another app</string>
     <string name="common_storage_channels">Storage channels</string>
     <string name="common_try_again">Try again</string>
     <string name="common_upload">Upload</string>
@@ -193,6 +194,18 @@
     <string name="lock_screen_title">TeleDrive is locked</string>
     <string name="lock_too_many_attempts">Too many attempts. Try again later.</string>
     <string name="lock_unlock">Unlock</string>
+    <string name="lock_pin_hint">PIN or password</string>
+    <string name="lock_pin_wrong">Wrong PIN or password</string>
+    <string name="lock_pin_not_set">No PIN is set yet. Unlock and set one in Settings &gt; Privacy.</string>
+    <string name="settings_app_lock_pin_summary">Require a PIN or password to open the app</string>
+    <string name="settings_app_lock_set_pin">Set app lock PIN</string>
+    <string name="settings_app_lock_change_pin">Change app lock PIN</string>
+    <string name="settings_app_lock_current_pin">Current PIN or password</string>
+    <string name="settings_app_lock_new_pin">New PIN or password (at least 4 characters)</string>
+    <string name="settings_app_lock_confirm_pin">Repeat new PIN or password</string>
+    <string name="settings_app_lock_pin_mismatch">The new PIN entries do not match</string>
+    <string name="settings_app_lock_pin_too_short">Use at least 4 characters</string>
+    <string name="settings_app_lock_turn_off_pin">Enter your PIN or password to turn off app lock</string>
     <string name="session_broken_action">Sign in again</string>
     <string name="session_broken_message">This device can no longer read its saved Telegram session. It usually happens after restoring a backup onto another device or changing the screen lock. Your files are safe in the channel. Sign in again to reach them.</string>
     <string name="session_broken_title">Session unreadable</string>
@@ -402,6 +415,8 @@
     <string name="files_import_uploading_copied">Uploading %1$d, copied %2$d already in Telegram</string>
     <string name="files_import_uploading_duplicates">Uploading %1$d, %2$d already in your drive</string>
     <string name="files_import_uploading_failed">Uploading %1$d, %2$d failed</string>
+    <string name="files_import_summary_with_failures">%1$s. Failed: %2$s</string>
+    <string name="files_import_summary_with_more_failures">%1$s. Failed: %2$s and %3$d more</string>
     <string name="files_import_uploading_restored">Uploading %1$d, restored %2$d</string>
     <string name="files_move">Move</string>
     <string name="files_move_here">Move here</string>
@@ -1023,6 +1038,8 @@
     <string name="settings_link_previews">Link previews</string>
     <string name="settings_link_previews_subtitle">Telegram fetches the title and image for saved links</string>
     <string name="settings_parallel_transfers">Parallel transfers</string>
+    <string name="settings_parallel_uploads">Simultaneous uploads</string>
+    <string name="settings_parallel_downloads">Simultaneous downloads</string>
     <string name="settings_show_transfer_bubble">Show transfer widget</string>
     <string name="settings_show_transfer_bubble_subtitle">Bottom strip with live transfer progress and pause, resume and cancel controls</string>
     <string name="settings_transfer_notifications">Transfer finished</string>

@@ -76,6 +76,8 @@ object SettingsResets {
             ResettableSettingsPage.ADVANCED -> prefs.copy(
                 showTransferWidget = defaults.showTransferWidget,
                 transferConcurrency = defaults.transferConcurrency,
+                uploadConcurrency = defaults.uploadConcurrency,
+                downloadConcurrency = defaults.downloadConcurrency,
                 transferRetryCount = defaults.transferRetryCount,
                 allowMeteredTransfers = defaults.allowMeteredTransfers,
                 debugLogging = defaults.debugLogging,

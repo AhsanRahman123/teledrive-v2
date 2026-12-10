@@ -120,6 +120,7 @@ import com.drdisagree.teledrive.presentation.components.LocalItemDragState
 import com.drdisagree.teledrive.presentation.components.itemDropTarget
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
+import com.drdisagree.teledrive.presentation.platform.LocalUpdateNotifier
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
@@ -143,7 +144,6 @@ import com.drdisagree.teledrive.presentation.navigation.navigateOnce
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.mutableLongStateOf
@@ -153,8 +153,12 @@ import com.drdisagree.teledrive.presentation.transfers.TransferStrip
 import com.drdisagree.teledrive.presentation.tabs.ShellSession
 import com.drdisagree.teledrive.presentation.tabs.ShellSessionCodec
 import com.drdisagree.teledrive.presentation.tabs.ShellTab
+import com.drdisagree.teledrive.resources.about_update_ready
+import com.drdisagree.teledrive.resources.about_update_title
+import com.drdisagree.teledrive.resources.keyboard_command_close_tab
 import com.drdisagree.teledrive.resources.shell_new_tab
 import com.drdisagree.teledrive.resources.shell_split_view
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @Composable
 fun TeleDriveApp(
@@ -237,8 +241,11 @@ fun TeleDriveApp(
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                 )
-                state.locked -> LockScreen(onUnlocked = viewModel::unlock)
-                else -> MainScaffold(
+                state.locked -> LockScreen(
+                    pinHash = state.appLockPinHash,
+                    onUnlockWithPin = viewModel::unlockWithPin,
+                    onUnlocked = viewModel::unlock
+                )                else -> MainScaffold(
                     pendingShare = pendingShare,
                     onboardingComplete = state.onboardingComplete,
                     notificationDestination = notificationDestination,
@@ -249,6 +256,24 @@ fun TeleDriveApp(
             }
             if (sessionBroken) {
                 SessionBrokenDialog(onSignInAgain = viewModel::resetSession)
+            }
+            // Tray balloon for a found update (desktop; a no-op elsewhere),
+            // once per version, alongside the in-app dialog below.
+            val updateNotifier = LocalUpdateNotifier.current
+            var notifiedUpdateVersion by remember { mutableStateOf("") }
+            val updateTrayTitle = pendingUpdate?.let {
+                stringResource(Res.string.about_update_title, it.version)
+            }
+            val updateTrayMessage = pendingUpdate?.let {
+                stringResource(Res.string.about_update_ready, it.version)
+            }
+            LaunchedEffect(pendingUpdate?.version) {
+                val release = pendingUpdate ?: return@LaunchedEffect
+                if (release.version == notifiedUpdateVersion) return@LaunchedEffect
+                notifiedUpdateVersion = release.version
+                if (updateTrayTitle != null && updateTrayMessage != null) {
+                    updateNotifier.notifyUpdate(updateTrayTitle, updateTrayMessage)
+                }
             }
             pendingUpdate?.takeIf { !state.loading && !state.locked }?.let { release ->
                 UpdateDialog(
@@ -1153,13 +1178,18 @@ internal fun ShellTabStrip(
                             modifier = Modifier.widthIn(min = 48.dp, max = 180.dp)
                         )
                         if (tabs.size > 1) {
-                            IconButton(
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    Res.string.keyboard_command_close_tab
+                                ),
                                 onClick = { onClose(tab) },
                                 modifier = Modifier.size(24.dp)
                             ) {
                                 Icon(
                                     Icons.Filled.Close,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(
+                                        Res.string.keyboard_command_close_tab
+                                    ),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -1168,7 +1198,9 @@ internal fun ShellTabStrip(
                 }
             }
         }
-        IconButton(onClick = onNew) {
+        TooltipIconButton(
+            tooltip = stringResource(Res.string.shell_new_tab),
+            onClick = onNew) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.shell_new_tab))
         }
         TextButton(onClick = onToggleSplit) {

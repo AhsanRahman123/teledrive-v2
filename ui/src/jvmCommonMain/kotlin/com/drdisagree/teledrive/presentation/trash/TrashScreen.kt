@@ -36,7 +36,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -119,6 +118,8 @@ import com.drdisagree.teledrive.resources.trash_search_hint
 import com.drdisagree.teledrive.resources.trash_trashed_at
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -208,7 +209,9 @@ fun TrashScreen(
                         Text(stringResource(Res.string.common_selection_count, state.selection.size))
                     },
                     navigationIcon = {
-                        IconButton(onClick = viewModel::clearSelection) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_clear_selection),
+                            onClick = viewModel::clearSelection) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(Res.string.common_clear_selection)
@@ -216,7 +219,8 @@ fun TrashScreen(
                         }
                     },
                     actions = {
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = if (allSelected) { stringResource(Res.string.common_deselect_all) } else { stringResource(Res.string.common_select_all) },
                             onClick = {
                                 if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
                             }
@@ -234,19 +238,25 @@ fun TrashScreen(
                                 }
                             )
                         }
-                        IconButton(onClick = viewModel::restoreSelected) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_restore),
+                            onClick = viewModel::restoreSelected) {
                             Icon(
                                 Icons.Filled.RestoreFromTrash,
                                 contentDescription = stringResource(Res.string.common_restore)
                             )
                         }
-                        IconButton(onClick = { showRestoreToPicker = true }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.trash_restore_to),
+                            onClick = { showRestoreToPicker = true }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.DriveFileMove,
                                 contentDescription = stringResource(Res.string.trash_restore_to)
                             )
                         }
-                        IconButton(onClick = { confirmDeleteSelected = true }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_delete_forever),
+                            onClick = { confirmDeleteSelected = true }) {
                             Icon(
                                 Icons.Filled.DeleteForever,
                                 contentDescription = stringResource(Res.string.common_delete_forever)
@@ -255,7 +265,9 @@ fun TrashScreen(
                         // Cosmetic parity (item 52): the same actions in
                         // an overflow menu, as the old app had them.
                         Box {
-                            IconButton(onClick = { showSelectionOverflow = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_actions),
+                                onClick = { showSelectionOverflow = true }) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = stringResource(Res.string.common_actions)
@@ -297,7 +309,9 @@ fun TrashScreen(
                     colors = liftedTopAppBarColors(lifted),
                     title = { Text(stringResource(Res.string.trash)) },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_back),
+                            onClick = onBack) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = stringResource(Res.string.common_back)
@@ -307,7 +321,9 @@ fun TrashScreen(
                     actions = {
                         if (state.items.isNotEmpty()) {
                             Box {
-                                IconButton(onClick = { showSortMenu = true }) {
+                                TooltipIconButton(
+                                    tooltip = stringResource( Res.string.files_sort ),
+                                    onClick = { showSortMenu = true }) {
                                     Icon(
                                         Icons.Filled.Sort,
                                         contentDescription = stringResource(
@@ -328,13 +344,17 @@ fun TrashScreen(
                             }
                         }
                         if (state.items.isNotEmpty()) {
-                            IconButton(onClick = { confirmRestoreAll = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.trash_restore_all_action),
+                                onClick = { confirmRestoreAll = true }) {
                                 Icon(
                                     Icons.Filled.RestoreFromTrash,
                                     contentDescription = stringResource(Res.string.trash_restore_all_action)
                                 )
                             }
-                            IconButton(onClick = { confirmEmpty = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.trash_empty_trash_action),
+                                onClick = { confirmEmpty = true }) {
                                 Icon(
                                     Icons.Filled.DeleteForever,
                                     contentDescription = stringResource(Res.string.trash_empty_trash_action)
@@ -367,7 +387,9 @@ fun TrashScreen(
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (state.query.isNotEmpty()) {
                     {
-                        IconButton(onClick = { viewModel.setQuery("") }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_clear_selection),
+                            onClick = { viewModel.setQuery("") }) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(Res.string.common_clear_selection)
@@ -388,6 +410,10 @@ fun TrashScreen(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp)
                 )
             }
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -413,7 +439,10 @@ fun TrashScreen(
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
                         .onDesktopContextClick {
-                            if (row.selectable) viewModel.selectForContext(item.id)
+                            if (row.selectable) {
+                                viewModel.selectForContext(item.id)
+                                showSelectionOverflow = true
+                            }
                         }
                         .fillMaxWidth()
                         .padding(start = (row.depth * 20).dp)
@@ -534,7 +563,8 @@ fun TrashScreen(
                         )
                     }
                     if (row.expandable) {
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = if (row.expanded) collapseLabel else expandLabel,
                             onClick = { viewModel.toggleExpanded(item.id) },
                             modifier = Modifier.focusProperties { canFocus = false }
                         ) {
@@ -550,6 +580,7 @@ fun TrashScreen(
                     }
                 }
                 }
+            }
             }
         }
     }

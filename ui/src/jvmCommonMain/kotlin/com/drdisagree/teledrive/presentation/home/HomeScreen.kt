@@ -50,7 +50,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
@@ -212,6 +211,9 @@ import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.resources.common_actions
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -310,7 +312,9 @@ fun HomeScreen(
                 },
                 actions = {
                     if (state.appLockEnabled) {
-                        IconButton(onClick = viewModel::lockNow) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.home_lock_app),
+                            onClick = viewModel::lockNow) {
                             Icon(
                                 Icons.Filled.Lock,
                                 contentDescription = stringResource(Res.string.home_lock_app)
@@ -319,7 +323,8 @@ fun HomeScreen(
                     }
                     state.activeChannel?.let { channel ->
                         val driveCount by viewModel.driveCount.collectAsStateWithLifecycle()
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = stringResource( Res.string.home_open_drives ),
                             onClick = onOpenChannels,
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
@@ -351,6 +356,10 @@ fun HomeScreen(
             )
             return@Scaffold
         }
+        DesktopVerticalScrollContainer(
+            state = homeListState,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = homeListState,
             modifier = Modifier.fillMaxSize(),
@@ -569,6 +578,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
     }
     }
@@ -1411,8 +1421,14 @@ private fun FavoriteFolderRow(
             }
         }
         Box {
-            IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = null)
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_actions),
+                onClick = { menuOpen = true }
+            ) {
+                Icon(
+                    Icons.Filled.MoreVert,
+                    contentDescription = stringResource(Res.string.common_actions)
+                )
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(

@@ -23,7 +23,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -125,6 +124,7 @@ import com.drdisagree.teledrive.resources.settings_tools_up
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * Thumbnail manager + queue (parity item 33), inside the v2 settings
@@ -385,7 +385,9 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 selected = folderSort,
                 onSelect = { folderSort = it }
             )
-            IconButton(onClick = { reload() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_refresh),
+                onClick = { reload() }) {
                 Icon(
                     Icons.Filled.Refresh,
                     contentDescription = stringResource(Res.string.common_refresh)
@@ -721,7 +723,9 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 selected = sort,
                 onSelect = { sort = it }
             )
-            IconButton(onClick = { reload() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_refresh),
+                onClick = { reload() }) {
                 Icon(
                     Icons.Filled.Refresh,
                     contentDescription = stringResource(Res.string.common_refresh)

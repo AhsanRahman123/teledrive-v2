@@ -44,7 +44,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -199,6 +198,7 @@ import javax.swing.JFileChooser
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.delay
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private enum class PlayerPanel { NONE, TRACKS, SETTINGS, QUEUE }
 private enum class AspectMode(val label: String) { FIT("Fit"), FILL("Fill"), STRETCH("Stretch"), RATIO_16_9("16:9"), RATIO_4_3("4:3") }
@@ -675,7 +675,9 @@ internal fun MpvVideoPlayer(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { engine.setMuted(!state.muted) }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_volume),
+                        onClick = { engine.setMuted(!state.muted) }) {
                         Icon(
                             imageVector = if (state.muted || volumeUi == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = stringResource(Res.string.player_volume),
@@ -699,10 +701,14 @@ internal fun MpvVideoPlayer(
                         modifier = Modifier.width(40.dp)
                     )
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { engine.seekBy(-seekInterval * 1000L); interactionTick++ }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_back_seconds, seekInterval),
+                        onClick = { engine.seekBy(-seekInterval * 1000L); interactionTick++ }) {
                         Icon(Icons.Filled.Replay10, contentDescription = stringResource(Res.string.player_back_seconds, seekInterval), tint = Color.White)
                     }
-                    IconButton(onClick = togglePlay) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_play_pause),
+                        onClick = togglePlay) {
                         Icon(
                             imageVector = when {
                                 state.ended -> Icons.Filled.Replay
@@ -714,17 +720,23 @@ internal fun MpvVideoPlayer(
                             modifier = Modifier.size(36.dp)
                         )
                     }
-                    IconButton(onClick = { engine.seekBy(seekInterval * 1000L); interactionTick++ }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_forward_seconds, seekInterval),
+                        onClick = { engine.seekBy(seekInterval * 1000L); interactionTick++ }) {
                         Icon(Icons.Filled.Forward10, contentDescription = stringResource(Res.string.player_forward_seconds, seekInterval), tint = Color.White)
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { shuffle = !shuffle; interactionTick++ }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_shuffle),
+                        onClick = { shuffle = !shuffle; interactionTick++ }) {
                         Icon(
                             Icons.Filled.Shuffle, contentDescription = stringResource(Res.string.player_shuffle),
                             tint = if (shuffle) MaterialTheme.colorScheme.primary else Color.White
                         )
                     }
-                    IconButton(onClick = {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_repeat, repeatMode),
+                        onClick = {
                         repeatMode = when (repeatMode) {
                             RepeatMode.OFF -> RepeatMode.ALL
                             RepeatMode.ALL -> RepeatMode.ONE
@@ -834,18 +846,24 @@ internal fun MpvVideoPlayer(
                             }
                         }
                     }
-                    IconButton(onClick = { activePanel = PlayerPanel.QUEUE; interactionTick++ }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_queue),
+                        onClick = { activePanel = PlayerPanel.QUEUE; interactionTick++ }) {
                         Icon(
                             Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = stringResource(Res.string.player_queue),
                             tint = Color.White
                         )
                     }
-                    IconButton(onClick = { activePanel = PlayerPanel.SETTINGS; interactionTick++ }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.player_playback_settings),
+                        onClick = { activePanel = PlayerPanel.SETTINGS; interactionTick++ }) {
                         Icon(Icons.Filled.Settings, contentDescription = stringResource(Res.string.player_playback_settings), tint = Color.White)
                     }
                     fullscreen?.let { controller ->
-                        IconButton(onClick = { controller.toggle(); interactionTick++ }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.player_fullscreen),
+                            onClick = { controller.toggle(); interactionTick++ }) {
                             Icon(
                                 imageVector = if (controller.isFullscreen()) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                 contentDescription = stringResource(Res.string.player_fullscreen),
@@ -993,7 +1011,9 @@ private fun PlayerTopBar(
             Spacer(Modifier.width(4.dp))
             Text(stringResource(Res.string.player_audio_subtitles), color = Color.White)
         }
-        IconButton(onClick = onSettings) {
+        TooltipIconButton(
+            tooltip = stringResource(Res.string.player_playback_settings),
+            onClick = onSettings) {
             Icon(Icons.Filled.Settings, contentDescription = stringResource(Res.string.player_playback_settings), tint = Color.White)
         }
     }

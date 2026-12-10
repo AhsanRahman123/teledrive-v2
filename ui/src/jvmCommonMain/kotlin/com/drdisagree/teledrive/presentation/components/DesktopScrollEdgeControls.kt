@@ -10,7 +10,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +31,7 @@ fun DesktopScrollEdgeControls(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    if (!state.canScrollBackward && !state.canScrollForward) return
     ScrollEdgeControlRow(
         modifier = modifier,
         onTop = {
@@ -54,6 +54,7 @@ fun DesktopScrollEdgeControls(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    if (!state.canScrollBackward && !state.canScrollForward) return
     ScrollEdgeControlRow(
         modifier = modifier,
         onTop = {
@@ -76,6 +77,7 @@ fun DesktopScrollEdgeControls(
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
+    if (!state.canScrollBackward && !state.canScrollForward) return
     ScrollEdgeControlRow(
         modifier = modifier,
         onTop = { scope.launch { state.animateScrollTo(0) } },
@@ -97,13 +99,17 @@ private fun ScrollEdgeControlRow(
         horizontalArrangement = Arrangement.spacedBy(0.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onTop) {
+        TooltipIconButton(
+            tooltip = "Go to first item",
+            onClick = onTop) {
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowUp,
                 contentDescription = "Go to first item"
             )
         }
-        IconButton(onClick = onBottom) {
+        TooltipIconButton(
+            tooltip = "Go to last item",
+            onClick = onBottom) {
             Icon(
                 imageVector = Icons.Filled.KeyboardArrowDown,
                 contentDescription = "Go to last item"

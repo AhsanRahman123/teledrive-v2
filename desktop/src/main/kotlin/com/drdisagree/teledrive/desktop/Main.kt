@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,7 +45,6 @@ import com.drdisagree.teledrive.desktop.startup.DeferredStartupAction
 import com.drdisagree.teledrive.desktop.startup.readJournalMode
 import com.drdisagree.teledrive.desktop.resources.Res
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
-import com.drdisagree.teledrive.desktop.resources.app_already_running
 import com.drdisagree.teledrive.desktop.resources.app_icon
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetMonitor
 import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
@@ -73,8 +73,9 @@ import com.drdisagree.teledrive.presentation.TeleDriveApp
 import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
 import com.drdisagree.teledrive.resources.app_name
 import java.awt.Dimension
+import java.awt.EventQueue
+import java.awt.Frame
 import java.io.File
-import javax.swing.JOptionPane
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,9 +84,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toOkioPath
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.koin.core.context.startKoin
 import org.koin.java.KoinJavaComponent.getKoin
@@ -96,13 +95,11 @@ fun main() {
         modules(desktopModule)
     }
     val storagePaths = getKoin().get<AppStoragePaths>()
-    if (!SingleInstanceLock(storagePaths.filesDir).acquire()) {
-        JOptionPane.showMessageDialog(
-            null,
-            runBlocking { getString(DesktopRes.string.app_already_running) },
-            APP_TITLE,
-            JOptionPane.INFORMATION_MESSAGE
-        )
+    val singleInstance = SingleInstanceLock(storagePaths.filesDir)
+    if (!singleInstance.acquire()) {
+        // Already running: bring that window to the front instead of
+        // showing a dialog from a second process.
+        singleInstance.requestFocusOfRunningInstance()
         exitProcess(0)
     }
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -182,6 +179,25 @@ fun main() {
             }
         ) {
             window.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+            // A second launch stamps a focus request; surface this window.
+            DisposableEffect(window) {
+                val stopWatching = singleInstance.watchFocusRequests {
+                    EventQueue.invokeLater {
+                        if (window.extendedState and Frame.ICONIFIED != 0) {
+                            window.extendedState = window.extendedState and
+                                Frame.ICONIFIED.inv()
+                        }
+                        window.isVisible = true
+                        // Brief always-on-top beats Windows' foreground
+                        // lock when another app currently has focus.
+                        window.isAlwaysOnTop = true
+                        window.toFront()
+                        window.requestFocus()
+                        window.isAlwaysOnTop = false
+                    }
+                }
+                onDispose { stopWatching() }
+            }
             setSingletonImageLoaderFactory { context ->
                 ImageLoader.Builder(context)
                     .components {

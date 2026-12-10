@@ -50,7 +50,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -123,6 +122,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /** What the built-in desktop picker is choosing (parity item 30). */
 internal enum class DesktopPickerMode { FILES, FOLDER }
@@ -337,7 +337,8 @@ internal fun DesktopUploadPickerDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.picker_up),
                         onClick = { currentDir.parentFile?.let { openDir(it) } },
                         enabled = currentDir.parentFile != null
                     ) {
@@ -354,7 +355,8 @@ internal fun DesktopUploadPickerDialog(
                         modifier = Modifier.weight(1f)
                     )
                     if (mode == DesktopPickerMode.FILES && multiSelect) {
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = stringResource( if (allVisibleSelected) { Res.string.picker_deselect_all } else { Res.string.picker_select_all } ),
                             onClick = {
                                 selected = if (allVisibleSelected) {
                                     selected - visibleFiles.map { it.absolutePath }.toSet()
@@ -379,7 +381,9 @@ internal fun DesktopUploadPickerDialog(
                             )
                         }
                     }
-                    IconButton(onClick = { showHidden = !showHidden }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.picker_show_hidden),
+                        onClick = { showHidden = !showHidden }) {
                         Icon(
                             if (showHidden) {
                                 Icons.Filled.Visibility
@@ -389,7 +393,9 @@ internal fun DesktopUploadPickerDialog(
                             contentDescription = stringResource(Res.string.picker_show_hidden)
                         )
                     }
-                    IconButton(onClick = { gridView = !gridView }) {
+                    TooltipIconButton(
+                        tooltip = stringResource( if (gridView) { Res.string.picker_list_view } else { Res.string.picker_grid_view } ),
+                        onClick = { gridView = !gridView }) {
                         Icon(
                             if (gridView) Icons.Filled.ViewList else Icons.Filled.GridView,
                             contentDescription = stringResource(
@@ -402,7 +408,9 @@ internal fun DesktopUploadPickerDialog(
                         )
                     }
                     Box {
-                        IconButton(onClick = { sortExpanded = true }) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.picker_sort),
+                            onClick = { sortExpanded = true }) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Sort,
                                 contentDescription = stringResource(Res.string.picker_sort)
