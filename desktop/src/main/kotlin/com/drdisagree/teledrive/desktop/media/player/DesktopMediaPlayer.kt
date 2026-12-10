@@ -595,7 +595,13 @@ private fun PlayerControlsBar(
                 )
             }
             TooltipIconButton(
-                tooltip = stringResource( when { finished -> Res.string.player_replay playing -> Res.string.player_pause else -> Res.string.player_play } ),
+                tooltip = stringResource(
+                    when {
+                        finished -> Res.string.player_replay
+                        playing -> Res.string.player_pause
+                        else -> Res.string.player_play
+                    }
+                ),
                 onClick = {
                 onInteraction()
                 onPlayPause()
