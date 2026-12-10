@@ -69,7 +69,11 @@ fun <T> ChoiceDialog(
                     ) {
                         RadioButton(selected = value == selected, onClick = null)
                         Spacer(Modifier.width(12.dp))
-                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }

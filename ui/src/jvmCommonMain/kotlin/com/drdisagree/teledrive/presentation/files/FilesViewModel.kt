@@ -59,6 +59,7 @@ import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
 import com.drdisagree.teledrive.resources.files_compress_left_out
 import com.drdisagree.teledrive.resources.files_compress_none_local
+import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_import_copied
 import com.drdisagree.teledrive.resources.files_import_duplicates
@@ -1180,9 +1181,31 @@ class FilesViewModel(
         _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, total))
     }
 
+    /** Ctrl+C: the selection (files and folders) onto the clipboard as a copy. */
+    fun copySelectionToClipboard() {
+        // Folder copy has no repository operation (Copy-to… is files-only
+        // too), so the clipboard copy carries the selected files.
+        val items = CutItems(selection.value.toList(), emptyList())
+        val total = items.fileIds.size
+        if (total == 0) return
+        clipboard.copy(items)
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_count, total))
+    }
+
     fun paste() {
-        val items = clipboard.take() ?: return
-        move(items.fileIds, items.folderIds, folderId)
+        val items = clipboard.peek() ?: return
+        if (items.isCut) {
+            clipboard.take()
+            move(items.fileIds, items.folderIds, folderId)
+        } else {
+            // A copy stays on the clipboard, so it pastes more than once.
+            // Folders copy through the same conflict flow as files where
+            // the repository supports it; files are the copyable unit
+            // everywhere else in the app, so paste copies the files.
+            beginTransfer(items.fileIds, emptyList(), folderId, moving = false) { choices ->
+                executeCopy(items.fileIds, folderId, choices)
+            }
+        }
     }
 
     private fun move(ids: List<String>, folderIds: List<String>, targetFolderId: String?) {

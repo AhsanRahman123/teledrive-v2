@@ -18,14 +18,24 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
+import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.files.CutItems
+import com.drdisagree.teledrive.presentation.files.FileClipboard
+import com.drdisagree.teledrive.presentation.files.TrashUndoHistory
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copied_count
+import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -38,6 +48,7 @@ class CollectionViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
+    private val clipboard: FileClipboard,
     settingsRepository: SettingsRepository
 ) : ViewModel() {
 
@@ -79,27 +90,51 @@ class CollectionViewModel(
 
     private var rangeBase: Pair<Set<String>, Set<String>>? = null
 
-    private val spec = FileQuerySpec(
+    private val _sort = MutableStateFlow(
+        FileSortField.DATE_ADDED to SortDirection.DESCENDING
+    )
+    val sort: StateFlow<Pair<FileSortField, SortDirection>> = _sort.asStateFlow()
+
+    fun setSort(field: FileSortField, direction: SortDirection) {
+        _sort.value = field to direction
+    }
+
+    private fun specFor(sort: Pair<FileSortField, SortDirection>) = FileQuerySpec(
         favoritesOnly = type == CollectionType.FAVORITES,
         availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
         hiddenOnly = type == CollectionType.HIDDEN,
         archivedOnly = type == CollectionType.ARCHIVED,
         showHidden = type == CollectionType.HIDDEN,
         showArchived = type == CollectionType.ARCHIVED,
-        sortField = FileSortField.DATE_ADDED,
-        sortDirection = SortDirection.DESCENDING
+        sortField = sort.first,
+        sortDirection = sort.second
     )
 
-    val previewSequence = PreviewSequence(
-        favoritesOnly = type == CollectionType.FAVORITES,
-        availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
-        hiddenOnly = type == CollectionType.HIDDEN,
-        archivedOnly = type == CollectionType.ARCHIVED,
-        sortField = FileSortField.DATE_ADDED,
-        sortDirection = SortDirection.DESCENDING
+    val previewSequence: StateFlow<PreviewSequence> = _sort.map { sort ->
+        PreviewSequence(
+            favoritesOnly = type == CollectionType.FAVORITES,
+            availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
+            hiddenOnly = type == CollectionType.HIDDEN,
+            archivedOnly = type == CollectionType.ARCHIVED,
+            sortField = sort.first,
+            sortDirection = sort.second
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        PreviewSequence(
+            favoritesOnly = type == CollectionType.FAVORITES,
+            availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
+            hiddenOnly = type == CollectionType.HIDDEN,
+            archivedOnly = type == CollectionType.ARCHIVED,
+            sortField = FileSortField.DATE_ADDED,
+            sortDirection = SortDirection.DESCENDING
+        )
     )
 
-    val files: Flow<PagingData<DriveFile>> = fileRepository.pagedFiles(spec)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val files: Flow<PagingData<DriveFile>> = _sort
+        .flatMapLatest { sort -> fileRepository.pagedFiles(specFor(sort)) }
         .cachedIn(viewModelScope)
 
     /** Files on their way down, keyed by id; a null progress means not started yet. */
@@ -148,7 +183,7 @@ class CollectionViewModel(
     /** Selects every file in this collection, including pages not loaded yet. */
     fun selectAll() {
         viewModelScope.launch {
-            _selection.update { fileRepository.fileIds(spec).toSet() }
+            _selection.update { fileRepository.fileIds(specFor(_sort.value)).toSet() }
             _folderSelection.update { folders.value.map { folder -> folder.id }.toSet() }
             _allSelected.update { true }
         }
@@ -200,9 +235,85 @@ class CollectionViewModel(
         val ids = _selection.value.toList()
         val folderIds = _folderSelection.value.toList()
         clearSelection()
+        trashHistory.recordTrashed(ids, folderIds)
         viewModelScope.launch {
             if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
             folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+        }
+    }
+
+    // -- The behaviours every destination shares (wholeness gate) ------
+    private val trashHistory = TrashUndoHistory(trashRepository)
+
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
+    val messages = _messages
+
+    fun undo() {
+        viewModelScope.launch { trashHistory.undo() }
+    }
+
+    fun redo() {
+        viewModelScope.launch { trashHistory.redo() }
+    }
+
+    fun cutSelected() {
+        val items = CutItems(_selection.value.toList(), _folderSelection.value.toList())
+        val total = items.fileIds.size + items.folderIds.size
+        if (total == 0) return
+        clearSelection()
+        clipboard.cut(items)
+        _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, total))
+    }
+
+    fun copySelected() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        clipboard.copy(CutItems(ids, emptyList()))
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_count, ids.size))
+    }
+
+    /** Right-click: select just this item for the context actions, unless it is already in the selection. */
+    fun selectFileForContext(id: String) {
+        if (id !in _selection.value) {
+            _selection.value = setOf(id)
+            _folderSelection.value = emptySet()
+        }
+    }
+
+    fun selectFolderForContext(id: String) {
+        if (id !in _folderSelection.value) {
+            _folderSelection.value = setOf(id)
+            _selection.value = emptySet()
+        }
+    }
+
+    private val _renameTarget = MutableStateFlow<RenameTarget?>(null)
+    val renameTarget: StateFlow<RenameTarget?> = _renameTarget.asStateFlow()
+
+    data class RenameTarget(val id: String, val name: String, val isFolder: Boolean)
+
+    fun requestRenameFile(file: DriveFile) {
+        _renameTarget.value = RenameTarget(file.id, file.name, isFolder = false)
+    }
+
+    fun requestRenameFolder(folder: DriveFolder) {
+        _renameTarget.value = RenameTarget(folder.id, folder.name, isFolder = true)
+    }
+
+    fun dismissRename() {
+        _renameTarget.value = null
+    }
+
+    fun confirmRename(newName: String) {
+        val target = _renameTarget.value ?: return
+        _renameTarget.value = null
+        clearSelection()
+        viewModelScope.launch {
+            if (target.isFolder) {
+                fileRepository.renameFolder(target.id, newName)
+            } else {
+                fileRepository.renameFile(target.id, newName)
+            }
         }
     }
 }

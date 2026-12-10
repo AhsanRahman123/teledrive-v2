@@ -5,11 +5,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -17,18 +22,24 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,13 +48,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
+import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
+import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.FileListItem
+import com.drdisagree.teledrive.presentation.components.FolderGridItem
 import com.drdisagree.teledrive.presentation.components.FolderRow
+import com.drdisagree.teledrive.presentation.components.SortMenu
+import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
@@ -51,6 +70,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
+import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.collection_empty_title
 import com.drdisagree.teledrive.resources.collection_offline_download_missing
@@ -60,9 +80,15 @@ import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_move_trash
+import com.drdisagree.teledrive.resources.common_rename
+import com.drdisagree.teledrive.resources.common_rename_file
+import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.files_sort
+import com.drdisagree.teledrive.resources.files_view_grid
+import com.drdisagree.teledrive.resources.files_view_list
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -86,6 +112,22 @@ fun CollectionScreen(
     val missingCount by viewModel.missingCount.collectAsStateWithLifecycle()
     val offline = viewModel.type == CollectionType.AVAILABLE_OFFLINE
     var confirmTrash by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
+    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+
+    renameTarget?.let { target ->
+        RenameDialog(
+            title = stringResource(
+                if (target.isFolder) Res.string.files_rename_folder
+                else Res.string.common_rename_file
+            ),
+            initialValue = target.name,
+            confirmLabel = stringResource(Res.string.common_rename),
+            onConfirm = viewModel::confirmRename,
+            onDismiss = viewModel::dismissRename
+        )
+    }
 
     AppBackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
@@ -104,9 +146,15 @@ fun CollectionScreen(
     }
 
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    var gridView by rememberSaveable { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    val sort by viewModel.sort.collectAsStateWithLifecycle()
+    val previewSequence by viewModel.previewSequence.collectAsStateWithLifecycle()
     val lifted by rememberToolbarLift(listState)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
@@ -138,6 +186,39 @@ fun CollectionScreen(
                     }
                 },
                 actions = {
+                    if (!selectionMode) {
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(
+                                    Icons.Filled.Sort,
+                                    contentDescription = stringResource(Res.string.files_sort)
+                                )
+                            }
+                            SortMenu(
+                                expanded = showSortMenu,
+                                current = sort.first,
+                                direction = sort.second,
+                                onDismiss = { showSortMenu = false },
+                                onSelect = { field, direction ->
+                                    showSortMenu = false
+                                    viewModel.setSort(field, direction)
+                                }
+                            )
+                        }
+                        IconButton(onClick = { gridView = !gridView }) {
+                            Icon(
+                                imageVector = if (gridView) {
+                                    Icons.Filled.ViewList
+                                } else {
+                                    Icons.Filled.GridView
+                                },
+                                contentDescription = stringResource(
+                                    if (gridView) Res.string.files_view_list
+                                    else Res.string.files_view_grid
+                                )
+                            )
+                        }
+                    }
                     AnimatedVisibility(
                         visible = !selectionMode && missingCount > 0,
                         enter = fadeIn() + scaleIn(),
@@ -236,6 +317,27 @@ fun CollectionScreen(
             onEnd = viewModel::endRangeSelection
         )
         val keyboard = rememberKeyboardCollection(listState)
+        val gridKeyboard = rememberKeyboardCollection(gridState, GRID_COLUMNS)
+        val gridDragSelect = rememberDragSelect(
+            gridState = gridState,
+            onStart = viewModel::startRangeSelection,
+            onRange = { range ->
+                val folderIds = mutableListOf<String>()
+                val fileIds = mutableListOf<String>()
+                for (index in range) {
+                    if (index < folders.size) {
+                        folderIds += folders[index].id
+                    } else {
+                        val fileIndex = index - folders.size
+                        if (fileIndex < files.itemCount) {
+                            files.peek(fileIndex)?.let { fileIds += it.id }
+                        }
+                    }
+                }
+                viewModel.extendRangeSelection(fileIds, folderIds)
+            },
+            onEnd = viewModel::endRangeSelection
+        )
         val toggleAt: (Int) -> Unit = { index ->
             if (index < folders.size) {
                 viewModel.toggleFolderSelection(folders[index].id)
@@ -243,16 +345,153 @@ fun CollectionScreen(
                 files.peek(index - folders.size)?.let { viewModel.toggleSelection(it.id) }
             }
         }
+        val selectionAnchor = rememberSelectionAnchor()
+        val selectRange: (IntRange) -> Unit = { range ->
+            viewModel.startRangeSelection()
+            val folderIds = mutableListOf<String>()
+            val fileIds = mutableListOf<String>()
+            for (index in range) {
+                if (index < folders.size) {
+                    folderIds += folders[index].id
+                } else {
+                    val fileIndex = index - folders.size
+                    if (fileIndex < files.itemCount) {
+                        files.peek(fileIndex)?.let { fileIds += it.id }
+                    }
+                }
+            }
+            viewModel.extendRangeSelection(fileIds, folderIds)
+            viewModel.endRangeSelection()
+        }
+        val previewAt = rememberDirectLookPreview(
+            fileAt = { index ->
+                if (index < folders.size) null
+                else files.peek(index - folders.size)
+            },
+            sortField = sort.first,
+            sortDirection = sort.second,
+            onOpenFull = { file -> onOpenFile(file.id, previewSequence) },
+            onClosed = {
+                if (gridView) gridKeyboard.refocusCurrent() else keyboard.refocusCurrent()
+            },
+            toggleAt = toggleAt
+        )
         val shortcuts = CollectionShortcuts(
             onToggleSelect = toggleAt,
+            onPreview = previewAt,
             onSelectAll = viewModel::selectAll,
             onDelete = { index ->
                 if (!selectionMode) toggleAt(index)
                 confirmTrash = true
             },
+            onRename = { index ->
+                if (index < folders.size) {
+                    viewModel.requestRenameFolder(folders[index])
+                } else {
+                    files.peek(index - folders.size)?.let(viewModel::requestRenameFile)
+                }
+            },
+            onCut = { index ->
+                if (!selectionMode) toggleAt(index)
+                viewModel.cutSelected()
+            },
+            onCopy = { index ->
+                if (!selectionMode) toggleAt(index)
+                viewModel.copySelected()
+            },
+            onUndo = viewModel::undo,
+            onRedo = viewModel::redo,
             onBack = onBack,
             onClear = if (selectionMode) viewModel::clearSelection else null
         )
+        if (gridView) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(GRID_COLUMNS),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
+                    .keyboardCollection(
+                        gridKeyboard,
+                        folders.size + files.itemCount,
+                        shortcuts
+                    )
+                    .then(gridDragSelect),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 12.dp,
+                    bottom = 12.dp + padding.calculateBottomPadding()
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(
+                    count = folders.size,
+                    key = { "folder-${folders[it].id}" }
+                ) { index ->
+                    val folder = folders[index]
+                    FolderGridItem(
+                        folder = folder,
+                        selected = folder.id in folderSelection,
+                        selectionMode = selectionMode,
+                        onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
+                        onClick = {
+                            if (selectionMode) viewModel.toggleFolderSelection(folder.id)
+                            else onOpenFolder(folder.id)
+                        },
+                        onLongClick = { viewModel.toggleFolderSelection(folder.id) },
+                        modifier = Modifier
+                            .keyboardCollectionItem(gridKeyboard, index)
+                            .animateItem()
+                            .selectionClick(
+                                onToggle = { selectionAnchor.toggle(index, toggleAt) },
+                                onRange = {
+                                    selectionAnchor.range(index, toggleAt, selectRange)
+                                }
+                            )
+                            .onDesktopContextClick {
+                                viewModel.selectFolderForContext(folder.id)
+                            }
+                    )
+                }
+                items(
+                    count = files.itemCount,
+                    key = files.itemKey { it.id }
+                ) { index ->
+                    val file = files[index] ?: return@items
+                    FileGridItem(
+                        file = file,
+                        selected = file.id in selection,
+                        selectionMode = selectionMode,
+                        showFavorite = viewModel.type != CollectionType.FAVORITES,
+                        onToggleSelection = { viewModel.toggleSelection(file.id) },
+                        onClick = {
+                            if (selectionMode) viewModel.toggleSelection(file.id)
+                            else onOpenFile(file.id, previewSequence)
+                        },
+                        onLongClick = { viewModel.toggleSelection(file.id) },
+                        modifier = Modifier
+                            .keyboardCollectionItem(gridKeyboard, folders.size + index)
+                            .animateItem()
+                            .selectionClick(
+                                onToggle = {
+                                    selectionAnchor.toggle(folders.size + index, toggleAt)
+                                },
+                                onRange = {
+                                    selectionAnchor.range(
+                                        folders.size + index, toggleAt, selectRange
+                                    )
+                                }
+                            )
+                            .onDesktopContextClick {
+                                viewModel.selectFileForContext(file.id)
+                            }
+                    )
+                }
+            }
+            return@Scaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -276,6 +515,8 @@ fun CollectionScreen(
                         null
                     },
                     selected = folder.id in folderSelection,
+                    selectionMode = selectionMode,
+                    onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
                     showFavorite = viewModel.type != CollectionType.FAVORITES,
                     showAvailableOffline = !offline,
                     onClick = {
@@ -286,6 +527,11 @@ fun CollectionScreen(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .selectionClick(
+                            onToggle = { selectionAnchor.toggle(index, toggleAt) },
+                            onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
+                        )
+                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             }
             items(
@@ -299,9 +545,10 @@ fun CollectionScreen(
                     selectionMode = selectionMode,
                     onClick = {
                         if (selectionMode) viewModel.toggleSelection(file.id)
-                        else onOpenFile(file.id, viewModel.previewSequence)
+                        else onOpenFile(file.id, previewSequence)
                     },
                     onLongClick = { viewModel.toggleSelection(file.id) },
+                    onToggleSelection = { viewModel.toggleSelection(file.id) },
                     showFavorite = viewModel.type != CollectionType.FAVORITES,
                     showAvailableOffline = !offline,
                     status = if (offline) {
@@ -318,8 +565,21 @@ fun CollectionScreen(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, folders.size + index)
                         .animateItem()
+                        .selectionClick(
+                            onToggle = {
+                                selectionAnchor.toggle(folders.size + index, toggleAt)
+                            },
+                            onRange = {
+                                selectionAnchor.range(
+                                    folders.size + index, toggleAt, selectRange
+                                )
+                            }
+                        )
+                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             }
         }
     }
 }
+
+private const val GRID_COLUMNS = 3

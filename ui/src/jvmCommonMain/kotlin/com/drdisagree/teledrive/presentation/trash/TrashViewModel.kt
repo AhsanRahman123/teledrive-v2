@@ -15,6 +15,8 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.message_trash_emptied
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TrashItem
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.FileRepository
@@ -47,7 +49,14 @@ class TrashViewModel(
     private val expanded = MutableStateFlow<Set<String>>(emptySet())
     private val cache = MutableStateFlow(TrashTreeCache())
     private val query = MutableStateFlow("")
+    private val sort = MutableStateFlow(
+        FileSortField.DATE_MODIFIED to SortDirection.DESCENDING
+    )
     private var rangeBase: Set<String>? = null
+
+    fun setSort(field: FileSortField, direction: SortDirection) {
+        sort.value = field to direction
+    }
 
     fun setQuery(value: String) {
         query.value = value
@@ -67,7 +76,7 @@ class TrashViewModel(
         settingsRepository.preferences,
         expanded,
         cache,
-        query
+        combine(query, sort) { text, order -> text to order }
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val tree = values[0] as Pair<List<TrashItem>, Map<String, Int>>
@@ -77,7 +86,10 @@ class TrashViewModel(
         @Suppress("UNCHECKED_CAST")
         val expandedIds = values[3] as Set<String>
         val loaded = values[4] as TrashTreeCache
-        val searchText = values[5] as String
+        @Suppress("UNCHECKED_CAST")
+        val queryAndSort = values[5] as Pair<String, Pair<FileSortField, SortDirection>>
+        val searchText = queryAndSort.first
+        val (sortField, sortDirection) = queryAndSort.second
         val (selected, busy) = selectionAndWork
         val (items, rootCounts) = tree
         val childMap = loaded.children
@@ -93,9 +105,12 @@ class TrashViewModel(
                         item.originalFolderName?.contains(searchText, ignoreCase = true) == true
             }
         }
+        val sorted = visible.sortedWith(trashComparator(sortField, sortDirection))
         TrashUiState(
             items = items,
-            rows = flatten(visible, expandedIds, childMap, childCounts, depth = 0),
+            rows = flatten(sorted, expandedIds, childMap, childCounts, depth = 0),
+            sortField = sortField,
+            sortDirection = sortDirection,
             selection = selected,
             working = busy,
             autoClearDays = prefs.trashAutoClearDays,
@@ -201,10 +216,27 @@ class TrashViewModel(
         rangeBase = null
     }
 
+    private val trashHistory =
+        com.drdisagree.teledrive.presentation.files.TrashUndoHistory(trashRepository)
+
+    fun undo() {
+        viewModelScope.launch { trashHistory.undo() }
+    }
+
+    fun redo() {
+        viewModelScope.launch { trashHistory.redo() }
+    }
+
+    /** Right-click: select just this item for the context actions, unless already selected. */
+    fun selectForContext(id: String) {
+        if (id !in selection.value) selection.value = setOf(id)
+    }
+
     fun restoreSelected() {
         val (fileIds, folderIds) = partitionSelection()
         val total = fileIds.size + folderIds.size
         clearSelection()
+        trashHistory.recordRestored(fileIds, folderIds)
         viewModelScope.launch {
             working.value = UiText.PluralResource(Res.plurals.trash_restoring_items, total, total)
             var failed = 0
@@ -350,4 +382,24 @@ class TrashViewModel(
     private companion object {
         const val MAX_TREE_DEPTH = 64
     }
+}
+
+/** Top-level trash order; expanded children keep their catalogue order. */
+internal fun trashComparator(
+    field: FileSortField,
+    direction: SortDirection
+): Comparator<TrashItem> {
+    val base: Comparator<TrashItem> = when (field) {
+        FileSortField.NAME -> compareBy { it.name.lowercase() }
+        FileSortField.SIZE -> compareBy {
+            (it as? TrashItem.File)?.file?.sizeBytes ?: -1L
+        }
+        FileSortField.TYPE -> compareBy {
+            (it as? TrashItem.File)?.file?.mimeType ?: ""
+        }
+        // Date fields all mean "when it was trashed" here — that is the
+        // date a person scanning the trash is looking for.
+        else -> compareBy { it.trashedAt }
+    }
+    return if (direction == SortDirection.DESCENDING) base.reversed() else base
 }

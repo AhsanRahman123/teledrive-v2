@@ -70,7 +70,8 @@ class HomeViewModel(
     private val channelRepository: ChannelRepository,
     private val powerMonitor: PowerMonitor,
     private val folderDao: FolderDao,
-    private val publishScheduler: PublishScheduler
+    private val publishScheduler: PublishScheduler,
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
 ) : ViewModel() {
 
     private val missingPermissions = MutableStateFlow(permissionChecker.missingCritical())
@@ -345,6 +346,13 @@ class HomeViewModel(
 
     fun cancelBackup(sessionId: String) {
         viewModelScope.launch { backupRepository.cancelBackup(sessionId) }
+    }
+
+    /** Drag-and-drop onto Home uploads into the drive root. */
+    fun importDropped(uris: List<String>) {
+        viewModelScope.launch {
+            dropImporter.import(uris)?.let { _messages.tryEmit(it) }
+        }
     }
 
     fun lockNow() = appLockManager.lockNow()

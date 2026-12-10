@@ -1,6 +1,10 @@
 package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -91,8 +95,11 @@ private fun FileInfoContent(
 ) {
     Column(
         modifier = Modifier
+            .widthIn(min = 320.dp, max = 560.dp)
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp)
+            .heightIn(max = 640.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 16.dp)
     ) {
         Text(
             text = file.name,

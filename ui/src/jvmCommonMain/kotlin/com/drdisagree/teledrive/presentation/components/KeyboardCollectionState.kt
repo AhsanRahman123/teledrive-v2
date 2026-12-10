@@ -150,7 +150,14 @@ class KeyboardCollectionState internal constructor(
                 restorePending = it
             }
 
+            command && !alt && focusOnItem && event.key == Key.C -> shortcuts.onCopy.fire(index)
             command && !alt && event.key == Key.V -> shortcuts.onPaste.fire()
+            command && !alt && !event.isShiftPressed && event.key == Key.Z ->
+                shortcuts.onUndo.fire()
+            command && !alt && event.isShiftPressed && event.key == Key.Z ->
+                shortcuts.onRedo.fire()
+            command && !alt && !event.isShiftPressed && event.key == Key.Y ->
+                shortcuts.onRedo.fire()
             else -> false
         }
     }

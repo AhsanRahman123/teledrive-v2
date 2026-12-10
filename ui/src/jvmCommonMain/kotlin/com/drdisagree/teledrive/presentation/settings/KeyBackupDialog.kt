@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,7 +63,11 @@ fun KeyBackupDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.settings_back_encryption_key)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = stringResource(Res.string.settings_required_encryption_key_wrapped),
                     style = MaterialTheme.typography.bodyMedium,
@@ -142,7 +149,11 @@ fun KeyRestoreDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.settings_restore_encryption_key)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = stringResource(Res.string.settings_enter_passphrase_used_backing),
                     style = MaterialTheme.typography.bodyMedium,

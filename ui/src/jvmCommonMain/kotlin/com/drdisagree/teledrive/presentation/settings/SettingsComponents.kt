@@ -38,7 +38,7 @@ fun SettingsSectionTitle(title: String) {
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
-            .padding(start = 16.dp, top = 20.dp, bottom = 4.dp)
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)
             .semantics { heading() }
     )
 }

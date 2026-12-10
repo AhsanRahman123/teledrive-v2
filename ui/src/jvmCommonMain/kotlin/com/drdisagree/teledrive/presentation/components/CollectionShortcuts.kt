@@ -14,7 +14,12 @@ class CollectionShortcuts(
     /** Alt+Enter — the Properties surface (spec §3.5). */
     val onProperties: ((Int) -> Unit)? = null,
     val onCut: ((Int) -> Unit)? = null,
+    /** Ctrl+C — copy the selection (or the focused item) to the file clipboard. */
+    val onCopy: ((Int) -> Unit)? = null,
     val onPaste: (() -> Unit)? = null,
+    /** Ctrl+Z / Ctrl+Shift+Z (and Ctrl+Y) — undo/redo the last file operation here. */
+    val onUndo: (() -> Unit)? = null,
+    val onRedo: (() -> Unit)? = null,
     val onExpand: ((Int) -> Unit)? = null,
     val onCollapse: ((Int) -> Unit)? = null,
     val onBack: (() -> Unit)? = null,

@@ -8,8 +8,15 @@ class FileClipboard {
     private val content = MutableStateFlow<CutItems?>(null)
 
     fun cut(items: CutItems) {
-        content.value = items
+        content.value = items.copy(isCut = true)
     }
+
+    fun copy(items: CutItems) {
+        content.value = items.copy(isCut = false)
+    }
+
+    /** The clipboard contents without clearing them (a copy pastes more than once). */
+    fun peek(): CutItems? = content.value
 
     fun take(): CutItems? = content.getAndUpdate { null }
 }

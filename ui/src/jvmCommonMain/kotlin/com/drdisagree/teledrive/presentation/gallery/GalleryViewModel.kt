@@ -70,7 +70,8 @@ class GalleryViewModel(
     private val settingsRepository: SettingsRepository,
     private val syncRepository: SyncRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val clipboard: FileClipboard
+    private val clipboard: FileClipboard,
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
@@ -283,6 +284,13 @@ class GalleryViewModel(
         }
     }
 
+    /** Drag-and-drop onto Gallery uploads into the drive root. */
+    fun importDropped(uris: List<String>) {
+        viewModelScope.launch {
+            dropImporter.import(uris)?.let { _messages.tryEmit(it) }
+        }
+    }
+
     fun toggleSelection(id: String) {
         _allSelected.update { false }
         selection.update { if (id in it) it - id else it + id }
@@ -346,7 +354,36 @@ class GalleryViewModel(
     fun trashSelected() {
         val ids = selection.value.toList()
         clearSelection()
+        trashHistory.recordTrashed(ids)
         viewModelScope.launch { trashRepository.moveFilesToTrash(ids).reportFailure() }
+    }
+
+    private val trashHistory =
+        com.drdisagree.teledrive.presentation.files.TrashUndoHistory(trashRepository)
+
+    fun undo() {
+        viewModelScope.launch { trashHistory.undo() }
+    }
+
+    fun redo() {
+        viewModelScope.launch { trashHistory.redo() }
+    }
+
+    fun copySelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clipboard.copy(CutItems(ids, emptyList()))
+        _messages.tryEmit(
+            UiText.Resource(
+                com.drdisagree.teledrive.resources.Res.string.files_copied_count,
+                ids.size
+            )
+        )
+    }
+
+    /** Right-click: select just this item for the context actions, unless already selected. */
+    fun selectForContext(id: String) {
+        if (id !in selection.value) selection.value = setOf(id)
     }
 
     fun downloadSelected() {

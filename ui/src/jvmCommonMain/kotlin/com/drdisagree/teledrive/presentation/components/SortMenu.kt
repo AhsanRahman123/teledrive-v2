@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -32,7 +33,11 @@ internal fun SortMenu(
     onDismiss: () -> Unit,
     onSelect: (FileSortField, SortDirection) -> Unit
 ) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(min = 220.dp, max = 320.dp)
+    ) {
         FileSortField.entries.forEach { field ->
             val selected = field == current
             val ascending = direction == SortDirection.ASCENDING
