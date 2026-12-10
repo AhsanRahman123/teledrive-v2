@@ -29,6 +29,32 @@ sealed interface ArchiveLoadState {
     data class Failed(val message: String, val unsupported: Boolean) : ArchiveLoadState
 }
 
+/** How archive entries are ordered inside a folder (and in search results). */
+enum class ArchiveSort { NAME, SIZE, DATE, TYPE }
+
+/**
+ * Order [entries] by [sort]; name breaks every tie so the listing never
+ * reshuffles between recompositions. Pure, pinned by tests.
+ */
+internal fun sortArchiveEntries(
+    entries: List<ArchiveEntryInfo>,
+    sort: ArchiveSort,
+    ascending: Boolean
+): List<ArchiveEntryInfo> {
+    val comparator = when (sort) {
+        ArchiveSort.NAME -> compareBy<ArchiveEntryInfo> { it.path.lowercase() }
+        ArchiveSort.SIZE -> compareBy<ArchiveEntryInfo> { it.sizeBytes }
+            .thenBy { it.path.lowercase() }
+        ArchiveSort.DATE -> compareBy<ArchiveEntryInfo> { it.modifiedAtMillis ?: Long.MIN_VALUE }
+            .thenBy { it.path.lowercase() }
+        ArchiveSort.TYPE -> compareBy<ArchiveEntryInfo> {
+            it.path.substringAfterLast('.', "").lowercase()
+        }.thenBy { it.path.lowercase() }
+    }
+    val sorted = entries.sortedWith(comparator)
+    return if (ascending) sorted else sorted.reversed()
+}
+
 /** One row of the archive's virtual folder: a folder to walk into, or an entry. */
 sealed interface ArchiveRow {
     data class Folder(val name: String, val path: String) : ArchiveRow
@@ -57,6 +83,25 @@ class ArchiveBrowserState(
 
     var selection by mutableStateOf<Set<String>>(emptySet())
         private set
+
+    /** Search inside the whole archive; blank = normal folder browsing. */
+    var query by mutableStateOf("")
+        private set
+
+    var sort by mutableStateOf(ArchiveSort.NAME)
+        private set
+
+    var sortAscending by mutableStateOf(true)
+        private set
+
+    fun setQuery(value: String) {
+        query = value
+    }
+
+    fun setSort(value: ArchiveSort, ascending: Boolean) {
+        sort = value
+        sortAscending = ascending
+    }
 
     var openingEntry by mutableStateOf<String?>(null)
         private set
@@ -143,6 +188,18 @@ class ArchiveBrowserState(
 
     fun rows(): List<ArchiveRow> {
         val ready = loadState as? ArchiveLoadState.Ready ?: return emptyList()
+        val needle = query.trim().lowercase()
+        if (needle.isNotEmpty()) {
+            // Search spans the whole archive, not just the open folder;
+            // rows show their full path so matches stay identifiable.
+            return sortArchiveEntries(
+                ready.entries.filter {
+                    !it.isDirectory && it.path.lowercase().contains(needle)
+                }.distinctBy { it.path },
+                sort,
+                sortAscending
+            ).map { ArchiveRow.Entry(it) }
+        }
         val prefix = if (currentFolder.isEmpty()) "" else "$currentFolder/"
         val folders = sortedSetOf<String>()
         val files = mutableListOf<ArchiveEntryInfo>()
@@ -159,13 +216,15 @@ class ArchiveBrowserState(
                 else -> files += entry
             }
         }
-        val folderRows = folders.map { name ->
+        val folderNames = if (sortAscending) folders.toList() else folders.reversed()
+        val folderRows = folderNames.map { name ->
             ArchiveRow.Folder(name, if (prefix.isEmpty()) name else "$currentFolder/$name")
         }
-        val fileRows = files
-            .distinctBy { it.path }
-            .sortedBy { it.path.lowercase() }
-            .map { ArchiveRow.Entry(it) }
+        val fileRows = sortArchiveEntries(
+            files.distinctBy { it.path },
+            sort,
+            sortAscending
+        ).map { ArchiveRow.Entry(it) }
         return folderRows + fileRows
     }
 

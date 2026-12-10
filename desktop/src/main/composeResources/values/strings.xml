@@ -56,6 +56,7 @@
     <string name="preview_open_externally">Open with the system app</string>
     <string name="preview_stream">Play in the system player</string>
     <string name="preview_open_failed">Could not open the file with a system app</string>
+    <string name="preview_open_with">Open with</string>
 
     <!-- Archive browser -->
     <string name="archive_entries_count">%1$d entries</string>
@@ -81,6 +82,17 @@
     <string name="archive_resume">Resume</string>
     <string name="archive_cancel_job">Cancel</string>
     <string name="archive_root">Archive root</string>
+    <string name="archive_search_hint">Search inside this archive</string>
+    <string name="archive_search_clear">Clear search</string>
+    <string name="archive_no_results">No entries match this search</string>
+    <string name="archive_sort">Sort entries</string>
+    <string name="archive_sort_name">Name</string>
+    <string name="archive_sort_size">Size</string>
+    <string name="archive_sort_date">Date modified</string>
+    <string name="archive_sort_type">Type</string>
+    <string name="archive_sort_ascending">Ascending</string>
+    <string name="archive_sort_descending">Descending</string>
+    <string name="archive_download_selected">Download selected (%1$d)</string>
 
     <!-- Image viewer -->
     <string name="image_zoom_in">Zoom in</string>
@@ -265,6 +277,33 @@
     <string name="player_text_size">Text size %1$d%%</string>
     <string name="player_background_opacity">Background opacity %1$d%%</string>
     <string name="player_position">Position</string>
+    <string name="player_controls_auto_hide">Hide controls after</string>
+    <string name="player_controls_auto_hide_never">Never</string>
+    <string name="player_queue_count">Queue (%1$d)</string>
+    <string name="player_queue_empty">Nothing else in the queue</string>
+    <string name="subtitle_font">Font</string>
+    <string name="subtitle_text_color">Text color</string>
+    <string name="subtitle_text_opacity">Text opacity %1$d%%</string>
+    <string name="subtitle_background_color">Background color</string>
+    <string name="subtitle_edge">Text outline</string>
+    <string name="subtitle_edge_none">None</string>
+    <string name="subtitle_edge_outline">Outline</string>
+    <string name="subtitle_edge_shadow">Shadow</string>
+    <string name="subtitle_edge_raised">Raised</string>
+    <string name="subtitle_edge_depressed">Depressed</string>
+    <string name="subtitle_outline_color">Outline color</string>
+    <string name="subtitle_outline_opacity">Outline opacity %1$d%%</string>
+    <string name="subtitle_reset">Reset appearance</string>
+    <string name="subtitle_color_white">White</string>
+    <string name="subtitle_color_yellow">Yellow</string>
+    <string name="subtitle_color_cyan">Cyan</string>
+    <string name="subtitle_color_lime">Lime</string>
+    <string name="subtitle_color_orange">Orange</string>
+    <string name="subtitle_color_pink">Pink</string>
+    <string name="subtitle_color_red">Red</string>
+    <string name="subtitle_color_blue">Blue</string>
+    <string name="subtitle_color_black">Black</string>
+    <string name="subtitle_ass_note">Styled subtitles (ASS/SSA) keep the look built into the file; size and position still apply. Raised and depressed edges are shown as outline and shadow by this player.</string>
     <string name="player_volume_leveling">Volume leveling (loudnorm)</string>
     <string name="player_volume_hint">Volume can be raised to 150% from the volume slider.</string>
     <string name="player_audio_sync">Audio sync %1$ss</string>

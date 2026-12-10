@@ -448,6 +448,7 @@ fun GalleryScreen(
     infoTarget?.let { file ->
         FileInfoSheet(
             file = file,
+            folderPath = rememberFolderLocation(file.folderId, viewModel::folderPath),
             onDismiss = viewModel::dismissInfo
         )
     }

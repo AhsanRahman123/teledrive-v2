@@ -117,6 +117,7 @@ import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.resources.pdf_copy_upload_failed
 import com.drdisagree.teledrive.desktop.resources.pdf_copy_upload_queued
 import com.drdisagree.teledrive.desktop.resources.preview_open_externally
+import com.drdisagree.teledrive.desktop.resources.preview_open_with
 import com.drdisagree.teledrive.desktop.resources.preview_open_failed
 import com.drdisagree.teledrive.desktop.resources.preview_stream
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -130,6 +131,7 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.LinkedText
 import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
+import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ErrorState
@@ -313,6 +315,7 @@ fun DesktopPreviewScreen(
                                 expanded = showOverflow,
                                 file = currentFile,
                                 viewModel = viewModel,
+                                snackbarHostState = snackbarHostState,
                                 onDismiss = { showOverflow = false },
                                 onRename = { renameTarget = it },
                                 onTrash = { trashTarget = it },
@@ -471,7 +474,11 @@ fun DesktopPreviewScreen(
         )
     }
     infoTarget?.let { target ->
-        FileInfoSheet(file = target, onDismiss = viewModel::dismissInfo)
+        FileInfoSheet(
+            file = target,
+            folderPath = rememberFolderLocation(target.folderId, viewModel::folderPath),
+            onDismiss = viewModel::dismissInfo
+        )
     }
 }
 
@@ -480,6 +487,7 @@ private fun PreviewOverflowMenu(
     expanded: Boolean,
     file: DriveFile,
     viewModel: PreviewViewModel,
+    snackbarHostState: SnackbarHostState,
     onDismiss: () -> Unit,
     onRename: (DriveFile) -> Unit,
     onTrash: (DriveFile) -> Unit,
@@ -488,6 +496,7 @@ private fun PreviewOverflowMenu(
     onEditNote: (String, String) -> Unit
 ) {
     val fileRevealer = LocalFileRevealer.current
+    val scope = rememberCoroutineScope()
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = {
@@ -509,6 +518,24 @@ private fun PreviewOverflowMenu(
                 onClick = {
                     onDismiss()
                     fileRevealer.reveal(localPath)
+                }
+            )
+        }
+        if (localPath != null) {
+            // Open with: hand the local copy to the system default app
+            // for its type (the old app's preview overflow entry).
+            DropdownMenuItem(
+                text = { Text(stringResource(DesktopRes.string.preview_open_with)) },
+                enabled = remember(localPath) { File(localPath).exists() },
+                onClick = {
+                    onDismiss()
+                    if (!openExternally(localPath)) {
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                getString(DesktopRes.string.preview_open_failed)
+                            )
+                        }
+                    }
                 }
             )
         }

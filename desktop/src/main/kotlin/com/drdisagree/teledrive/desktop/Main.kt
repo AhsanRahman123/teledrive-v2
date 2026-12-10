@@ -56,6 +56,7 @@ import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
+import com.drdisagree.teledrive.desktop.window.WindowsCaptureBlocker
 import com.drdisagree.teledrive.desktop.window.WindowsMaterials
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.domain.model.AppTheme
@@ -224,6 +225,12 @@ fun main() {
             // window frame, chosen in Settings > Appearance.
             LaunchedEffect(prefs.windowMaterial) {
                 WindowsMaterials.apply(window, prefs.windowMaterial)
+            }
+            // Block screenshots (parity item 49): WDA_EXCLUDEFROMCAPTURE
+            // on Windows; app lock implies it, matching the settings row.
+            val blockCapture = prefs.blockScreenCapture || prefs.appLockEnabled
+            LaunchedEffect(blockCapture) {
+                WindowsCaptureBlocker.setBlocked(window, blockCapture)
             }
             LaunchedEffect(Unit) {
                 withFrameNanos { }

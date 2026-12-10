@@ -20,6 +20,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +35,7 @@ import com.drdisagree.teledrive.resources.common_content_description_favorite
 import com.drdisagree.teledrive.resources.common_file_size_and_date
 import com.drdisagree.teledrive.resources.common_location
 import com.drdisagree.teledrive.resources.common_open
+import com.drdisagree.teledrive.resources.common_content_description_selected
 import com.drdisagree.teledrive.resources.common_select
 import org.jetbrains.compose.resources.stringResource
 
@@ -54,6 +58,7 @@ fun FileListItem(
     tagColor: Color? = null
 ) {
     val compact = LocalCompactLayout.current
+    val selectedLabel = stringResource(Res.string.common_content_description_selected)
     val background = if (selected) {
         MaterialTheme.colorScheme.secondaryContainer
     } else {
@@ -72,6 +77,12 @@ fun FileListItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .semantics {
+                if (selected) {
+                    this.selected = true
+                    contentDescription = selectedLabel
+                }
+            }
             .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

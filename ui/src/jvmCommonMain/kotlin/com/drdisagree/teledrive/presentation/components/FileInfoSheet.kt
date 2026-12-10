@@ -35,6 +35,7 @@ import com.drdisagree.teledrive.resources.info_created
 import com.drdisagree.teledrive.resources.info_duration
 import com.drdisagree.teledrive.resources.info_encrypted
 import com.drdisagree.teledrive.resources.info_extension
+import com.drdisagree.teledrive.resources.info_folder_path
 import com.drdisagree.teledrive.resources.info_local_copy
 import com.drdisagree.teledrive.resources.info_modified
 import com.drdisagree.teledrive.resources.info_no
@@ -65,6 +66,7 @@ import java.util.Locale
 @Composable
 fun FileInfoSheet(
     file: DriveFile,
+    folderPath: String? = null,
     hashInfo: FileHashInfo? = null,
     computedHash: String? = null,
     onComputeHash: () -> Unit = {},
@@ -72,7 +74,7 @@ fun FileInfoSheet(
 ) {
     if (LocalAndroidLayout.current) {
         ModalBottomSheet(onDismissRequest = onDismiss) {
-            FileInfoContent(file, hashInfo, computedHash, onComputeHash)
+            FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash)
         }
     } else {
         Dialog(onDismissRequest = onDismiss) {
@@ -80,7 +82,7 @@ fun FileInfoSheet(
                 shape = MaterialTheme.shapes.large,
                 tonalElevation = 6.dp
             ) {
-                FileInfoContent(file, hashInfo, computedHash, onComputeHash)
+                FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash)
             }
         }
     }
@@ -89,6 +91,7 @@ fun FileInfoSheet(
 @Composable
 private fun FileInfoContent(
     file: DriveFile,
+    folderPath: String?,
     hashInfo: FileHashInfo?,
     computedHash: String?,
     onComputeHash: () -> Unit
@@ -107,6 +110,9 @@ private fun FileInfoContent(
         )
         Spacer(Modifier.height(16.dp))
 
+        folderPath?.takeIf { it.isNotBlank() }?.let { path ->
+            InfoRow(stringResource(Res.string.info_folder_path), path)
+        }
         InfoRow(stringResource(Res.string.info_size), Formatters.bytes(file.sizeBytes))
         InfoRow(stringResource(Res.string.info_type), file.mimeType)
         file.extension.takeIf { it.isNotEmpty() }?.let {

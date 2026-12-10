@@ -1,6 +1,9 @@
 package com.drdisagree.teledrive.desktop.media.player.mpv
 
+import com.drdisagree.teledrive.desktop.media.player.EDGE_DEPRESSED
 import com.drdisagree.teledrive.desktop.media.player.EDGE_NONE
+import com.drdisagree.teledrive.desktop.media.player.EDGE_RAISED
+import com.drdisagree.teledrive.desktop.media.player.EDGE_SHADOW
 import com.drdisagree.teledrive.desktop.media.player.SubtitleAppearance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +52,23 @@ class MpvSubtitlePropertiesTest {
         assertEquals("#FF000080", properties["sub-color"])
         assertEquals("#000000A6", properties["sub-back-color"])
         assertEquals("background-box", properties["sub-border-style"])
+    }
+
+    @Test
+    fun `edge types map to border style and shadow offset`() {
+        fun appearance(edge: Int) = SubtitleAppearance(
+            useSystemDefaults = false,
+            backgroundOpacity = 0f,
+            edgeType = edge
+        ).toMpvProperties()
+        assertEquals("none", appearance(EDGE_NONE)["sub-border-style"])
+        assertEquals("0", appearance(EDGE_NONE)["sub-border-size"])
+        assertEquals("outline-and-shadow", appearance(EDGE_SHADOW)["sub-border-style"])
+        assertEquals("2", appearance(EDGE_SHADOW)["sub-shadow-offset"])
+        // Raised/depressed have no libmpv equivalent; they are shown as
+        // outline-and-shadow rather than dropped.
+        assertEquals("outline-and-shadow", appearance(EDGE_RAISED)["sub-border-style"])
+        assertEquals("outline-and-shadow", appearance(EDGE_DEPRESSED)["sub-border-style"])
     }
 
     @Test
