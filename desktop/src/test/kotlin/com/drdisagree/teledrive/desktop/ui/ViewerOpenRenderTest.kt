@@ -163,7 +163,6 @@ class ViewerOpenRenderTest {
                     onAllNodesWithText(fixture.name, substring = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
-                onNodeWithText(fixture.name, substring = true).assertExists()
                 setContent { }
             }
             println("ViewerOpenRenderTest opened ${fixture.name}")
