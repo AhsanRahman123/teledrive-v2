@@ -14,7 +14,6 @@ import com.drdisagree.teledrive.desktop.files.DesktopFileRevealer
 import com.drdisagree.teledrive.presentation.platform.DeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.DeviceOwnerGate
 import com.drdisagree.teledrive.presentation.platform.FilePicker
-import com.drdisagree.teledrive.presentation.platform.FileSharer
 import com.drdisagree.teledrive.presentation.platform.FolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalAppIcon
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
@@ -36,7 +35,10 @@ import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformScreens
 import com.drdisagree.teledrive.presentation.platform.LocalSystemScreens
 import com.drdisagree.teledrive.presentation.platform.LocalTelegramLinkOpener
+import com.drdisagree.teledrive.presentation.platform.LocalUpdateNotifier
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
+import com.drdisagree.teledrive.presentation.platform.UpdateNotifier
+import com.drdisagree.teledrive.desktop.notifications.DesktopNotifications
 import com.drdisagree.teledrive.presentation.platform.MultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.PermissionRequester
 import com.drdisagree.teledrive.presentation.platform.PickResult
@@ -125,13 +127,13 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     val folderPicker = if (useNativePicker) nativeFolderPicker else inAppFolderPicker
     val filePicker = if (useNativePicker) nativeFilePicker else inAppFilePicker
     val multiFilePicker = if (useNativePicker) nativeMultiFilePicker else inAppMultiFilePicker
-    val fileSharer = remember {
-        FileSharer { paths, _, _ ->
-            paths.firstOrNull()?.let { path ->
-                runCatching {
-                    Desktop.getDesktop().open(File(path).parentFile)
-                }
-            }
+    // Share copies the files to the clipboard as a file list, ready to
+    // paste into Explorer or another app (see DesktopFileSharer).
+    val fileSharer = remember { DesktopFileSharer() }
+    val desktopNotifications = koinInject<DesktopNotifications>()
+    val updateNotifier = remember(desktopNotifications) {
+        UpdateNotifier { title, message ->
+            desktopNotifications.notifyUpdate(title, message)
         }
     }
     val deleteConsentLauncher = remember {
@@ -173,6 +175,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         LocalNativeMultiFilePicker provides nativeMultiFilePicker,
         LocalNativeFolderPicker provides nativeFolderPicker,
         LocalFileSharer provides fileSharer,
+        LocalUpdateNotifier provides updateNotifier,
         LocalDeleteConsentLauncher provides deleteConsentLauncher,
         LocalPermissionRequester provides permissionRequester,
         LocalSystemScreens provides systemScreens,

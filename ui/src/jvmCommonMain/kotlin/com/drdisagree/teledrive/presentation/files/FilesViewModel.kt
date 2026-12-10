@@ -43,6 +43,7 @@ import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.ListPosition
 import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.toUiText
 import com.drdisagree.teledrive.presentation.components.GridZoomLevel
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
@@ -73,6 +74,8 @@ import com.drdisagree.teledrive.resources.files_import_uploading
 import com.drdisagree.teledrive.resources.files_import_uploading_copied
 import com.drdisagree.teledrive.resources.files_import_uploading_duplicates
 import com.drdisagree.teledrive.resources.files_import_uploading_failed
+import com.drdisagree.teledrive.resources.files_import_summary_with_failures
+import com.drdisagree.teledrive.resources.files_import_summary_with_more_failures
 import com.drdisagree.teledrive.resources.files_import_uploading_restored
 import com.drdisagree.teledrive.resources.files_moving_to_trash
 import com.drdisagree.teledrive.resources.files_queued_for_download
@@ -1421,7 +1424,7 @@ class FilesViewModel(
                 .distinct()
                 .filter { name -> existing.any { it.equals(name, ignoreCase = true) } }
             if (clashes.isEmpty()) {
-                runImport(sources, target)
+                beginImport(sources, target)
                 return@launch
             }
             val taken = existing.mapTo(mutableSetOf()) { it.lowercase() }
@@ -1437,7 +1440,7 @@ class FilesViewModel(
 
     fun mergeIntoExistingFolders() {
         val conflict = _folderConflict.getAndUpdate { null } ?: return
-        importScope.launch { runImport(conflict.sources, conflict.target) }
+        importScope.launch { beginImport(conflict.sources, conflict.target) }
     }
 
     fun keepBothFolders() {
@@ -1447,29 +1450,111 @@ class FilesViewModel(
             val replacement = conflict.renamed[top] ?: return@map source
             source.copy(relativeFolder = replacement + source.relativeFolder.removePrefix(top))
         }
-        importScope.launch { runImport(sources, conflict.target) }
+        importScope.launch { beginImport(sources, conflict.target) }
     }
 
     fun cancelFolderImport() {
         _folderConflict.value = null
     }
 
-    private suspend fun runImport(sources: List<ImportSource>, target: String?) {
+    /**
+     * File name conflicts on import get the same Keep both / Replace /
+     * Skip dialog as copy/move (§3.3): a picked file whose name already
+     * exists in its destination folder is decided by the user, never
+     * silently duplicated or overwritten. Sources landing in a folder
+     * that does not exist yet cannot conflict.
+     */
+    private suspend fun beginImport(sources: List<ImportSource>, target: String?) {
+        val conflicts = mutableListOf<ConflictingItem>()
+        val namesByDestination = mutableMapOf<String?, List<String>>()
+        sources.forEachIndexed { index, source ->
+            val destination = existingImportDestination(source.relativeFolder, target)
+                ?: return@forEachIndexed
+            val names = namesByDestination.getOrPut(destination.folderId) {
+                fileRepository.fileNamesIn(destination.folderId)
+            }
+            val name = importSourceName(source)
+            if (names.any { it.equals(name, ignoreCase = true) }) {
+                conflicts += ConflictingItem(importConflictId(index), name, isFolder = false)
+            }
+        }
+        if (conflicts.isEmpty()) {
+            runImport(sources, target, emptyMap())
+        } else {
+            pendingTransfer = { choices ->
+                importScope.launch { runImport(sources, target, choices) }
+            }
+            _nameConflicts.value = PendingNameConflicts(conflicts)
+        }
+    }
+
+    private fun importConflictId(index: Int): String = "import:$index"
+
+    /** Display name of an import source: the file name at the end of its path. */
+    private fun importSourceName(source: ImportSource): String =
+        source.reference.substringAfterLast('/').substringAfterLast('\\')
+            .substringBefore('?')
+            .ifEmpty { source.reference }
+
+    /**
+     * The folder an import source would land in if it already exists,
+     * walking [relativeFolder] segment by segment without creating
+     * anything. Returns a [DestinationLookup] so "the root" (null id,
+     * exists) is distinct from "does not exist yet".
+     */
+    private suspend fun existingImportDestination(
+        relativeFolder: String,
+        target: String?
+    ): DestinationLookup? {
+        var current = target
+        if (relativeFolder.isNotEmpty()) {
+            for (segment in relativeFolder.split('/').filter(String::isNotEmpty)) {
+                val children = fileRepository.observeFolders(
+                    current,
+                    showHidden = true,
+                    showArchived = true
+                ).first()
+                current = children.firstOrNull {
+                    it.name.equals(segment, ignoreCase = true)
+                }?.id ?: return null
+            }
+        }
+        return DestinationLookup(current)
+    }
+
+    private data class DestinationLookup(val folderId: String?)
+
+    private suspend fun runImport(
+        sources: List<ImportSource>,
+        target: String?,
+        choices: Map<String, ConflictChoice>
+    ) {
         _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
         var imported = 0
         var restored = 0
         var duplicates = 0
         var copied = 0
-        var failed = 0
-        for (source in sources) {
+        val failedNames = mutableListOf<String>()
+        // Names taken per destination, including this batch's own
+        // arrivals, so Keep both renames against everything present.
+        val takenByDestination = mutableMapOf<String?, MutableSet<String>>()
+        suspend fun takenNames(destination: String?): MutableSet<String> =
+            takenByDestination.getOrPut(destination) {
+                fileRepository.fileNamesIn(destination)
+                    .mapTo(mutableSetOf()) { it.lowercase() }
+            }
+
+        sources.forEachIndexed { index, source ->
+            val choice = choices[importConflictId(index)]
+            if (choice == ConflictChoice.SKIP) return@forEachIndexed
             val destination = fileRepository.resolveImportFolder(
                 source.relativeFolder,
                 target
             )
             val file = fileImporter.import(source.reference)
             if (file == null) {
-                failed++
-                continue
+                failedNames += importSourceName(source)
+                return@forEachIndexed
             }
             val existing = fileRepository.findDuplicate(file.path)
             if (existing != null) {
@@ -1479,16 +1564,48 @@ class FilesViewModel(
                             is AppResult.Success
                 ) {
                     copied++
+                    takenNames(destination) += existing.name.lowercase()
                 } else {
-                    failed++
+                    failedNames += file.name
                 }
                 fileImporter.discard(file)
-                continue
+                return@forEachIndexed
+            }
+            val taken = takenNames(destination)
+            var displayName = file.name
+            when {
+                choice == ConflictChoice.REPLACE &&
+                    displayName.lowercase() in taken -> {
+                    // Replace: the existing same-name file goes to Trash
+                    // and the import takes its name.
+                    val replacedIds = fileRepository.fileIds(
+                        FileQuerySpec(
+                            folderId = destination,
+                            filterByFolder = true,
+                            showHidden = true,
+                            showArchived = true
+                        )
+                    ).let { ids -> fileRepository.getFiles(ids) }
+                        .filter { it.name.equals(displayName, ignoreCase = true) }
+                        .map { it.id }
+                    if (replacedIds.isNotEmpty()) {
+                        trashRepository.moveFilesToTrash(replacedIds)
+                    }
+                }
+
+                displayName.lowercase() in taken -> {
+                    // Keep both (the dialog default, and same-name files
+                    // inside one batch): rename the arrival.
+                    displayName = FileNameUtils.uniqueName(displayName) { candidate ->
+                        candidate.lowercase() in taken
+                    }
+                }
             }
             when (
-                val result = fileRepository.importLocalFile(file.path, destination, file.name)
+                val result = fileRepository.importLocalFile(file.path, destination, displayName)
             ) {
                 is AppResult.Success -> {
+                    taken += displayName.lowercase()
                     val drive = result.value
                     if (drive.hasRemoteCopy) {
                         restored++
@@ -1500,43 +1617,69 @@ class FilesViewModel(
 
                 is AppResult.Failure -> {
                     fileImporter.discard(file)
-                    failed++
+                    failedNames += file.name
                 }
             }
         }
-        _messages.tryEmit(importSummary(imported, restored, duplicates, copied, failed))
+        _messages.tryEmit(
+            importSummary(imported, restored, duplicates, copied, failedNames)
+        )
     }
 
-    private fun importSummary(
+    /**
+     * The result line, naming the files that failed (first three, then
+     * "and N more") instead of only counting them.
+     */
+    private suspend fun importSummary(
         imported: Int,
         restored: Int,
         duplicates: Int,
         copied: Int,
-        failed: Int
-    ): UiText = when {
-        imported == 0 && restored == 0 && duplicates == 0 && copied > 0 ->
-            UiText.Resource(Res.string.files_import_copied, copied)
+        failedNames: List<String>
+    ): UiText {
+        val failed = failedNames.size
+        val base = when {
+            imported == 0 && restored == 0 && duplicates == 0 && copied > 0 ->
+                UiText.Resource(Res.string.files_import_copied, copied)
 
-        imported > 0 && copied > 0 ->
-            UiText.Resource(Res.string.files_import_uploading_copied, imported, copied)
+            imported > 0 && copied > 0 ->
+                UiText.Resource(Res.string.files_import_uploading_copied, imported, copied)
 
-        imported == 0 && restored == 0 && duplicates > 0 ->
-            UiText.Resource(Res.string.files_import_duplicates, duplicates)
+            imported == 0 && restored == 0 && duplicates > 0 ->
+                UiText.Resource(Res.string.files_import_duplicates, duplicates)
 
-        imported > 0 && duplicates > 0 ->
-            UiText.Resource(Res.string.files_import_uploading_duplicates, imported, duplicates)
+            imported > 0 && duplicates > 0 ->
+                UiText.Resource(Res.string.files_import_uploading_duplicates, imported, duplicates)
 
-        imported == 0 && restored > 0 && failed == 0 ->
-            UiText.Resource(Res.string.files_import_restored, restored)
+            imported == 0 && restored > 0 && failed == 0 ->
+                UiText.Resource(Res.string.files_import_restored, restored)
 
-        imported == 0 && restored == 0 ->
-            UiText.Resource(Res.string.files_import_failed)
+            imported == 0 && restored == 0 && copied == 0 ->
+                UiText.Resource(Res.string.files_import_failed)
 
-        restored > 0 && failed == 0 ->
-            UiText.Resource(Res.string.files_import_uploading_restored, imported, restored)
+            restored > 0 && failed == 0 ->
+                UiText.Resource(Res.string.files_import_uploading_restored, imported, restored)
 
-        failed == 0 -> UiText.Resource(Res.string.files_import_uploading, imported)
-        else -> UiText.Resource(Res.string.files_import_uploading_failed, imported, failed)
+            failed == 0 -> UiText.Resource(Res.string.files_import_uploading, imported)
+            else -> UiText.Resource(Res.string.files_import_uploading_failed, imported, failed)
+        }
+        if (failedNames.isEmpty()) return base
+        val shown = failedNames.take(MAX_NAMED_IMPORT_FAILURES).joinToString(", ")
+        val remaining = failedNames.size - MAX_NAMED_IMPORT_FAILURES
+        return if (remaining > 0) {
+            UiText.Resource(
+                Res.string.files_import_summary_with_more_failures,
+                base.load(),
+                shown,
+                remaining
+            )
+        } else {
+            UiText.Resource(
+                Res.string.files_import_summary_with_failures,
+                base.load(),
+                shown
+            )
+        }
     }
 
     fun editSelectedNote() {
@@ -1642,5 +1785,6 @@ class FilesViewModel(
         private const val MIN_REFRESH_VISIBLE_MS = 700L
         private const val MAX_BREADCRUMB_DEPTH = 64
         private const val SCROLL_PERSIST_DEBOUNCE_MS = 600L
+        private const val MAX_NAMED_IMPORT_FAILURES = 3
     }
 }

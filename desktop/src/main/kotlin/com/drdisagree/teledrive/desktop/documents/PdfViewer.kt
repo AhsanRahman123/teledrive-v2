@@ -52,7 +52,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -179,6 +178,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private data class FindHit(val page: Int, val range: IntRange)
 
@@ -779,7 +779,8 @@ private fun PdfViewerContent(
                     }
                 ) { Text(stringResource(DesktopRes.string.pdf_favorites)) }
                 Spacer(Modifier.width(8.dp))
-                IconButton(
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.pdf_previous_page),
                     onClick = { stepSpread(-1) },
                     enabled = if (continuous) true else spreadIndex > 0
                 ) {
@@ -819,7 +820,8 @@ private fun PdfViewerContent(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                IconButton(
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.pdf_next_page),
                     onClick = { stepSpread(1) },
                     enabled = if (continuous) true else spreadIndex < spreads.lastIndex
                 ) {
@@ -921,7 +923,9 @@ private fun PdfViewerContent(
                         }
                     }
                 }
-                IconButton(onClick = { zoomStep(1f / 1.25f) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_zoom_out),
+                    onClick = { zoomStep(1f / 1.25f) }) {
                     Icon(
                         Icons.Filled.Remove,
                         contentDescription = stringResource(DesktopRes.string.image_zoom_out)
@@ -934,25 +938,33 @@ private fun PdfViewerContent(
                     ),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                IconButton(onClick = { zoomStep(1.25f) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_zoom_in),
+                    onClick = { zoomStep(1.25f) }) {
                     Icon(
                         Icons.Filled.Add,
                         contentDescription = stringResource(DesktopRes.string.image_zoom_in)
                     )
                 }
-                IconButton(onClick = { rotationQuarter = (rotationQuarter + 3) % 4 }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_rotate_left),
+                    onClick = { rotationQuarter = (rotationQuarter + 3) % 4 }) {
                     Icon(
                         Icons.Filled.RotateLeft,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_left)
                     )
                 }
-                IconButton(onClick = { rotationQuarter = (rotationQuarter + 1) % 4 }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_rotate_right),
+                    onClick = { rotationQuarter = (rotationQuarter + 1) % 4 }) {
                     Icon(
                         Icons.Filled.RotateRight,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_right)
                     )
                 }
-                IconButton(onClick = { invertColours = !invertColours }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.pdf_invert_colours),
+                    onClick = { invertColours = !invertColours }) {
                     Icon(
                         Icons.Filled.InvertColors,
                         contentDescription = stringResource(DesktopRes.string.pdf_invert_colours),
@@ -963,7 +975,9 @@ private fun PdfViewerContent(
                         }
                     )
                 }
-                IconButton(onClick = { showAnnotations = !showAnnotations }) {
+                TooltipIconButton(
+                    tooltip = stringResource( if (showAnnotations) { DesktopRes.string.pdf_hide_annotations } else { DesktopRes.string.pdf_show_annotations } ),
+                    onClick = { showAnnotations = !showAnnotations }) {
                     Icon(
                         if (showAnnotations) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
                         contentDescription = stringResource(
@@ -975,7 +989,9 @@ private fun PdfViewerContent(
                         )
                     )
                 }
-                IconButton(onClick = { findOpen = true }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.pdf_find),
+                    onClick = { findOpen = true }) {
                     Icon(
                         Icons.Filled.Search,
                         contentDescription = stringResource(DesktopRes.string.pdf_find)
@@ -1047,7 +1063,8 @@ private fun PdfViewerContent(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = stringResource( DesktopRes.string.pdf_find_previous ),
                             onClick = { cycleHit(-1) },
                             enabled = findHits.isNotEmpty()
                         ) {
@@ -1058,7 +1075,8 @@ private fun PdfViewerContent(
                                 )
                             )
                         }
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = stringResource( DesktopRes.string.pdf_find_next ),
                             onClick = { cycleHit(1) },
                             enabled = findHits.isNotEmpty()
                         ) {
@@ -1070,7 +1088,9 @@ private fun PdfViewerContent(
                             )
                         }
                     }
-                    IconButton(onClick = { closeFind() }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(DesktopRes.string.pdf_close),
+                        onClick = { closeFind() }) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = stringResource(DesktopRes.string.pdf_close)
@@ -1097,7 +1117,9 @@ private fun PdfViewerContent(
                     TextButton(onClick = { annotateSelection(underline = true) }) {
                         Text(stringResource(DesktopRes.string.pdf_underline))
                     }
-                    IconButton(onClick = { selectionRange = null }) {
+                    TooltipIconButton(
+                        tooltip = stringResource( DesktopRes.string.pdf_clear_selection ),
+                        onClick = { selectionRange = null }) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = stringResource(
@@ -1338,7 +1360,9 @@ private fun PdfViewerContent(
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = { panelTab = null }) {
+                            TooltipIconButton(
+                                tooltip = stringResource( DesktopRes.string.pdf_close ),
+                                onClick = { panelTab = null }) {
                                 Icon(
                                     Icons.Filled.Close,
                                     contentDescription = stringResource(
@@ -1471,7 +1495,8 @@ private fun PdfViewerContent(
                                                         .weight(1f)
                                                         .padding(horizontal = 8.dp)
                                                 )
-                                                IconButton(
+                                                TooltipIconButton(
+                                                    tooltip = stringResource( DesktopRes.string.pdf_remove_favorite ),
                                                     onClick = {
                                                         favorites = favorites - favorite
                                                     }

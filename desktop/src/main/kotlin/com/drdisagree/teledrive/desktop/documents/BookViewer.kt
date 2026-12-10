@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
@@ -79,6 +78,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private data class FlatBlock(
     val chapterIndex: Int,
@@ -260,7 +260,9 @@ fun BookViewer(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.book_font_smaller),
+                onClick = {
                 fontScale = (fontScale - 0.1f).coerceAtLeast(MIN_FONT_SCALE)
             }) {
                 Icon(
@@ -272,7 +274,9 @@ fun BookViewer(
                 text = "${(fontScale * 100).toInt()}%",
                 style = MaterialTheme.typography.bodyMedium
             )
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.book_font_larger),
+                onClick = {
                 fontScale = (fontScale + 0.1f).coerceAtMost(MAX_FONT_SCALE)
             }) {
                 Icon(
@@ -283,7 +287,9 @@ fun BookViewer(
             TextButton(onClick = { chaptersOpen = !chaptersOpen }) {
                 Text(stringResource(DesktopRes.string.book_chapters))
             }
-            IconButton(onClick = { findOpen = !findOpen }) {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.book_find),
+                onClick = { findOpen = !findOpen }) {
                 Icon(
                     Icons.Filled.Search,
                     contentDescription = stringResource(DesktopRes.string.book_find)
@@ -316,19 +322,25 @@ fun BookViewer(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                IconButton(onClick = { cycleHit(-1) }, enabled = hits.isNotEmpty()) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.book_find_previous),
+                    onClick = { cycleHit(-1) }, enabled = hits.isNotEmpty()) {
                     Icon(
                         Icons.Filled.KeyboardArrowUp,
                         contentDescription = stringResource(DesktopRes.string.book_find_previous)
                     )
                 }
-                IconButton(onClick = { cycleHit(1) }, enabled = hits.isNotEmpty()) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.book_find_next),
+                    onClick = { cycleHit(1) }, enabled = hits.isNotEmpty()) {
                     Icon(
                         Icons.Filled.KeyboardArrowDown,
                         contentDescription = stringResource(DesktopRes.string.book_find_next)
                     )
                 }
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.book_find),
+                    onClick = {
                     findOpen = false
                     hits = emptyList()
                     currentHit = -1

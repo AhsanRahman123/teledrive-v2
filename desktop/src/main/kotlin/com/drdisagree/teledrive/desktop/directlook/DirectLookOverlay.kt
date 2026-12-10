@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -144,6 +143,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * DirectLook's fetch policy (spec Part 4): a Space preview is judged on
@@ -353,13 +353,17 @@ private fun DirectLookHeader(
                 )
             }
         }
-        IconButton(onClick = onOpenFull) {
+        TooltipIconButton(
+            tooltip = stringResource(DesktopRes.string.directlook_open_full),
+            onClick = onOpenFull) {
             Icon(
                 Icons.Filled.OpenInFull,
                 contentDescription = stringResource(DesktopRes.string.directlook_open_full)
             )
         }
-        IconButton(onClick = onClose) {
+        TooltipIconButton(
+            tooltip = stringResource(DesktopRes.string.directlook_close),
+            onClick = onClose) {
             Icon(
                 Icons.Filled.Close,
                 contentDescription = stringResource(DesktopRes.string.directlook_close)

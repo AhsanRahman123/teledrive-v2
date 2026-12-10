@@ -47,7 +47,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,6 +126,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /** The image area's current size in pixels, shared with the toolbar and the key handler. */
 private class ViewportTracker {
@@ -625,7 +625,9 @@ private fun ImageToolbar(
                     selected = slideshow.playing,
                     onClick = { act { slideshow.toggle() } }
                 )
-                IconButton(onClick = { showSlideshowMenu = true }) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_slideshow_interval),
+                    onClick = { showSlideshowMenu = true }) {
                     Icon(
                         Icons.Filled.ArrowDropDown,
                         contentDescription = stringResource(DesktopRes.string.image_slideshow_interval)
@@ -858,7 +860,9 @@ private fun ImageInfoPanel(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(onClick = onClose) {
+                TooltipIconButton(
+                    tooltip = stringResource(DesktopRes.string.image_info_title),
+                    onClick = onClose) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = stringResource(DesktopRes.string.image_info_title)

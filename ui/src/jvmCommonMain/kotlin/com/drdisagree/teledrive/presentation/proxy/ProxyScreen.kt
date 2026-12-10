@@ -52,7 +52,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -144,6 +143,7 @@ import com.drdisagree.teledrive.resources.proxy_username_optional
 import java.util.UUID
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -170,7 +170,9 @@ fun ProxyScreen(
                 colors = liftedTopAppBarColors(lifted),
                 title = { Text(stringResource(Res.string.proxy_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_back),
+                        onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -178,7 +180,9 @@ fun ProxyScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { importOpen = true }) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.proxy_paste_link),
+                        onClick = { importOpen = true }) {
                         Icon(
                             Icons.Filled.ContentPaste,
                             contentDescription = stringResource(Res.string.proxy_paste_link)
@@ -446,7 +450,8 @@ private fun ProxyCard(
             }
             Spacer(Modifier.width(8.dp))
             Box {
-                IconButton(
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.common_actions),
                     onClick = { menuOpen = true },
                     modifier = Modifier.focusProperties { canFocus = actionsFocusable }
                 ) {

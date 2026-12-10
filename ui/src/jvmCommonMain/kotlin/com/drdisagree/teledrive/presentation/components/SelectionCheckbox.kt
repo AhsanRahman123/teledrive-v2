@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -93,7 +92,8 @@ fun SelectionCheckbox(
             border = BorderStroke(1.dp, borderColor),
             tonalElevation = if (emphasized) 4.dp else 2.dp
         ) {
-            IconButton(
+            TooltipIconButton(
+                tooltip = description,
                 onClick = onClick,
                 modifier = Modifier.size(48.dp)
             ) {

@@ -25,7 +25,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.note_body_hint
@@ -69,6 +69,7 @@ import com.drdisagree.teledrive.resources.note_title_hint
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.LoadingState
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,7 +100,9 @@ fun NoteEditorScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    TooltipIconButton(
+                        tooltip = stringResource(Res.string.common_back),
+                        onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -231,8 +234,12 @@ private fun ToolbarButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled) {
-        Icon(icon, contentDescription = stringResource(labelRes))
+    TooltipAnchor(
+        tooltip = stringResource(labelRes)
+    ) {
+        FilledTonalIconButton(onClick = onClick, enabled = enabled) {
+            Icon(icon, contentDescription = stringResource(labelRes))
+        }
     }
 }
 

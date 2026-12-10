@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +71,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * The comic reader (CBZ/CBR/CBT/CB7, spec Part 8.2): image entries are
@@ -179,7 +179,9 @@ fun ComicViewer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            IconButton(onClick = { step(-1) }, enabled = safeDisplay > 0) {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.comic_previous_page),
+                onClick = { step(-1) }, enabled = safeDisplay > 0) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = stringResource(DesktopRes.string.comic_previous_page)
@@ -190,7 +192,9 @@ fun ComicViewer(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
-            IconButton(onClick = { step(1) }, enabled = safeDisplay < count - 1) {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.comic_next_page),
+                onClick = { step(1) }, enabled = safeDisplay < count - 1) {
                 Icon(
                     Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = stringResource(DesktopRes.string.comic_next_page)

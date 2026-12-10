@@ -82,7 +82,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.FilterChip
@@ -304,6 +303,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -578,7 +578,9 @@ fun FilesScreen(
                                 )
                             },
                             navigationIcon = {
-                                IconButton(onClick = viewModel::clearSelection) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.common_clear_selection),
+                                    onClick = viewModel::clearSelection) {
                                     Icon(
                                         Icons.Filled.Close,
                                         contentDescription = stringResource(Res.string.common_clear_selection)
@@ -586,7 +588,8 @@ fun FilesScreen(
                                 }
                             },
                             actions = {
-                                IconButton(
+                                TooltipIconButton(
+                                    tooltip = if (allSelected) { stringResource(Res.string.common_deselect_all) } else { stringResource(Res.string.common_select_all) },
                                     onClick = {
                                         if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
                                     }
@@ -615,14 +618,18 @@ fun FilesScreen(
                                         )
                                     )
                                 }
-                                IconButton(onClick = { showMovePicker = true }) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_move),
+                                    onClick = { showMovePicker = true }) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.DriveFileMove,
                                         contentDescription = stringResource(Res.string.files_move)
                                     )
                                 }
                                 Box {
-                                    IconButton(onClick = { showSelectionOverflow = true }) {
+                                    TooltipIconButton(
+                                        tooltip = stringResource(Res.string.common_actions),
+                                        onClick = { showSelectionOverflow = true }) {
                                         Icon(
                                             Icons.Filled.MoreVert,
                                             contentDescription = stringResource(Res.string.common_actions)
@@ -897,7 +904,9 @@ fun FilesScreen(
                             title = { Text(stringResource(Res.string.files)) },
                             navigationIcon = {
                                 onBack?.let {
-                                    IconButton(onClick = it) {
+                                    TooltipIconButton(
+                                        tooltip = stringResource(Res.string.common_back),
+                                        onClick = it) {
                                         Icon(
                                             Icons.AutoMirrored.Filled.ArrowBack,
                                             contentDescription = stringResource(Res.string.common_back)
@@ -938,14 +947,17 @@ fun FilesScreen(
                                     refreshing = refreshing,
                                     onRefresh = viewModel::refresh
                                 )
-                                IconButton(onClick = onOpenSearch) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_search),
+                                    onClick = onOpenSearch) {
                                     Icon(
                                         Icons.Filled.Search,
                                         contentDescription = stringResource(Res.string.files_search)
                                     )
                                 }
                                 state.folderId?.let { currentFolderId ->
-                                    IconButton(
+                                    TooltipIconButton(
+                                        tooltip = stringResource( Res.string.files_search_in_folder ),
                                         onClick = { onOpenSearchInFolder(currentFolderId) }
                                     ) {
                                         Icon(
@@ -956,7 +968,8 @@ fun FilesScreen(
                                         )
                                     }
                                 }
-                                IconButton(
+                                TooltipIconButton(
+                                    tooltip = stringResource( Res.string.files_paste_clipboard ),
                                     onClick = {
                                         scope.launch {
                                             val text = clipboardManager.getText()?.text
@@ -982,7 +995,9 @@ fun FilesScreen(
                                         )
                                     )
                                 }
-                                IconButton(onClick = { showCreateFolder = true }) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_new_folder),
+                                    onClick = { showCreateFolder = true }) {
                                     Icon(
                                         Icons.Filled.CreateNewFolder,
                                         contentDescription = stringResource(Res.string.files_new_folder)
@@ -1063,7 +1078,9 @@ fun FilesScreen(
                                         }
                                     )
                                 }
-                                IconButton(onClick = { showSortMenu = true }) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(Res.string.files_sort),
+                                    onClick = { showSortMenu = true }) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Sort,
                                         contentDescription = stringResource(Res.string.files_sort)
@@ -1255,6 +1272,7 @@ fun FilesScreen(
                                 onOpenFile = onOpenFile,
                                 onRequestTrash = { confirmTrash = true },
                                 onNewFolder = { showCreateFolder = true },
+                                onContextMenu = { showSelectionOverflow = true },
                                 onBack = onBack,
                                 viewModel = viewModel,
                                 selectionMode = inSelectionMode
@@ -1588,6 +1606,7 @@ private fun FilesContent(
     onOpenFile: (String, PreviewSequence) -> Unit,
     onRequestTrash: () -> Unit,
     onNewFolder: () -> Unit,
+    onContextMenu: () -> Unit = {},
     onBack: (() -> Unit)?,
     viewModel: FilesViewModel,
     selectionMode: Boolean = state.selectionMode
@@ -1739,6 +1758,10 @@ private fun FilesContent(
                 onDropTrash = { viewModel.trashItems(fileIds, folderIds) }
             )
         }
+    DesktopVerticalScrollContainer(
+        state = gridState,
+        modifier = Modifier.fillMaxSize()
+    ) {
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
@@ -1784,7 +1807,10 @@ private fun FilesContent(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
-                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
+                        .onDesktopContextClick {
+                            viewModel.selectFolderForContext(folder.id)
+                            onContextMenu()
+                        }
                         .dragToTab(null, folder.id, folder.name)
                 )
             } else {
@@ -1805,7 +1831,10 @@ private fun FilesContent(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
-                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
+                        .onDesktopContextClick {
+                            viewModel.selectFolderForContext(folder.id)
+                            onContextMenu()
+                        }
                         .dragToTab(null, folder.id, folder.name)
                 )
             }
@@ -1851,7 +1880,10 @@ private fun FilesContent(
                                 )
                             }
                         )
-                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .onDesktopContextClick {
+                            viewModel.selectFileForContext(file.id)
+                            onContextMenu()
+                        }
                         .dragToTab(file.id, null, file.name)
                 )
             } else if (state.viewMode == ViewMode.DETAILS) {
@@ -1887,7 +1919,10 @@ private fun FilesContent(
                                 )
                             }
                         )
-                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .onDesktopContextClick {
+                            viewModel.selectFileForContext(file.id)
+                            onContextMenu()
+                        }
                         .dragToTab(file.id, null, file.name)
                 )
             } else {
@@ -1923,11 +1958,15 @@ private fun FilesContent(
                                 )
                             }
                         )
-                        .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .onDesktopContextClick {
+                            viewModel.selectFileForContext(file.id)
+                            onContextMenu()
+                        }
                         .dragToTab(file.id, null, file.name)
                 )
             }
         }
+    }
     }
 }
 

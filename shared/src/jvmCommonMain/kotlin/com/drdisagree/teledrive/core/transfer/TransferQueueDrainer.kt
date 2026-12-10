@@ -48,7 +48,10 @@ class TransferQueueDrainer(
         var backupsHeld = false
 
         coroutineScope {
-            List(MAX_CONCURRENCY) { slot ->
+            // One slot per possible simultaneous transfer across both
+            // directions; each slot claims only work its direction's
+            // limit still allows (see claimNextQueued).
+            List(MAX_CONCURRENCY * 2) { slot ->
                 launch {
                     while (true) {
                         if (isStopped()) {
@@ -68,7 +71,7 @@ class TransferQueueDrainer(
                             return@launch
                         }
                         val hold = BackupGate.hold(prefs, status, powerMonitor.isCharging())
-                        val next = claimNextQueued(includeBackups = hold == null)
+                        val next = claimNextQueued(includeBackups = hold == null, prefs = prefs)
                         if (next == null) {
                             if (hold != null && transferDao.hasQueued(TransferType.BACKUP)) {
                                 backupsHeld = true
@@ -114,8 +117,15 @@ class TransferQueueDrainer(
         backupResumeScheduler.resumeWhen(prefs.backupChargingOnly, prefs.backupWifiOnly)
     }
 
+    /** Total slots in play: the upload and download limits side by side. */
     private fun concurrencyOf(prefs: UserPreferences): Int =
-        prefs.transferConcurrency.coerceIn(1, MAX_CONCURRENCY)
+        uploadLimitOf(prefs) + downloadLimitOf(prefs)
+
+    private fun uploadLimitOf(prefs: UserPreferences): Int =
+        prefs.uploadConcurrency.coerceIn(1, MAX_CONCURRENCY)
+
+    private fun downloadLimitOf(prefs: UserPreferences): Int =
+        prefs.downloadConcurrency.coerceIn(1, MAX_CONCURRENCY)
 
     /**
      * Raising the setting wakes a parked slot at once; returns false once the queue drains so the
@@ -133,20 +143,29 @@ class TransferQueueDrainer(
     private suspend fun nextClaimable(
         includeBackups: Boolean,
         skip: Set<String> = emptySet(),
-        includeUploads: Boolean = true
+        includeUploads: Boolean = true,
+        includeDownloads: Boolean = true
     ): TransferEntity? {
         val types = TransferType.entries.filter { type ->
             (includeBackups || type != TransferType.BACKUP) &&
-                    (includeUploads || type.isIncoming)
+                    (if (type.isIncoming) includeDownloads else includeUploads)
         }
         if (types.isEmpty()) return null
         return transferDao.nextQueuedOf(types, skip.size + 1).firstOrNull { it.id !in skip }
     }
 
-    private suspend fun claimNextQueued(includeBackups: Boolean): String? = claimLock.withLock {
-        val uploading = executing.values.any { !it.isIncoming }
-        val next = nextClaimable(includeBackups, executing.keys, includeUploads = !uploading)
-            ?: return@withLock null
+    private suspend fun claimNextQueued(
+        includeBackups: Boolean,
+        prefs: UserPreferences
+    ): String? = claimLock.withLock {
+        val runningUploads = executing.values.count { !it.isIncoming }
+        val runningDownloads = executing.values.count { it.isIncoming }
+        val next = nextClaimable(
+            includeBackups = includeBackups,
+            skip = executing.keys,
+            includeUploads = runningUploads < uploadLimitOf(prefs),
+            includeDownloads = runningDownloads < downloadLimitOf(prefs)
+        ) ?: return@withLock null
         transferDao.setState(next.id, TransferState.RUNNING, System.currentTimeMillis())
         executing[next.id] = next.type
         next.id

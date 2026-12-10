@@ -35,7 +35,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -92,6 +91,7 @@ import uk.co.caprica.vlcj.media.TrackType
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import kotlin.time.Duration.Companion.milliseconds
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -467,7 +467,9 @@ private fun PlayerControlsBar(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_skip_back),
+                onClick = {
                 onInteraction()
                 onSeekTo((timeMs - SKIP_MS).coerceAtLeast(0))
             }) {
@@ -477,7 +479,9 @@ private fun PlayerControlsBar(
                     tint = Color.White
                 )
             }
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource( when { finished -> Res.string.player_replay playing -> Res.string.player_pause else -> Res.string.player_play } ),
+                onClick = {
                 onInteraction()
                 onPlayPause()
             }) {
@@ -497,7 +501,9 @@ private fun PlayerControlsBar(
                     tint = Color.White
                 )
             }
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_skip_forward),
+                onClick = {
                 onInteraction()
                 onSeekTo((timeMs + SKIP_MS).coerceAtMost(durationMs))
             }) {
@@ -536,7 +542,9 @@ private fun PlayerControlsBar(
                     }
                 }
             }
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource( if (repeatOne) Res.string.player_repeat_one else Res.string.player_repeat_off ),
+                onClick = {
                 onInteraction()
                 onToggleRepeat()
             }) {
@@ -550,7 +558,8 @@ private fun PlayerControlsBar(
             }
             if (!isAudio) {
                 Box {
-                    IconButton(
+                    TooltipIconButton(
+                        tooltip = stringResource( if (subtitlesOn) { Res.string.player_hide_subtitles } else { Res.string.player_show_subtitles } ),
                         onClick = {
                             onInteraction()
                             showSubtitleMenu = true
@@ -603,7 +612,8 @@ private fun PlayerControlsBar(
                 }
             }
             Box {
-                IconButton(
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_audio_track),
                     onClick = {
                         onInteraction()
                         showAudioMenu = true
@@ -637,7 +647,9 @@ private fun PlayerControlsBar(
                 }
             }
             if (!isAudio) {
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_scaling),
+                    onClick = {
                     onInteraction()
                     onScaling(scaling.next())
                 }) {
@@ -652,7 +664,9 @@ private fun PlayerControlsBar(
                     )
                 }
             }
-            IconButton(onClick = {
+            TooltipIconButton(
+                tooltip = stringResource( if (muted) Res.string.player_unmute else Res.string.player_mute ),
+                onClick = {
                 onInteraction()
                 onToggleMute()
             }) {
@@ -669,7 +683,9 @@ private fun PlayerControlsBar(
                 )
             }
             fullscreen?.let { controller ->
-                IconButton(onClick = {
+                TooltipIconButton(
+                    tooltip = stringResource( if (controller.isFullscreen()) { Res.string.player_exit_full_screen } else { Res.string.player_full_screen } ),
+                    onClick = {
                     onInteraction()
                     controller.toggle()
                 }) {

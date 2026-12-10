@@ -29,7 +29,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -112,6 +111,8 @@ import com.drdisagree.teledrive.resources.search_section_files
 import com.drdisagree.teledrive.resources.search_section_folders
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -254,7 +255,9 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxWidth(),
                             trailingIcon = {
                                 if (state.query.isNotEmpty()) {
-                                    IconButton(onClick = { viewModel.setQuery("") }) {
+                                    TooltipIconButton(
+                                        tooltip = stringResource(Res.string.common_clear),
+                                        onClick = { viewModel.setQuery("") }) {
                                         Icon(
                                             Icons.Filled.Close,
                                             contentDescription = stringResource(Res.string.common_clear)
@@ -265,7 +268,9 @@ fun SearchScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_back),
+                            onClick = onBack) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = stringResource(Res.string.common_back)
@@ -274,7 +279,9 @@ fun SearchScreen(
                     },
                     actions = {
                         Box {
-                            IconButton(onClick = { showSortMenu = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.search_sort),
+                                onClick = { showSortMenu = true }) {
                                 Icon(
                                     Icons.Filled.Sort,
                                     contentDescription = stringResource(Res.string.search_sort)
@@ -338,7 +345,9 @@ fun SearchScreen(
                             )
                         }
                         Box {
-                            IconButton(onClick = { showSearchMenu = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_actions),
+                                onClick = { showSearchMenu = true }) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = stringResource(Res.string.common_actions)
@@ -487,7 +496,11 @@ fun SearchScreen(
                     description = stringResource(Res.string.app_nothing_matches_search)
                 )
 
-                else -> LazyColumn(
+                else -> DesktopVerticalScrollContainer(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
@@ -573,9 +586,11 @@ fun SearchScreen(
                                 )
                                 .onDesktopContextClick {
                                     viewModel.selectForContext(file.id)
+                                    showSelectionMenu = true
                                 }
                         )
                     }
+                }
                 }
             }
         }
@@ -645,7 +660,9 @@ private fun SearchSelectionBar(
         colors = liftedTopAppBarColors(lifted),
         title = { Text(state.selection.size.toString()) },
         navigationIcon = {
-            IconButton(onClick = viewModel::clearSelection) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_clear),
+                onClick = viewModel::clearSelection) {
                 Icon(
                     Icons.Filled.Close,
                     contentDescription = stringResource(Res.string.common_clear)
@@ -653,14 +670,18 @@ private fun SearchSelectionBar(
             }
         },
         actions = {
-            IconButton(onClick = viewModel::selectAll) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.common_select_all),
+                onClick = viewModel::selectAll) {
                 Icon(
                     Icons.Filled.SelectAll,
                     contentDescription = stringResource(Res.string.common_select_all)
                 )
             }
             Box {
-                IconButton(onClick = { onMenuExpandedChange(true) }) {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.common_actions),
+                    onClick = { onMenuExpandedChange(true) }) {
                     Icon(
                         Icons.Filled.MoreVert,
                         contentDescription = stringResource(Res.string.common_actions)

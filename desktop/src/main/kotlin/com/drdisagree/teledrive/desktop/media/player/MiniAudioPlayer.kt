@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -56,6 +55,7 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * The shell's mini player (spec §7.4): while a song is playing in the
@@ -131,16 +131,22 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            IconButton(onClick = { service.previous() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_previous),
+                onClick = { service.previous() }) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
             }
-            IconButton(onClick = { service.togglePlay() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_play_pause),
+                onClick = { service.togglePlay() }) {
                 Icon(
                     imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = stringResource(Res.string.player_play_pause)
                 )
             }
-            IconButton(onClick = { service.next() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_next),
+                onClick = { service.next() }) {
                 Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
             }
             Slider(
@@ -159,10 +165,14 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.width(40.dp)
             )
-            IconButton(onClick = { expanded = true }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_open_player),
+                onClick = { expanded = true }) {
                 Icon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player))
             }
-            IconButton(onClick = { service.stop() }) {
+            TooltipIconButton(
+                tooltip = stringResource(Res.string.player_stop_playback),
+                onClick = { service.stop() }) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback))
             }
         }
@@ -185,7 +195,8 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     startIndex = session.currentIndex,
                     modifier = Modifier.fillMaxSize()
                 )
-                IconButton(
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.player_close_player),
                     onClick = { expanded = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {

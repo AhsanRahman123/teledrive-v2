@@ -1,6 +1,11 @@
 package com.drdisagree.teledrive.presentation.components
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,6 +42,69 @@ fun DesktopVerticalScrollContainer(
         DesktopVerticalScrollbar(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
+    }
+}
+
+/**
+ * Scrollbar plus first/last jump controls for a lazy list, following the
+ * Duplicate Manager pattern. Wrap the list in this container.
+ */
+@Composable
+fun DesktopVerticalScrollContainer(
+    state: LazyListState,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier = modifier) {
+        content()
+        DesktopVerticalScrollbar(
+            state = state,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
+        DesktopScrollEdgeControls(
+            state = state,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+        )
+    }
+}
+
+/** Scrollbar plus first/last jump controls for a lazy grid. */
+@Composable
+fun DesktopVerticalScrollContainer(
+    state: LazyGridState,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier = modifier) {
+        content()
+        DesktopVerticalScrollbar(
+            state = state,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
+        DesktopScrollEdgeControls(
+            state = state,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+        )
+    }
+}
+
+/** Scrollbar plus first/last jump controls for a plain scrolling column. */
+@Composable
+fun DesktopVerticalScrollContainer(
+    state: ScrollState,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier = modifier) {
+        content()
+        DesktopVerticalScrollbar(
+            state = state,
+            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+        )
+        DesktopScrollEdgeControls(
+            state = state,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )
     }
 }

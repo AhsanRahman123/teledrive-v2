@@ -25,7 +25,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -57,6 +56,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private data class EmptyItemEntry(
     val id: String,
@@ -151,7 +151,9 @@ fun EmptyItemsScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            TooltipIconButton(
+                tooltip = "Back",
+                onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -164,7 +166,9 @@ fun EmptyItemsScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(onClick = { refreshToken++ }, enabled = !scanning) {
+            TooltipIconButton(
+                tooltip = "Scan again",
+                onClick = { refreshToken++ }, enabled = !scanning) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Scan again")
             }
         }

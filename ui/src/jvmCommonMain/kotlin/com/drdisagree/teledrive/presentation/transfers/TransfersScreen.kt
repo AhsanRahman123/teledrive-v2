@@ -180,6 +180,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.math.abs
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 
 internal enum class TransferFilter { ALL, DOWNLOADS, UPLOADS, FAILED, COMPLETED }
 
@@ -490,6 +491,10 @@ fun TransfersScreen(
                 }
             }
         }
+        DesktopVerticalScrollContainer(
+            state = listState,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -785,6 +790,7 @@ fun TransfersScreen(
                     modifier = itemModifier(transfer)
                 )
             }
+        }
         }
     }
 }

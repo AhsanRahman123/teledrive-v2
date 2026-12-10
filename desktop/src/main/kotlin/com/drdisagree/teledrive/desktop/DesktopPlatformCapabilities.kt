@@ -10,7 +10,13 @@ class DesktopPlatformCapabilities : PlatformCapabilities {
 
     override val supportsPullToRefresh: Boolean = false
 
-    override val supportsAppLock: Boolean = false
+    override val supportsAppLock: Boolean = true
+
+    override val appLockUsesPin: Boolean = true
+
+    // DesktopNetworkMonitor cannot report a metered connection, so the
+    // Wi-Fi-only toggle would be dead here; hide it instead.
+    override val supportsMeteredTransferGate: Boolean = false
 
     override val supportsScreenCaptureBlocking: Boolean = true
 

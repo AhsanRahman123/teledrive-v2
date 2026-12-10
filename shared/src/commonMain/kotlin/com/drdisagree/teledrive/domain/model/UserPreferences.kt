@@ -17,6 +17,8 @@ data class UserPreferences(
     val trashAutoClearDays: Int = 30,
 
     val appLockEnabled: Boolean = false,
+    /** Salted hash of the desktop app-lock PIN/password; empty when none is set. */
+    val appLockPinHash: String = "",
     val blockScreenCapture: Boolean = false,
     val autoLockTimeoutMinutes: Int = 5,
     val encryptFiles: Boolean = false,
@@ -71,7 +73,10 @@ data class UserPreferences(
     /** The floating transfer strip over the desktop shell. */
     val showTransferWidget: Boolean = true,
 
+    /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,
+    val uploadConcurrency: Int = 2,
+    val downloadConcurrency: Int = 2,
     /** Transfers screen sort (STATUS/PRIORITY/LARGEST/SMALLEST/NEWEST/OLDEST/NAME). */
     val transfersSortOrder: String = "STATUS",
     val transferRetryCount: Int = 3,

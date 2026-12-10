@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.drdisagree.teledrive.core.security.AppLockManager
+import com.drdisagree.teledrive.core.security.AppLockPin
 import com.drdisagree.teledrive.core.telegram.TelegramAuthState
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.LayoutDensity
@@ -72,7 +73,8 @@ class AppViewModel(
             language = prefs.language,
             dynamicColor = prefs.dynamicColor,
             compactLayout = prefs.layoutDensity == LayoutDensity.COMPACT,
-            locked = locked
+            locked = locked,
+            appLockPinHash = prefs.appLockPinHash
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 
@@ -142,13 +144,16 @@ class AppViewModel(
     }
 
     /**
-     * Runs at most once a day whatever the notification setting says;
-     * [force] is for the notification tap, which asks for the answer now.
+     * Automatic checks run at most once a day and only while the
+     * auto-check toggle is on; [force] is for an explicit user request
+     * (the notification tap, About), which asks for the answer now and
+     * is not gated by the toggle.
      */
     fun checkForUpdate(force: Boolean = false) {
         viewModelScope.launch {
             val prefs = settingsRepository.preferences.first()
             if (!prefs.onboardingComplete) return@launch
+            if (!force && !prefs.updateCheckEnabled) return@launch
             val elapsed = System.currentTimeMillis() - prefs.lastUpdateCheckAt
             if (!force && elapsed < UPDATE_CHECK_INTERVAL_MS) return@launch
 
@@ -182,6 +187,18 @@ class AppViewModel(
     }
 
     fun unlock() = appLockManager.unlock()
+
+    /** Desktop PIN unlock: true (and unlocked) only when [pin] matches. */
+    fun unlockWithPin(pin: String): Boolean {
+        val stored = uiState.value.appLockPinHash
+        if (stored.isEmpty() ||
+            !AppLockPin.verify(pin, stored)
+        ) {
+            return false
+        }
+        appLockManager.unlock()
+        return true
+    }
 
     private companion object {
         const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
