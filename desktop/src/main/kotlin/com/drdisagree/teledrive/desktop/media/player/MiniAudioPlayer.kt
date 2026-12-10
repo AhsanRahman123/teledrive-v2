@@ -25,6 +25,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.drdisagree.teledrive.desktop.resources.Res
+import com.drdisagree.teledrive.desktop.resources.player_close_player
+import com.drdisagree.teledrive.desktop.resources.player_next
+import com.drdisagree.teledrive.desktop.resources.player_open_player
+import com.drdisagree.teledrive.desktop.resources.player_play_pause
+import com.drdisagree.teledrive.desktop.resources.player_previous
+import com.drdisagree.teledrive.desktop.resources.player_stop_playback
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -124,16 +132,16 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 )
             }
             IconButton(onClick = { service.previous() }) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous")
+                Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
             }
             IconButton(onClick = { service.togglePlay() }) {
                 Icon(
                     imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = "Play or pause"
+                    contentDescription = stringResource(Res.string.player_play_pause)
                 )
             }
             IconButton(onClick = { service.next() }) {
-                Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+                Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
             }
             Slider(
                 value = volumeUi.toFloat(),
@@ -152,10 +160,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 modifier = Modifier.width(40.dp)
             )
             IconButton(onClick = { expanded = true }) {
-                Icon(Icons.Filled.OpenInFull, contentDescription = "Open the player")
+                Icon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player))
             }
             IconButton(onClick = { service.stop() }) {
-                Icon(Icons.Filled.Close, contentDescription = "Stop playback")
+                Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback))
             }
         }
     }
@@ -181,7 +189,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     onClick = { expanded = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close the player")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_close_player))
                 }
             }
         }

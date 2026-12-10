@@ -24,6 +24,38 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.drdisagree.teledrive.desktop.resources.Res
+import com.drdisagree.teledrive.desktop.resources.player_add_line
+import com.drdisagree.teledrive.desktop.resources.player_cancel
+import com.drdisagree.teledrive.desktop.resources.player_close
+import com.drdisagree.teledrive.desktop.resources.player_current
+import com.drdisagree.teledrive.desktop.resources.player_delete_line
+import com.drdisagree.teledrive.desktop.resources.player_export_lrc
+import com.drdisagree.teledrive.desktop.resources.player_kind_not_found
+import com.drdisagree.teledrive.desktop.resources.player_load_pasted
+import com.drdisagree.teledrive.desktop.resources.player_lyric_editor
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_searching
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_source_title
+import com.drdisagree.teledrive.desktop.resources.player_mark_instrumental
+import com.drdisagree.teledrive.desktop.resources.player_open_file
+import com.drdisagree.teledrive.desktop.resources.player_paste_lrc
+import com.drdisagree.teledrive.desktop.resources.player_pause
+import com.drdisagree.teledrive.desktop.resources.player_play
+import com.drdisagree.teledrive.desktop.resources.player_rate_value
+import com.drdisagree.teledrive.desktop.resources.player_rematch_none
+import com.drdisagree.teledrive.desktop.resources.player_rematch_unusable
+import com.drdisagree.teledrive.desktop.resources.player_save_lyrics
+import com.drdisagree.teledrive.desktop.resources.player_search
+import com.drdisagree.teledrive.desktop.resources.player_search_hint_lyrics
+import com.drdisagree.teledrive.desktop.resources.player_singer
+import com.drdisagree.teledrive.desktop.resources.player_source_automatic
+import com.drdisagree.teledrive.desktop.resources.player_source_automatic_detail
+import com.drdisagree.teledrive.desktop.resources.player_source_disabled
+import com.drdisagree.teledrive.desktop.resources.player_source_not_in_build
+import com.drdisagree.teledrive.desktop.resources.player_stamp_line
+import com.drdisagree.teledrive.desktop.resources.player_stamp_word
+import com.drdisagree.teledrive.desktop.resources.player_wrong_song
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,19 +105,19 @@ internal fun LyricsSourcePickerDialog(
                 .background2()
                 .padding(20.dp)
         ) {
-            Text("Lyrics source for this song", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_lyrics_source_title), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             PickerRow(
-                label = "Automatic (best match)",
-                detail = "Synced beats plain; word-by-word preferred",
+                label = stringResource(Res.string.player_source_automatic),
+                detail = stringResource(Res.string.player_source_automatic_detail),
                 selected = currentSourceId == null,
                 enabled = true,
                 onClick = { onPick(null) }
             )
             if (resolution?.perSource?.containsKey(LyricsSourceIds.LOCAL) == true) {
                 PickerRow(
-                    label = LyricsSourceIds.label(LyricsSourceIds.LOCAL),
-                    detail = LyricsSelector.kindLabel(resolution.perSource[LyricsSourceIds.LOCAL]),
+                    label = lyricsSourceText(LyricsSourceIds.LOCAL),
+                    detail = lyricsKindText(LyricsSelector.kindKey(resolution.perSource[LyricsSourceIds.LOCAL])),
                     selected = currentSourceId == LyricsSourceIds.LOCAL,
                     enabled = true,
                     onClick = { onPick(LyricsSourceIds.LOCAL) }
@@ -95,14 +127,14 @@ internal fun LyricsSourcePickerDialog(
                 val document = resolution?.perSource?.get(sourceId)
                 val status = resolution?.statuses?.get(sourceId)
                 val detail = when (status) {
-                    LyricsSourceStatus.FOUND -> LyricsSelector.kindLabel(document)
-                    LyricsSourceStatus.NOT_FOUND -> "Not found"
-                    LyricsSourceStatus.UNAVAILABLE -> "Not in this build"
-                    LyricsSourceStatus.DISABLED -> "Switched off"
+                    LyricsSourceStatus.FOUND -> lyricsKindText(LyricsSelector.kindKey(document))
+                    LyricsSourceStatus.NOT_FOUND -> stringResource(Res.string.player_kind_not_found)
+                    LyricsSourceStatus.UNAVAILABLE -> stringResource(Res.string.player_source_not_in_build)
+                    LyricsSourceStatus.DISABLED -> stringResource(Res.string.player_source_disabled)
                     null -> "…"
                 }
                 PickerRow(
-                    label = LyricsSourceIds.label(sourceId),
+                    label = lyricsSourceText(sourceId),
                     detail = detail,
                     selected = currentSourceId == sourceId,
                     enabled = status == LyricsSourceStatus.FOUND,
@@ -110,7 +142,7 @@ internal fun LyricsSourcePickerDialog(
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_close)) }
             }
         }
     }
@@ -144,7 +176,7 @@ private fun PickerRow(
             )
         }
         if (selected) {
-            Text("Current", color = MaterialTheme.colorScheme.primary)
+            Text(stringResource(Res.string.player_current), color = MaterialTheme.colorScheme.primary)
         }
     }
 }
@@ -161,7 +193,7 @@ internal fun LyricsRematchDialog(
     var query by remember { mutableStateOf(initialQuery) }
     var hits by remember { mutableStateOf<List<LyricsSearchHit>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<RematchMessage?>(null) }
     val scope = rememberCoroutineScope()
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -169,13 +201,13 @@ internal fun LyricsRematchDialog(
                 .background2()
                 .padding(20.dp)
         ) {
-            Text("Wrong song? Search by title", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_wrong_song), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Title or artist - title") },
+                    label = { Text(stringResource(Res.string.player_search_hint_lyrics)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -183,22 +215,33 @@ internal fun LyricsRematchDialog(
                 Button(
                     onClick = {
                         searching = true
-                        message = ""
+                        message = null
                         scope.launch {
                             val found = withContext(Dispatchers.IO) {
                                 runCatching { service.search(query) }.getOrDefault(emptyList())
                             }
                             hits = found
                             searching = false
-                            if (found.isEmpty()) message = "Nothing found for that search."
+                            if (found.isEmpty()) message = RematchMessage.NONE_FOUND
                         }
                     },
                     enabled = query.isNotBlank() && !searching
-                ) { Text(if (searching) "Searching…" else "Search") }
+                ) {
+                    Text(
+                        if (searching) stringResource(Res.string.player_lyrics_searching)
+                        else stringResource(Res.string.player_search)
+                    )
+                }
             }
-            if (message.isNotBlank()) {
+            if (message != null) {
                 Text(
-                    text = message,
+                    text = stringResource(
+                        when (message) {
+                            RematchMessage.NONE_FOUND -> Res.string.player_rematch_none
+                            RematchMessage.UNUSABLE -> Res.string.player_rematch_unusable
+                            null -> Res.string.player_rematch_none
+                        }
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -213,7 +256,7 @@ internal fun LyricsRematchDialog(
                                         runCatching { service.fetchHit(hit) }.getOrNull()
                                     }
                                     if (document != null) onPick(document) else {
-                                        message = "That result has no lyrics to use."
+                                        message = RematchMessage.UNUSABLE
                                     }
                                 }
                             }
@@ -227,7 +270,7 @@ internal fun LyricsRematchDialog(
                             text = listOf(
                                 hit.artist,
                                 hit.album,
-                                LyricsSourceIds.label(hit.sourceId),
+                                lyricsSourceText(hit.sourceId),
                                 if (hit.durationMs > 0) Formatters.duration(hit.durationMs) else ""
                             ).filter { it.isNotBlank() }.joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
@@ -237,7 +280,7 @@ internal fun LyricsRematchDialog(
                 }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_cancel)) }
             }
         }
     }
@@ -279,23 +322,23 @@ internal fun LyricsEditorDialog(
                 .background2()
                 .padding(20.dp)
         ) {
-            Text("Lyric editor", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_lyric_editor), style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(0.5f, 0.75f, 1.0f).forEach { rate ->
                     FilterChip(
                         selected = engineState.rate == rate,
                         onClick = { service.setRate(rate) },
-                        label = { Text("${rate}x") }
+                        label = { Text(stringResource(Res.string.player_rate_value, rate)) }
                     )
                 }
                 Button(onClick = { service.togglePlay() }) {
-                    Text(if (engineState.playing) "Pause" else "Play")
+                    Text(if (engineState.playing) stringResource(Res.string.player_pause) else stringResource(Res.string.player_play))
                 }
             }
             OutlinedTextField(
                 value = pasteText,
                 onValueChange = { pasteText = it },
-                label = { Text("Paste LRC or TTML") },
+                label = { Text(stringResource(Res.string.player_paste_lrc)) },
                 modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -303,7 +346,7 @@ internal fun LyricsEditorDialog(
                     if (pasteText.isNotBlank()) {
                         replaceLines(LyricsParser.parse(pasteText, LyricsSourceIds.LOCAL).lines)
                     }
-                }) { Text("Load pasted") }
+                }) { Text(stringResource(Res.string.player_load_pasted)) }
                 OutlinedButton(onClick = {
                     scope.launch {
                         val file = pickFile(open = true) ?: return@launch
@@ -312,7 +355,7 @@ internal fun LyricsEditorDialog(
                         } ?: return@launch
                         replaceLines(LyricsParser.parse(text, LyricsSourceIds.LOCAL).lines)
                     }
-                }) { Text("Open file") }
+                }) { Text(stringResource(Res.string.player_open_file)) }
                 OutlinedButton(onClick = {
                     scope.launch {
                         val file = pickFile(open = false) ?: return@launch
@@ -323,7 +366,7 @@ internal fun LyricsEditorDialog(
                             }
                         }
                     }
-                }) { Text("Export .lrc") }
+                }) { Text(stringResource(Res.string.player_export_lrc)) }
             }
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                 itemsIndexed(lines) { index, line ->
@@ -373,7 +416,7 @@ internal fun LyricsEditorDialog(
                     lines = lines.toMutableList().also {
                         it[selected] = line.copy(startMs = engineState.positionMs)
                     }
-                }) { Text("Stamp line") }
+                }) { Text(stringResource(Res.string.player_stamp_line)) }
                 Button(onClick = {
                     val line = lines.getOrNull(selected) ?: return@Button
                     val words = if (line.words.isNotEmpty()) {
@@ -393,7 +436,7 @@ internal fun LyricsEditorDialog(
                             it[selected] = line.copy(words = words)
                         }
                     }
-                }) { Text("Stamp word") }
+                }) { Text(stringResource(Res.string.player_stamp_word)) }
                 OutlinedButton(onClick = {
                     val line = lines.getOrNull(selected) ?: return@OutlinedButton
                     val nextSinger = when (line.singer) {
@@ -405,26 +448,26 @@ internal fun LyricsEditorDialog(
                     lines = lines.toMutableList().also {
                         it[selected] = line.copy(singer = nextSinger)
                     }
-                }) { Text("Singer: ${lines.getOrNull(selected)?.singer ?: "—"}") }
+                }) { Text(stringResource(Res.string.player_singer, lines.getOrNull(selected)?.singer ?: "—")) }
                 OutlinedButton(onClick = {
                     lines = (lines + LyricLine(startMs = engineState.positionMs, text = ""))
                         .sortedBy { it.startMs }.toMutableList()
-                }) { Text("Add line") }
+                }) { Text(stringResource(Res.string.player_add_line)) }
                 OutlinedButton(onClick = {
                     if (selected in lines.indices) {
                         lines = lines.toMutableList().also { it.removeAt(selected) }
                         selected = selected.coerceAtMost((lines.size - 1).coerceAtLeast(0))
                     }
-                }) { Text("Delete line") }
+                }) { Text(stringResource(Res.string.player_delete_line)) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = instrumental, onCheckedChange = { instrumental = it })
-                Text("Mark as instrumental")
+                Text(stringResource(Res.string.player_mark_instrumental))
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Cancel") }
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_cancel)) }
                 Button(onClick = {
                     onSave(buildDocument(lines, instrumental, initialDocument))
-                }) { Text("Save lyrics") }
+                }) { Text(stringResource(Res.string.player_save_lyrics)) }
             }
         }
     }
@@ -469,3 +512,6 @@ private fun Modifier.background2(): Modifier = this.background(
     color = MaterialTheme.colorScheme.surface,
     shape = RoundedCornerShape(16.dp)
 )
+
+/** Rematch-dialog outcomes, rendered through resources at composition time. */
+private enum class RematchMessage { NONE_FOUND, UNUSABLE }

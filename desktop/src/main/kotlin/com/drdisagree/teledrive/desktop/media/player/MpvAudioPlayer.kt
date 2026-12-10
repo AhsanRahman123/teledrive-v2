@@ -54,6 +54,54 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.drdisagree.teledrive.desktop.resources.Res
+import com.drdisagree.teledrive.desktop.resources.player_kind_instrumental
+import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
+import com.drdisagree.teledrive.desktop.resources.player_no_lyrics_yet
+import com.drdisagree.teledrive.desktop.resources.player_song_unplayable
+import com.drdisagree.teledrive.desktop.resources.player_track_instrumental
+import com.drdisagree.teledrive.desktop.resources.player_back
+import com.drdisagree.teledrive.desktop.resources.player_delete_named
+import com.drdisagree.teledrive.desktop.resources.player_delete_preset
+import com.drdisagree.teledrive.desktop.resources.player_earlier
+import com.drdisagree.teledrive.desktop.resources.player_effects_karaoke
+import com.drdisagree.teledrive.desktop.resources.player_forward
+import com.drdisagree.teledrive.desktop.resources.player_karaoke
+import com.drdisagree.teledrive.desktop.resources.player_karaoke_cache
+import com.drdisagree.teledrive.desktop.resources.player_later
+import com.drdisagree.teledrive.desktop.resources.player_loudness
+import com.drdisagree.teledrive.desktop.resources.player_lyrics
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_improve
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_nudge
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_searching
+import com.drdisagree.teledrive.desktop.resources.player_move_down
+import com.drdisagree.teledrive.desktop.resources.player_move_up
+import com.drdisagree.teledrive.desktop.resources.player_next
+import com.drdisagree.teledrive.desktop.resources.player_no_playlists
+import com.drdisagree.teledrive.desktop.resources.player_pitch
+import com.drdisagree.teledrive.desktop.resources.player_play_pause
+import com.drdisagree.teledrive.desktop.resources.player_playlist_name
+import com.drdisagree.teledrive.desktop.resources.player_playlists
+import com.drdisagree.teledrive.desktop.resources.player_podcast_controls
+import com.drdisagree.teledrive.desktop.resources.player_prepare_karaoke
+import com.drdisagree.teledrive.desktop.resources.player_previous
+import com.drdisagree.teledrive.desktop.resources.player_queue
+import com.drdisagree.teledrive.desktop.resources.player_quick_karaoke
+import com.drdisagree.teledrive.desktop.resources.player_rate_value
+import com.drdisagree.teledrive.desktop.resources.player_remove_from_queue
+import com.drdisagree.teledrive.desktop.resources.player_repeat
+import com.drdisagree.teledrive.desktop.resources.player_save
+import com.drdisagree.teledrive.desktop.resources.player_save_queue
+import com.drdisagree.teledrive.desktop.resources.player_save_sound_as
+import com.drdisagree.teledrive.desktop.resources.player_shuffle
+import com.drdisagree.teledrive.desktop.resources.player_sound
+import com.drdisagree.teledrive.desktop.resources.player_uvr_explainer
+import com.drdisagree.teledrive.desktop.resources.player_vocal_tier_balanced
+import com.drdisagree.teledrive.desktop.resources.player_vocal_tier_light
+import com.drdisagree.teledrive.desktop.resources.player_vocal_tier_quality
+import com.drdisagree.teledrive.desktop.resources.player_volume
+import com.drdisagree.teledrive.desktop.resources.player_wrong_song
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -324,10 +372,10 @@ internal fun MpvAudioPlayer(
                 ) {
                     Text(
                         text = when {
-                            rawDocument?.instrumental == true -> "Instrumental"
+                            rawDocument?.instrumental == true -> stringResource(Res.string.player_kind_instrumental)
                             activeLine != null -> activeLine.text
                             rawDocument != null -> rawDocument.lines.firstOrNull()?.text.orEmpty()
-                            else -> "Lyrics"
+                            else -> stringResource(Res.string.player_lyrics)
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (activeLine != null) {
@@ -341,7 +389,7 @@ internal fun MpvAudioPlayer(
                 }
                 if (engineState.failed) {
                     Text(
-                        text = "This song could not be played by the built-in player.",
+                        text = stringResource(Res.string.player_song_unplayable),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -430,7 +478,7 @@ internal fun MpvAudioPlayer(
                         } else {
                             Icons.AutoMirrored.Filled.VolumeUp
                         },
-                        contentDescription = "Volume"
+                        contentDescription = stringResource(Res.string.player_volume)
                     )
                 }
                 Slider(
@@ -450,28 +498,28 @@ internal fun MpvAudioPlayer(
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { service.previous() }) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous")
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
                 }
                 IconButton(onClick = { service.seekBy(-seekStepMs) }) {
-                    Icon(Icons.Filled.Replay10, contentDescription = "Back")
+                    Icon(Icons.Filled.Replay10, contentDescription = stringResource(Res.string.player_back))
                 }
                 IconButton(onClick = togglePlay) {
                     Icon(
                         imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = "Play or pause",
+                        contentDescription = stringResource(Res.string.player_play_pause),
                         modifier = Modifier.size(36.dp)
                     )
                 }
                 IconButton(onClick = { service.seekBy(seekStepMs) }) {
-                    Icon(Icons.Filled.Forward10, contentDescription = "Forward")
+                    Icon(Icons.Filled.Forward10, contentDescription = stringResource(Res.string.player_forward))
                 }
                 IconButton(onClick = { service.next() }) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+                    Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { service.setShuffle(!session.shuffle) }) {
                     Icon(
-                        Icons.Filled.Shuffle, contentDescription = "Shuffle",
+                        Icons.Filled.Shuffle, contentDescription = stringResource(Res.string.player_shuffle),
                         tint = if (session.shuffle) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
@@ -483,7 +531,7 @@ internal fun MpvAudioPlayer(
                         } else {
                             Icons.Filled.Repeat
                         },
-                        contentDescription = "Repeat: ${session.repeatMode}",
+                        contentDescription = stringResource(Res.string.player_repeat, session.repeatMode),
                         tint = if (session.repeatMode == RepeatMode.OFF) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
@@ -493,7 +541,7 @@ internal fun MpvAudioPlayer(
                 }
                 Box {
                     TextButton(onClick = { showSpeed = true }) {
-                        Text("${engineState.rate}x")
+                        Text(stringResource(Res.string.player_rate_value, engineState.rate))
                     }
                     DropdownMenu(expanded = showSpeed, onDismissRequest = { showSpeed = false }) {
                         val speeds = if (session.podcastMode) {
@@ -503,7 +551,7 @@ internal fun MpvAudioPlayer(
                         }
                         speeds.forEach { value ->
                             DropdownMenuItem(
-                                text = { Text("${value}x") },
+                                text = { Text(stringResource(Res.string.player_rate_value, value)) },
                                 onClick = { showSpeed = false; service.setRate(value) }
                             )
                         }
@@ -513,7 +561,7 @@ internal fun MpvAudioPlayer(
                     panel = if (panel == AudioPanel.LYRICS) AudioPanel.NONE else AudioPanel.LYRICS
                 }) {
                     Icon(
-                        Icons.Filled.Lyrics, contentDescription = "Lyrics",
+                        Icons.Filled.Lyrics, contentDescription = stringResource(Res.string.player_lyrics),
                         tint = if (panel == AudioPanel.LYRICS) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
@@ -522,7 +570,7 @@ internal fun MpvAudioPlayer(
                     panel = if (panel == AudioPanel.QUEUE) AudioPanel.NONE else AudioPanel.QUEUE
                 }) {
                     Icon(
-                        Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Queue",
+                        Icons.AutoMirrored.Filled.QueueMusic, contentDescription = stringResource(Res.string.player_queue),
                         tint = if (panel == AudioPanel.QUEUE) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
@@ -531,7 +579,7 @@ internal fun MpvAudioPlayer(
                     panel = if (panel == AudioPanel.EFFECTS) AudioPanel.NONE else AudioPanel.EFFECTS
                 }) {
                     Icon(
-                        Icons.Filled.Tune, contentDescription = "Effects and karaoke",
+                        Icons.Filled.Tune, contentDescription = stringResource(Res.string.player_effects_karaoke),
                         tint = if (panel == AudioPanel.EFFECTS) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurface
                     )
@@ -639,17 +687,17 @@ private fun LyricsPanel(
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Lyrics", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_lyrics), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onOpenEditor) {
-                Icon(Icons.Filled.Edit, contentDescription = "Improve a word or a timing")
+                Icon(Icons.Filled.Edit, contentDescription = stringResource(Res.string.player_lyrics_improve))
             }
         }
         // Source line: name + kind; clicking opens the per-song picker.
         val sourceLabel = when {
-            rawDocument == null -> "Searching…"
-            else -> "${LyricsSourceIds.label(rawDocument.sourceId)} · " +
-                    LyricsSelector.kindLabel(rawDocument)
+            rawDocument == null -> stringResource(Res.string.player_lyrics_searching)
+            else -> "${lyricsSourceText(rawDocument.sourceId)} · " +
+                    lyricsKindText(LyricsSelector.kindKey(rawDocument))
         }
         TextButton(onClick = onOpenSourcePicker) { Text(sourceLabel) }
 
@@ -657,34 +705,34 @@ private fun LyricsPanel(
         // singer? Move them later").
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "Lyrics ahead of the singer? Move them later:",
+                text = stringResource(Res.string.player_lyrics_nudge),
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
             IconButton(onClick = { onNudge(-100) }) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Earlier")
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_earlier))
             }
             TextButton(onClick = onResetNudge) {
                 Text("%+.2f s".format(nudgeMs / 1000.0))
             }
             IconButton(onClick = { onNudge(100) }) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Later")
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_later))
             }
         }
-        TextButton(onClick = onOpenRematch) { Text("Wrong song? Search by title") }
+        TextButton(onClick = onOpenRematch) { Text(stringResource(Res.string.player_wrong_song)) }
 
         when {
             resolution == null -> Text(
-                text = "Looking for lyrics…",
+                text = stringResource(Res.string.player_looking_lyrics),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             rawDocument?.instrumental == true -> Text(
-                text = "This track is instrumental.",
+                text = stringResource(Res.string.player_track_instrumental),
                 style = MaterialTheme.typography.bodyMedium
             )
             document == null || document.lines.isEmpty() -> Text(
-                text = "No lyrics found for this song yet. You can sync them yourself in the editor.",
+                text = stringResource(Res.string.player_no_lyrics_yet),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -811,7 +859,7 @@ private fun QueuePanel(
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
             .padding(16.dp)
     ) {
-        Text("Queue", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(Res.string.player_queue), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
             itemsIndexed(session.queue) { index, item ->
@@ -845,13 +893,13 @@ private fun QueuePanel(
                         }
                     }
                     IconButton(onClick = { service.moveItem(index, index - 1) }) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Move up")
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_move_up))
                     }
                     IconButton(onClick = { service.moveItem(index, index + 1) }) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Move down")
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_move_down))
                     }
                     IconButton(onClick = { service.removeItem(index) }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Remove from queue")
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_remove_from_queue))
                     }
                 }
             }
@@ -861,7 +909,7 @@ private fun QueuePanel(
             OutlinedTextField(
                 value = playlistName,
                 onValueChange = { playlistName = it },
-                label = { Text("Playlist name") },
+                label = { Text(stringResource(Res.string.player_playlist_name)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -874,14 +922,14 @@ private fun QueuePanel(
                         playlistName = ""
                     }
                 }
-            ) { Text("Save queue") }
+            ) { Text(stringResource(Res.string.player_save_queue)) }
         }
         Box {
-            TextButton(onClick = { showPlaylists = true }) { Text("Playlists") }
+            TextButton(onClick = { showPlaylists = true }) { Text(stringResource(Res.string.player_playlists)) }
             DropdownMenu(expanded = showPlaylists, onDismissRequest = { showPlaylists = false }) {
                 if (playlistNames.isEmpty()) {
                     DropdownMenuItem(
-                        text = { Text("No playlists yet") },
+                        text = { Text(stringResource(Res.string.player_no_playlists)) },
                         onClick = { showPlaylists = false }
                     )
                 }
@@ -895,7 +943,7 @@ private fun QueuePanel(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete $name") },
+                        text = { Text(stringResource(Res.string.player_delete_named, name)) },
                         onClick = {
                             showPlaylists = false
                             playlistStore.delete(name)
@@ -928,7 +976,7 @@ private fun EffectsPanel(
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
             .padding(16.dp)
     ) {
-        Text("Sound", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(Res.string.player_sound), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AudioEffectPreset.entries.forEach { preset ->
@@ -958,7 +1006,7 @@ private fun EffectsPanel(
                     presetStore.delete(name)
                     savedPresets = presetStore.all()
                 }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Delete preset $name")
+                    Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_delete_preset, name))
                 }
             }
         }
@@ -966,7 +1014,7 @@ private fun EffectsPanel(
             OutlinedTextField(
                 value = newPresetName,
                 onValueChange = { newPresetName = it },
-                label = { Text("Save current sound as") },
+                label = { Text(stringResource(Res.string.player_save_sound_as)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -982,10 +1030,10 @@ private fun EffectsPanel(
                     savedPresets = presetStore.all()
                     newPresetName = ""
                 }
-            }) { Text("Save") }
+            }) { Text(stringResource(Res.string.player_save)) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Loudness normalisation", modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.player_loudness), modifier = Modifier.weight(1f))
             Switch(
                 checked = session.loudnessNormalization,
                 onCheckedChange = { on ->
@@ -994,7 +1042,7 @@ private fun EffectsPanel(
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Podcast controls (−15 s / +15 s, 0.5–2x)", modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.player_podcast_controls), modifier = Modifier.weight(1f))
             Switch(
                 checked = session.podcastMode,
                 onCheckedChange = { on ->
@@ -1002,7 +1050,7 @@ private fun EffectsPanel(
                 }
             )
         }
-        Text("Pitch: $pitchUi%", style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(Res.string.player_pitch, pitchUi), style = MaterialTheme.typography.bodyMedium)
         Slider(
             value = pitchUi.toFloat(),
             onValueChange = { pitchUi = it.toInt() },
@@ -1014,11 +1062,11 @@ private fun EffectsPanel(
         )
 
         Spacer(Modifier.height(16.dp))
-        Text("Karaoke", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(Res.string.player_karaoke), style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Mic, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Quick karaoke (CPU vocal reducer)", modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.player_quick_karaoke), modifier = Modifier.weight(1f))
             Switch(
                 checked = session.karaokeQuick,
                 onCheckedChange = { on ->
@@ -1027,10 +1075,7 @@ private fun EffectsPanel(
             )
         }
         Text(
-            text = "High-quality vocal removal (UVR) prepares the current song and the " +
-                    "next two in the background. Its model package is not published for " +
-                    "this build yet, so preparation reports that honestly instead of " +
-                    "pretending — quick karaoke above works now.",
+            text = stringResource(Res.string.player_uvr_explainer),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1039,7 +1084,17 @@ private fun EffectsPanel(
                 FilterChip(
                     selected = tier == candidate,
                     onClick = { tier = candidate },
-                    label = { Text(candidate.label) }
+                    label = {
+                        Text(
+                            stringResource(
+                                when (candidate) {
+                                    VocalTier.LIGHT -> Res.string.player_vocal_tier_light
+                                    VocalTier.BALANCED -> Res.string.player_vocal_tier_balanced
+                                    VocalTier.QUALITY -> Res.string.player_vocal_tier_quality
+                                }
+                            )
+                        )
+                    }
                 )
             }
         }
@@ -1049,7 +1104,7 @@ private fun EffectsPanel(
                 currentIndex = session.currentIndex,
                 tier = tier
             )
-        }) { Text("Prepare karaoke for this song") }
+        }) { Text(stringResource(Res.string.player_prepare_karaoke)) }
         jobs.values.forEach { job ->
             Text(
                 text = "${job.title}: ${job.state} — ${job.message}",
@@ -1058,7 +1113,7 @@ private fun EffectsPanel(
             )
         }
         Text(
-            text = "Karaoke cache: ${Formatters.bytes(vocalService.cacheBytes())}",
+            text = stringResource(Res.string.player_karaoke_cache, Formatters.bytes(vocalService.cacheBytes())),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

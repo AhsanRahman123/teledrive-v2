@@ -47,6 +47,62 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.drdisagree.teledrive.desktop.resources.Res
+import com.drdisagree.teledrive.desktop.resources.player_choose_subtitle
+import com.drdisagree.teledrive.desktop.resources.player_apply
+import com.drdisagree.teledrive.desktop.resources.player_aspect_fill
+import com.drdisagree.teledrive.desktop.resources.player_aspect_fit
+import com.drdisagree.teledrive.desktop.resources.player_aspect_stretch
+import com.drdisagree.teledrive.desktop.resources.player_audio
+import com.drdisagree.teledrive.desktop.resources.player_audio_subtitles
+import com.drdisagree.teledrive.desktop.resources.player_audio_sync
+import com.drdisagree.teledrive.desktop.resources.player_back_seconds
+import com.drdisagree.teledrive.desktop.resources.player_background_opacity
+import com.drdisagree.teledrive.desktop.resources.player_background_playback
+import com.drdisagree.teledrive.desktop.resources.player_brightness
+import com.drdisagree.teledrive.desktop.resources.player_brightness_value
+import com.drdisagree.teledrive.desktop.resources.player_close
+import com.drdisagree.teledrive.desktop.resources.player_custom_shaders
+import com.drdisagree.teledrive.desktop.resources.player_decoder_status
+import com.drdisagree.teledrive.desktop.resources.player_ends_at
+import com.drdisagree.teledrive.desktop.resources.player_forward_seconds
+import com.drdisagree.teledrive.desktop.resources.player_fullscreen
+import com.drdisagree.teledrive.desktop.resources.player_minutes_value
+import com.drdisagree.teledrive.desktop.resources.player_no_audio_tracks
+import com.drdisagree.teledrive.desktop.resources.player_off
+import com.drdisagree.teledrive.desktop.resources.player_play_pause
+import com.drdisagree.teledrive.desktop.resources.player_playback_settings
+import com.drdisagree.teledrive.desktop.resources.player_playback_settings_title
+import com.drdisagree.teledrive.desktop.resources.player_position
+import com.drdisagree.teledrive.desktop.resources.player_rate_value
+import com.drdisagree.teledrive.desktop.resources.player_repeat
+import com.drdisagree.teledrive.desktop.resources.player_seconds_value
+import com.drdisagree.teledrive.desktop.resources.player_seek_step
+import com.drdisagree.teledrive.desktop.resources.player_shader_needs_headroom
+import com.drdisagree.teledrive.desktop.resources.player_shaders_applied
+import com.drdisagree.teledrive.desktop.resources.player_shaders_drop_hint
+import com.drdisagree.teledrive.desktop.resources.player_shaders_missing
+import com.drdisagree.teledrive.desktop.resources.player_shaders_off
+import com.drdisagree.teledrive.desktop.resources.player_shuffle
+import com.drdisagree.teledrive.desktop.resources.player_sleep_timer
+import com.drdisagree.teledrive.desktop.resources.player_starting
+import com.drdisagree.teledrive.desktop.resources.player_stats_overlay
+import com.drdisagree.teledrive.desktop.resources.player_subtitle_appearance
+import com.drdisagree.teledrive.desktop.resources.player_subtitles
+import com.drdisagree.teledrive.desktop.resources.player_tab_filters
+import com.drdisagree.teledrive.desktop.resources.player_tab_general
+import com.drdisagree.teledrive.desktop.resources.player_tab_video
+import com.drdisagree.teledrive.desktop.resources.player_text_size
+import com.drdisagree.teledrive.desktop.resources.player_toggle
+import com.drdisagree.teledrive.desktop.resources.player_upload_subtitle
+import com.drdisagree.teledrive.desktop.resources.player_use_defaults
+import com.drdisagree.teledrive.desktop.resources.player_video_unplayable
+import com.drdisagree.teledrive.desktop.resources.player_volume
+import com.drdisagree.teledrive.desktop.resources.player_volume_hint
+import com.drdisagree.teledrive.desktop.resources.player_volume_leveling
+import com.drdisagree.teledrive.desktop.resources.player_zoom_suffix
+import com.drdisagree.teledrive.desktop.resources.player_zoom_value
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -301,7 +357,7 @@ internal fun MpvVideoPlayer(
         }
         if (state.failed) {
             Text(
-                text = "This video could not be played by the built-in player.",
+                text = stringResource(Res.string.player_video_unplayable),
                 color = Color.White,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp)
@@ -364,7 +420,7 @@ internal fun MpvVideoPlayer(
                     IconButton(onClick = { engine.setMuted(!state.muted) }) {
                         Icon(
                             imageVector = if (state.muted || volumeUi == 0) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Volume",
+                            contentDescription = stringResource(Res.string.player_volume),
                             tint = Color.White
                         )
                     }
@@ -385,7 +441,7 @@ internal fun MpvVideoPlayer(
                     )
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { engine.seekBy(-seekInterval * 1000L); interactionTick++ }) {
-                        Icon(Icons.Filled.Replay10, contentDescription = "Back $seekInterval seconds", tint = Color.White)
+                        Icon(Icons.Filled.Replay10, contentDescription = stringResource(Res.string.player_back_seconds, seekInterval), tint = Color.White)
                     }
                     IconButton(onClick = togglePlay) {
                         Icon(
@@ -394,18 +450,18 @@ internal fun MpvVideoPlayer(
                                 state.playing -> Icons.Filled.Pause
                                 else -> Icons.Filled.PlayArrow
                             },
-                            contentDescription = "Play or pause",
+                            contentDescription = stringResource(Res.string.player_play_pause),
                             tint = Color.White,
                             modifier = Modifier.size(36.dp)
                         )
                     }
                     IconButton(onClick = { engine.seekBy(seekInterval * 1000L); interactionTick++ }) {
-                        Icon(Icons.Filled.Forward10, contentDescription = "Forward $seekInterval seconds", tint = Color.White)
+                        Icon(Icons.Filled.Forward10, contentDescription = stringResource(Res.string.player_forward_seconds, seekInterval), tint = Color.White)
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { shuffle = !shuffle; interactionTick++ }) {
                         Icon(
-                            Icons.Filled.Shuffle, contentDescription = "Shuffle",
+                            Icons.Filled.Shuffle, contentDescription = stringResource(Res.string.player_shuffle),
                             tint = if (shuffle) MaterialTheme.colorScheme.primary else Color.White
                         )
                     }
@@ -419,18 +475,18 @@ internal fun MpvVideoPlayer(
                     }) {
                         Icon(
                             imageVector = if (repeatMode == RepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                            contentDescription = "Repeat: $repeatMode",
+                            contentDescription = stringResource(Res.string.player_repeat, repeatMode),
                             tint = if (repeatMode == RepeatMode.OFF) Color.White else MaterialTheme.colorScheme.primary
                         )
                     }
                     Box {
                         TextButton(onClick = { showSpeed = true; interactionTick++ }) {
-                            Text("${state.rate}x", color = Color.White)
+                            Text(stringResource(Res.string.player_rate_value, state.rate), color = Color.White)
                         }
                         DropdownMenu(expanded = showSpeed, onDismissRequest = { showSpeed = false }) {
                             listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f).forEach { value ->
                                 DropdownMenuItem(
-                                    text = { Text("${value}x") },
+                                    text = { Text(stringResource(Res.string.player_rate_value, value)) },
                                     onClick = { showSpeed = false; engine.setRate(value) }
                                 )
                             }
@@ -438,12 +494,12 @@ internal fun MpvVideoPlayer(
                     }
                     Box {
                         TextButton(onClick = { showAspect = true; interactionTick++ }) {
-                            Text(aspectMode.label, color = Color.White)
+                            Text(aspectModeText(aspectMode), color = Color.White)
                         }
                         DropdownMenu(expanded = showAspect, onDismissRequest = { showAspect = false }) {
                             AspectMode.entries.forEach { mode ->
                                 DropdownMenuItem(
-                                    text = { Text(mode.label) },
+                                    text = { Text(aspectModeText(mode)) },
                                     onClick = {
                                         showAspect = false
                                         aspectMode = mode
@@ -452,12 +508,12 @@ internal fun MpvVideoPlayer(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Zoom ${zoom}x") },
+                                text = { Text(stringResource(Res.string.player_zoom_value, zoom)) },
                                 onClick = { }
                             )
                             listOf(1.0, 1.25, 1.5, 2.0, 3.0).forEach { value ->
                                 DropdownMenuItem(
-                                    text = { Text("${value}x zoom") },
+                                    text = { Text(stringResource(Res.string.player_zoom_suffix, value)) },
                                     onClick = {
                                         showAspect = false
                                         zoom = value
@@ -469,11 +525,11 @@ internal fun MpvVideoPlayer(
                     }
                     Box {
                         TextButton(onClick = { showBrightness = true; interactionTick++ }) {
-                            Text("Brightness", color = Color.White)
+                            Text(stringResource(Res.string.player_brightness), color = Color.White)
                         }
                         DropdownMenu(expanded = showBrightness, onDismissRequest = { showBrightness = false }) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Text("Brightness $brightnessUi", style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(Res.string.player_brightness_value, brightnessUi), style = MaterialTheme.typography.labelMedium)
                                 Slider(
                                     value = brightnessUi.toFloat(),
                                     onValueChange = { value ->
@@ -487,13 +543,13 @@ internal fun MpvVideoPlayer(
                         }
                     }
                     IconButton(onClick = { activePanel = PlayerPanel.SETTINGS; interactionTick++ }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Playback settings", tint = Color.White)
+                        Icon(Icons.Filled.Settings, contentDescription = stringResource(Res.string.player_playback_settings), tint = Color.White)
                     }
                     fullscreen?.let { controller ->
                         IconButton(onClick = { controller.toggle(); interactionTick++ }) {
                             Icon(
                                 imageVector = if (controller.isFullscreen()) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                contentDescription = "Fullscreen",
+                                contentDescription = stringResource(Res.string.player_fullscreen),
                                 tint = Color.White
                             )
                         }
@@ -502,6 +558,8 @@ internal fun MpvVideoPlayer(
             }
         }
 
+        // Resolved in composition; the Swing chooser below runs off it.
+        val chooseSubtitleTitle = stringResource(Res.string.player_choose_subtitle)
         if (activePanel == PlayerPanel.TRACKS) {
             TracksPanel(
                 state = state,
@@ -517,7 +575,7 @@ internal fun MpvVideoPlayer(
                 onUploadSubtitle = {
                     SwingUtilities.invokeLater {
                         val chooser = JFileChooser().apply {
-                            dialogTitle = "Choose a subtitle file"
+                            dialogTitle = chooseSubtitleTitle
                         }
                         if (chooser.showOpenDialog(swingHost) == JFileChooser.APPROVE_OPTION) {
                             engine.addExternalSubtitle(chooser.selectedFile.absolutePath)
@@ -611,16 +669,16 @@ private fun PlayerTopBar(
         if (clock.isNotBlank()) GlassPill(clock)
         if (endsAt.isNotBlank()) {
             Spacer(Modifier.width(8.dp))
-            GlassPill("ENDS AT $endsAt")
+            GlassPill(stringResource(Res.string.player_ends_at, endsAt))
         }
         Spacer(Modifier.width(8.dp))
         TextButton(onClick = onTracks) {
             Icon(Icons.Filled.Subtitles, contentDescription = null, tint = Color.White)
             Spacer(Modifier.width(4.dp))
-            Text("Audio & Subtitles", color = Color.White)
+            Text(stringResource(Res.string.player_audio_subtitles), color = Color.White)
         }
         IconButton(onClick = onSettings) {
-            Icon(Icons.Filled.Settings, contentDescription = "Playback settings", tint = Color.White)
+            Icon(Icons.Filled.Settings, contentDescription = stringResource(Res.string.player_playback_settings), tint = Color.White)
         }
     }
 }
@@ -651,9 +709,9 @@ private fun TracksPanel(
             modifier = Modifier.background(Color(0xFF1C1C1E), RoundedCornerShape(16.dp))
                 .padding(20.dp)
         ) {
-            Text("Audio & Subtitles", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_audio_subtitles), color = Color.White, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.size(12.dp))
-            Text("Audio", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(Res.string.player_audio), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
             state.audioTracks.forEach { track ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = track.selected, onClick = { onSelectAudio(track) })
@@ -661,16 +719,16 @@ private fun TracksPanel(
                 }
             }
             if (state.audioTracks.isEmpty()) {
-                Text("No audio tracks", color = Color.White.copy(alpha = 0.6f))
+                Text(stringResource(Res.string.player_no_audio_tracks), color = Color.White.copy(alpha = 0.6f))
             }
             Spacer(Modifier.size(12.dp))
-            Text("Subtitles", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(Res.string.player_subtitles), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(
                     selected = state.subtitleTracks.none { it.selected },
                     onClick = { onSelectSubtitle(null) }
                 )
-                Text("Off", color = Color.White)
+                Text(stringResource(Res.string.player_off), color = Color.White)
             }
             state.subtitleTracks.forEach { track ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -679,10 +737,10 @@ private fun TracksPanel(
                 }
             }
             Row(modifier = Modifier.padding(top = 12.dp)) {
-                TextButton(onClick = onUploadSubtitle) { Text("Upload subtitle file") }
-                TextButton(onClick = onAppearance) { Text("Subtitle appearance") }
+                TextButton(onClick = onUploadSubtitle) { Text(stringResource(Res.string.player_upload_subtitle)) }
+                TextButton(onClick = onAppearance) { Text(stringResource(Res.string.player_subtitle_appearance)) }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_close)) }
             }
         }
     }
@@ -709,69 +767,72 @@ private fun SettingsPanel(
                 .padding(20.dp)
                 .fillMaxWidth(0.85f)
         ) {
-            Text("Playback Settings", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.player_playback_settings_title), color = Color.White, style = MaterialTheme.typography.titleMedium)
             TabRow(selectedTabIndex = tab) {
-                listOf("General", "Video", "Audio", "Custom Filters").forEachIndexed { index, label ->
+                listOf(stringResource(Res.string.player_tab_general), stringResource(Res.string.player_tab_video), stringResource(Res.string.player_audio), stringResource(Res.string.player_tab_filters)).forEachIndexed { index, label ->
                     Tab(selected = tab == index, onClick = { tab = index }, text = { Text(label) })
                 }
             }
             Spacer(Modifier.size(12.dp))
             when (tab) {
                 0 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Seek step (the −/+ buttons and J/L keys)", color = Color.White)
+                    Text(stringResource(Res.string.player_seek_step), color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         PlayerSettings.SEEK_INTERVAL_CHOICES.forEach { seconds ->
                             FilterChip(
                                 selected = seekInterval == seconds,
                                 onClick = { onSeekInterval(seconds) },
-                                label = { Text("${seconds}s") }
+                                label = { Text(stringResource(Res.string.player_seconds_value, seconds)) }
                             )
                         }
                     }
-                    Text("Sleep timer", color = Color.White)
+                    Text(stringResource(Res.string.player_sleep_timer), color = Color.White)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(0, 15, 30, 45, 60).forEach { minutes ->
                             FilterChip(
                                 selected = sleepMinutes == minutes,
                                 onClick = { onSleepMinutes(minutes) },
-                                label = { Text(if (minutes == 0) "Off" else "${minutes}m") }
+                                label = { Text(if (minutes == 0) stringResource(Res.string.player_off) else stringResource(Res.string.player_minutes_value, minutes)) }
                             )
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Background playback", color = Color.White, modifier = Modifier.weight(1f))
+                        Text(stringResource(Res.string.player_background_playback), color = Color.White, modifier = Modifier.weight(1f))
                         Switch(checked = backgroundPlayback, onCheckedChange = onBackgroundPlaybackChange)
                     }
                 }
                 1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Decoder: ${state.hwdec.ifBlank { "starting" }} · " +
-                            "${state.videoWidth}x${state.videoHeight} ${state.videoCodec}",
+                        stringResource(
+                            Res.string.player_decoder_status,
+                            state.hwdec.ifBlank { stringResource(Res.string.player_starting) },
+                            "${state.videoWidth}x${state.videoHeight} ${state.videoCodec}"
+                        ),
                         color = Color.White
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Stats overlay", color = Color.White, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { engine.toggleStats() }) { Text("Toggle") }
+                        Text(stringResource(Res.string.player_stats_overlay), color = Color.White, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { engine.toggleStats() }) { Text(stringResource(Res.string.player_toggle)) }
                     }
                     Text(
-                        "Subtitle appearance",
+                        stringResource(Res.string.player_subtitle_appearance),
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Use player defaults", color = Color.White, modifier = Modifier.weight(1f))
+                        Text(stringResource(Res.string.player_use_defaults), color = Color.White, modifier = Modifier.weight(1f))
                         Switch(
                             checked = appearance.useSystemDefaults,
                             onCheckedChange = { onAppearance(appearance.copy(useSystemDefaults = it)) }
                         )
                     }
-                    Text("Text size ${(appearance.textScale * 100).toInt()}%", color = Color.White)
+                    Text(stringResource(Res.string.player_text_size, (appearance.textScale * 100).toInt()), color = Color.White)
                     Slider(
                         value = appearance.textScale,
                         onValueChange = { onAppearance(appearance.copy(textScale = it)) },
                         valueRange = 0.5f..2.5f
                     )
-                    Text("Background opacity ${(appearance.backgroundOpacity * 100).toInt()}%", color = Color.White)
+                    Text(stringResource(Res.string.player_background_opacity, (appearance.backgroundOpacity * 100).toInt()), color = Color.White)
                     Slider(
                         value = appearance.backgroundOpacity,
                         onValueChange = {
@@ -779,7 +840,7 @@ private fun SettingsPanel(
                         },
                         valueRange = 0f..1f
                     )
-                    Text("Position", color = Color.White)
+                    Text(stringResource(Res.string.player_position), color = Color.White)
                     Slider(
                         value = appearance.verticalPosition,
                         onValueChange = { onAppearance(appearance.copy(verticalPosition = it)) },
@@ -791,7 +852,7 @@ private fun SettingsPanel(
             }
             Row {
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDismiss) { Text("Close") }
+                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_close)) }
             }
         }
     }
@@ -803,7 +864,7 @@ private fun AudioTab(engine: MpvEngine) {
     var audioDelay by remember { mutableStateOf(0.0) }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Volume leveling (loudnorm)", color = Color.White, modifier = Modifier.weight(1f))
+            Text(stringResource(Res.string.player_volume_leveling), color = Color.White, modifier = Modifier.weight(1f))
             Switch(
                 checked = leveling,
                 onCheckedChange = { enabled ->
@@ -812,8 +873,8 @@ private fun AudioTab(engine: MpvEngine) {
                 }
             )
         }
-        Text("Volume can be raised to 150% from the volume slider.", color = Color.White.copy(alpha = 0.7f))
-        Text("Audio sync ${"%.2f".format(audioDelay)}s", color = Color.White)
+        Text(stringResource(Res.string.player_volume_hint), color = Color.White.copy(alpha = 0.7f))
+        Text(stringResource(Res.string.player_audio_sync, "%.2f".format(audioDelay)), color = Color.White)
         Slider(
             value = audioDelay.toFloat(),
             onValueChange = { value ->
@@ -843,7 +904,7 @@ private fun FiltersTab(
     var preset by remember { mutableStateOf(ShaderPreset.NONE) }
     val customFiles = remember { listCustomShaders(userShadersDir) }
     val selectedCustom = remember { mutableStateOf(setOf<String>()) }
-    var status by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<ShaderStatus>(ShaderStatus.None) }
     val gate = remember { HeavyShaderGate() }
     val heavyAllowed = gate.evaluate(state.hwdecEngaged, state.framesPresented, state.framesDropped)
 
@@ -858,14 +919,14 @@ private fun FiltersTab(
                 )
                 Text(
                     text = candidate.label + if (candidate.heavy && !heavyAllowed) {
-                        " (needs measured hardware-decode headroom)"
+                        stringResource(Res.string.player_shader_needs_headroom)
                     } else "",
                     color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f)
                 )
             }
         }
         if (customFiles.isNotEmpty()) {
-            Text("Custom shaders in your shaders folder", color = Color.White.copy(alpha = 0.7f))
+            Text(stringResource(Res.string.player_custom_shaders), color = Color.White.copy(alpha = 0.7f))
             customFiles.forEach { name ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Switch(
@@ -883,7 +944,7 @@ private fun FiltersTab(
             }
         }
         Text(
-            "Drop .glsl files into ${userShadersDir.absolutePath} to add your own.",
+            stringResource(Res.string.player_shaders_drop_hint, userShadersDir.absolutePath),
             color = Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.labelMedium
         )
@@ -893,14 +954,40 @@ private fun FiltersTab(
                 engine.applyShaders(plan)
                 status = when {
                     plan.missing.isNotEmpty() ->
-                        "Not installed, skipped: ${plan.missing.joinToString()}"
-                    plan.isEmpty -> "Shaders off"
-                    else -> "Applied ${plan.files.size} shader(s)"
+                        ShaderStatus.Missing(plan.missing.joinToString())
+                    plan.isEmpty -> ShaderStatus.Off
+                    else -> ShaderStatus.Applied(plan.files.size)
                 }
-            }) { Text("Apply") }
-            if (status.isNotBlank()) {
-                Text(status, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(top = 10.dp))
+            }) { Text(stringResource(Res.string.player_apply)) }
+            val statusText = when (val current = status) {
+                ShaderStatus.None -> ""
+                is ShaderStatus.Missing ->
+                    stringResource(Res.string.player_shaders_missing, current.names)
+                ShaderStatus.Off -> stringResource(Res.string.player_shaders_off)
+                is ShaderStatus.Applied ->
+                    stringResource(Res.string.player_shaders_applied, current.count)
+            }
+            if (statusText.isNotBlank()) {
+                Text(statusText, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.padding(top = 10.dp))
             }
         }
     }
+}
+
+/** Aspect-mode display text; the ratio entries are numerals in every language. */
+@Composable
+private fun aspectModeText(mode: AspectMode): String = when (mode) {
+    AspectMode.FIT -> stringResource(Res.string.player_aspect_fit)
+    AspectMode.FILL -> stringResource(Res.string.player_aspect_fill)
+    AspectMode.STRETCH -> stringResource(Res.string.player_aspect_stretch)
+    AspectMode.RATIO_16_9 -> mode.label
+    AspectMode.RATIO_4_3 -> mode.label
+}
+
+/** The shader-apply outcome, rendered through resources at composition time. */
+private sealed interface ShaderStatus {
+    data object None : ShaderStatus
+    data class Missing(val names: String) : ShaderStatus
+    data object Off : ShaderStatus
+    data class Applied(val count: Int) : ShaderStatus
 }

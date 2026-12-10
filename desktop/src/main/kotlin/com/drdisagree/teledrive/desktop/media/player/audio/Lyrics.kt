@@ -17,6 +17,9 @@ package com.drdisagree.teledrive.desktop.media.player.audio
 
 enum class LyricsKind { WORD, LINE, PLAIN }
 
+/** Display label keys for a lyrics document's kind; the UI maps them to resources. */
+enum class LyricsKindKey { NOT_FOUND, INSTRUMENTAL, WORD_BY_WORD, SYNCED, PLAIN_TEXT }
+
 data class LyricWord(
     val text: String,
     val startMs: Long,
@@ -398,12 +401,12 @@ object LyricsSelector {
         return found.first()
     }
 
-    /** Rank for display in the per-song source picker. */
-    fun kindLabel(document: LyricsDocument?): String = when {
-        document == null -> "Not found"
-        document.instrumental -> "Instrumental"
-        document.kind == LyricsKind.WORD -> "Word-by-word"
-        document.kind == LyricsKind.LINE -> "Synced"
-        else -> "Plain text"
+    /** Rank for display in the per-song source picker, as a localisation key. */
+    fun kindKey(document: LyricsDocument?): LyricsKindKey = when {
+        document == null -> LyricsKindKey.NOT_FOUND
+        document.instrumental -> LyricsKindKey.INSTRUMENTAL
+        document.kind == LyricsKind.WORD -> LyricsKindKey.WORD_BY_WORD
+        document.kind == LyricsKind.LINE -> LyricsKindKey.SYNCED
+        else -> LyricsKindKey.PLAIN_TEXT
     }
 }
