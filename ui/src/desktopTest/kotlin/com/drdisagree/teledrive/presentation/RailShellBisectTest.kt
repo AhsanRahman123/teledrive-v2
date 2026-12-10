@@ -136,7 +136,6 @@ class RailShellBisectTest {
         }
         onNodeWithText("HOME CONTENT").assertIsDisplayed()
         runOnIdle { controller.navigate("files") }
-        mainClock.advanceBy(1000)
         waitForIdle()
         onNodeWithText("FILES CONTENT").assertIsDisplayed()
     }
@@ -173,7 +172,6 @@ class RailShellBisectTest {
         }
         onNodeWithText("HOME CONTENT").assertIsDisplayed()
         runOnIdle { controller.navigate("files") }
-        mainClock.advanceBy(1000)
         waitForIdle()
         onNodeWithText("FILES CONTENT").assertIsDisplayed()
     }
@@ -205,7 +203,6 @@ class RailShellBisectTest {
         }
         onNodeWithText("HOME CONTENT").assertIsDisplayed()
         runOnIdle { controller.navigate("files") }
-        mainClock.advanceBy(1000)
         waitForIdle()
         onNodeWithText("FILES CONTENT").assertIsDisplayed()
     }
