@@ -69,6 +69,9 @@ class PublishDuringEditTest {
         ),
         folderStateSynchronizer = harness.folderState,
         tombstoneDao = database.folderTombstoneDao(),
-        database = database
+        database = database,
+        transferDao = database.transferDao(),
+        resolver = harness.resolver,
+        reuploadEnqueuer = harness.reuploadEnqueuer
     )
 }

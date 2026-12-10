@@ -27,6 +27,7 @@ internal class FakeTelegram : TelegramClient by unused() {
     private var nextMessageId = 2_000_000L
     var uploadDateSeconds = 100
     var onFetch: suspend (fromMessageId: Long) -> Unit = {}
+    var fetchDocumentsCalls = 0
     private val stateFiles = mutableListOf<File>()
     private var folderStateDocument: RemoteDocument? = null
     private var folderStateFile: File? = null
@@ -79,6 +80,7 @@ internal class FakeTelegram : TelegramClient by unused() {
         fromMessageId: Long,
         limit: Int
     ): RemoteDocumentPage {
+        fetchDocumentsCalls++
         onFetch(fromMessageId)
         val newestFirst = (documents + listOfNotNull(folderStateDocument) + storedFiles.keys)
             .sortedByDescending { it.messageId }
