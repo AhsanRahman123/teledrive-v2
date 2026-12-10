@@ -313,7 +313,7 @@ class FilesDestinationRenderTest {
     }
 }
 
-private class FakeFileRepository(
+internal class FakeFileRepository(
     private val folders: List<DriveFolder>,
     private val files: List<DriveFile>
 ) : FileRepository {
@@ -470,7 +470,7 @@ private class FakeFileRepository(
     override suspend fun freeUpSpace(): AppResult<LocalCleanup> = AppResult.Success(LocalCleanup(0))
 }
 
-private class FakeTrashRepository : TrashRepository {
+internal class FakeTrashRepository : TrashRepository {
     override fun observeTrash(): Flow<List<TrashItem>> = flowOf(emptyList())
     override suspend fun repairTrashTree() = Unit
     override suspend fun trashedChildCounts(folderIds: List<String>): Map<String, Int> = emptyMap()
@@ -490,7 +490,7 @@ private class FakeTrashRepository : TrashRepository {
     override suspend fun clearExpired(days: Int): AppResult<Int> = AppResult.Success(0)
 }
 
-private class FakeTransferRepository : TransferRepository {
+internal class FakeTransferRepository : TransferRepository {
     override fun observeSection(section: TransferSection, limit: Int): Flow<List<TransferTask>> =
         flowOf(emptyList())
     override fun observeSectionCount(section: TransferSection): Flow<Int> = flowOf(0)
@@ -516,7 +516,7 @@ private class FakeTransferRepository : TransferRepository {
     override suspend fun recoverOrphanedTransfers() = Unit
 }
 
-private class FakeSettingsRepository : SettingsRepository {
+internal class FakeSettingsRepository : SettingsRepository {
     private val state = MutableStateFlow(UserPreferences())
     override val preferences: Flow<UserPreferences> = state
     override suspend fun update(transform: (UserPreferences) -> UserPreferences) {
@@ -530,7 +530,7 @@ private class FakeSettingsRepository : SettingsRepository {
     override suspend fun clearTelegramCredentials() = Unit
 }
 
-private class FakeSyncRepository : SyncRepository {
+internal class FakeSyncRepository : SyncRepository {
     override val syncing: Flow<Boolean> = flowOf(false)
     override val indexedSoFar: Flow<Int> = flowOf(0)
     override val lockedFileCounts: Flow<Map<Long, Int>> = flowOf(emptyMap())
@@ -541,7 +541,7 @@ private class FakeSyncRepository : SyncRepository {
     override suspend fun followRemoteChanges() = Unit
 }
 
-private class FakeTagRepository : TagRepository {
+internal class FakeTagRepository : TagRepository {
     override fun observeTags(): Flow<Map<TagItemRef, TagColour>> = flowOf(emptyMap())
     override fun observeColourNames(): Flow<Map<TagColour, String>> = flowOf(emptyMap())
     override fun observeColourCounts(): Flow<Map<TagColour, Int>> = flowOf(emptyMap())
@@ -551,7 +551,7 @@ private class FakeTagRepository : TagRepository {
     override suspend fun renameColour(colour: TagColour, name: String) = Unit
 }
 
-private class FakeShelfRepository : ShelfRepository {
+internal class FakeShelfRepository : ShelfRepository {
     override fun observeShelf(): Flow<List<DriveFile>> = flowOf(emptyList())
     override suspend fun add(fileIds: List<String>) = Unit
     override suspend fun remove(fileIds: List<String>) = Unit
@@ -559,7 +559,7 @@ private class FakeShelfRepository : ShelfRepository {
     override suspend fun fileIds(): List<String> = emptyList()
 }
 
-private class FakeFileImporter : FileImporter {
+internal class FakeFileImporter : FileImporter {
     override fun import(reference: String): ImportedFile? = null
     override fun expand(reference: String): List<ImportSource> = emptyList()
     override fun discard(imported: ImportedFile) = Unit
@@ -567,7 +567,7 @@ private class FakeFileImporter : FileImporter {
     override fun sweepOrphans(referencedPaths: Set<String>) = Unit
 }
 
-private class FakePendingShare : PendingShare {
+internal class FakePendingShare : PendingShare {
     override val uris: StateFlow<List<String>> = MutableStateFlow(emptyList())
     override val text: StateFlow<String?> = MutableStateFlow(null)
     override fun offer(incoming: List<String>) = Unit
@@ -576,7 +576,7 @@ private class FakePendingShare : PendingShare {
     override fun clearText() = Unit
 }
 
-private class FakeStoragePaths : AppStoragePaths {
+internal class FakeStoragePaths : AppStoragePaths {
     override val filesDir: File = File(System.getProperty("java.io.tmpdir"))
     override val cacheDir: File = File(System.getProperty("java.io.tmpdir"))
     override val externalCacheDir: File? = null

@@ -261,6 +261,111 @@ fun TeleDriveApp(
     }
 }
 
+/**
+ * The desktop rail shell: destinations and colour tags in the rail,
+ * the tab strip and the navigation host beside it. Extracted from
+ * MainScaffold so a render test can compose the real shell — the
+ * first delivered v2 build rendered every destination off-screen
+ * because the tag section's divider expanded the rail to the full
+ * window width (see RailShellRenderTest).
+ */
+@Composable
+internal fun RailShell(
+    navController: NavHostController,
+    paneController: NavHostController,
+    backStackEntry: NavBackStackEntry?,
+    startDestination: Route,
+    tabsReady: Boolean,
+    shellTabs: List<ShellTab>,
+    activeTabId: Long?,
+    folderNames: Map<String, String>,
+    splitOpen: Boolean,
+    onActivateTab: (ShellTab) -> Unit,
+    onCloseTab: (ShellTab) -> Unit,
+    onNewTab: () -> Unit,
+    onToggleSplit: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            // All ten destinations must stay reachable in short windows
+            // (the desktop minimum height is 600dp), so the rail scrolls.
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                TopLevelDestination.entries.forEach { destination ->
+                    val selected = destination.matches(backStackEntry)
+                    NavigationRailItem(
+                        selected = selected,
+                        onClick = { if (!selected) navigateTopLevel(navController, destination) },
+                        icon = {
+                            Icon(
+                                if (selected) destination.selectedIcon else destination.icon,
+                                contentDescription = stringResource(destination.labelRes)
+                            )
+                        },
+                        label = { Text(stringResource(destination.labelRes)) }
+                    )
+                }
+                // Colour tags (spec §3.6): the sidebar gather lives
+                // under the destinations in the desktop rail.
+                TagRailSection(
+                    selectedColourKey = backStackEntry
+                        ?.takeIf { it.destination.hasRoute(Route.TaggedItems::class) }
+                        ?.let { runCatching { it.toRoute<Route.TaggedItems>().colourKey }.getOrNull() },
+                    onOpenColour = { colour ->
+                        navController.navigateOnce(Route.TaggedItems(colour.key))
+                    }
+                )
+            }
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (tabsReady && shellTabs.isNotEmpty()) {
+                ShellTabStrip(
+                    tabs = shellTabs,
+                    activeTabId = activeTabId,
+                    folderNames = folderNames,
+                    splitOpen = splitOpen,
+                    onActivate = onActivateTab,
+                    onClose = onCloseTab,
+                    onNew = onNewTab,
+                    onToggleSplit = onToggleSplit
+                )
+            }
+            Row(modifier = Modifier.fillMaxSize()) {
+                AppNavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .consumeWindowInsets(
+                            WindowInsets.systemBars.only(WindowInsetsSides.Start)
+                        ),
+                    verticalTabMotion = true
+                )
+                if (splitOpen) {
+                    // Split view (Part 2): a second, independent
+                    // navigation stack beside the main one — its own
+                    // Files view models, its own place — so two
+                    // folders can be worked side by side (drag and
+                    // drop between panes rides the shared drag
+                    // payload, as between windows).
+                    VerticalDivider()
+                    AppNavHost(
+                        navController = paneController,
+                        startDestination = Route.Files(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MainScaffold(
     pendingShare: PendingShare,
@@ -586,85 +691,21 @@ private fun MainScaffold(
         }
     ) {
     if (useRail && isTopLevel) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                // All ten destinations must stay reachable in short windows
-                // (the desktop minimum height is 600dp), so the rail scrolls.
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    TopLevelDestination.entries.forEach { destination ->
-                        val selected = destination.matches(backStackEntry)
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { if (!selected) navigateTopLevel(navController, destination) },
-                            icon = {
-                                Icon(
-                                    if (selected) destination.selectedIcon else destination.icon,
-                                    contentDescription = stringResource(destination.labelRes)
-                                )
-                            },
-                            label = { Text(stringResource(destination.labelRes)) }
-                        )
-                    }
-                    // Colour tags (spec §3.6): the sidebar gather lives
-                    // under the destinations in the desktop rail.
-                    TagRailSection(
-                        selectedColourKey = backStackEntry
-                            ?.takeIf { it.destination.hasRoute(Route.TaggedItems::class) }
-                            ?.let { runCatching { it.toRoute<Route.TaggedItems>().colourKey }.getOrNull() },
-                        onOpenColour = { colour ->
-                            navController.navigateOnce(Route.TaggedItems(colour.key))
-                        }
-                    )
-                }
-            }
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (tabsReady && shellTabs.isNotEmpty()) {
-                    ShellTabStrip(
-                        tabs = shellTabs,
-                        activeTabId = activeTabId,
-                        folderNames = folderNames,
-                        splitOpen = splitOpen,
-                        onActivate = ::activateTab,
-                        onClose = ::closeTab,
-                        onNew = ::openNewTab,
-                        onToggleSplit = { splitOpen = !splitOpen }
-                    )
-                }
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AppNavHost(
-                        navController = navController,
-                        startDestination = startDestination,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .consumeWindowInsets(
-                                WindowInsets.systemBars.only(WindowInsetsSides.Start)
-                            ),
-                        verticalTabMotion = true
-                    )
-                    if (splitOpen) {
-                        // Split view (Part 2): a second, independent
-                        // navigation stack beside the main one — its own
-                        // Files view models, its own place — so two
-                        // folders can be worked side by side (drag and
-                        // drop between panes rides the shared drag
-                        // payload, as between windows).
-                        VerticalDivider()
-                        AppNavHost(
-                            navController = paneController,
-                            startDestination = Route.Files(),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
-                }
-            }
-        }
+        RailShell(
+            navController = navController,
+            paneController = paneController,
+            backStackEntry = backStackEntry,
+            startDestination = startDestination,
+            tabsReady = tabsReady,
+            shellTabs = shellTabs,
+            activeTabId = activeTabId,
+            folderNames = folderNames,
+            splitOpen = splitOpen,
+            onActivateTab = ::activateTab,
+            onCloseTab = ::closeTab,
+            onNewTab = ::openNewTab,
+            onToggleSplit = { splitOpen = !splitOpen }
+        )
     } else {
         Box(
             modifier = Modifier
