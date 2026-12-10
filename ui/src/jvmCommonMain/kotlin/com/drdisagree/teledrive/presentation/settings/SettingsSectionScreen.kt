@@ -1725,7 +1725,6 @@ private fun playbackLanguageOptions(noPreference: String): List<Pair<String, Str
  * resettable; chords claimed by two commands are shown as conflicts.
  */
 @Composable
-@Composable
 private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
     val effective = remember(prefs.shortcutOverrides) {

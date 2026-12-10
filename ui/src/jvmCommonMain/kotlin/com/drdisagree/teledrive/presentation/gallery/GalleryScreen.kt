@@ -351,7 +351,6 @@ fun GalleryScreen(
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
-    var showCreateAlbum by remember { mutableStateOf(false) }
     var confirmDeleteLocal by remember { mutableStateOf(false) }
     var advancedFiltersExpanded by remember { mutableStateOf(false) }
     val galleryFiltersScrollState = rememberScrollState()
@@ -376,6 +375,8 @@ fun GalleryScreen(
                 if (granted) viewModel.retryLocalCopyRemoval()
             }
         }
+    }
+
     // Window-level Ctrl+A (see WindowSelectAllRegistry); the search
     // field keeps its own select-all-text meaning through the tracker.
     val searchFocus = remember { TextInputFocusTracker() }
