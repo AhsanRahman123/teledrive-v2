@@ -108,6 +108,17 @@ interface TransferDao {
     )
     fun observeActiveDownloads(): Flow<List<TransferEntity>>
 
+    @Query("UPDATE transfers SET priority = :priority, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setPriority(id: String, priority: Int, updatedAt: Long)
+
+    /** Incoming queue in claim order, for priority moves and drag reorder. */
+    @Query(
+        """SELECT * FROM transfers
+           WHERE type IN ('DOWNLOAD', 'RESTORE') AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
+           ORDER BY priority DESC, createdAt ASC"""
+    )
+    suspend fun incomingQueueOrder(): List<TransferEntity>
+
     @Query("UPDATE transfers SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)
 

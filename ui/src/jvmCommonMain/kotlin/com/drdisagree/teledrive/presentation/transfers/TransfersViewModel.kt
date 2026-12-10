@@ -7,10 +7,13 @@ import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferTask
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -18,8 +21,19 @@ class TransfersViewModel(
     private val transferRepository: TransferRepository,
     fileDao: FileDao,
     folderDao: FolderDao,
-    private val publishScheduler: PublishScheduler
+    private val publishScheduler: PublishScheduler,
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
+
+    /** Remembered Transfers sort (STATUS/PRIORITY/LARGEST/SMALLEST/NEWEST/OLDEST/NAME). */
+    val sortOrder: StateFlow<String> = settingsRepository.preferences
+        .map { it.transfersSortOrder }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "STATUS")
+
+    fun setSortOrder(value: String) = launch {
+        settingsRepository.update { it.copy(transfersSortOrder = value) }
+    }
 
     private val rows = combine(
         transferRepository.observeSection(TransferSection.ACTIVE, SECTION_LIMIT),
@@ -92,6 +106,23 @@ class TransfersViewModel(
     fun cancelAll() = launch { transferRepository.cancelAll() }
 
     fun clearFinished() = launch { transferRepository.clearFinished() }
+
+    fun setPriority(id: String, priority: Int) =
+        launch { transferRepository.setPriority(id, priority) }
+
+    fun reorderDownloads(orderedIds: List<String>) =
+        launch { transferRepository.reorderDownloads(orderedIds) }
+
+    fun moveDownloadToTop(id: String) =
+        launch { transferRepository.moveDownloadToTop(id) }
+
+    fun pauseSelected(ids: List<String>) = launch { ids.forEach { transferRepository.pause(it) } }
+
+    fun resumeSelected(ids: List<String>) = launch { ids.forEach { transferRepository.resume(it) } }
+
+    fun cancelSelected(ids: List<String>) = launch { ids.forEach { transferRepository.cancel(it) } }
+
+    fun retrySelected(ids: List<String>) = launch { ids.forEach { transferRepository.retry(it) } }
 
     private fun launch(block: suspend () -> Unit) {
         viewModelScope.launch { block() }
