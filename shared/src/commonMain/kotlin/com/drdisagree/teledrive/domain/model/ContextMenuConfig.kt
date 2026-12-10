@@ -21,6 +21,7 @@ object ContextMenuConfig {
     const val COMPRESS = "compress"
     const val SHELF = "shelf"
     const val COPY_PATH = "copy_path"
+    const val COPY_LINK = "copy_link"
     const val COPY = "copy"
     const val STORAGE = "storage"
     const val ORGANIZE = "organize"
@@ -29,7 +30,7 @@ object ContextMenuConfig {
     const val TRASH = "trash"
 
     val ENTRY_IDS: List<String> = listOf(
-        SHARE, RENAME, BATCH_RENAME, PLAYLIST, COMPRESS, SHELF, COPY_PATH,
+        SHARE, RENAME, BATCH_RENAME, PLAYLIST, COMPRESS, SHELF, COPY_PATH, COPY_LINK,
         COPY, STORAGE, ORGANIZE, EDIT_NOTE, DETAILS, TRASH
     )
 

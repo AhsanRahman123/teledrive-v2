@@ -565,14 +565,16 @@ private fun DirectLookPane(
     // behind the file list.
     val sessionManager = koinInject<ViewerSessionManager>()
     val streamServer = koinInject<MediaStreamServer>()
-    val kind = content.viewerKind()
+    // The effective content decides: an archive entry's viewer owns
+    // the session while it is open, not the archive browser.
+    val kind = effectiveContent.viewerKind()
     var session by remember(file.id) { mutableStateOf<ViewerSession?>(null) }
-    LaunchedEffect(file.id, kind) {
+    LaunchedEffect(effectiveFile.id, kind) {
         if (kind == null) {
             sessionManager.releaseCurrent()
             session = null
         } else {
-            val acquired = sessionManager.acquire(kind, file.id)
+            val acquired = sessionManager.acquire(kind, effectiveFile.id)
             if (kind == ViewerKind.VIDEO || kind == ViewerKind.AUDIO) {
                 // No suspension between acquire and this registration, so
                 // the release step cannot be missed. Background audio
@@ -762,7 +764,7 @@ private fun DirectLookPane(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                DocumentKind.CBZ -> ComicViewer(
+                DocumentKind.CBZ, DocumentKind.CBR, DocumentKind.CBT, DocumentKind.CB7 -> ComicViewer(
                     file = effectiveFile,
                     path = current.path,
                     modifier = Modifier.fillMaxSize()

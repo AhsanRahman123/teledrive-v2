@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.core.files.ImportSource
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
 import com.drdisagree.teledrive.core.files.PendingShare
 import com.drdisagree.teledrive.core.files.ZipCompressor
 import com.drdisagree.teledrive.domain.model.DriveFile
@@ -62,6 +63,8 @@ import com.drdisagree.teledrive.resources.files_compress_left_out
 import com.drdisagree.teledrive.resources.files_compress_none_local
 import com.drdisagree.teledrive.resources.files_copied_to_clipboard
 import com.drdisagree.teledrive.resources.files_copy_into_itself
+import com.drdisagree.teledrive.resources.files_link_copied
+import com.drdisagree.teledrive.resources.files_link_unavailable
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_import_copied
 import com.drdisagree.teledrive.resources.files_import_duplicates
@@ -729,6 +732,23 @@ class FilesViewModel(
         }
     }
 
+
+    /** The t.me message link for the single selected file, or null when it has none. */
+    suspend fun linkForSelection(): String? {
+        val fileId = selection.value.singleOrNull() ?: return null
+        val file = fileRepository.getFile(fileId) ?: return null
+        return TelegramMessageLink.of(file)
+    }
+
+    fun notifyLinkCopied(copied: Boolean) {
+        _messages.tryEmit(
+            UiText.Resource(
+                if (copied) Res.string.files_link_copied
+                else Res.string.files_link_unavailable
+            )
+        )
+    }
+
     /** The path Copy-path puts on the clipboard: the local copy when there is one, else the catalogue path. */
     suspend fun pathForSelection(): String? {
         val fileId = selection.value.singleOrNull()
@@ -839,9 +859,13 @@ class FilesViewModel(
     }
 
     fun trashSelected() {
-        val ids = selection.value.toList()
-        val folderIds = folderSelection.value.toList()
+        trashItems(selection.value.toList(), folderSelection.value.toList())
+    }
+
+    /** Trash these items (the drag-onto-Trash drop lands here). */
+    fun trashItems(ids: List<String>, folderIds: List<String>) {
         val total = ids.size + folderIds.size
+        if (total == 0) return
         clearSelection()
         _working.value = UiText.Resource(Res.string.files_moving_to_trash, total)
         viewModelScope.launch {
@@ -1263,8 +1287,15 @@ class FilesViewModel(
     }
 
     fun moveSelected(targetFolderId: String?) {
-        val ids = selection.value.toList()
-        val folderIds = folderSelection.value.toList()
+        moveItems(selection.value.toList(), folderSelection.value.toList(), targetFolderId)
+    }
+
+    /** Move these items (the drag-onto-a-tab drop lands here). */
+    fun moveItems(ids: List<String>, folderIds: List<String>, targetFolderId: String?) {
+        if (ids.isEmpty() && folderIds.isEmpty()) return
+        // Dropping a folder onto itself or into its own subtree is a
+        // no-op, not an error the user has to dismiss.
+        if (targetFolderId != null && targetFolderId in folderIds) return
         clearSelection()
         move(ids, folderIds, targetFolderId)
     }

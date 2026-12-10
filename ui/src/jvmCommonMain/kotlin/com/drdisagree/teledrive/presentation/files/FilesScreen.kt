@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.DriveFolderUpload
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
@@ -197,6 +198,9 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.platform.readClipboardImageFile
 import com.drdisagree.teledrive.presentation.components.pinchZoom
+import com.drdisagree.teledrive.presentation.components.DragPayload
+import com.drdisagree.teledrive.presentation.components.LocalItemDragState
+import com.drdisagree.teledrive.presentation.components.itemDragSource
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
@@ -278,6 +282,7 @@ import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.files_add_to_shelf
 import com.drdisagree.teledrive.resources.files_batch_rename
 import com.drdisagree.teledrive.resources.files_compress_zip
+import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_path
 import com.drdisagree.teledrive.resources.files_open_as_playlist
 import com.drdisagree.teledrive.resources.files_paste_clipboard
@@ -806,6 +811,32 @@ fun FilesScreen(
                                                                 AnnotatedString(path)
                                                             )
                                                         }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        if (state.selectionCount == 1 &&
+                                            state.folderSelection.isEmpty()
+                                        ) {
+                                            add(
+                                                MenuAction(
+                                                    label = stringResource(
+                                                        Res.string.files_copy_link
+                                                    ),
+                                                    id = ContextMenuConfig.COPY_LINK,
+                                                    icon = Icons.Filled.Link
+                                                ) {
+                                                    scope.launch {
+                                                        val link =
+                                                            viewModel.linkForSelection()
+                                                        if (link != null) {
+                                                            clipboardManager.setText(
+                                                                AnnotatedString(link)
+                                                            )
+                                                        }
+                                                        viewModel.notifyLinkCopied(
+                                                            link != null
+                                                        )
                                                     }
                                                 }
                                             )
@@ -1732,6 +1763,34 @@ private fun FilesContent(
         },
         onEnd = viewModel::endRangeSelection
     )
+    // Drag onto a tab / rail destination to move (audit item 54):
+    // dragging a selected item carries the whole selection, dragging
+    // an unselected one carries just it. Inert without a drag state
+    // (Android, where there is no tab strip).
+    val itemDragState = LocalItemDragState.current
+    fun Modifier.dragToTab(fileId: String?, folderId: String?, name: String): Modifier =
+        itemDragSource(itemDragState) {
+            val inSelection = (fileId != null && fileId in state.selection) ||
+                (folderId != null && folderId in state.folderSelection)
+            val fileIds = if (inSelection) {
+                state.selection.toList()
+            } else {
+                listOfNotNull(fileId)
+            }
+            val folderIds = if (inSelection) {
+                state.folderSelection.toList()
+            } else {
+                listOfNotNull(folderId)
+            }
+            DragPayload(
+                label = name,
+                count = fileIds.size + folderIds.size,
+                onDropFolder = { target ->
+                    viewModel.moveItems(fileIds, folderIds, target)
+                },
+                onDropTrash = { viewModel.trashItems(fileIds, folderIds) }
+            )
+        }
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
@@ -1779,6 +1838,7 @@ private fun FilesContent(
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
+                        .dragToTab(null, folder.id, folder.name)
                 )
             } else {
                 FolderRow(
@@ -1800,6 +1860,7 @@ private fun FilesContent(
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
+                        .dragToTab(null, folder.id, folder.name)
                 )
             }
         }
@@ -1846,6 +1907,7 @@ private fun FilesContent(
                             }
                         )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .dragToTab(file.id, null, file.name)
                 )
             } else if (state.viewMode == ViewMode.DETAILS) {
                 FileDetailsItem(
@@ -1882,6 +1944,7 @@ private fun FilesContent(
                             }
                         )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .dragToTab(file.id, null, file.name)
                 )
             } else {
                 FileListItem(
@@ -1918,6 +1981,7 @@ private fun FilesContent(
                             }
                         )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
+                        .dragToTab(file.id, null, file.name)
                 )
             }
         }

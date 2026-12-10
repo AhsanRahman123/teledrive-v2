@@ -136,6 +136,11 @@ import com.drdisagree.teledrive.desktop.resources.player_volume
 import com.drdisagree.teledrive.desktop.resources.player_volume_hint
 import com.drdisagree.teledrive.desktop.resources.player_volume_leveling
 import com.drdisagree.teledrive.desktop.resources.player_zoom_suffix
+import com.drdisagree.teledrive.desktop.resources.player_mirror
+import com.drdisagree.teledrive.desktop.resources.player_rotate_90
+import com.drdisagree.teledrive.desktop.resources.player_save_snapshot
+import com.drdisagree.teledrive.desktop.resources.player_snapshot_failed
+import com.drdisagree.teledrive.desktop.resources.player_snapshot_saved
 import com.drdisagree.teledrive.desktop.resources.player_zoom_value
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.DisposableEffect
@@ -156,6 +161,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -248,6 +254,9 @@ internal fun MpvVideoPlayer(
     }
     var brightnessUi by remember { mutableIntStateOf(50) }
     var aspectMode by remember { mutableStateOf(AspectMode.FIT) }
+    var videoRotate by remember { mutableIntStateOf(0) }
+    var videoMirror by remember { mutableStateOf(false) }
+    var snapshotMessage by remember { mutableStateOf<String?>(null) }
     var zoom by remember { mutableStateOf(1.0) }
     var surfaceAspect by remember { mutableStateOf(16.0 / 9.0) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -329,6 +338,10 @@ internal fun MpvVideoPlayer(
     LaunchedEffect(currentMrl) {
         clearSeekPreview(cancelWork = true)
         engine.load(currentMrl)
+        // Rotation/mirror are the viewer's choice for this sitting;
+        // re-assert them per file so a load never silently drops them.
+        engine.setVideoRotate(videoRotate)
+        engine.setVideoMirror(videoMirror)
         engine.setVolume(volumeUi)
         engine.applyAppearance(appearance)
         languagesAppliedFor = null
@@ -393,6 +406,22 @@ internal fun MpvVideoPlayer(
         }
     }
 
+    fun saveSnapshot() {
+        interactionTick++
+        val target = SnapshotPath.next(title)
+        engine.saveSnapshot(target.absolutePath) { saved ->
+            SwingUtilities.invokeLater {
+                snapshotMessage = if (saved) target.absolutePath else ""
+            }
+        }
+    }
+    LaunchedEffect(snapshotMessage) {
+        if (snapshotMessage != null) {
+            delay(3_500)
+            snapshotMessage = null
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -419,6 +448,19 @@ internal fun MpvVideoPlayer(
                     Key.L -> { engine.seekBy(seekInterval * 1000L); interactionTick++; true }
                     Key.M -> { engine.setMuted(!state.muted); true }
                     Key.F -> { fullscreen?.toggle(); true }
+                    Key.R -> {
+                        videoRotate = (videoRotate +
+                            if (event.isShiftPressed) 270 else 90) % 360
+                        engine.setVideoRotate(videoRotate)
+                        interactionTick++
+                        true
+                    }
+                    Key.H -> {
+                        videoMirror = !videoMirror
+                        engine.setVideoMirror(videoMirror)
+                        interactionTick++
+                        true
+                    }
                     else -> false
                 }
             }
@@ -463,6 +505,22 @@ internal fun MpvVideoPlayer(
                 color = Color.White,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.align(Alignment.Center).padding(24.dp)
+            )
+        }
+
+        snapshotMessage?.let { message ->
+            Text(
+                text = if (message.isEmpty()) {
+                    stringResource(Res.string.player_snapshot_failed)
+                } else {
+                    stringResource(Res.string.player_snapshot_saved, message)
+                },
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             )
         }
 
@@ -722,6 +780,39 @@ internal fun MpvVideoPlayer(
                                     }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(Res.string.player_rotate_90) +
+                                            if (videoRotate != 0) " ($videoRotate°)" else ""
+                                    )
+                                },
+                                onClick = {
+                                    videoRotate = (videoRotate + 90) % 360
+                                    engine.setVideoRotate(videoRotate)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(Res.string.player_mirror) +
+                                            if (videoMirror) " ✓" else ""
+                                    )
+                                },
+                                onClick = {
+                                    videoMirror = !videoMirror
+                                    engine.setVideoMirror(videoMirror)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(stringResource(Res.string.player_save_snapshot))
+                                },
+                                onClick = {
+                                    showAspect = false
+                                    saveSnapshot()
+                                }
+                            )
                         }
                     }
                     Box {

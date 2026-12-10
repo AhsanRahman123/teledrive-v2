@@ -90,6 +90,14 @@ class DesktopThumbnailStore(
                 MimeTypes.isVideo(entity.mimeType) ->
                     VideoFrameThumbnailer.grabFrame(file)?.let { scaleToThumbnail(it) }
 
+                // A local song's cover is its embedded art; without
+                // this the audio player had no cover (and no
+                // cover-adaptive colours) for local files.
+                MimeTypes.isAudio(entity.mimeType) ->
+                    EmbeddedCoverArt.extract(file)
+                        ?.let { runCatching { ImageIO.read(ByteArrayInputStream(it)) }.getOrNull() }
+                        ?.let { scaleToThumbnail(it) }
+
                 MimeTypes.isApk(entity.mimeType, file.name) -> decodeApkIcon(file)
                 else -> null
             }

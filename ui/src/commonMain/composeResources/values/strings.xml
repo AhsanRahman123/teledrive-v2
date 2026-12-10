@@ -451,6 +451,9 @@
     <string name="files_compress_left_out">%1$d item(s) have no local copy and were left out of the archive: %2$s</string>
     <string name="files_compress_none_local">None of the selected files has a local copy, so there is nothing to compress. Download them first.</string>
     <string name="files_copy_path">Copy path</string>
+    <string name="files_copy_link">Copy link</string>
+    <string name="files_link_copied">Link copied</string>
+    <string name="files_link_unavailable">No Telegram link for this file yet</string>
     <string name="files_add_to_shelf">Add to shelf</string>
     <string name="files_shelf_count">%1$d on the shelf</string>
     <string name="files_shelf_clear">Clear shelf</string>

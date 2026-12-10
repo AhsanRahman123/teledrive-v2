@@ -88,6 +88,7 @@ import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.documents.DocumentStateStore
 import com.drdisagree.teledrive.desktop.media.NoopThumbnailMemoryCache
+import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.network.DesktopNetworkMonitor
 import com.drdisagree.teledrive.desktop.permissions.DesktopPermissionChecker
 import com.drdisagree.teledrive.desktop.power.DesktopPowerMonitor
@@ -174,6 +175,7 @@ val desktopModule = module {
     singleOf(::DesktopMediaMetadataExtractor) bind MediaMetadataExtractor::class
     singleOf(::DesktopThumbnailStore) bind ThumbnailStore::class
     singleOf(::NoopThumbnailMemoryCache) bind ThumbnailMemoryCache::class
+    singleOf(::ThumbnailQueueWorker)
     singleOf(::DesktopNotifications)
     singleOf(::NotifyingDesktopBackupSessionTracker) bind BackupSessionTracker::class
     singleOf(::DesktopTransferScheduler) bind TransferScheduler::class

@@ -50,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -156,9 +157,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.estimateWordTimings
 import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
-import java.io.ByteArrayInputStream
 import java.io.File
-import javax.imageio.ImageIO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -240,7 +239,7 @@ internal fun MpvAudioPlayer(
         }
     }
     val coverColor by produceState<Color?>(null, coverBytes) {
-        value = withContext(Dispatchers.Default) { averageColor(coverBytes) }
+        value = withContext(Dispatchers.Default) { CoverColour.dominant(coverBytes) }
     }
 
     // Lyrics for the playing song.
@@ -291,14 +290,23 @@ internal fun MpvAudioPlayer(
     val seekStepMs = if (session.podcastMode) 15_000L else PlayerSettings.seekIntervalSeconds * 1000L
     val togglePlay = { service.togglePlay() }
 
+    val coverTint = coverColor?.let {
+        CoverColour.backgroundTint(
+            it,
+            MaterialTheme.colorScheme.surface,
+            MaterialTheme.colorScheme.onSurface
+        )
+    }
+    val coverAccent = coverColor?.let {
+        CoverColour.accent(it, MaterialTheme.colorScheme.surface)
+    } ?: MaterialTheme.colorScheme.primary
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        (coverColor ?: MaterialTheme.colorScheme.surfaceVariant)
-                            .copy(alpha = 0.55f),
+                        coverTint ?: MaterialTheme.colorScheme.surfaceVariant,
                         MaterialTheme.colorScheme.surface
                     )
                 )
@@ -388,7 +396,7 @@ internal fun MpvAudioPlayer(
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (activeLine != null) {
-                            MaterialTheme.colorScheme.primary
+                            coverAccent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -469,6 +477,10 @@ internal fun MpvAudioPlayer(
                     },
                     onValueChangeFinished = { scrubMs = null },
                     valueRange = 0f..engineState.durationMs.coerceAtLeast(1).toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = coverAccent,
+                        activeTrackColor = coverAccent
+                    ),
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                 )
                 Text(
@@ -646,31 +658,6 @@ internal fun MpvAudioPlayer(
     }
 }
 
-private fun averageColor(bytes: ByteArray?): Color? {
-    if (bytes == null) return null
-    val image = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull() ?: return null
-    var r = 0L
-    var g = 0L
-    var b = 0L
-    var count = 0L
-    val stepX = (image.width / 24).coerceAtLeast(1)
-    val stepY = (image.height / 24).coerceAtLeast(1)
-    var x = 0
-    while (x < image.width) {
-        var y = 0
-        while (y < image.height) {
-            val rgb = image.getRGB(x, y)
-            r += (rgb shr 16) and 0xFF
-            g += (rgb shr 8) and 0xFF
-            b += rgb and 0xFF
-            count++
-            y += stepY
-        }
-        x += stepX
-    }
-    if (count == 0L) return null
-    return Color((r / count).toInt(), (g / count).toInt(), (b / count).toInt())
-}
 
 // ---------------------------------------------------------------- Lyrics panel
 

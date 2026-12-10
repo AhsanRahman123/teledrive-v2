@@ -24,7 +24,10 @@ import com.drdisagree.teledrive.presentation.files.CutItems
 import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
 import com.drdisagree.teledrive.resources.files_copied_to_clipboard
+import com.drdisagree.teledrive.resources.files_link_copied
+import com.drdisagree.teledrive.resources.files_link_unavailable
 import com.drdisagree.teledrive.presentation.files.TrashUndoHistory
 import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.files_cut_count
@@ -276,6 +279,23 @@ class CollectionViewModel(
     }
 
     /** Ctrl+C: pick the selection up as a copy for Ctrl+V in Files. */
+
+    /** The t.me message link for the single selected file, or null when it has none. */
+    suspend fun linkForSelection(): String? {
+        val fileId = _selection.value.singleOrNull() ?: return null
+        val file = fileRepository.getFile(fileId) ?: return null
+        return TelegramMessageLink.of(file)
+    }
+
+    fun notifyLinkCopied(copied: Boolean) {
+        _messages.tryEmit(
+            UiText.Resource(
+                if (copied) Res.string.files_link_copied
+                else Res.string.files_link_unavailable
+            )
+        )
+    }
+
     fun copyToClipboardSelected(): Boolean {
         val items = CutItems(
             _selection.value.toList(),
