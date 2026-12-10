@@ -121,7 +121,7 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -238,7 +238,7 @@ internal fun MpvVideoPlayer(
     }
     var hoverSeekMs by remember { mutableStateOf<Long?>(null) }
     var seekPreviewImage by remember { mutableStateOf<BufferedImage?>(null) }
-    val seekPreviewBitmap = remember(seekPreviewImage) { seekPreviewImage?.asComposeImageBitmap() }
+    val seekPreviewBitmap = remember(seekPreviewImage) { seekPreviewImage?.toComposeImageBitmap() }
     var seekBarWidthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val seekPreviewTargetMs = scrubMs ?: hoverSeekMs
