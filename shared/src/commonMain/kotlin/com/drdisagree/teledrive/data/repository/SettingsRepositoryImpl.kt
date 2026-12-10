@@ -198,6 +198,8 @@ class SettingsRepositoryImpl(
             debugLogging = this[PreferenceKeys.DEBUG_LOGGING] ?: defaults.debugLogging,
             searchRankFrequentFirst = this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST]
                 ?: defaults.searchRankFrequentFirst,
+            useNativeFilePicker = this[PreferenceKeys.USE_NATIVE_FILE_PICKER]
+                ?: defaults.useNativeFilePicker,
             folderViewMemory = this[PreferenceKeys.FOLDER_VIEW_MEMORY]
                 ?: defaults.folderViewMemory,
             shortcutOverrides = this[PreferenceKeys.SHORTCUT_OVERRIDES]
@@ -275,6 +277,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.ALLOW_METERED_TRANSFERS] = prefs.allowMeteredTransfers
         this[PreferenceKeys.DEBUG_LOGGING] = prefs.debugLogging
         this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST] = prefs.searchRankFrequentFirst
+        this[PreferenceKeys.USE_NATIVE_FILE_PICKER] = prefs.useNativeFilePicker
         this[PreferenceKeys.FOLDER_VIEW_MEMORY] = prefs.folderViewMemory
         this[PreferenceKeys.SHORTCUT_OVERRIDES] = prefs.shortcutOverrides
         this[PreferenceKeys.SHELL_SESSION] = prefs.shellSession

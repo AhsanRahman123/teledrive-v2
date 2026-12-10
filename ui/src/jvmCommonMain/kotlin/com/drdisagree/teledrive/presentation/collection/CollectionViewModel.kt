@@ -18,6 +18,7 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
+import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +48,10 @@ class CollectionViewModel(
 
     private val _selection = MutableStateFlow<Set<String>>(emptySet())
     val selection: StateFlow<Set<String>> = _selection.asStateFlow()
+
+    /** Select button: selection mode before anything is picked (parity 39). */
+    private val _selectionModeEnabled = MutableStateFlow(false)
+    val selectionModeEnabled: StateFlow<Boolean> = _selectionModeEnabled.asStateFlow()
 
     private val _folderSelection = MutableStateFlow<Set<String>>(emptySet())
     val folderSelection: StateFlow<Set<String>> = _folderSelection.asStateFlow()
@@ -125,8 +130,16 @@ class CollectionViewModel(
             flowOf(0)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
+    /** Folder path for a row's location line (parity item 40). */
+    suspend fun folderPath(folderId: String): String? =
+        fileRepository.folderPathOrNull(folderId)
+
     fun downloadMissing() {
         viewModelScope.launch { makeAvailableOffline.downloadMissing() }
+    }
+
+    fun startSelectionMode() {
+        _selectionModeEnabled.update { true }
     }
 
     fun toggleSelection(id: String) {
@@ -140,6 +153,7 @@ class CollectionViewModel(
     }
 
     fun clearSelection() {
+        _selectionModeEnabled.update { false }
         _allSelected.update { false }
         _selection.update { emptySet() }
         _folderSelection.update { emptySet() }
@@ -193,6 +207,18 @@ class CollectionViewModel(
                     folderIds.forEach { fileRepository.setFolderHidden(it, false) }
                 }
             }
+        }
+    }
+
+    /** Selection overflow Download: queue every picked file (parity 39). */
+    fun downloadSelected() {
+        val fileIds = _selection.value.toList()
+        val folderIds = _folderSelection.value.toList()
+        clearSelection()
+        viewModelScope.launch {
+            val ids = (fileIds + folderIds.flatMap { fileRepository.fileIdsInTree(it) })
+                .distinct()
+            ids.forEach { transferRepository.enqueueDownload(it) }
         }
     }
 

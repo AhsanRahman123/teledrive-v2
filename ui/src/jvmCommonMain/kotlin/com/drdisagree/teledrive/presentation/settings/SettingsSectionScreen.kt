@@ -315,6 +315,8 @@ import com.drdisagree.teledrive.presentation.platform.LocalDownloadLocationConfi
 import com.drdisagree.teledrive.resources.settings_download_location
 import com.drdisagree.teledrive.resources.settings_download_location_default
 import com.drdisagree.teledrive.resources.settings_download_location_reset
+import com.drdisagree.teledrive.resources.settings_use_native_file_picker
+import com.drdisagree.teledrive.resources.settings_use_native_file_picker_subtitle
 import com.drdisagree.teledrive.resources.settings_free_up_none
 import com.drdisagree.teledrive.resources.settings_free_up_subtitle
 import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
@@ -960,6 +962,8 @@ private fun StorageSection(
 
     val downloadLocationConfigurable = LocalDownloadLocationConfigurable.current
     val downloadFolderPicker = LocalFolderPicker.current
+    val showNativePickerSetting =
+        LocalPlatformCapabilities.current.supportsExplicitPickerChoice
     SettingsGroup {
         add(visible = downloadLocationConfigurable) {
             SettingsClickRow(
@@ -972,6 +976,18 @@ private fun StorageSection(
                             viewModel.update { it.copy(downloadDirectory = result.path) }
                         }
                     }
+                }
+            )
+        }
+        add(visible = showNativePickerSetting) {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_use_native_file_picker),
+                subtitle = stringResource(
+                    Res.string.settings_use_native_file_picker_subtitle
+                ),
+                checked = prefs.useNativeFilePicker,
+                onChange = { value ->
+                    viewModel.update { it.copy(useNativeFilePicker = value) }
                 }
             )
         }

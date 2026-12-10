@@ -5,5 +5,7 @@ data class MediaAlbum(
     val name: String?,
     val itemCount: Int,
     val coverFileId: String?,
-    val latestAt: Long
+    val latestAt: Long,
+    /** Parent path, set only when another album shares this name. */
+    val locationLabel: String? = null
 )

@@ -2,6 +2,10 @@ package com.drdisagree.teledrive.desktop.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -20,7 +24,12 @@ import com.drdisagree.teledrive.presentation.platform.LocalDownloadLocationConfi
 import com.drdisagree.teledrive.presentation.platform.LocalFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFilePicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalPermissionRequester
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
@@ -37,6 +46,7 @@ import com.drdisagree.teledrive.presentation.platform.UrlOpener
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.ic_launcher
 import org.jetbrains.compose.resources.painterResource
+import kotlinx.coroutines.flow.map
 import org.koin.compose.koinInject
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -49,12 +59,30 @@ import kotlin.concurrent.thread
 @Composable
 fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     val capabilities = koinInject<PlatformCapabilities>()
+    val settingsRepository = koinInject<SettingsRepository>()
+    // Parity item 30: the classic pickers follow the "Use Windows native
+    // file picker" setting; the explicit variants always use their own.
+    val useNativePicker by remember {
+        settingsRepository.preferences.map { it.useNativeFilePicker }
+    }.collectAsState(initial = false)
+    var pendingSinglePick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
+    var pendingMultiPick by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
+    var pendingFolderPick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
+    val inAppFilePicker = remember {
+        FilePicker { onPicked -> pendingSinglePick = onPicked }
+    }
+    val inAppMultiFilePicker = remember {
+        MultiFilePicker { onPicked -> pendingMultiPick = onPicked }
+    }
+    val inAppFolderPicker = remember {
+        FolderPicker { onPicked -> pendingFolderPick = onPicked }
+    }
     val urlOpener = remember {
         UrlOpener { url ->
             runCatching { Desktop.getDesktop().browse(URI(url)) }
         }
     }
-    val folderPicker = remember {
+    val nativeFolderPicker = remember {
         FolderPicker { onPicked ->
             thread {
                 val chooser = JFileChooser().apply {
@@ -69,7 +97,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             }
         }
     }
-    val filePicker = remember {
+    val nativeFilePicker = remember {
         FilePicker { onPicked ->
             thread {
                 val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
@@ -84,7 +112,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             }
         }
     }
-    val multiFilePicker = remember {
+    val nativeMultiFilePicker = remember {
         MultiFilePicker { onPicked ->
             thread {
                 val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
@@ -94,6 +122,9 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             }
         }
     }
+    val folderPicker = if (useNativePicker) nativeFolderPicker else inAppFolderPicker
+    val filePicker = if (useNativePicker) nativeFilePicker else inAppFilePicker
+    val multiFilePicker = if (useNativePicker) nativeMultiFilePicker else inAppMultiFilePicker
     val fileSharer = remember {
         FileSharer { paths, _, _ ->
             paths.firstOrNull()?.let { path ->
@@ -137,6 +168,10 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         LocalFolderPicker provides folderPicker,
         LocalFilePicker provides filePicker,
         LocalMultiFilePicker provides multiFilePicker,
+        LocalInAppMultiFilePicker provides inAppMultiFilePicker,
+        LocalInAppFolderPicker provides inAppFolderPicker,
+        LocalNativeMultiFilePicker provides nativeMultiFilePicker,
+        LocalNativeFolderPicker provides nativeFolderPicker,
         LocalFileSharer provides fileSharer,
         LocalDeleteConsentLauncher provides deleteConsentLauncher,
         LocalPermissionRequester provides permissionRequester,
@@ -149,4 +184,63 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         LocalPlatformCapabilities provides capabilities,
         content = content
     )
+
+    pendingSinglePick?.let { onPicked ->
+        DesktopUploadPickerDialog(
+            mode = DesktopPickerMode.FILES,
+            multiSelect = false,
+            initialDirectory = pickerStartDirectory(),
+            onPicked = { files ->
+                pendingSinglePick = null
+                val file = files.firstOrNull()
+                onPicked(
+                    if (file == null) PickResult.Canceled
+                    else PickResult.Picked(file.absolutePath)
+                )
+            },
+            onCancel = {
+                pendingSinglePick = null
+                onPicked(PickResult.Canceled)
+            }
+        )
+    }
+    pendingMultiPick?.let { onPicked ->
+        DesktopUploadPickerDialog(
+            mode = DesktopPickerMode.FILES,
+            multiSelect = true,
+            initialDirectory = pickerStartDirectory(),
+            onPicked = { files ->
+                pendingMultiPick = null
+                onPicked(files.map { it.absolutePath })
+            },
+            onCancel = {
+                pendingMultiPick = null
+                onPicked(emptyList())
+            }
+        )
+    }
+    pendingFolderPick?.let { onPicked ->
+        DesktopUploadPickerDialog(
+            mode = DesktopPickerMode.FOLDER,
+            multiSelect = false,
+            initialDirectory = pickerStartDirectory(),
+            onPicked = { files ->
+                pendingFolderPick = null
+                val folder = files.firstOrNull()
+                onPicked(
+                    if (folder == null) PickResult.Canceled
+                    else PickResult.Picked(folder.absolutePath)
+                )
+            },
+            onCancel = {
+                pendingFolderPick = null
+                onPicked(PickResult.Canceled)
+            }
+        )
+    }
 }
+
+private fun pickerStartDirectory(): File =
+    System.getProperty("user.home")?.let { File(it) }?.takeIf { it.isDirectory }
+        ?: File.listRoots().firstOrNull()
+        ?: File("/")

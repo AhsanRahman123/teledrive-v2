@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -13,12 +14,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
+import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
@@ -55,7 +62,10 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.collection_empty_title
 import com.drdisagree.teledrive.resources.collection_offline_download_missing
 import com.drdisagree.teledrive.resources.collection_remove_from
+import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
+import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_deselect_all
@@ -79,13 +89,16 @@ fun CollectionScreen(
     val favoriteAliases by viewModel.favoriteAliases.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val folderSelection by viewModel.folderSelection.collectAsStateWithLifecycle()
-    val selectionMode = selection.isNotEmpty() || folderSelection.isNotEmpty()
+    val selectionModeEnabled by viewModel.selectionModeEnabled.collectAsStateWithLifecycle()
+    val selectionMode = selection.isNotEmpty() || folderSelection.isNotEmpty() ||
+        selectionModeEnabled
     val selectionCount = selection.size + folderSelection.size
     val allSelected by viewModel.allSelected.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val missingCount by viewModel.missingCount.collectAsStateWithLifecycle()
     val offline = viewModel.type == CollectionType.AVAILABLE_OFFLINE
     var confirmTrash by remember { mutableStateOf(false) }
+    var showSelectionOverflow by remember { mutableStateOf(false) }
 
     AppBackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
@@ -152,6 +165,14 @@ fun CollectionScreen(
                             )
                         }
                     }
+                    if (!selectionMode) {
+                        IconButton(onClick = viewModel::startSelectionMode) {
+                            Icon(
+                                Icons.Filled.CheckBoxOutlineBlank,
+                                contentDescription = stringResource(Res.string.common_select)
+                            )
+                        }
+                    }
                     if (selectionMode) {
                         IconButton(
                             onClick = {
@@ -171,20 +192,83 @@ fun CollectionScreen(
                                 }
                             )
                         }
-                        IconButton(onClick = viewModel::removeFromCollection) {
-                            Icon(
-                                Icons.Filled.RemoveCircleOutline,
-                                contentDescription = stringResource(
-                                    Res.string.collection_remove_from,
-                                    stringResource(viewModel.type.titleRes)
+                        if (selectionCount > 0) {
+                            IconButton(onClick = viewModel::removeFromCollection) {
+                                Icon(
+                                    Icons.Filled.RemoveCircleOutline,
+                                    contentDescription = stringResource(
+                                        Res.string.collection_remove_from,
+                                        stringResource(viewModel.type.titleRes)
+                                    )
                                 )
-                            )
+                            }
+                            IconButton(onClick = { confirmTrash = true }) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = stringResource(Res.string.common_move_trash)
+                                )
+                            }
                         }
-                        IconButton(onClick = { confirmTrash = true }) {
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = stringResource(Res.string.common_move_trash)
-                            )
+                        if (selectionCount > 0) {
+                            Box {
+                                IconButton(onClick = { showSelectionOverflow = true }) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = stringResource(
+                                            Res.string.common_actions
+                                        )
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSelectionOverflow,
+                                    onDismissRequest = { showSelectionOverflow = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(Res.string.common_download))
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Download, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showSelectionOverflow = false
+                                            viewModel.downloadSelected()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    Res.string.collection_remove_from,
+                                                    stringResource(viewModel.type.titleRes)
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.RemoveCircleOutline,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showSelectionOverflow = false
+                                            viewModel.removeFromCollection()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(Res.string.common_move_trash))
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Filled.Delete, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showSelectionOverflow = false
+                                            confirmTrash = true
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -297,6 +381,7 @@ fun CollectionScreen(
                     file = file,
                     selected = file.id in selection,
                     selectionMode = selectionMode,
+                    location = rememberFolderLocation(file.folderId, viewModel::folderPath),
                     onClick = {
                         if (selectionMode) viewModel.toggleSelection(file.id)
                         else onOpenFile(file.id, viewModel.previewSequence)

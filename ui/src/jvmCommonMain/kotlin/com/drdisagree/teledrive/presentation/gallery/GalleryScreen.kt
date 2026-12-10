@@ -31,6 +31,7 @@ import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.resources.files_move_to
 import com.drdisagree.teledrive.resources.files_move_here
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
+import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -742,6 +743,10 @@ fun GalleryScreen(
                                         file = file,
                                         selected = file.id in state.selection,
                                         selectionMode = state.selectionMode,
+                                        location = rememberFolderLocation(
+                                            file.folderId,
+                                            viewModel::folderPath
+                                        ),
                                         onClick = {
                                             if (state.selectionMode) {
                                                 viewModel.toggleSelection(file.id)
@@ -809,6 +814,10 @@ fun GalleryScreen(
                                         file = file,
                                         selected = file.id in state.selection,
                                         compact = true,
+                                        location = rememberFolderLocation(
+                                            file.folderId,
+                                            viewModel::folderPath
+                                        ),
                                         onClick = {
                                             if (state.selectionMode) {
                                                 viewModel.toggleSelection(file.id)

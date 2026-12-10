@@ -72,6 +72,7 @@ object PreferenceKeys {
     val ALLOW_METERED_TRANSFERS = booleanPreferencesKey("allow_metered_transfers")
     val DEBUG_LOGGING = booleanPreferencesKey("debug_logging")
     val SEARCH_RANK_FREQUENT_FIRST = booleanPreferencesKey("search_rank_frequent_first")
+    val USE_NATIVE_FILE_PICKER = booleanPreferencesKey("use_native_file_picker")
     val FOLDER_VIEW_MEMORY = stringPreferencesKey("folder_view_memory")
     val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
     val SHELL_SESSION = stringPreferencesKey("shell_session")
