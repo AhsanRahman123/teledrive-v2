@@ -70,7 +70,9 @@ import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.MultiFilePicker
+import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -163,6 +165,14 @@ class FilesDestinationRenderTest {
             KoinApplication(application = { modules(testModule) }) {
                 MaterialTheme {
                     CompositionLocalProvider(
+                        LocalPlatformCapabilities provides object : PlatformCapabilities {
+                            override val supportsAutoBackup = false
+                            override val requiresPermissions = false
+                            override val supportsPullToRefresh = false
+                            override val supportsAppLock = false
+                            override val supportsScreenCaptureBlocking = false
+                            override val supportsDynamicColor = false
+                        },
                         LocalDeleteConsentLauncher provides DeleteConsentLauncher { _, _ -> },
                         LocalFileSharer provides FileSharer { _, _, _ -> },
                         LocalFolderPicker provides FolderPicker { },
