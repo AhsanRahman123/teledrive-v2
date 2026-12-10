@@ -77,7 +77,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import org.koin.compose.KoinApplication
@@ -95,6 +95,11 @@ import org.koin.dsl.module
  */
 @OptIn(ExperimentalTestApi::class)
 class FilesDestinationRenderTest {
+
+    @org.junit.After
+    fun tearDownMain() {
+        Dispatchers.resetMain()
+    }
 
     private val rootFolders = listOf(
         DriveFolder(
@@ -136,8 +141,8 @@ class FilesDestinationRenderTest {
         // Dispatchers.Main.immediate from repeatOnLifecycle; with
         // kotlinx-coroutines-test on the classpath that resolves to the
         // unset TestMainDispatcher in the Skiko test environment, so
-        // point Main at this test's own scheduler before composing.
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // give Main an eager dispatcher before composing.
+        Dispatchers.setMain(Dispatchers.Unconfined)
         val fakeFiles = FakeFileRepository(rootFolders, rootFiles)
         val testModule = module {
             single<FileRepository> { fakeFiles }
