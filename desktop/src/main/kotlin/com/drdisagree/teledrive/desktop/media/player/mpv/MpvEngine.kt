@@ -28,6 +28,11 @@ internal data class MpvTrack(
         }
 }
 
+internal data class MpvChapter(
+    val title: String,
+    val timeMs: Long
+)
+
 internal data class MpvPlaybackState(
     val ready: Boolean = false,
     val failed: Boolean = false,
@@ -49,6 +54,9 @@ internal data class MpvPlaybackState(
     val framesDropped: Long = 0L,
     val audioTracks: List<MpvTrack> = emptyList(),
     val subtitleTracks: List<MpvTrack> = emptyList(),
+    /** Container chapters (openings/endings where the file carries
+     *  them), used by the seek preview in spec §6.5. */
+    val chapters: List<MpvChapter> = emptyList(),
     val ended: Boolean = false,
     val recoveries: Int = 0,
     /** Position inside the mpv playlist (-1 when no playlist is loaded).
@@ -111,6 +119,8 @@ internal class MpvEngine(
     private var wasEnded = false
     private var lastPollAtMs = 0L
     private var presentedAccum = 0.0
+    private var cachedChapterCount = -1
+    private var cachedChapters: List<MpvChapter> = emptyList()
 
     /**
      * Creates the mpv context with no video output at all — the audio
@@ -218,6 +228,8 @@ internal class MpvEngine(
         currentMrl = mrl
         wasEnded = false
         presentedAccum = 0.0
+        cachedChapterCount = -1
+        cachedChapters = emptyList()
         watchdog.onLoadStarted()
         command(context, "loadfile", mrl, "replace")
         if (startMs > 0) {
@@ -448,6 +460,7 @@ internal class MpvEngine(
             framesDropped = dropped,
             audioTracks = tracks.filter { it.type == "audio" },
             subtitleTracks = tracks.filter { it.type == "sub" },
+            chapters = readChapters(context),
             ended = eof,
             recoveries = watchdog.recoveriesUsed(),
             playlistPos = property(context, "playlist-pos")?.toIntOrNull() ?: -1,
@@ -478,6 +491,23 @@ internal class MpvEngine(
             command(context, "seek", (positionMs / 1000.0).toString(), "absolute")
         }
         _state.value = _state.value.copy(recoveries = watchdog.recoveriesUsed())
+    }
+
+    /** Chapters change only when the loaded file does, so the list
+     *  is rebuilt only when mpv's chapter count changes. */
+    private fun readChapters(context: Pointer): List<MpvChapter> {
+        val count = property(context, "chapter-list/count")?.toIntOrNull() ?: 0
+        if (count == cachedChapterCount) return cachedChapters
+        cachedChapterCount = count
+        cachedChapters = (0 until count).mapNotNull { index ->
+            val seconds = property(context, "chapter-list/$index/time")?.toDoubleOrNull()
+                ?: return@mapNotNull null
+            MpvChapter(
+                title = property(context, "chapter-list/$index/title").orEmpty(),
+                timeMs = (seconds * 1000).toLong()
+            )
+        }
+        return cachedChapters
     }
 
     private fun readTracks(context: Pointer): List<MpvTrack> {

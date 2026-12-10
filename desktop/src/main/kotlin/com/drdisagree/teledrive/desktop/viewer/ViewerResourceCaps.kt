@@ -15,6 +15,9 @@ package com.drdisagree.teledrive.desktop.viewer
  *   startup action and again the moment the setting changes (SettingsViewModel).
  * - **Preview text**: a single text preview never holds more than the resolver's
  *   256 KB `TEXT_LIMIT` (shared code, unchanged).
+ * - **Seek-preview frames**: the video player's persistent seek-thumbnail worker
+ *   holds no more than [SEEK_THUMBNAIL_CACHE_BYTES] of exact frames in memory
+ *   (spec §6.3, using stremio-native's 16 MiB figure).
  * - The desktop `ThumbnailMemoryCache` stays a no-op by design: Coil's capped memory
  *   cache above is the one bitmap cache, so nothing is double-cached.
  */
@@ -25,4 +28,7 @@ object ViewerResourceCaps {
 
     /** 256 MB of encoded images on disk, inside the app cache dir. */
     const val COIL_DISK_CACHE_BYTES: Long = 256L * 1024 * 1024
+
+    /** 16 MiB of decoded exact seek-preview frames (spec §6.3). */
+    const val SEEK_THUMBNAIL_CACHE_BYTES: Long = 16L * 1024 * 1024
 }

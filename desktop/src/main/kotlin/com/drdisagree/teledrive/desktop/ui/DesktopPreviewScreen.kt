@@ -891,6 +891,14 @@ private fun PreviewPane(
                         localVideoPaths.indexOf(current.path).coerceAtLeast(0)
                     } else {
                         0
+                    },
+                    // Seek-preview frames (§6.3) are grabbed only for
+                    // local media; streamed media leaves this null and
+                    // its preview shows time/chapter without a frame.
+                    seekPreviewFile = if (!current.isAudio) {
+                        java.io.File(current.path).takeIf { it.isFile }
+                    } else {
+                        null
                     }
                 )
             } else {

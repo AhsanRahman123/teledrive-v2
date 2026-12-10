@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.desktop.media.player
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -118,6 +121,7 @@ import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -126,10 +130,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.drdisagree.teledrive.desktop.media.MpvSeekThumbnailGrabber
+import com.drdisagree.teledrive.desktop.media.SeekThumbnailWorker
 import com.drdisagree.teledrive.desktop.media.player.mpv.HeavyShaderGate
+import com.drdisagree.teledrive.desktop.media.player.mpv.MpvChapter
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvTrack
@@ -142,6 +151,7 @@ import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.common.Formatters
 import java.awt.BorderLayout
 import java.awt.Canvas
+import java.awt.image.BufferedImage
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -180,7 +190,8 @@ internal fun MpvVideoPlayer(
     onPreferredSubtitleLanguage: (String) -> Unit = {},
     backgroundPlayback: Boolean = false,
     onBackgroundPlaybackChange: (Boolean) -> Unit = {},
-    onControlsVisibilityChange: (Boolean) -> Unit = {}
+    onControlsVisibilityChange: (Boolean) -> Unit = {},
+    seekPreviewFile: File? = null
 ) {
     val lib = MpvPlayback.library() ?: return
     val engine = remember { MpvEngine(lib) }
@@ -214,6 +225,57 @@ internal fun MpvVideoPlayer(
 
     val currentMrl = playlist.getOrElse(currentIndex) { mrl }
 
+    // Seek-preview thumbnails (§6.3/§6.5): only a real local file
+    // gets frame grabs — a streamed MRL would make the worker's
+    // second mpv instance fight the single-stream server for the
+    // same bytes, so streamed playback shows time/chapter only.
+    val activeSeekPreviewFile = remember(currentMrl, seekPreviewFile) {
+        File(currentMrl).takeIf { it.isFile }
+            ?: seekPreviewFile?.takeIf { it.isFile && it.absolutePath == currentMrl }
+    }
+    val seekThumbnailWorker = remember(activeSeekPreviewFile) {
+        activeSeekPreviewFile?.let { SeekThumbnailWorker(MpvSeekThumbnailGrabber()) }
+    }
+    var hoverSeekMs by remember { mutableStateOf<Long?>(null) }
+    var seekPreviewImage by remember { mutableStateOf<BufferedImage?>(null) }
+    val seekPreviewBitmap = remember(seekPreviewImage) { seekPreviewImage?.asComposeImageBitmap() }
+    var seekBarWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val seekPreviewTargetMs = scrubMs ?: hoverSeekMs
+
+    fun requestSeekPreview(targetMs: Long) {
+        val worker = seekThumbnailWorker ?: return
+        val file = activeSeekPreviewFile ?: return
+        if (state.durationMs <= 0L) return
+        val target = targetMs.coerceIn(0L, state.durationMs)
+        seekPreviewImage = worker.cachedFrame(file, target)
+        worker.request(file, target) { position, image ->
+            SwingUtilities.invokeLater {
+                if ((scrubMs ?: hoverSeekMs) == position) {
+                    seekPreviewImage = image
+                }
+            }
+        }
+    }
+
+    fun clearSeekPreview(cancelWork: Boolean) {
+        hoverSeekMs = null
+        seekPreviewImage = null
+        if (cancelWork) seekThumbnailWorker?.cancel()
+    }
+
+    DisposableEffect(seekThumbnailWorker) {
+        onDispose { seekThumbnailWorker?.close() }
+    }
+    LaunchedEffect(seekThumbnailWorker, activeSeekPreviewFile, state.durationMs) {
+        val worker = seekThumbnailWorker ?: return@LaunchedEffect
+        val file = activeSeekPreviewFile ?: return@LaunchedEffect
+        val duration = state.durationMs
+        if (duration > 0L) {
+            worker.prewarm(file, (1..9).map { step -> duration * step / 10 })
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             engine.destroy()
@@ -225,6 +287,7 @@ internal fun MpvVideoPlayer(
         focusRequester.requestFocus()
     }
     LaunchedEffect(currentMrl) {
+        clearSeekPreview(cancelWork = true)
         engine.load(currentMrl)
         engine.applyAppearance(appearance)
         languagesAppliedFor = null
@@ -394,20 +457,118 @@ internal fun MpvVideoPlayer(
                         text = Formatters.duration(scrubMs ?: state.positionMs),
                         style = MaterialTheme.typography.labelMedium, color = Color.White
                     )
-                    Slider(
-                        value = (scrubMs ?: state.positionMs).toFloat(),
-                        onValueChange = { value ->
-                            interactionTick++
-                            scrubMs = value.toLong()
-                            // Instant seek: the engine seeks as the hand
-                            // moves, and the label above already shows the
-                            // target — including while paused (P3).
-                            engine.seekTo(value.toLong())
-                        },
-                        onValueChangeFinished = { scrubMs = null },
-                        valueRange = 0f..state.durationMs.coerceAtLeast(1).toFloat(),
+                    Box(
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                    )
+                            .onSizeChanged { seekBarWidthPx = it.width }
+                            .pointerInput(state.durationMs, seekThumbnailWorker, activeSeekPreviewFile) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull() ?: continue
+                                        when (event.type) {
+                                            PointerEventType.Move -> {
+                                                val duration = state.durationMs
+                                                if (duration > 0L && size.width > 0) {
+                                                    val insetPx = with(density) { 20.dp.toPx() }
+                                                    val usablePx = (size.width - insetPx * 2).coerceAtLeast(1f)
+                                                    val fraction = ((change.position.x - insetPx) / usablePx)
+                                                        .coerceIn(0f, 1f)
+                                                    val target = (fraction * duration).toLong()
+                                                    hoverSeekMs = target
+                                                    requestSeekPreview(target)
+                                                }
+                                            }
+                                            PointerEventType.Exit -> {
+                                                if (scrubMs == null) clearSeekPreview(cancelWork = true)
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                }
+                            }
+                    ) {
+                        Slider(
+                            value = (scrubMs ?: state.positionMs).toFloat(),
+                            onValueChange = { value ->
+                                interactionTick++
+                                scrubMs = value.toLong()
+                                requestSeekPreview(value.toLong())
+                                // Instant seek: the engine seeks as the hand
+                                // moves, and the label above already shows the
+                                // target — including while paused (P3).
+                                engine.seekTo(value.toLong())
+                            },
+                            onValueChangeFinished = {
+                                scrubMs = null
+                                // §6.3: preview work is cancelled on seek end.
+                                clearSeekPreview(cancelWork = true)
+                            },
+                            valueRange = 0f..state.durationMs.coerceAtLeast(1).toFloat(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (state.durationMs > 0L && seekBarWidthPx > 0) {
+                            val insetPx = with(density) { 20.dp.toPx() }
+                            val usablePx = (seekBarWidthPx - insetPx * 2).coerceAtLeast(1f)
+                            state.chapters.forEach { chapter ->
+                                if (chapter.timeMs in 1 until state.durationMs) {
+                                    val fraction = chapter.timeMs.toFloat() / state.durationMs.toFloat()
+                                    val tickX = insetPx + fraction * usablePx - 1f
+                                    Box(
+                                        modifier = Modifier.align(Alignment.CenterStart)
+                                            .offset(x = with(density) { tickX.toDp() })
+                                            .width(2.dp).height(18.dp)
+                                            .background(Color.White.copy(alpha = 0.65f))
+                                    )
+                                }
+                            }
+                        }
+                        val previewTarget = seekPreviewTargetMs
+                        if (previewTarget != null && state.durationMs > 0L && seekBarWidthPx > 0) {
+                            val insetPx = with(density) { 20.dp.toPx() }
+                            val usablePx = (seekBarWidthPx - insetPx * 2).coerceAtLeast(1f)
+                            val fraction = (previewTarget.toFloat() / state.durationMs.toFloat())
+                                .coerceIn(0f, 1f)
+                            val bubbleWidthPx = with(density) { 176.dp.toPx() }
+                            val pointPx = insetPx + fraction * usablePx
+                            val bubbleXPx = (pointPx - bubbleWidthPx / 2f)
+                                .coerceIn(0f, (seekBarWidthPx - bubbleWidthPx).coerceAtLeast(0f))
+                            val chapter = state.chapters.lastOrNull { it.timeMs <= previewTarget }
+                            Column(
+                                modifier = Modifier.width(176.dp)
+                                    .offset(
+                                        x = with(density) { bubbleXPx.toDp() },
+                                        y = if (seekPreviewBitmap != null) (-168).dp else (-64).dp
+                                    )
+                                    .background(Color.Black.copy(alpha = 0.84f), RoundedCornerShape(8.dp))
+                                    .padding(6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                seekPreviewBitmap?.let { bitmap ->
+                                    Image(
+                                        bitmap = bitmap,
+                                        contentDescription = null,
+                                        modifier = Modifier.width(164.dp).height(92.dp),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                Text(
+                                    text = Formatters.duration(previewTarget),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                if (chapter != null && chapter.title.isNotBlank()) {
+                                    Text(
+                                        text = chapter.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = Formatters.duration(state.durationMs),
                         style = MaterialTheme.typography.labelMedium, color = Color.White

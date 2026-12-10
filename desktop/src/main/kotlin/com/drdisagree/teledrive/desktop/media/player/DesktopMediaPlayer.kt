@@ -112,7 +112,8 @@ fun DesktopMediaPlayer(
     startIndex: Int = 0,
     mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
     videoPlaylist: List<String> = emptyList(),
-    videoStartIndex: Int = 0
+    videoStartIndex: Int = 0,
+    seekPreviewFile: java.io.File? = null
 ) {
     // Phase 5 engine decision (Option A): video plays on libmpv's native
     // GPU surface, and audio plays on the headless libmpv engine owned
@@ -160,7 +161,8 @@ fun DesktopMediaPlayer(
             onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
             backgroundPlayback = backgroundPlayback,
             onBackgroundPlaybackChange = onBackgroundPlaybackChange,
-            onControlsVisibilityChange = onControlsVisibilityChange
+            onControlsVisibilityChange = onControlsVisibilityChange,
+            seekPreviewFile = seekPreviewFile
         )
         return
     }
