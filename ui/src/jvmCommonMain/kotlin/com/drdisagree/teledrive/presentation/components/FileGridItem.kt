@@ -46,6 +46,7 @@ fun FileGridItem(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    location: String? = null,
     showSelectionCheckbox: Boolean = true,
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
@@ -96,7 +97,7 @@ fun FileGridItem(
                 )
             }
         }
-        if (!compact) {
+        if (!compact || !location.isNullOrBlank()) {
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -133,13 +134,24 @@ fun FileGridItem(
                         )
                     }
                 }
-                Text(
-                    text = Formatters.bytes(file.sizeBytes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!compact) {
+                    Text(
+                        text = Formatters.bytes(file.sizeBytes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                location?.takeIf { it.isNotBlank() }?.let { path ->
+                    Text(
+                        text = path,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

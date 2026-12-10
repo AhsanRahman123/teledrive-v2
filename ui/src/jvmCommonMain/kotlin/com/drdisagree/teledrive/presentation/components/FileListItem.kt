@@ -30,6 +30,7 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_content_description_favorite
 import com.drdisagree.teledrive.resources.common_file_size_and_date
+import com.drdisagree.teledrive.resources.common_location
 import com.drdisagree.teledrive.resources.common_open
 import com.drdisagree.teledrive.resources.common_select
 import org.jetbrains.compose.resources.stringResource
@@ -46,6 +47,7 @@ fun FileListItem(
     showFavorite: Boolean = true,
     showAvailableOffline: Boolean = true,
     status: (@Composable () -> Unit)? = null,
+    location: String? = null,
     onToggleSelection: (() -> Unit)? = null,
     showSelectionCheckbox: Boolean = true,
     prominentSelectionCheckbox: Boolean = false,
@@ -117,6 +119,15 @@ fun FileListItem(
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            location?.takeIf { it.isNotBlank() }?.let { path ->
+                Text(
+                    text = stringResource(Res.string.common_location, path),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

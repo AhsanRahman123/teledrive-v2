@@ -22,6 +22,7 @@ import com.drdisagree.teledrive.domain.search.FuzzyMatcher
 import com.drdisagree.teledrive.domain.search.ParsedSearchQuery
 import com.drdisagree.teledrive.domain.search.SearchQueryParser
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
+import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.navigation.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -235,6 +236,10 @@ class SearchViewModel(
     fun selectAll() {
         selection.value = uiState.value.results.map { it.id }.toSet()
     }
+
+    /** Folder path for a result row's location line (parity item 40). */
+    suspend fun folderPath(folderId: String): String? =
+        fileRepository.folderPathOrNull(folderId)
 
     fun downloadSelected() {
         val ids = selection.value.toList()

@@ -23,4 +23,5 @@ class DesktopPlatformCapabilities : PlatformCapabilities {
     override val supportsInterfaceScale: Boolean = true
 
     override val supportsPdfEngineChoice: Boolean = true
+    override val supportsExplicitPickerChoice: Boolean = true
 }

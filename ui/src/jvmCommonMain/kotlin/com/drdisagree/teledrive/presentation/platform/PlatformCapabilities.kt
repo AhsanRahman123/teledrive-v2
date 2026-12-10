@@ -30,6 +30,12 @@ interface PlatformCapabilities {
 
     /** Phase 9 (Part 11.1/11.2): a system default (external) PDF viewer choice exists here. */
     val supportsPdfEngineChoice: Boolean get() = false
+
+    /**
+     * Two upload pickers exist (built-in + native Windows), so the create
+     * menu offers each explicitly via the ExplicitPickers locals.
+     */
+    val supportsExplicitPickerChoice: Boolean get() = false
 }
 
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {

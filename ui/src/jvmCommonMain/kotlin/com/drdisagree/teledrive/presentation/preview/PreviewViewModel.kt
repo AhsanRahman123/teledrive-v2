@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.message_download_queued
 import com.drdisagree.teledrive.resources.message_moved_to_trash
+import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.message_renamed
 import com.drdisagree.teledrive.resources.message_upload_queued
 import com.drdisagree.teledrive.resources.preview_added_favorites
@@ -21,6 +22,7 @@ import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
@@ -346,6 +348,46 @@ class PreviewViewModel(
                     _messages.tryEmit(UiText.Resource(Res.string.message_renamed))
                 }
 
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+    }
+
+    /** Destination picker data for Copy to / Move to (parity item 41). */
+    suspend fun childFolders(parentId: String?): List<DriveFolder> =
+        fileRepository.observeFolders(
+            parentId = parentId,
+            showHidden = true,
+            showArchived = true
+        ).first()
+
+    suspend fun createFolderIn(parentId: String?, name: String): Boolean =
+        fileRepository.createFolder(parentId, name) is AppResult.Success
+
+    fun copyTo(file: DriveFile, targetFolderId: String?) {
+        viewModelScope.launch {
+            when (val result = fileRepository.copyFiles(listOf(file.id), targetFolderId)) {
+                is AppResult.Success ->
+                    _messages.tryEmit(UiText.Resource(Res.string.files_copied_all, result.value))
+                is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
+            }
+        }
+    }
+
+    fun moveTo(file: DriveFile, targetFolderId: String?) {
+        if (file.folderId == targetFolderId) return
+        viewModelScope.launch {
+            when (val result = fileRepository.moveFiles(listOf(file.id), targetFolderId)) {
+                is AppResult.Success -> {
+                    // The file left this folder's sequence, like trash:
+                    // drop it from the pager, close if it was the last one.
+                    val remaining = _uiState.value.files.filterNot { it.id == file.id }
+                    if (remaining.isEmpty()) {
+                        _uiState.update { it.copy(closed = true) }
+                    } else {
+                        _uiState.update { it.copy(files = remaining) }
+                    }
+                }
                 is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
             }
         }

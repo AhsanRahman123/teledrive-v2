@@ -73,6 +73,8 @@ data class UserPreferences(
     val debugLogging: Boolean = false,
     /** Search (§3.2): rank frequently opened items first; clearable in Search. */
     val searchRankFrequentFirst: Boolean = true,
+    /** Desktop: true = Windows native picker, false = built-in picker (parity 30). */
+    val useNativeFilePicker: Boolean = false,
 
     /** Per-folder view/sort/scroll memory (Part 2), encoded by [FolderViewMemory]. */
     val folderViewMemory: String = "",

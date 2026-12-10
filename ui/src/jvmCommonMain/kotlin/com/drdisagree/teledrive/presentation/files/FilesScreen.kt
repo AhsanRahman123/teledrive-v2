@@ -203,6 +203,11 @@ import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFilePicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFilePicker
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
 import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
@@ -235,7 +240,9 @@ import com.drdisagree.teledrive.resources.common_storage_actions
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.files
 import com.drdisagree.teledrive.resources.files_add_files
+import com.drdisagree.teledrive.resources.files_add_files_windows
 import com.drdisagree.teledrive.resources.files_add_folder
+import com.drdisagree.teledrive.resources.files_add_folder_windows
 import com.drdisagree.teledrive.resources.files_archive
 import com.drdisagree.teledrive.resources.files_back_import_appear
 import com.drdisagree.teledrive.resources.files_copy
@@ -348,6 +355,35 @@ fun FilesScreen(
     val folderUploadPicker = LocalFolderPicker.current
     val onPickUploadFolder = {
         folderUploadPicker.pick { result ->
+            if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
+        }
+    }
+    // Explicit picker variants (parity item 30): desktop offers the
+    // built-in picker and the Windows native picker as separate actions.
+    val inAppUploadPicker = LocalInAppMultiFilePicker.current
+    val inAppFolderUploadPicker = LocalInAppFolderPicker.current
+    val nativeUploadPicker = LocalNativeMultiFilePicker.current
+    val nativeFolderUploadPicker = LocalNativeFolderPicker.current
+    val showPickerChoice = LocalPlatformCapabilities.current.supportsExplicitPickerChoice &&
+        inAppUploadPicker != null && inAppFolderUploadPicker != null &&
+        nativeUploadPicker != null && nativeFolderUploadPicker != null
+    val onPickUploadsInApp = {
+        inAppUploadPicker?.pick { references ->
+            if (references.isNotEmpty()) viewModel.importAndUpload(references)
+        }
+    }
+    val onPickUploadFolderInApp = {
+        inAppFolderUploadPicker?.pick { result ->
+            if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
+        }
+    }
+    val onPickUploadsNative = {
+        nativeUploadPicker?.pick { references ->
+            if (references.isNotEmpty()) viewModel.importAndUpload(references)
+        }
+    }
+    val onPickUploadFolderNative = {
+        nativeFolderUploadPicker?.pick { result ->
             if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
         }
     }
@@ -1005,7 +1041,11 @@ fun FilesScreen(
                             FloatingActionButtonMenuItem(
                                 onClick = {
                                     showAddMenu = false
-                                    onPickUploads()
+                                    if (showPickerChoice) {
+                                        onPickUploadsInApp()
+                                    } else {
+                                        onPickUploads()
+                                    }
                                 },
                                 icon = { Icon(Icons.Filled.Upload, contentDescription = null) },
                                 text = { Text(stringResource(Res.string.files_add_files)) }
@@ -1013,7 +1053,11 @@ fun FilesScreen(
                             FloatingActionButtonMenuItem(
                                 onClick = {
                                     showAddMenu = false
-                                    onPickUploadFolder()
+                                    if (showPickerChoice) {
+                                        onPickUploadFolderInApp()
+                                    } else {
+                                        onPickUploadFolder()
+                                    }
                                 },
                                 icon = {
                                     Icon(
@@ -1023,6 +1067,39 @@ fun FilesScreen(
                                 },
                                 text = { Text(stringResource(Res.string.files_add_folder)) }
                             )
+                            if (showPickerChoice) {
+                                FloatingActionButtonMenuItem(
+                                    onClick = {
+                                        showAddMenu = false
+                                        onPickUploadsNative()
+                                    },
+                                    icon = {
+                                        Icon(Icons.Filled.Upload, contentDescription = null)
+                                    },
+                                    text = {
+                                        Text(
+                                            stringResource(Res.string.files_add_files_windows)
+                                        )
+                                    }
+                                )
+                                FloatingActionButtonMenuItem(
+                                    onClick = {
+                                        showAddMenu = false
+                                        onPickUploadFolderNative()
+                                    },
+                                    icon = {
+                                        Icon(
+                                            Icons.Filled.DriveFolderUpload,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            stringResource(Res.string.files_add_folder_windows)
+                                        )
+                                    }
+                                )
+                            }
                             FloatingActionButtonMenuItem(
                                 onClick = {
                                     showAddMenu = false
@@ -1678,7 +1755,7 @@ private fun FilesContent(
 }
 
 @Composable
-internal fun FolderPickerHost(
+fun FolderPickerHost(
     title: String,
     confirmLabel: String,
     loadChildren: suspend (String?) -> List<DriveFolder>,

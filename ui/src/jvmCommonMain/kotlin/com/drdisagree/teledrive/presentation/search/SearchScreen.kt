@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TagItemKind
@@ -448,6 +449,7 @@ fun SearchScreen(
                             ]?.let { Color(it.argb) },
                             selected = file.id in state.selection,
                             selectionMode = state.selectionMode,
+                            location = rememberFolderLocation(file.folderId, viewModel::folderPath),
                             onClick = {
                                 if (state.selectionMode) {
                                     viewModel.toggleSelection(file.id)

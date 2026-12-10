@@ -16,6 +16,7 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.common_drive_root
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.resources.files_copied_all
 import com.drdisagree.teledrive.resources.files_copied_partial
@@ -41,6 +42,7 @@ import com.drdisagree.teledrive.presentation.files.CutItems
 import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.ListPosition
 import com.drdisagree.teledrive.presentation.components.GridZoomLevel
 import com.drdisagree.teledrive.presentation.components.MAX_GRID_COLUMNS
@@ -70,6 +72,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val BYTES_PER_MEGABYTE = 1024L * 1024L
@@ -546,6 +549,27 @@ class GalleryViewModel(
 
     fun endRangeSelection() {
         rangeBase = null
+    }
+
+    /** Folder path for a media row's location line (parity item 40). */
+    suspend fun folderPath(folderId: String): String? =
+        fileRepository.folderPathOrNull(folderId)
+
+    /**
+     * Albums are one row per folder with no parent context, so same-named
+     * folders under different parents are indistinguishable. When a name
+     * repeats, attach the parent folder's path to tell them apart.
+     */
+    private suspend fun labelDuplicateAlbums(albums: List<MediaAlbum>): List<MediaAlbum> {
+        val counts = albums.groupingBy { it.name?.trim()?.lowercase().orEmpty() }.eachCount()
+        if (counts.values.none { it > 1 }) return albums
+        return albums.map { album ->
+            if ((counts[album.name?.trim()?.lowercase().orEmpty()] ?: 0) < 2) return@map album
+            val parentId = album.folderId?.let { fileRepository.getFolder(it)?.parentId }
+            val label = parentId?.let { fileRepository.folderPathOrNull(it) }
+                ?: getString(Res.string.common_drive_root)
+            album.copy(locationLabel = label)
+        }
     }
 
     suspend fun childFolders(parentId: String?): List<DriveFolder> =

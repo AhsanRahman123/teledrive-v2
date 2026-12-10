@@ -152,6 +152,8 @@
     <string name="common_dismiss">Dismiss</string>
     <string name="common_download">Download</string>
     <string name="common_drive_root">Drive root</string>
+    <string name="common_unknown_folder">Unknown folder</string>
+    <string name="common_location">Location: %1$s</string>
     <string name="common_empty">Empty</string>
     <string name="common_expand">Expand</string>
     <string name="common_file_size_and_date">%1$s \u00b7 %2$s</string>
@@ -361,6 +363,8 @@
     <string name="files">Files</string>
     <string name="files_add_files">Upload files</string>
     <string name="files_add_folder">Upload folder</string>
+    <string name="files_add_files_windows">Upload files (Windows)</string>
+    <string name="files_add_folder_windows">Upload folder (Windows)</string>
     <string name="files_archive">Archive</string>
     <string name="files_colour_tag">Colour tag</string>
     <string name="files_remove_tag">Remove tag</string>
@@ -866,6 +870,37 @@
     <string name="settings_clear_cache_action">Clear cache</string>
     <string name="settings_clear_cache_title">Clear cache?</string>
     <string name="settings_download_location">Download location</string>
+    <string name="settings_use_native_file_picker">Use Windows native file picker</string>
+    <string name="settings_use_native_file_picker_subtitle">Off: pick files with the built-in picker, like the Android app</string>
+    <string name="picker_files_mode_title">Choose files to upload</string>
+    <string name="picker_folder_mode_title">Choose folder</string>
+    <string name="picker_search_files">Search files and folders</string>
+    <string name="picker_show_hidden">Show hidden</string>
+    <string name="picker_select_all">Select all</string>
+    <string name="picker_deselect_all">Deselect all</string>
+    <string name="picker_sort">Sort</string>
+    <string name="picker_sort_name">Name</string>
+    <string name="picker_sort_size">Size</string>
+    <string name="picker_sort_modified">Date modified</string>
+    <string name="picker_sort_type">File type</string>
+    <string name="picker_sort_ascending">Ascending</string>
+    <string name="picker_sort_descending">Descending</string>
+    <string name="picker_filter_all">All items</string>
+    <string name="picker_filter_files">Files</string>
+    <string name="picker_filter_folders">Folders</string>
+    <string name="picker_filter_images">Images</string>
+    <string name="picker_filter_videos">Videos</string>
+    <string name="picker_filter_audio">Audio</string>
+    <string name="picker_filter_documents">Documents</string>
+    <string name="picker_filter_archives">Archives</string>
+    <string name="picker_filter_other">Other</string>
+    <string name="picker_selected_count">%1$d selected</string>
+    <string name="picker_choose_files">Upload selected</string>
+    <string name="picker_select_current_folder">Use this folder</string>
+    <string name="picker_no_items">No items in this location</string>
+    <string name="picker_up">Up one folder</string>
+    <string name="picker_grid_view">Grid view</string>
+    <string name="picker_list_view">List view</string>
     <string name="settings_download_location_default">Downloads/TeleDrive</string>
     <string name="settings_download_location_reset">Reset download location</string>
     <string name="settings_free_up_subtitle">%1$s of backed-up files stored locally</string>
@@ -1064,7 +1099,6 @@
 
     <!-- Folder Picker -->
     <string name="picker_folder_create_failed">Failed to create folder</string>
-    <string name="picker_folder_unreadable">Cannot read folder contents</string>
     <string name="picker_folder_unreadable_hint">Grant All files access in Settings or use the system SAF picker below.</string>
     <string name="picker_internal_storage">Internal Storage</string>
     <string name="picker_select_this_folder">Select this folder</string>
