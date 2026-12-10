@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,13 +23,16 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.RestoreFromTrash
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -71,6 +75,7 @@ import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear_selection
+import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_collapse
 import com.drdisagree.teledrive.resources.common_delete_forever
 import com.drdisagree.teledrive.resources.common_deselect_all
@@ -87,8 +92,14 @@ import com.drdisagree.teledrive.resources.trash_empty
 import com.drdisagree.teledrive.resources.trash_empty_trash_action
 import com.drdisagree.teledrive.resources.trash_empty_trash_title
 import com.drdisagree.teledrive.resources.trash_items_permanently_deleted_device
+import com.drdisagree.teledrive.resources.trash_from_folder
 import com.drdisagree.teledrive.resources.trash_kept_until_removed
+import com.drdisagree.teledrive.resources.trash_no_results
+import com.drdisagree.teledrive.resources.trash_restore_all_action
+import com.drdisagree.teledrive.resources.trash_restore_all_message
+import com.drdisagree.teledrive.resources.trash_restore_all_title
 import com.drdisagree.teledrive.resources.trash_restores_with_folder
+import com.drdisagree.teledrive.resources.trash_search_hint
 import com.drdisagree.teledrive.resources.trash_trashed_at
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -102,6 +113,7 @@ fun TrashScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmEmpty by remember { mutableStateOf(false) }
+    var confirmRestoreAll by remember { mutableStateOf(false) }
     var confirmDeleteSelected by remember { mutableStateOf(false) }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
@@ -215,6 +227,12 @@ fun TrashScreen(
                     },
                     actions = {
                         if (state.items.isNotEmpty()) {
+                            IconButton(onClick = { confirmRestoreAll = true }) {
+                                Icon(
+                                    Icons.Filled.RestoreFromTrash,
+                                    contentDescription = stringResource(Res.string.trash_restore_all_action)
+                                )
+                            }
                             IconButton(onClick = { confirmEmpty = true }) {
                                 Icon(
                                     Icons.Filled.DeleteForever,
@@ -240,18 +258,47 @@ fun TrashScreen(
             )
             return@Scaffold
         }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .keyboardCollection(keyboard, state.rows.size, shortcuts)
-                .then(dragSelect),
-            contentPadding = padding.add(horizontal = 12.dp, top = 12.dp, bottom = 12.dp)
-        ) {
-            itemsIndexed(
-                state.rows,
-                key = { _, row -> row.key }
-            ) { index, row ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                placeholder = { Text(stringResource(Res.string.trash_search_hint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (state.query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { viewModel.setQuery("") }) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(Res.string.common_clear_selection)
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            )
+            if (state.rows.isEmpty()) {
+                Text(
+                    text = stringResource(Res.string.trash_no_results),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp)
+                )
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .keyboardCollection(keyboard, state.rows.size, shortcuts)
+                    .then(dragSelect),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                itemsIndexed(
+                    state.rows,
+                    key = { _, row -> row.key }
+                ) { index, row ->
                 val item = row.item
                 val selected = row.selectable && item.id in state.selection
                 val expandLabel = stringResource(Res.string.common_expand)
@@ -321,23 +368,51 @@ fun TrashScreen(
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            // The offline badge (spec Part 10.4) rides the
+                            // trash rows too: a downloaded copy is known
+                            // state wherever the item is listed.
+                            if (item is TrashItem.File && item.file.isAvailableOffline) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.OfflinePin,
+                                    contentDescription = stringResource(
+                                        Res.string.common_content_description_available_offline
+                                    ),
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
                         Text(
                             text = if (row.depth == 0) {
-                                stringResource(
+                                val trashed = stringResource(
                                     Res.string.trash_trashed_at,
                                     Formatters.dateTime(item.trashedAt)
                                 )
+                                val origin = item.originalFolderName
+                                if (origin != null) {
+                                    trashed + " · " + stringResource(
+                                        Res.string.trash_from_folder,
+                                        origin
+                                    )
+                                } else {
+                                    trashed
+                                }
                             } else {
                                 stringResource(Res.string.trash_restores_with_folder)
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (row.expandable) {
@@ -356,10 +431,23 @@ fun TrashScreen(
                         }
                     }
                 }
+                }
             }
         }
     }
 
+    if (confirmRestoreAll) {
+        ConfirmDialog(
+            title = stringResource(Res.string.trash_restore_all_title),
+            message = stringResource(Res.string.trash_restore_all_message),
+            confirmLabel = stringResource(Res.string.trash_restore_all_action),
+            onConfirm = {
+                confirmRestoreAll = false
+                viewModel.restoreAll()
+            },
+            onDismiss = { confirmRestoreAll = false }
+        )
+    }
     if (confirmEmpty) {
         ConfirmDialog(
             title = stringResource(Res.string.trash_empty_trash_title),

@@ -24,7 +24,9 @@ import com.drdisagree.teledrive.domain.repository.TrashRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,11 +51,25 @@ class TrashRepositoryImpl(
             combine(
                 fileDao.observeTrashRoots(chatId),
                 folderDao.observeTrashRoots(chatId)
-            ) { files, folders ->
-                (files.map { TrashItem.File(it.toDomain()) } +
-                        folders.map { TrashItem.Folder(it.toDomain()) })
-                    .sortedByDescending { it.trashedAt }
-            }
+            ) { files, folders -> files to folders }
+                .map { (files, folders) ->
+                    // Original locations (spec Part 10.1): each root item
+                    // names the folder it was deleted from. The folder row
+                    // may itself be trashed; byIds finds it either way, and
+                    // a folder deleted for good simply leaves the name null.
+                    val originIds = (files.mapNotNull { it.preTrashFolderId } +
+                            folders.mapNotNull { it.preTrashParentId }).distinct()
+                    val names = if (originIds.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        folderDao.byIds(originIds).associate { it.id to it.name }
+                    }
+                    (files.map {
+                        TrashItem.File(it.toDomain(), names[it.preTrashFolderId])
+                    } + folders.map {
+                        TrashItem.Folder(it.toDomain(), names[it.preTrashParentId])
+                    }).sortedByDescending { it.trashedAt }
+                }
         }
 
     override suspend fun trashedChildCounts(folderIds: List<String>): Map<String, Int> {
@@ -149,6 +165,26 @@ class TrashRepositoryImpl(
         fileIds.chunked(SQL_BATCH).forEach { fileDao.restoreFromTrash(it) }
         markFolderStateDirty()
         markFilesDirty(fileIds)
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun restoreAll(): AppResult<Unit> {
+        val chatId = activeChannel.id()
+        val rootFiles = fileDao.observeTrashRoots(chatId).first()
+        val rootFolders = folderDao.observeTrashRoots(chatId).first()
+        if (rootFiles.isNotEmpty()) {
+            val result = restoreFiles(rootFiles.map { it.id })
+            if (result is AppResult.Failure) return result
+        }
+        for (folder in rootFolders) {
+            // Restoring a file also restores its trashed ancestors, so a
+            // root folder may already be back; skip anything no longer
+            // trashed instead of restoring it twice.
+            val current = folderDao.byId(folder.id) ?: continue
+            if (current.trashedAt == null) continue
+            val result = restoreFolder(folder.id)
+            if (result is AppResult.Failure) return result
+        }
         return AppResult.Success(Unit)
     }
 

@@ -8,11 +8,14 @@ import com.drdisagree.teledrive.resources.trash_deleted_permanently
 import com.drdisagree.teledrive.resources.trash_deleting_items
 import com.drdisagree.teledrive.resources.trash_restored_partial
 import com.drdisagree.teledrive.resources.trash_restored
+import com.drdisagree.teledrive.resources.trash_restored_all
+import com.drdisagree.teledrive.resources.trash_restoring_items_all
 import com.drdisagree.teledrive.resources.trash_restoring_items
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.message_trash_emptied
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TrashItem
+import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.presentation.common.UiText
@@ -39,7 +42,12 @@ class TrashViewModel(
     private val working = MutableStateFlow<UiText?>(null)
     private val expanded = MutableStateFlow<Set<String>>(emptySet())
     private val cache = MutableStateFlow(TrashTreeCache())
+    private val query = MutableStateFlow("")
     private var rangeBase: Set<String>? = null
+
+    fun setQuery(value: String) {
+        query.value = value
+    }
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -54,19 +62,41 @@ class TrashViewModel(
         combine(selection, working) { selected, busy -> selected to busy },
         settingsRepository.preferences,
         expanded,
-        cache
-    ) { tree, selectionAndWork, prefs, expandedIds, loaded ->
+        cache,
+        query
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val tree = values[0] as Pair<List<TrashItem>, Map<String, Int>>
+        @Suppress("UNCHECKED_CAST")
+        val selectionAndWork = values[1] as Pair<Set<String>, UiText?>
+        val prefs = values[2] as UserPreferences
+        @Suppress("UNCHECKED_CAST")
+        val expandedIds = values[3] as Set<String>
+        val loaded = values[4] as TrashTreeCache
+        val searchText = values[5] as String
         val (selected, busy) = selectionAndWork
         val (items, rootCounts) = tree
         val childMap = loaded.children
         val childCounts = rootCounts + loaded.counts
+        // The trash's own search (spec Part 10.1) filters top-level items
+        // by their name or by the folder they were deleted from; expanded
+        // children ride along with a matching parent.
+        val visible = if (searchText.isBlank()) {
+            items
+        } else {
+            items.filter { item ->
+                item.name.contains(searchText, ignoreCase = true) ||
+                        item.originalFolderName?.contains(searchText, ignoreCase = true) == true
+            }
+        }
         TrashUiState(
             items = items,
-            rows = flatten(items, expandedIds, childMap, childCounts, depth = 0),
+            rows = flatten(visible, expandedIds, childMap, childCounts, depth = 0),
             selection = selected,
             working = busy,
             autoClearDays = prefs.trashAutoClearDays,
-            loading = false
+            loading = false,
+            query = searchText
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TrashUiState())
 
@@ -225,6 +255,23 @@ class TrashViewModel(
                     failed == 0 -> UiText.Resource(Res.string.trash_deleted_permanently, total)
                     else -> lastError
                         ?: UiText.Resource(Res.string.trash_delete_partial, failed, total)
+                }
+            )
+        }
+    }
+
+    fun restoreAll() {
+        clearSelection()
+        viewModelScope.launch {
+            working.value = UiText.Resource(Res.string.trash_restoring_items_all)
+            val result = withContext(NonCancellable) { trashRepository.restoreAll() }
+            working.value = null
+            _messages.tryEmit(
+                when (result) {
+                    is AppResult.Success ->
+                        UiText.Resource(Res.string.trash_restored_all)
+
+                    is AppResult.Failure -> result.error.toUiText()
                 }
             )
         }

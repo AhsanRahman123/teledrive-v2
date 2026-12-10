@@ -23,6 +23,9 @@ interface TrashRepository {
 
     suspend fun restoreFolder(id: String): AppResult<Unit>
 
+    /** Restores every top-level item in the trash (spec Part 10.1 "Restore all"). */
+    suspend fun restoreAll(): AppResult<Unit>
+
     /** Irreversible: deletes local copies and remote messages. */
     suspend fun deleteFilesPermanently(ids: List<String>): AppResult<Unit>
 

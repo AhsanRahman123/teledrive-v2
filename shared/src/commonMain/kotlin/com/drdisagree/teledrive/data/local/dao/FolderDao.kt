@@ -41,6 +41,9 @@ interface FolderDao {
     @Query("SELECT * FROM folders WHERE id = :id")
     suspend fun byId(id: String): FolderEntity?
 
+    @Query("SELECT * FROM folders WHERE id IN (:ids)")
+    suspend fun byIds(ids: List<String>): List<FolderEntity>
+
     @Query("SELECT * FROM folders WHERE id = :id")
     fun observeById(id: String): Flow<FolderEntity?>
 
