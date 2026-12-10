@@ -33,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -53,12 +55,19 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.TagItemKind
 import com.drdisagree.teledrive.domain.model.TagItemRef
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
+import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.ActionMenu
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.FolderRow
+import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.MenuAction
 import com.drdisagree.teledrive.presentation.components.label
@@ -67,6 +76,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
+import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.app_backed_up
 import com.drdisagree.teledrive.resources.app_no_results
@@ -81,7 +91,11 @@ import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.common_make_available_offline
+import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_move_trash
+import com.drdisagree.teledrive.resources.common_rename
+import com.drdisagree.teledrive.resources.common_rename_file
+import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.files_sort_ascending
@@ -117,6 +131,36 @@ fun SearchScreen(
     var showSelectionMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSearchMenu by remember { mutableStateOf(false) }
+    var confirmTrash by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
+    CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+
+    if (confirmTrash) {
+        ConfirmDialog(
+            title = stringResource(
+                Res.string.common_confirm_trash_count_title,
+                state.selection.size
+            ),
+            message = stringResource(Res.string.common_restore_trash_emptied),
+            confirmLabel = stringResource(Res.string.common_move_trash),
+            destructive = true,
+            onConfirm = {
+                confirmTrash = false
+                viewModel.trashSelected()
+            },
+            onDismiss = { confirmTrash = false }
+        )
+    }
+    renameTarget?.let { file ->
+        RenameDialog(
+            title = stringResource(Res.string.common_rename_file),
+            initialValue = file.name,
+            confirmLabel = stringResource(Res.string.common_rename),
+            onConfirm = viewModel::confirmRename,
+            onDismiss = viewModel::dismissRename
+        )
+    }
 
     AppBackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
 
@@ -130,18 +174,66 @@ fun SearchScreen(
     val keyboard = rememberKeyboardCollection(listState) { index ->
         index >= fileStart || index in folderStart until folderStart + state.folders.size
     }
+    val toggleAt: (Int) -> Unit = { index ->
+        fileIdAt(index)?.let(viewModel::toggleSelection)
+    }
+    val selectionAnchor = rememberSelectionAnchor()
+    val selectRange: (IntRange) -> Unit = { range ->
+        viewModel.startRangeSelection()
+        viewModel.extendRangeSelection(range.mapNotNull(fileIdAt))
+        viewModel.endRangeSelection()
+    }
+    val dragSelect = rememberDragSelect(
+        listState = listState,
+        onStart = viewModel::startRangeSelection,
+        onRange = { range -> viewModel.extendRangeSelection(range.mapNotNull(fileIdAt)) },
+        onEnd = viewModel::endRangeSelection
+    )
+    val previewAt = rememberDirectLookPreview(
+        fileAt = { index -> state.results.getOrNull(index - fileStart) },
+        sortField = state.filters.sortField,
+        sortDirection = state.filters.sortDirection,
+        onOpenFull = { file ->
+            onOpenFile(
+                file.id,
+                PreviewSequence(
+                    nameQuery = state.query.takeIf { it.isNotBlank() },
+                    categories = state.filters.category
+                        ?.let { category -> listOf(category) }
+                        .orEmpty(),
+                    sortField = state.filters.sortField,
+                    sortDirection = state.filters.sortDirection
+                )
+            )
+        },
+        onClosed = { keyboard.refocusCurrent() },
+        toggleAt = toggleAt
+    )
     val shortcuts = CollectionShortcuts(
-        onToggleSelect = { index -> fileIdAt(index)?.let(viewModel::toggleSelection) },
+        onToggleSelect = toggleAt,
+        onPreview = previewAt,
         onSelectAll = viewModel::selectAll,
         onDelete = { index ->
-            if (!state.selectionMode) fileIdAt(index)?.let(viewModel::toggleSelection)
-            viewModel.trashSelected()
+            if (!state.selectionMode) toggleAt(index)
+            if (state.selectionMode || fileIdAt(index) != null) confirmTrash = true
         },
+        onRename = { index -> fileIdAt(index)?.let(viewModel::requestRename) },
+        onCut = { index ->
+            if (!state.selectionMode) toggleAt(index)
+            viewModel.cutSelected()
+        },
+        onCopy = { index ->
+            if (!state.selectionMode) toggleAt(index)
+            viewModel.copySelected()
+        },
+        onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
         onBack = onBack,
         onClear = if (state.selectionMode) viewModel::clearSelection else null
     )
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectionMode) {
                 SearchSelectionBar(
@@ -150,7 +242,8 @@ fun SearchScreen(
                     menuExpanded = showSelectionMenu,
                     onMenuExpandedChange = { showSelectionMenu = it },
                     viewModel = viewModel,
-                    onOpenFolder = onOpenFolder
+                    onOpenFolder = onOpenFolder,
+                    onTrash = { confirmTrash = true }
                 )
             } else {
                 TopAppBar(
@@ -403,9 +496,10 @@ fun SearchScreen(
                         .fillMaxSize()
                         .keyboardCollection(
                             keyboard,
-                            state.folders.size + state.results.size,
+                            fileStart + state.results.size,
                             shortcuts
-                        ),
+                        )
+                        .then(dragSelect),
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
@@ -468,6 +562,7 @@ fun SearchScreen(
                                 }
                             },
                             onLongClick = { viewModel.toggleSelection(file.id) },
+                            onToggleSelection = { viewModel.toggleSelection(file.id) },
                             modifier = Modifier
                                 .keyboardCollectionItem(
                                     keyboard,
@@ -475,6 +570,19 @@ fun SearchScreen(
                                     state.folders.size + index
                                 )
                                 .animateItem()
+                                .selectionClick(
+                                    onToggle = {
+                                        selectionAnchor.toggle(fileStart + index, toggleAt)
+                                    },
+                                    onRange = {
+                                        selectionAnchor.range(
+                                            fileStart + index, toggleAt, selectRange
+                                        )
+                                    }
+                                )
+                                .onDesktopContextClick {
+                                    viewModel.selectForContext(file.id)
+                                }
                         )
                     }
                 }
@@ -491,7 +599,8 @@ private fun SearchSelectionBar(
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
     viewModel: SearchViewModel,
-    onOpenFolder: (String, String?) -> Unit
+    onOpenFolder: (String, String?) -> Unit,
+    onTrash: () -> Unit
 ) {
     val selectedFile = state.selectedFiles.singleOrNull()
     val folderId = selectedFile?.folderId
@@ -537,7 +646,7 @@ private fun SearchSelectionBar(
             MenuAction(
                 label = stringResource(Res.string.common_move_trash),
                 icon = Icons.Filled.DeleteOutline
-            ) { viewModel.trashSelected() }
+            ) { onTrash() }
         )
     }
 

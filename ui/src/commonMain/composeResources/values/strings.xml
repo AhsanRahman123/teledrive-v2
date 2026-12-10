@@ -441,6 +441,7 @@
     <string name="files_unhide">Unhide</string>
     <string name="files_copied_all">Copied %1$d</string>
     <string name="files_copied_partial">Copied %1$d of %2$d</string>
+    <string name="files_copied_count">Copied %1$d. Open a folder and press Ctrl+V to copy them there</string>
     <string name="files_cut_count">Cut %1$d. Open a folder and press Ctrl+V to move them there</string>
     <string name="files_copy_into_itself">%1$s cannot be copied into itself</string>
     <string name="files_copied_to_clipboard">Copied %1$d. Open a folder and press Ctrl+V to paste them there</string>

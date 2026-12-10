@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +66,7 @@ fun CommandPalette(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
-            Column(modifier = Modifier.width(520.dp).padding(12.dp)) {
+            Column(modifier = Modifier.widthIn(min = 280.dp, max = 520.dp).padding(12.dp)) {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
@@ -98,7 +99,12 @@ fun CommandPalette(
                                 }
                                 .padding(horizontal = 10.dp, vertical = 10.dp)
                         ) {
-                            Text(text = command.label, modifier = Modifier.weight(1f))
+                            Text(
+                                text = command.label,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             command.shortcutLabel?.let { shortcut ->
                                 Text(
                                     text = shortcut,

@@ -23,12 +23,20 @@ import com.drdisagree.teledrive.domain.search.ParsedSearchQuery
 import com.drdisagree.teledrive.domain.search.SearchQueryParser
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.folderPathOrNull
+import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.files.CutItems
+import com.drdisagree.teledrive.presentation.files.FileClipboard
+import com.drdisagree.teledrive.presentation.files.TrashUndoHistory
+import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copied_count
+import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.presentation.navigation.Route
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,7 +70,8 @@ class SearchViewModel(
     private val tagRepository: TagRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
-    private val makeAvailableOffline: MakeAvailableOfflineUseCase
+    private val makeAvailableOffline: MakeAvailableOfflineUseCase,
+    private val clipboard: FileClipboard
 ) : ViewModel() {
 
     private val route: Route.Search = savedStateHandle.toRoute()
@@ -262,9 +271,76 @@ class SearchViewModel(
     fun trashSelected() {
         val ids = selection.value.toList()
         clearSelection()
+        trashHistory.recordTrashed(ids)
         viewModelScope.launch {
             withContext(NonCancellable) { trashRepository.moveFilesToTrash(ids) }
         }
+    }
+
+    // -- The behaviours every destination shares (wholeness gate) ------
+    private val trashHistory = TrashUndoHistory(trashRepository)
+    private var rangeBase: Set<String>? = null
+
+    private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
+    val messages = _messages
+
+    fun undo() {
+        viewModelScope.launch { trashHistory.undo() }
+    }
+
+    fun redo() {
+        viewModelScope.launch { trashHistory.redo() }
+    }
+
+    fun startRangeSelection() {
+        rangeBase = selection.value
+    }
+
+    fun extendRangeSelection(ids: List<String>) {
+        val base = rangeBase ?: return
+        selection.update { base + ids }
+    }
+
+    fun endRangeSelection() {
+        rangeBase = null
+    }
+
+    fun cutSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        clipboard.cut(CutItems(ids, emptyList()))
+        _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, ids.size))
+    }
+
+    fun copySelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clipboard.copy(CutItems(ids, emptyList()))
+        _messages.tryEmit(UiText.Resource(Res.string.files_copied_count, ids.size))
+    }
+
+    /** Right-click: select just this item for the context actions, unless already selected. */
+    fun selectForContext(id: String) {
+        if (id !in selection.value) selection.value = setOf(id)
+    }
+
+    private val _renameTarget = MutableStateFlow<DriveFile?>(null)
+    val renameTarget: StateFlow<DriveFile?> = _renameTarget.asStateFlow()
+
+    fun requestRename(id: String) {
+        viewModelScope.launch { _renameTarget.value = fileRepository.getFile(id) }
+    }
+
+    fun dismissRename() {
+        _renameTarget.value = null
+    }
+
+    fun confirmRename(newName: String) {
+        val target = _renameTarget.value ?: return
+        _renameTarget.value = null
+        clearSelection()
+        viewModelScope.launch { fileRepository.renameFile(target.id, newName) }
     }
 
     fun setQuery(value: String) = query.update { value }

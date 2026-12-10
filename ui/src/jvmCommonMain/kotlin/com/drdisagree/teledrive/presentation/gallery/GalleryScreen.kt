@@ -184,6 +184,9 @@ import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.pinchZoom
@@ -191,7 +194,9 @@ import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
+import com.drdisagree.teledrive.presentation.platform.FileDropArea
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
+import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.presentation.common.rememberPosition
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
 
@@ -506,6 +511,7 @@ fun GalleryScreen(
     }
     val lifted by rememberToolbarLift(scrolled)
 
+    FileDropArea(onDropped = { references -> viewModel.importDropped(references) }) {
     Scaffold(
         snackbarHost = {
             BottomBarSnackbarHost(
@@ -1121,9 +1127,35 @@ fun GalleryScreen(
             val selectIfNone: (Int) -> Unit = { index ->
                 if (!selectionMode) mediaIdAt(index)?.let(viewModel::toggleSelection)
             }
+            val toggleAt: (Int) -> Unit = { index ->
+                mediaIdAt(index)?.let(viewModel::toggleSelection)
+            }
+            val selectionAnchor = rememberSelectionAnchor()
+            val selectRange: (IntRange) -> Unit = { range ->
+                viewModel.startRangeSelection()
+                viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
+                viewModel.endRangeSelection()
+            }
+            val previewAt = rememberDirectLookPreview(
+                fileAt = { index -> (media.peek(index) as? GalleryListItem.Media)?.file },
+                sortField = state.sortField,
+                sortDirection = state.sortDirection,
+                onOpenFull = { file -> onOpenFile(file.id, previewSequence) },
+                onClosed = {
+                    if (state.viewMode == ViewMode.LIST) {
+                        listKeyboard.refocusCurrent()
+                    } else {
+                        gridKeyboard.refocusCurrent()
+                    }
+                },
+                toggleAt = toggleAt
+            )
             val shortcuts = CollectionShortcuts(
                 onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
                 onSelectAll = viewModel::toggleSelectAll,
+                onToggleSelect = toggleAt,
+                onPreview = previewAt,
+                onSelectAll = viewModel::selectAll,
                 onDelete = { index ->
                     selectIfNone(index)
                     if (viewModel.hasSelection()) confirmTrash = true
@@ -1139,6 +1171,12 @@ fun GalleryScreen(
                 },
                 onPaste = { viewModel.paste() },
                 onNewFolder = { showCreateAlbum = true },
+                onCopy = { index ->
+                    selectIfNone(index)
+                    viewModel.copySelected()
+                },
+                onUndo = viewModel::undo,
+                onRedo = viewModel::redo,
                 onBack = onBack,
                 onClear = if (selectionMode) viewModel::clearSelection else null
             )
@@ -1220,9 +1258,25 @@ fun GalleryScreen(
                                             }
                                         },
                                         onLongClick = { viewModel.toggleSelection(file.id) },
+                                        onToggleSelection = {
+                                            viewModel.toggleSelection(file.id)
+                                        },
                                         modifier = Modifier
                                             .keyboardCollectionItem(listKeyboard, index)
                                             .animateItem()
+                                            .selectionClick(
+                                                onToggle = {
+                                                    selectionAnchor.toggle(index, toggleAt)
+                                                },
+                                                onRange = {
+                                                    selectionAnchor.range(
+                                                        index, toggleAt, selectRange
+                                                    )
+                                                }
+                                            )
+                                            .onDesktopContextClick {
+                                                viewModel.selectForContext(file.id)
+                                            }
                                     )
                                 }
 
@@ -1278,6 +1332,7 @@ fun GalleryScreen(
                                     FileGridItem(
                                         file = file,
                                         selected = file.id in state.selection,
+                                        selectionMode = state.selectionMode,
                                         compact = true,
                                         location = rememberFolderLocation(
                                             file.folderId,
@@ -1291,9 +1346,25 @@ fun GalleryScreen(
                                             }
                                         },
                                         onLongClick = { viewModel.toggleSelection(file.id) },
+                                        onToggleSelection = {
+                                            viewModel.toggleSelection(file.id)
+                                        },
                                         modifier = Modifier
                                             .keyboardCollectionItem(gridKeyboard, index)
                                             .animateItem()
+                                            .selectionClick(
+                                                onToggle = {
+                                                    selectionAnchor.toggle(index, toggleAt)
+                                                },
+                                                onRange = {
+                                                    selectionAnchor.range(
+                                                        index, toggleAt, selectRange
+                                                    )
+                                                }
+                                            )
+                                            .onDesktopContextClick {
+                                                viewModel.selectForContext(file.id)
+                                            }
                                     )
                                 }
 
@@ -1304,6 +1375,7 @@ fun GalleryScreen(
                 }
             }
         }
+    }
     }
 }
 

@@ -40,6 +40,9 @@ class KeyboardCollectionTest {
     private val items = mutableStateListOf<String>()
     private val deleted = mutableListOf<Int>()
     private var backs = 0
+    private val copied = mutableListOf<Int>()
+    private var undos = 0
+    private var redos = 0
 
     private fun setGrid(columns: Int, count: Int = 12) {
         items.addAll((0 until count).map { "item-$it" })
@@ -61,6 +64,9 @@ class KeyboardCollectionTest {
                                     deleted += index
                                     items.removeAt(index)
                                 },
+                                onCopy = { index -> copied += index },
+                                onUndo = { undos++ },
+                                onRedo = { redos++ },
                                 onBack = { backs++ }
                             )
                         )
@@ -352,6 +358,51 @@ class KeyboardCollectionTest {
             keyUp(Key.CtrlLeft)
         }
         assertEquals(listOf(1), copied)
+    }
+
+    @Test
+    fun `ctrl c copies and ctrl z and ctrl shift z undo and redo`() {
+        setGrid(columns = 1)
+        rule.onNodeWithTag("item-0").requestFocus()
+
+        rule.onNodeWithTag("item-0").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.C)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(listOf(0), copied)
+
+        rule.onNodeWithTag("item-0").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.Z)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(1, undos)
+        assertEquals(0, redos)
+
+        rule.onNodeWithTag("item-0").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            keyDown(Key.ShiftLeft)
+            pressKey(Key.Z)
+            keyUp(Key.ShiftLeft)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(1, undos)
+        assertEquals(1, redos)
+
+        rule.onNodeWithTag("item-0").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.Y)
+            keyUp(Key.CtrlLeft)
+        }
+        assertEquals(2, redos)
+    }
+
+    @Test
+    fun `range between is inclusive in either direction`() {
+        assertEquals(2..5, rangeBetween(2, 5))
+        assertEquals(2..5, rangeBetween(5, 2))
+        assertEquals(3..3, rangeBetween(3, 3))
     }
 
     @Test

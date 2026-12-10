@@ -174,7 +174,8 @@ import com.drdisagree.teledrive.presentation.components.collectionCommandShortcu
 import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
-import com.drdisagree.teledrive.presentation.components.ctrlClickSelect
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.SortMenu
@@ -1621,6 +1622,24 @@ private fun FilesContent(
         }
     }
     val selectIfNone: (Int) -> Unit = { index -> if (!selectionMode) toggleAt(index) }
+    val selectionAnchor = rememberSelectionAnchor()
+    val selectRange: (IntRange) -> Unit = { range ->
+        viewModel.startRangeSelection()
+        val folderIds = mutableListOf<String>()
+        val fileIds = mutableListOf<String>()
+        for (index in range) {
+            if (index < state.folders.size) {
+                folderIds += state.folders[index].id
+            } else {
+                val fileIndex = index - state.folders.size
+                if (fileIndex < files.itemCount) {
+                    files.peek(fileIndex)?.let { fileIds += it.id }
+                }
+            }
+        }
+        viewModel.extendRangeSelection(fileIds, folderIds)
+        viewModel.endRangeSelection()
+    }
     // DirectLook (spec Part 4): where the shell provides an opener
     // (desktop), Space on a file opens the instant preview over this
     // folder instead of toggling the selection. Folders are not
@@ -1685,6 +1704,10 @@ private fun FilesContent(
         onCut = { index ->
             selectIfNone(index)
             viewModel.cutSelected()
+        },
+        onCopy = { index ->
+            selectIfNone(index)
+            viewModel.copySelectionToClipboard()
         },
         onPaste = viewModel::paste,
         onNewFolder = onNewFolder,
@@ -1753,7 +1776,10 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
-                        .ctrlClickSelect { viewModel.toggleFolderSelection(folder.id) }
+                        .selectionClick(
+                            onToggle = { selectionAnchor.toggle(index, toggleAt) },
+                            onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
+                        )
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             } else {
@@ -1771,7 +1797,10 @@ private fun FilesContent(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
-                        .ctrlClickSelect { viewModel.toggleFolderSelection(folder.id) }
+                        .selectionClick(
+                            onToggle = { selectionAnchor.toggle(index, toggleAt) },
+                            onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
+                        )
                         .onDesktopContextClick { viewModel.selectFolderForContext(folder.id) }
                 )
             }
@@ -1808,7 +1837,16 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
-                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
+                        .selectionClick(
+                            onToggle = {
+                                selectionAnchor.toggle(state.folders.size + index, toggleAt)
+                            },
+                            onRange = {
+                                selectionAnchor.range(
+                                    state.folders.size + index, toggleAt, selectRange
+                                )
+                            }
+                        )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             } else if (state.viewMode == ViewMode.DETAILS) {
@@ -1835,7 +1873,16 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
-                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
+                        .selectionClick(
+                            onToggle = {
+                                selectionAnchor.toggle(state.folders.size + index, toggleAt)
+                            },
+                            onRange = {
+                                selectionAnchor.range(
+                                    state.folders.size + index, toggleAt, selectRange
+                                )
+                            }
+                        )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             } else {
@@ -1862,7 +1909,16 @@ private fun FilesContent(
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
                         .animateItem()
                         .focusHighlight(highlighted)
-                        .ctrlClickSelect { viewModel.toggleSelection(file.id) }
+                        .selectionClick(
+                            onToggle = {
+                                selectionAnchor.toggle(state.folders.size + index, toggleAt)
+                            },
+                            onRange = {
+                                selectionAnchor.range(
+                                    state.folders.size + index, toggleAt, selectRange
+                                )
+                            }
+                        )
                         .onDesktopContextClick { viewModel.selectFileForContext(file.id) }
                 )
             }

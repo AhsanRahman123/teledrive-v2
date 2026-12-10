@@ -1,7 +1,5 @@
 package com.drdisagree.teledrive.presentation.channels
 
-import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -16,7 +14,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,6 +84,7 @@ import com.drdisagree.teledrive.presentation.components.ChannelAvatar
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
@@ -218,61 +222,67 @@ fun ChannelsScreen(
             return@Scaffold
         }
 
-        val keyboard = rememberKeyboardCollection(listState)
+        // The storage-total header is lazy item 0, so channel rows are
+        // keyboard indices 1..n; the header itself is never an item.
+        val keyboard = rememberKeyboardCollection(listState) { it > 0 }
         val shortcuts = CollectionShortcuts(
             onDelete = { index ->
-                if (channels.size > 1) channels.getOrNull(index)?.let { deleteTarget = it }
+                if (channels.size > 1) {
+                    channels.getOrNull(index - 1)?.let { deleteTarget = it }
+                }
             },
-            onRename = { index -> channels.getOrNull(index)?.let { renameTarget = it } },
+            onRename = { index ->
+                channels.getOrNull(index - 1)?.let { renameTarget = it }
+            },
             onBack = onBack
         )
         Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keyboardCollection(keyboard, channels.size, shortcuts),
-                contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Channel/account storage view (spec §3.1): the totals are
-                // sums of what the catalogue knows — published files only.
-                // Files still waiting to publish are counted per channel in
-                // its subtitle, never silently folded into the byte total.
-                item(key = "storage-total") {
-                    val totalFiles = channels.sumOf { it.fileCount }
-                    val totalBytes = channels.sumOf { it.storedBytes }
-                    Text(
-                        text = "All channels · " +
-                            (if (totalFiles == 1) "1 file" else "$totalFiles files") +
-                            " · " + Formatters.bytes(totalBytes) +
-                            " (catalogue-known sizes)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
-                itemsIndexed(channels, key = { _, it -> it.chatId }) { index, channel ->
-                    ChannelRow(
-                        channel = channel,
-                        onOpen = { viewModel.switchTo(channel.chatId) },
-                        onRename = { renameTarget = channel },
-                        onDelete = { deleteTarget = channel },
-                        canDelete = channels.size > 1,
-                        actionsFocusable = keyboard.current == index,
-                        modifier = Modifier
-                            .keyboardCollectionItem(keyboard, index)
-                            .animateItem(
-                            fadeInSpec = tween(ROW_FADE_MS),
-                            fadeOutSpec = tween(ROW_FADE_MS),
-                            placementSpec = spring(
-                                stiffness = Spring.StiffnessMediumLow,
-                                visibilityThreshold = IntOffset.VisibilityThreshold
-                            )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .keyboardCollection(keyboard, channels.size + 1, shortcuts),
+            contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Channel/account storage view (spec §3.1): the totals are
+            // sums of what the catalogue knows — published files only.
+            // Files still waiting to publish are counted per channel in
+            // its subtitle, never silently folded into the byte total.
+            item(key = "storage-total") {
+                val totalFiles = channels.sumOf { it.fileCount }
+                val totalBytes = channels.sumOf { it.storedBytes }
+                Text(
+                    text = "All channels · " +
+                        (if (totalFiles == 1) "1 file" else "$totalFiles files") +
+                        " · " + Formatters.bytes(totalBytes) +
+                        " (catalogue-known sizes)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            }
+            itemsIndexed(channels, key = { _, it -> it.chatId }) { index, channel ->
+                ChannelRow(
+                    channel = channel,
+                    onOpen = { viewModel.switchTo(channel.chatId) },
+                    onRename = { renameTarget = channel },
+                    onDelete = { deleteTarget = channel },
+                    canDelete = channels.size > 1,
+                    actionsFocusable = keyboard.current == index + 1,
+                    modifier = Modifier
+                        .keyboardCollectionItem(keyboard, index + 1)
+                        .animateItem(
+                        fadeInSpec = tween(ROW_FADE_MS),
+                        fadeOutSpec = tween(ROW_FADE_MS),
+                        placementSpec = spring(
+                            stiffness = Spring.StiffnessMediumLow,
+                            visibilityThreshold = IntOffset.VisibilityThreshold
                         )
                     )
-                }
+                )
             }
+        }
             DesktopVerticalScrollbar(
                 state = listState,
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
@@ -308,6 +318,7 @@ private fun ChannelRow(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.extraLarge)
             .background(container)
+            .onDesktopContextClick { showMenu = true }
             .clickable(enabled = !channel.isActive, role = Role.Button, onClick = onOpen)
             .focusable(enabled = channel.isActive)
             .semantics { selected = channel.isActive }
@@ -442,7 +453,11 @@ private fun DeleteChannelDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.channels_delete_title, channel.displayName)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = stringResource(
                         Res.string.channels_delete_message,
@@ -506,7 +521,11 @@ private fun ChannelNameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodyMedium,

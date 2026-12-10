@@ -2240,7 +2240,11 @@ private fun CustomAccentDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.settings_accent_custom_title)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

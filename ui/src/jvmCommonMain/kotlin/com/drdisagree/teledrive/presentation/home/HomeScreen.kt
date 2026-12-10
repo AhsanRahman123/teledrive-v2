@@ -116,7 +116,11 @@ import com.drdisagree.teledrive.presentation.components.FileThumbnail
 import com.drdisagree.teledrive.presentation.components.GroupedList
 import com.drdisagree.teledrive.presentation.components.PermissionWarningCard
 import com.drdisagree.teledrive.presentation.components.chartColor
+import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.platform.FileDropArea
+import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.label
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
@@ -278,6 +282,8 @@ fun HomeScreen(
     )
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
+    val homeListState = rememberLazyListState()
+    FileDropArea(onDropped = { references -> viewModel.importDropped(references) }) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         snackbarHost = { BottomBarSnackbarHost(snackbarHostState) },
@@ -345,6 +351,7 @@ fun HomeScreen(
             return@Scaffold
         }
         LazyColumn(
+            state = homeListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding.add(
                 horizontal = 16.dp,
@@ -464,12 +471,29 @@ fun HomeScreen(
                         Spacer(Modifier.height(8.dp))
                         val recentState = rememberLazyListState()
                         val recentKeyboard = rememberKeyboardCollection(recentState, horizontal = true)
+                        val recentPreview = rememberDirectLookPreview(
+                            fileAt = { index -> state.recentFiles.getOrNull(index) },
+                            sortField = FileSortField.DATE_ADDED,
+                            sortDirection = SortDirection.DESCENDING,
+                            onOpenFull = { file ->
+                                onOpenFile(
+                                    file.id,
+                                    PreviewSequence(
+                                        sortField = FileSortField.DATE_ADDED,
+                                        sortDirection = SortDirection.DESCENDING
+                                    )
+                                )
+                            },
+                            onClosed = { recentKeyboard.refocusCurrent() },
+                            toggleAt = {}
+                        )
                         LazyRow(
                             state = recentState,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.keyboardCollection(
                                 recentKeyboard,
                                 state.recentFiles.size,
+                                CollectionShortcuts(onPreview = recentPreview),
                                 label = stringResource(Res.string.home_section_recent)
                             )
                         ) {
@@ -535,6 +559,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -1304,6 +1329,7 @@ private fun FavoriteFolderRow(
                 if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh
                 else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f)
             )
+            .onDesktopContextClick { menuOpen = true }
             .clickable(role = Role.Button) { onOpen() }
             .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically

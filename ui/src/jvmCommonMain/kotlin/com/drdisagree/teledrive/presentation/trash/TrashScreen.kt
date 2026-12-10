@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.presentation.trash
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -67,7 +69,12 @@ import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.FileThumbnail
+import com.drdisagree.teledrive.presentation.components.SelectionCheckbox
+import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
@@ -87,6 +94,7 @@ import com.drdisagree.teledrive.resources.common_expand
 import com.drdisagree.teledrive.resources.common_restore
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.trash
 import com.drdisagree.teledrive.resources.trash_auto_clear_after_days
@@ -165,9 +173,25 @@ fun TrashScreen(
             state.rows.getOrNull(index)?.takeIf { it.expandable && it.expanded }
                 ?.let { viewModel.toggleExpanded(it.item.id) }
         },
+        onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
         onBack = onBack,
         onClear = if (state.selectionMode) viewModel::clearSelection else null
     )
+    val selectionAnchor = rememberSelectionAnchor()
+    val toggleAt: (Int) -> Unit = { index ->
+        selectableIdAt(index)?.let(viewModel::toggleSelection)
+    }
+    val selectRange: (IntRange) -> Unit = { range ->
+        viewModel.startRangeSelection()
+        viewModel.extendRangeSelection(
+            range.mapNotNull { index ->
+                state.rows.getOrNull(index)?.takeIf { it.selectable }?.item?.id
+            }
+        )
+        viewModel.endRangeSelection()
+    }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -238,6 +262,28 @@ fun TrashScreen(
                         }
                     },
                     actions = {
+                        if (state.items.isNotEmpty()) {
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(
+                                        Icons.Filled.Sort,
+                                        contentDescription = stringResource(
+                                            Res.string.files_sort
+                                        )
+                                    )
+                                }
+                                SortMenu(
+                                    expanded = showSortMenu,
+                                    current = state.sortField,
+                                    direction = state.sortDirection,
+                                    onDismiss = { showSortMenu = false },
+                                    onSelect = { field, direction ->
+                                        showSortMenu = false
+                                        viewModel.setSort(field, direction)
+                                    }
+                                )
+                            }
+                        }
                         if (state.items.isNotEmpty()) {
                             IconButton(onClick = { confirmRestoreAll = true }) {
                                 Icon(
@@ -319,6 +365,13 @@ fun TrashScreen(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
                         .animateItem()
+                        .selectionClick(
+                            onToggle = { selectionAnchor.toggle(index, toggleAt) },
+                            onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
+                        )
+                        .onDesktopContextClick {
+                            if (row.selectable) viewModel.selectForContext(item.id)
+                        }
                         .fillMaxWidth()
                         .padding(start = (row.depth * 20).dp)
                         .clip(MaterialTheme.shapes.large)
@@ -345,10 +398,13 @@ fun TrashScreen(
                         .combinedClickable(
                             onClick = {
                                 when {
-                                    state.selectionMode && row.selectable ->
-                                        viewModel.toggleSelection(item.id)
+                                    row.expandable && !state.selectionMode ->
+                                        viewModel.toggleExpanded(item.id)
 
-                                    row.expandable -> viewModel.toggleExpanded(item.id)
+                                    // A trashed file cannot open; clicking
+                                    // (or Enter on) it selects it, the
+                                    // same as in every other destination.
+                                    row.selectable -> viewModel.toggleSelection(item.id)
                                 }
                             },
                             onLongClickLabel = if (row.selectable) {
@@ -363,6 +419,13 @@ fun TrashScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (row.selectable && (state.selectionMode || selected)) {
+                        SelectionCheckbox(
+                            checked = selected,
+                            onClick = { viewModel.toggleSelection(item.id) },
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                    }
                     when (item) {
                         is TrashItem.File -> FileThumbnail(
                             file = item.file,

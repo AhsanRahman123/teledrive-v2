@@ -707,7 +707,11 @@ private fun ApiGuideDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.onboarding_get_api_keys)) },
         text = {
-            Column {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 InstructionCard(number = 1) {
                     Column {
                         Text(

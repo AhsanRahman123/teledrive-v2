@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.transfers
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
@@ -52,6 +53,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -369,6 +371,9 @@ fun TransfersScreen(
         val finishedTitle = stringResource(Res.string.transfers_section_finished)
         val failedTitle = failedSectionTitle(visibleFailed)
         val rows = buildList {
+            // The sync strip, when shown, is lazy item 0; keep rows
+            // index-aligned with the lazy list for keyboard navigation.
+            if (syncNeedsSurface) add(null)
             listOf(
                 visibleActive to activeTotal,
                 visiblePaused to pausedTotal,
@@ -488,7 +493,7 @@ fun TransfersScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .keyboardCollection(keyboard, rows.count { it != null }, shortcuts),
+                .keyboardCollection(keyboard, rows.size, shortcuts),
             contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1071,7 +1076,18 @@ private fun TransferRow(
             .semantics(mergeDescendants = true) {}
             .clip(MaterialTheme.shapes.large)
             .indication(interactionSource, ripple())
-            .focusable(interactionSource = interactionSource)
+            .then(
+                if (onPrimary != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onPrimary
+                    )
+                } else {
+                    Modifier.focusable(interactionSource = interactionSource)
+                }
+            )
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

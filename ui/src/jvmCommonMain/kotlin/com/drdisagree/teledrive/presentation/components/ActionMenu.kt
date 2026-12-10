@@ -14,8 +14,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
@@ -46,7 +48,7 @@ fun ActionMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = EDGE_INSET,
-        modifier = modifier
+        modifier = modifier.widthIn(min = 220.dp, max = 360.dp)
     ) {
         if (parent != null) {
             DropdownMenuItem(
@@ -70,7 +72,13 @@ fun ActionMenu(
         }
         (parent?.children ?: actions).forEach { action ->
             DropdownMenuItem(
-                text = { Text(action.label) },
+                text = {
+                    Text(
+                        action.label,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 leadingIcon = action.icon?.let { icon ->
                     {
                         Icon(
