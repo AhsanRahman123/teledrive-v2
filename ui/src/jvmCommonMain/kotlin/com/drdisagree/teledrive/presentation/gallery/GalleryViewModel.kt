@@ -555,23 +555,6 @@ class GalleryViewModel(
     suspend fun folderPath(folderId: String): String? =
         fileRepository.folderPathOrNull(folderId)
 
-    /**
-     * Albums are one row per folder with no parent context, so same-named
-     * folders under different parents are indistinguishable. When a name
-     * repeats, attach the parent folder's path to tell them apart.
-     */
-    private suspend fun labelDuplicateAlbums(albums: List<MediaAlbum>): List<MediaAlbum> {
-        val counts = albums.groupingBy { it.name?.trim()?.lowercase().orEmpty() }.eachCount()
-        if (counts.values.none { it > 1 }) return albums
-        return albums.map { album ->
-            if ((counts[album.name?.trim()?.lowercase().orEmpty()] ?: 0) < 2) return@map album
-            val parentId = album.folderId?.let { fileRepository.getFolder(it)?.parentId }
-            val label = parentId?.let { fileRepository.folderPathOrNull(it) }
-                ?: getString(Res.string.common_drive_root)
-            album.copy(locationLabel = label)
-        }
-    }
-
     suspend fun childFolders(parentId: String?): List<DriveFolder> =
         fileRepository.observeFolders(parentId, showHidden = true, showArchived = true).first()
 
