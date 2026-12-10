@@ -27,6 +27,8 @@ import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.files.FilesViewModel
+import com.drdisagree.teledrive.core.telegram.TelegramClient
+import com.drdisagree.teledrive.presentation.files.StorageAuditLoader
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.platform.DeleteConsentLauncher
 import com.drdisagree.teledrive.presentation.platform.FileSharer
@@ -106,6 +108,16 @@ class RailShellRenderTest {
             single<PendingShare> { FakePendingShare() }
             single<AppStoragePaths> { FakeStoragePaths() }
             single { FileClipboard() }
+            // Storage audit (parity item 37) is injected by FilesScreen; the
+            // render never opens it, so a throwing Telegram stub is enough.
+            single<TelegramClient> {
+                java.lang.reflect.Proxy.newProxyInstance(
+                    TelegramClient::class.java.classLoader,
+                    arrayOf(TelegramClient::class.java)
+                ) { _, _, _ -> throw UnsupportedOperationException("not used in render test") }
+                    as TelegramClient
+            }
+            single { StorageAuditLoader(get(), get(), get(), get()) }
             single { MakeAvailableOfflineUseCase(get(), get()) }
             viewModelOf(::FilesViewModel)
         }

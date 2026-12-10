@@ -1182,7 +1182,14 @@ class FilesViewModel(
 
     fun paste() {
         val items = clipboard.take() ?: return
-        move(items.fileIds, items.folderIds, folderId)
+        if (items.isCut) {
+            move(items.fileIds, items.folderIds, folderId)
+        } else {
+            // Copy paste (duplicate manager): files only, like copySelected.
+            beginTransfer(items.fileIds, emptyList(), folderId, moving = false) { choices ->
+                executeCopy(items.fileIds, folderId, choices)
+            }
+        }
     }
 
     private fun move(ids: List<String>, folderIds: List<String>, targetFolderId: String?) {

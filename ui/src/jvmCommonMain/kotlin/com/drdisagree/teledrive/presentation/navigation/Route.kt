@@ -55,6 +55,14 @@ sealed interface Route {
     @Serializable
     data class Search(val folderId: String? = null) : Route
 
+    /** Duplicate manager (parity item 31), scoped to one folder's tree. */
+    @Serializable
+    data class DuplicateManager(val folderId: String) : Route
+
+    /** Empty-items finder (parity item 32); null folderId is the drive root. */
+    @Serializable
+    data class EmptyItems(val folderId: String? = null) : Route
+
     @Serializable
     data object Trash : Route
 

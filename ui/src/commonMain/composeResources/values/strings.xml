@@ -404,6 +404,9 @@
     <string name="files_root_name">Files</string>
     <string name="files_search">Search</string>
     <string name="files_search_in_folder">Search in this folder</string>
+    <string name="files_find_duplicates">Find duplicate files in this folder</string>
+    <string name="files_find_empty_items">Find empty files and folders</string>
+    <string name="files_storage_locations">Storage locations / Free up space</string>
     <string name="files_share_destination_confirm">Save here</string>
     <string name="files_share_destination_title">Save shared files to</string>
     <string name="files_share_needs_local">Download these files before sharing them</string>

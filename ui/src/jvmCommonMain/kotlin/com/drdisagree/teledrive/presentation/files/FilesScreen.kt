@@ -247,7 +247,10 @@ import com.drdisagree.teledrive.resources.files_folder_exists_message
 import com.drdisagree.teledrive.resources.files_folder_exists_title
 import com.drdisagree.teledrive.resources.files_folder_keep_both
 import com.drdisagree.teledrive.resources.files_colour_tag
+import com.drdisagree.teledrive.resources.files_find_duplicates
+import com.drdisagree.teledrive.resources.files_find_empty_items
 import com.drdisagree.teledrive.resources.files_folder_merge
+import com.drdisagree.teledrive.resources.files_storage_locations
 import com.drdisagree.teledrive.resources.files_folders_exist_message
 import com.drdisagree.teledrive.resources.files_folders_exist_title
 import com.drdisagree.teledrive.resources.files_hide
@@ -293,6 +296,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
+import org.koin.compose.koinInject
 
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -309,6 +313,8 @@ fun FilesScreen(
     onOpenSearchInFolder: (String) -> Unit = {},
     onNewNote: (String?) -> Unit,
     onEditNote: (String, String) -> Unit,
+    onOpenDuplicates: (String) -> Unit = {},
+    onOpenEmptyItems: (String?) -> Unit = {},
     onBack: (() -> Unit)?,
     viewModel: FilesViewModel = koinViewModel()
 ) {
@@ -384,6 +390,18 @@ fun FilesScreen(
         viewModel.deleteConsentRequests.collect { request ->
             deleteConsentLauncher.launch(request) { granted ->
                 if (granted) viewModel.retryLocalCopyRemoval()
+            }
+        }
+    }
+
+    // Storage audit (parity item 37): snapshot + managed-copy removal.
+    val storageAuditLoader = koinInject<StorageAuditLoader>()
+    val storageAudit by storageAuditLoader.snapshot.collectAsStateWithLifecycle()
+    CollectSnackbarMessages(storageAuditLoader.messages, snackbarHostState)
+    LaunchedEffect(Unit) {
+        storageAuditLoader.deleteConsentRequests.collect { request ->
+            deleteConsentLauncher.launch(request) { granted ->
+                if (granted) storageAuditLoader.retryLocalCopyRemoval()
             }
         }
     }
@@ -622,6 +640,19 @@ fun FilesScreen(
                                                 ) { confirmDeleteLocal = true }
                                             )
                                         }
+                                        add(
+                                            MenuAction(
+                                                label = stringResource(
+                                                    Res.string.files_storage_locations
+                                                ),
+                                                icon = Icons.Filled.Storage
+                                            ) {
+                                                storageAuditLoader.inspect(
+                                                    state.selection.toList(),
+                                                    state.folderSelection.toList()
+                                                )
+                                            }
+                                        )
                                         if (fileRevealer != null && revealPath != null) {
                                             add(
                                                 MenuAction(
@@ -817,6 +848,34 @@ fun FilesScreen(
                                 }
                             },
                             actions = {
+                                TooltipIconButton(
+                                    tooltip = stringResource(
+                                        Res.string.files_find_empty_items
+                                    ),
+                                    onClick = { onOpenEmptyItems(state.folderId) }
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.FolderOff,
+                                        contentDescription = stringResource(
+                                            Res.string.files_find_empty_items
+                                        )
+                                    )
+                                }
+                                state.folderId?.let { currentFolderId ->
+                                    TooltipIconButton(
+                                        tooltip = stringResource(
+                                            Res.string.files_find_duplicates
+                                        ),
+                                        onClick = { onOpenDuplicates(currentFolderId) }
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.ContentCopy,
+                                            contentDescription = stringResource(
+                                                Res.string.files_find_duplicates
+                                            )
+                                        )
+                                    }
+                                }
                                 RefreshAction(
                                     refreshing = refreshing,
                                     onRefresh = viewModel::refresh
@@ -1264,6 +1323,17 @@ fun FilesScreen(
                 viewModel.deleteLocalCopies()
             },
             onDismiss = { confirmDeleteLocal = false }
+        )
+    }
+    storageAudit?.let { snapshot ->
+        val fileRevealer = LocalFileRevealer.current
+        StorageAuditDialog(
+            snapshot = snapshot,
+            onRefresh = storageAuditLoader::refresh,
+            onDismiss = storageAuditLoader::dismiss,
+            canReveal = fileRevealer != null,
+            onReveal = { path -> fileRevealer?.reveal(path) ?: false },
+            onDeleteManagedCopies = storageAuditLoader::deleteManagedCopies
         )
     }
     LaunchedEffect(Unit) {

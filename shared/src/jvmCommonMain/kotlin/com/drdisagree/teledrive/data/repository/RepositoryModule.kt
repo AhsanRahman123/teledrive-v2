@@ -6,6 +6,7 @@ import com.drdisagree.teledrive.data.remote.telegram.ManifestCodec
 import com.drdisagree.teledrive.domain.repository.BackupRepository
 import com.drdisagree.teledrive.domain.repository.CacheRepository
 import com.drdisagree.teledrive.domain.repository.ChannelRepository
+import com.drdisagree.teledrive.domain.repository.DuplicateManagerRepository
 import com.drdisagree.teledrive.domain.repository.ExclusionRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.KeyBackupRepository
@@ -54,4 +55,5 @@ val repositoryModule = module {
     singleOf(::KeyBackupRepositoryImpl) bind KeyBackupRepository::class
     singleOf(::TagRepositoryImpl) bind TagRepository::class
     singleOf(::ShelfRepositoryImpl) bind ShelfRepository::class
+    singleOf(::DuplicateManagerRepositoryImpl) bind DuplicateManagerRepository::class
 }
