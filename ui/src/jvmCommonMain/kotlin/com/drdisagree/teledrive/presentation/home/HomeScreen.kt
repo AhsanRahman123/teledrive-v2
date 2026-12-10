@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SwapVert
@@ -131,6 +132,7 @@ import com.drdisagree.teledrive.resources.backup_age_hours
 import com.drdisagree.teledrive.resources.backup_age_minutes
 import com.drdisagree.teledrive.resources.collection_offline_on_device
 import com.drdisagree.teledrive.resources.common_cancel
+import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_pause
 import com.drdisagree.teledrive.resources.common_resume
 import com.drdisagree.teledrive.resources.file_count
@@ -1158,11 +1160,27 @@ private fun FavoriteFolderRow(
                 }
         )
         Spacer(Modifier.width(8.dp))
-        Icon(
-            Icons.Filled.Folder,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary
-        )
+        Box {
+            Icon(
+                Icons.Filled.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            // The offline badge (Part 10.4) rides the folder icon on
+            // Home's favourite tiles too.
+            if (folder.isAvailableOffline) {
+                Icon(
+                    Icons.Filled.OfflinePin,
+                    contentDescription = stringResource(
+                        Res.string.common_content_description_available_offline
+                    ),
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .size(13.dp)
+                        .align(Alignment.BottomEnd)
+                )
+            }
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

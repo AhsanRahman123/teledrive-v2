@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -73,6 +74,9 @@ import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.trash_restore_here
+import com.drdisagree.teledrive.resources.trash_restore_to
+import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
@@ -114,6 +118,8 @@ fun TrashScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmEmpty by remember { mutableStateOf(false) }
     var confirmRestoreAll by remember { mutableStateOf(false) }
+    var showRestoreToPicker by remember { mutableStateOf(false) }
+
     var confirmDeleteSelected by remember { mutableStateOf(false) }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
@@ -203,6 +209,12 @@ fun TrashScreen(
                             Icon(
                                 Icons.Filled.RestoreFromTrash,
                                 contentDescription = stringResource(Res.string.common_restore)
+                            )
+                        }
+                        IconButton(onClick = { showRestoreToPicker = true }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.DriveFileMove,
+                                contentDescription = stringResource(Res.string.trash_restore_to)
                             )
                         }
                         IconButton(onClick = { confirmDeleteSelected = true }) {
@@ -448,6 +460,20 @@ fun TrashScreen(
             onDismiss = { confirmRestoreAll = false }
         )
     }
+    if (showRestoreToPicker) {
+        FolderPickerHost(
+            title = stringResource(Res.string.trash_restore_to),
+            confirmLabel = stringResource(Res.string.trash_restore_here),
+            loadChildren = viewModel::childFolders,
+            createFolder = viewModel::createFolderIn,
+            onConfirm = { target ->
+                showRestoreToPicker = false
+                viewModel.restoreSelectedTo(target)
+            },
+            onDismiss = { showRestoreToPicker = false }
+        )
+    }
+
     if (confirmEmpty) {
         ConfirmDialog(
             title = stringResource(Res.string.trash_empty_trash_title),

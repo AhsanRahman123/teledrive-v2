@@ -14,8 +14,10 @@ import com.drdisagree.teledrive.resources.trash_restoring_items
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.message_trash_emptied
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.TrashItem
 import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.presentation.common.UiText
@@ -27,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -35,7 +38,8 @@ import kotlinx.coroutines.withContext
 
 class TrashViewModel(
     private val trashRepository: TrashRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val fileRepository: FileRepository
 ) : ViewModel() {
 
     private val selection = MutableStateFlow<Set<String>>(emptySet())
@@ -220,6 +224,48 @@ class TrashViewModel(
                     UiText.Resource(Res.string.trash_restored, total)
                 } else {
                     UiText.Resource(Res.string.trash_restored_partial, total - failed, failed)
+                }
+            )
+        }
+    }
+
+    /** Live folders for the restore-to picker (the catalogue, not the trash). */
+    suspend fun childFolders(parentId: String?): List<DriveFolder> =
+        fileRepository.observeFolders(parentId, showHidden = true, showArchived = true)
+            .first()
+
+    suspend fun createFolderIn(parentId: String?, name: String): Boolean =
+        fileRepository.createFolder(parentId, name) is AppResult.Success
+
+    /** Restore the selection into a chosen folder (spec Part 10.1). */
+    fun restoreSelectedTo(targetFolderId: String?) {
+        val (fileIds, folderIds) = partitionSelection()
+        val total = fileIds.size + folderIds.size
+        if (total == 0) return
+        clearSelection()
+        viewModelScope.launch {
+            working.value = UiText.PluralResource(Res.plurals.trash_restoring_items, total, total)
+            var failed = 0
+            withContext(NonCancellable) {
+                if (fileIds.isNotEmpty() &&
+                    trashRepository.restoreFilesTo(fileIds, targetFolderId) is AppResult.Failure
+                ) {
+                    failed += fileIds.size
+                }
+                folderIds.forEach { folderId ->
+                    if (trashRepository.restoreFolderTo(folderId, targetFolderId)
+                        is AppResult.Failure
+                    ) {
+                        failed++
+                    }
+                }
+            }
+            working.value = null
+            _messages.tryEmit(
+                if (failed == 0) {
+                    UiText.Resource(Res.string.trash_restored, total)
+                } else {
+                    UiText.Resource(Res.string.trash_restored_partial, total - failed, total)
                 }
             )
         }

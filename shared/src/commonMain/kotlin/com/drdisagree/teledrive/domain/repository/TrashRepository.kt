@@ -23,6 +23,12 @@ interface TrashRepository {
 
     suspend fun restoreFolder(id: String): AppResult<Unit>
 
+    /** Restore to a chosen folder instead of the original location (spec Part 10.1). */
+    suspend fun restoreFilesTo(ids: List<String>, targetFolderId: String?): AppResult<Unit>
+
+    /** Restore a folder (with its contents) into a chosen parent folder. */
+    suspend fun restoreFolderTo(id: String, targetFolderId: String?): AppResult<Unit>
+
     /** Restores every top-level item in the trash (spec Part 10.1 "Restore all"). */
     suspend fun restoreAll(): AppResult<Unit>
 

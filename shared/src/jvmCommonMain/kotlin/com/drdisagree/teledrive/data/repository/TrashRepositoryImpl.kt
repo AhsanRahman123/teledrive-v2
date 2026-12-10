@@ -188,6 +188,33 @@ class TrashRepositoryImpl(
         return AppResult.Success(Unit)
     }
 
+    override suspend fun restoreFilesTo(
+        ids: List<String>,
+        targetFolderId: String?
+    ): AppResult<Unit> {
+        val result = restoreFiles(ids)
+        if (result is AppResult.Failure) return result
+        if (ids.isEmpty()) return AppResult.Success(Unit)
+        // The restore landed the files at their original locations; the
+        // chosen destination is a plain move from there.
+        ids.chunked(SQL_BATCH).forEach {
+            fileDao.move(it, targetFolderId, System.currentTimeMillis())
+        }
+        markFilesDirty(ids)
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun restoreFolderTo(
+        id: String,
+        targetFolderId: String?
+    ): AppResult<Unit> {
+        val result = restoreFolder(id)
+        if (result is AppResult.Failure) return result
+        folderDao.move(id, targetFolderId, System.currentTimeMillis())
+        markFolderStateDirty()
+        return AppResult.Success(Unit)
+    }
+
     override suspend fun deleteFilesPermanently(ids: List<String>): AppResult<Unit> {
         if (ids.isEmpty()) return AppResult.Success(Unit)
         transferRepository.cancelForFiles(ids)

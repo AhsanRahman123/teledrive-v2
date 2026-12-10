@@ -245,6 +245,27 @@ class TrashRestoreIntegrityTest {
     }
 
     @Test
+    fun `restore to a chosen folder lands the items there instead`() = runBlocking {
+        folder("origin")
+        folder("destination")
+        file("f1", "origin")
+        folder("sub", parentId = "origin")
+        file("inside", "sub")
+        trash.moveFilesToTrash(listOf("f1"))
+        trash.moveFolderToTrash("sub")
+
+        assertTrue(trash.restoreFilesTo(listOf("f1"), "destination") is AppResult.Success)
+        assertTrue(trash.restoreFolderTo("sub", "destination") is AppResult.Success)
+
+        assertEquals("destination", db.fileDao().byId("f1")!!.folderId)
+        assertEquals("destination", db.folderDao().byId("sub")!!.parentId)
+        assertEquals("sub", db.fileDao().byId("inside")!!.folderId)
+        assertEquals(listOf("f1"), catalogueIds("destination"))
+        assertEquals(listOf("inside"), catalogueIds("sub"))
+        assertTrue(trash.observeTrash().first().isEmpty())
+    }
+
+    @Test
     fun `restoreAll restores files and folders together`() = runBlocking {
         folder("fold")
         file("inside", "fold")
