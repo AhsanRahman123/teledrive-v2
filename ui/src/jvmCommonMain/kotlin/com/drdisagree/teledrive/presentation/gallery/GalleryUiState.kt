@@ -6,6 +6,21 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
 
+data class GalleryFilters(
+    val searchQuery: String = "",
+    val favoritesOnly: Boolean = false,
+    val availableOfflineOnly: Boolean = false,
+    val backedUpOnly: Boolean = false,
+    val notBackedUpOnly: Boolean = false,
+    val missingThumbnailOnly: Boolean = false,
+    val withThumbnailOnly: Boolean = false,
+    val extensionQuery: String = "",
+    val minSizeMb: String = "",
+    val maxSizeMb: String = "",
+    val modifiedAfterDate: String = "",
+    val modifiedBeforeDate: String = ""
+)
+
 data class GalleryUiState(
     val tab: GalleryTab = GalleryTab.ALL,
     val albums: List<MediaAlbum> = emptyList(),
@@ -18,9 +33,23 @@ data class GalleryUiState(
     val capabilities: SelectionCapabilities = SelectionCapabilities(),
     val sortField: FileSortField = FileSortField.DATE_MODIFIED,
     val sortDirection: SortDirection = SortDirection.DESCENDING,
+    val filters: GalleryFilters = GalleryFilters(),
     val selection: Set<String> = emptySet()
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val allSelectedFavorite: Boolean get() = selectionMode && !capabilities.anyUnfavorited
     val allSelectedAvailableOffline: Boolean get() = selectionMode && !capabilities.anyNotAvailableOffline
+    val hasActiveFilters: Boolean get() =
+        filters.searchQuery.isNotBlank() ||
+                filters.favoritesOnly ||
+                filters.availableOfflineOnly ||
+                filters.backedUpOnly ||
+                filters.notBackedUpOnly ||
+                filters.missingThumbnailOnly ||
+                filters.withThumbnailOnly ||
+                filters.extensionQuery.isNotBlank() ||
+                filters.minSizeMb.isNotBlank() ||
+                filters.maxSizeMb.isNotBlank() ||
+                filters.modifiedAfterDate.isNotBlank() ||
+                filters.modifiedBeforeDate.isNotBlank()
 }

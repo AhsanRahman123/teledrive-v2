@@ -2,7 +2,19 @@ package com.drdisagree.teledrive.presentation.gallery
 
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
@@ -27,8 +39,27 @@ import androidx.compose.material3.SnackbarHostState
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.FileInfoSheet
+import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
+import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
+import com.drdisagree.teledrive.presentation.platform.LocalDeleteConsentLauncher
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import com.drdisagree.teledrive.resources.collection_favorites_title
+import com.drdisagree.teledrive.resources.collection_offline_title
+import com.drdisagree.teledrive.resources.common_create
+import com.drdisagree.teledrive.resources.common_free_space
+import com.drdisagree.teledrive.resources.common_select
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.files_copy
+import com.drdisagree.teledrive.resources.files_copy_here
+import com.drdisagree.teledrive.resources.files_copy_to
+import com.drdisagree.teledrive.resources.files_delete_local
+import com.drdisagree.teledrive.resources.files_delete_local_copies
 import com.drdisagree.teledrive.resources.files_move_to
+import com.drdisagree.teledrive.resources.files_only_files_verified_telegram
+import com.drdisagree.teledrive.resources.info_details
+import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.files_move_here
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -45,6 +76,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -67,7 +99,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -119,7 +152,16 @@ import com.drdisagree.teledrive.resources.gallery_albums_appear_organise_media
 import com.drdisagree.teledrive.resources.gallery_no_albums
 import com.drdisagree.teledrive.resources.gallery_no_media
 import com.drdisagree.teledrive.resources.gallery_photos_videos_appear_here
-import com.drdisagree.teledrive.resources.gallery_search_media
+import com.drdisagree.teledrive.resources.gallery_clear_filters
+import com.drdisagree.teledrive.resources.gallery_clear_search
+import com.drdisagree.teledrive.resources.gallery_filter_backed_up
+import com.drdisagree.teledrive.resources.gallery_filter_no_thumbnail
+import com.drdisagree.teledrive.resources.gallery_filter_not_backed_up
+import com.drdisagree.teledrive.resources.gallery_filter_with_thumbnail
+import com.drdisagree.teledrive.resources.gallery_new_album
+import com.drdisagree.teledrive.resources.gallery_search_hint
+import com.drdisagree.teledrive.resources.gallery_view_grid
+import com.drdisagree.teledrive.resources.gallery_view_list
 import com.drdisagree.teledrive.resources.gallery_title
 import com.drdisagree.teledrive.resources.nav_gallery
 import com.drdisagree.teledrive.domain.model.MediaAlbum
@@ -205,6 +247,7 @@ private fun GalleryTabSelector(
 private fun AlbumGrid(
     albums: List<MediaAlbum>,
     columns: Int,
+    viewMode: ViewMode,
     bottomPadding: Dp,
     onOpenAlbum: (MediaAlbum) -> Unit,
     onZoomIn: () -> Unit,
@@ -216,6 +259,37 @@ private fun AlbumGrid(
             title = stringResource(Res.string.gallery_no_albums),
             description = stringResource(Res.string.gallery_albums_appear_organise_media)
         )
+        return
+    }
+    if (viewMode == ViewMode.LIST) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val listKeyboard = rememberKeyboardCollection(listState)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .keyboardCollection(listKeyboard, albums.size),
+            contentPadding = PaddingValues(
+                start = 12.dp,
+                end = 12.dp,
+                top = 12.dp,
+                bottom = 12.dp + bottomPadding
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listItemsIndexed(
+                albums,
+                key = { _, album -> album.folderId ?: UNFILED_ALBUM_KEY }
+            ) { index, album ->
+                AlbumListItem(
+                    album = album,
+                    onClick = { onOpenAlbum(album) },
+                    modifier = Modifier
+                        .keyboardCollectionItem(listKeyboard, index)
+                        .animateItem()
+                )
+            }
+        }
         return
     }
     val gridState = rememberLazyGridState()
@@ -262,17 +336,40 @@ fun GalleryScreen(
     viewModel: GalleryViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searching = searchQuery.isNotBlank()
+    val selectionModeEnabled by viewModel.selectionModeEnabled.collectAsStateWithLifecycle()
+    val selectionMode = state.selectionMode || selectionModeEnabled
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
     var showSelectionOverflow by remember { mutableStateOf(false) }
     var showMovePicker by remember { mutableStateOf(false) }
+    var showCopyPicker by remember { mutableStateOf(false) }
+    var showCreateAlbum by remember { mutableStateOf(false) }
+    var confirmDeleteLocal by remember { mutableStateOf(false) }
+    var advancedFiltersExpanded by remember { mutableStateOf(false) }
+    val galleryFiltersScrollState = rememberScrollState()
     val snackbarHostState = remember { SnackbarHostState() }
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
+    val infoTarget by viewModel.infoTarget.collectAsStateWithLifecycle()
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+
+    val fileSharer = LocalFileSharer.current
+    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
+    LaunchedEffect(Unit) {
+        viewModel.shareRequests.collect { request ->
+            fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
+        }
+    }
+
+    val deleteConsentLauncher = LocalDeleteConsentLauncher.current
+    LaunchedEffect(Unit) {
+        viewModel.deleteConsentRequests.collect { request ->
+            deleteConsentLauncher.launch(request) { granted ->
+                if (granted) viewModel.retryLocalCopyRemoval()
+            }
+        }
+    }
 
     if (showMovePicker) {
         FolderPickerHost(
@@ -285,6 +382,54 @@ fun GalleryScreen(
                 viewModel.moveSelected(target)
             },
             onDismiss = { showMovePicker = false }
+        )
+    }
+
+    if (showCopyPicker) {
+        FolderPickerHost(
+            title = stringResource(Res.string.files_copy_to),
+            confirmLabel = stringResource(Res.string.files_copy_here),
+            loadChildren = viewModel::childFolders,
+            createFolder = viewModel::createFolderIn,
+            onConfirm = { target ->
+                showCopyPicker = false
+                viewModel.copySelected(target)
+            },
+            onDismiss = { showCopyPicker = false }
+        )
+    }
+
+    if (showCreateAlbum) {
+        RenameDialog(
+            title = stringResource(Res.string.gallery_new_album),
+            initialValue = "",
+            confirmLabel = stringResource(Res.string.common_create),
+            onConfirm = { name ->
+                showCreateAlbum = false
+                viewModel.createAlbum(name)
+            },
+            onDismiss = { showCreateAlbum = false }
+        )
+    }
+
+    infoTarget?.let { file ->
+        FileInfoSheet(
+            file = file,
+            onDismiss = viewModel::dismissInfo
+        )
+    }
+
+    if (confirmDeleteLocal) {
+        ConfirmDialog(
+            title = stringResource(Res.string.files_delete_local_copies),
+            message = stringResource(Res.string.files_only_files_verified_telegram),
+            confirmLabel = stringResource(Res.string.files_delete_local),
+            destructive = true,
+            onConfirm = {
+                confirmDeleteLocal = false
+                viewModel.deleteLocalCopies()
+            },
+            onDismiss = { confirmDeleteLocal = false }
         )
     }
 
@@ -315,7 +460,7 @@ fun GalleryScreen(
         )
     }
 
-    AppBackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
+    AppBackHandler(enabled = selectionMode) { viewModel.clearSelection() }
 
     val mediaListState = rememberSaveable(state.tab, saver = LazyListState.Saver) {
         LazyListState()
@@ -337,11 +482,11 @@ fun GalleryScreen(
         snackbarHost = {
             BottomBarSnackbarHost(
                 hostState = snackbarHostState,
-                applyInset = !state.selectionMode
+                applyInset = !selectionMode
             )
         },
         topBar = {
-            if (state.selectionMode) {
+            if (selectionMode) {
                 TopAppBar(
                     colors = liftedTopAppBarColors(lifted),
                     title = {
@@ -355,7 +500,10 @@ fun GalleryScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = viewModel::clearSelection) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_clear_selection),
+                            onClick = viewModel::clearSelection
+                        ) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(Res.string.common_clear_selection)
@@ -363,7 +511,14 @@ fun GalleryScreen(
                         }
                     },
                     actions = {
-                        IconButton(
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                if (allSelected) {
+                                    Res.string.common_deselect_all
+                                } else {
+                                    Res.string.common_select_all
+                                }
+                            ),
                             onClick = {
                                 if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
                             }
@@ -381,8 +536,22 @@ fun GalleryScreen(
                                 }
                             )
                         }
+                        if (state.selection.isNotEmpty()) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_move_trash),
+                                onClick = { confirmTrash = true }
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteOutline,
+                                    contentDescription = stringResource(Res.string.common_move_trash)
+                                )
+                            }
+                        }
                         Box {
-                            IconButton(onClick = { showSelectionOverflow = true }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_actions),
+                                onClick = { showSelectionOverflow = true }
+                            ) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = stringResource(Res.string.common_actions)
@@ -403,6 +572,14 @@ fun GalleryScreen(
                                             label = stringResource(Res.string.common_upload),
                                             icon = Icons.Filled.Upload
                                         ) { viewModel.uploadSelected() }
+                                    )
+                                }
+                                if (state.capabilities.canFreeUpSpace) {
+                                    add(
+                                        MenuAction(
+                                            label = stringResource(Res.string.common_free_space),
+                                            icon = Icons.Filled.CleaningServices
+                                        ) { confirmDeleteLocal = true }
                                     )
                                 }
                             }
@@ -449,7 +626,25 @@ fun GalleryScreen(
                                 )
                             }
                             val actions = buildList {
+                                add(
+                                    MenuAction(
+                                        label = stringResource(Res.string.common_share),
+                                        icon = Icons.Filled.Share
+                                    ) { viewModel.shareSelected() }
+                                )
+                                add(
+                                    MenuAction(
+                                        label = stringResource(Res.string.files_copy),
+                                        icon = Icons.Filled.ContentCopy
+                                    ) { showCopyPicker = true }
+                                )
                                 if (state.selection.size == 1) {
+                                    add(
+                                        MenuAction(
+                                            label = stringResource(Res.string.info_details),
+                                            icon = Icons.Outlined.Info
+                                        ) { viewModel.showInfoForSelection() }
+                                    )
                                     add(
                                         MenuAction(
                                             label = stringResource(Res.string.common_rename),
@@ -500,7 +695,10 @@ fun GalleryScreen(
                     title = { Text(state.albumTitle ?: stringResource(Res.string.gallery_title)) },
                     navigationIcon = {
                         onBack?.let {
-                            IconButton(onClick = it) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_back),
+                                onClick = it
+                            ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowBack,
                                     contentDescription = stringResource(Res.string.common_back)
@@ -509,25 +707,112 @@ fun GalleryScreen(
                         }
                     },
                     actions = {
-                        if (state.isAlbumView || state.tab != GalleryTab.ALBUMS) {
-                            var showSortMenu by remember { mutableStateOf(false) }
-                            IconButton(onClick = { showSortMenu = true }) {
+                        if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.gallery_new_album),
+                                onClick = { showCreateAlbum = true }
+                            ) {
                                 Icon(
-                                    Icons.AutoMirrored.Filled.Sort,
-                                    contentDescription = stringResource(Res.string.files_sort)
+                                    Icons.Filled.CreateNewFolder,
+                                    contentDescription = stringResource(Res.string.gallery_new_album)
                                 )
                             }
-                            SortMenu(
-                                expanded = showSortMenu,
-                                current = state.sortField,
-                                direction = state.sortDirection,
-                                onDismiss = { showSortMenu = false },
-                                onSelect = { field, direction ->
-                                    showSortMenu = false
-                                    viewModel.setSort(field, direction)
+                        } else {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_select),
+                                onClick = viewModel::startSelectionMode
+                            ) {
+                                Icon(
+                                    Icons.Filled.CheckBoxOutlineBlank,
+                                    contentDescription = stringResource(Res.string.common_select)
+                                )
+                            }
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                if (state.viewMode == ViewMode.GRID) {
+                                    Res.string.gallery_view_list
+                                } else {
+                                    Res.string.gallery_view_grid
                                 }
+                            ),
+                            onClick = {
+                                viewModel.setViewMode(
+                                    if (state.viewMode == ViewMode.GRID) {
+                                        ViewMode.LIST
+                                    } else {
+                                        ViewMode.GRID
+                                    }
+                                )
+                            }
+                        ) {
+                            Icon(
+                                imageVector = if (state.viewMode == ViewMode.GRID) {
+                                    Icons.Filled.ViewList
+                                } else {
+                                    Icons.Filled.GridView
+                                },
+                                contentDescription = stringResource(
+                                    if (state.viewMode == ViewMode.GRID) {
+                                        Res.string.gallery_view_list
+                                    } else {
+                                        Res.string.gallery_view_grid
+                                    }
+                                )
                             )
                         }
+                        if (state.viewMode == ViewMode.GRID && !LocalAndroidLayout.current) {
+                            TooltipIconButton(
+                                tooltip = "Increase gallery thumbnail size",
+                                onClick = {
+                                    if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+                                        viewModel.zoomAlbumsIn()
+                                    } else {
+                                        viewModel.zoomIn()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.ZoomIn,
+                                    contentDescription = "Increase gallery thumbnail size"
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = "Decrease gallery thumbnail size",
+                                onClick = {
+                                    if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+                                        viewModel.zoomAlbumsOut()
+                                    } else {
+                                        viewModel.zoomOut()
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.ZoomOut,
+                                    contentDescription = "Decrease gallery thumbnail size"
+                                )
+                            }
+                        }
+                        var showSortMenu by remember { mutableStateOf(false) }
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.files_sort),
+                            onClick = { showSortMenu = true }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Sort,
+                                contentDescription = stringResource(Res.string.files_sort)
+                            )
+                        }
+                        SortMenu(
+                            expanded = showSortMenu,
+                            current = state.sortField,
+                            direction = state.sortDirection,
+                            onDismiss = { showSortMenu = false },
+                            onSelect = { field, direction ->
+                                showSortMenu = false
+                                viewModel.setSort(field, direction)
+                            }
+                        )
                         RefreshAction(refreshing = refreshing, onRefresh = viewModel::refresh)
                     }
                 )
@@ -563,23 +848,26 @@ fun GalleryScreen(
                 .padding(top = padding.calculateTopPadding())
                 .nestedScroll(tabScrollConnection)
         ) {
-            if (!state.selectionMode) {
+            if (!selectionMode) {
                 OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = viewModel::setQuery,
-                    placeholder = { Text(stringResource(Res.string.gallery_search_media)) },
+                    value = state.filters.searchQuery,
+                    onValueChange = viewModel::setSearchQuery,
+                    placeholder = { Text(stringResource(Res.string.gallery_search_hint)) },
                     leadingIcon = {
                         Icon(
                             Icons.Filled.Search,
-                            contentDescription = stringResource(Res.string.gallery_search_media)
+                            contentDescription = stringResource(Res.string.gallery_search_hint)
                         )
                     },
-                    trailingIcon = if (searching) {
+                    trailingIcon = if (state.filters.searchQuery.isNotEmpty()) {
                         {
-                            IconButton(onClick = { viewModel.setQuery("") }) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.gallery_clear_search),
+                                onClick = { viewModel.setSearchQuery("") }
+                            ) {
                                 Icon(
                                     Icons.Filled.Close,
-                                    contentDescription = stringResource(Res.string.common_clear_selection)
+                                    contentDescription = stringResource(Res.string.gallery_clear_search)
                                 )
                             }
                         }
@@ -591,6 +879,118 @@ fun GalleryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 )
+            }
+
+            if (!selectionMode && state.tab != GalleryTab.ALBUMS) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(galleryFiltersScrollState)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = state.filters.favoritesOnly,
+                        onClick = { viewModel.setFavoritesFilter(!state.filters.favoritesOnly) },
+                        label = { Text(stringResource(Res.string.collection_favorites_title)) }
+                    )
+                    FilterChip(
+                        selected = state.filters.availableOfflineOnly,
+                        onClick = { viewModel.setOfflineFilter(!state.filters.availableOfflineOnly) },
+                        label = { Text(stringResource(Res.string.collection_offline_title)) }
+                    )
+                    FilterChip(
+                        selected = state.filters.backedUpOnly,
+                        onClick = { viewModel.setBackedUpFilter(!state.filters.backedUpOnly) },
+                        label = { Text(stringResource(Res.string.gallery_filter_backed_up)) }
+                    )
+                    FilterChip(
+                        selected = state.filters.notBackedUpOnly,
+                        onClick = { viewModel.setNotBackedUpFilter(!state.filters.notBackedUpOnly) },
+                        label = { Text(stringResource(Res.string.gallery_filter_not_backed_up)) }
+                    )
+                    FilterChip(
+                        selected = state.filters.missingThumbnailOnly,
+                        onClick = {
+                            viewModel.setMissingThumbnailFilter(!state.filters.missingThumbnailOnly)
+                        },
+                        label = { Text(stringResource(Res.string.gallery_filter_no_thumbnail)) }
+                    )
+                    FilterChip(
+                        selected = state.filters.withThumbnailOnly,
+                        onClick = {
+                            viewModel.setWithThumbnailFilter(!state.filters.withThumbnailOnly)
+                        },
+                        label = { Text(stringResource(Res.string.gallery_filter_with_thumbnail)) }
+                    )
+                    FilterChip(
+                        selected = advancedFiltersExpanded,
+                        onClick = { advancedFiltersExpanded = !advancedFiltersExpanded },
+                        label = { Text("Advanced filters") }
+                    )
+                    if (state.hasActiveFilters) {
+                        TextButton(onClick = viewModel::clearFilters) {
+                            Text(stringResource(Res.string.gallery_clear_filters))
+                        }
+                    }
+                }
+            }
+
+            if (!selectionMode && advancedFiltersExpanded && state.tab != GalleryTab.ALBUMS) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.filters.extensionQuery,
+                            onValueChange = { viewModel.setAdvancedFilters(extension = it) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Extension") },
+                            placeholder = { Text("jpg") }
+                        )
+                        OutlinedTextField(
+                            value = state.filters.minSizeMb,
+                            onValueChange = { viewModel.setAdvancedFilters(minSizeMb = it) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Min size (MB)") }
+                        )
+                        OutlinedTextField(
+                            value = state.filters.maxSizeMb,
+                            onValueChange = { viewModel.setAdvancedFilters(maxSizeMb = it) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Max size (MB)") }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = state.filters.modifiedAfterDate,
+                            onValueChange = { viewModel.setAdvancedFilters(modifiedAfterDate = it) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Modified from") },
+                            placeholder = { Text("YYYY-MM-DD") }
+                        )
+                        OutlinedTextField(
+                            value = state.filters.modifiedBeforeDate,
+                            onValueChange = { viewModel.setAdvancedFilters(modifiedBeforeDate = it) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("Modified to") },
+                            placeholder = { Text("YYYY-MM-DD") }
+                        )
+                    }
+                    Text(
+                        "Use a file extension, size range in MB, and dates in YYYY-MM-DD format.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (!state.isAlbumView) {
@@ -606,7 +1006,7 @@ fun GalleryScreen(
                 }
             }
 
-            if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView && !searching) {
+            if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
                 if (!state.loaded) {
                     CollectionSkeleton(
                         columns = state.albumGridSize,
@@ -626,6 +1026,7 @@ fun GalleryScreen(
                 AlbumGrid(
                     albums = state.albums,
                     columns = state.albumGridSize,
+                    viewMode = state.viewMode,
                     bottomPadding = padding.calculateBottomPadding() + LocalBottomBarInset.current,
                     onOpenAlbum = onOpenAlbum,
                     onZoomIn = viewModel::zoomAlbumsIn,
@@ -659,7 +1060,7 @@ fun GalleryScreen(
             val listKeyboard = rememberKeyboardCollection(mediaListState, isItem = isMedia)
             val gridKeyboard = rememberKeyboardCollection(mediaGridState, state.gridSize, isMedia)
             val selectIfNone: (Int) -> Unit = { index ->
-                if (!state.selectionMode) mediaIdAt(index)?.let(viewModel::toggleSelection)
+                if (!selectionMode) mediaIdAt(index)?.let(viewModel::toggleSelection)
             }
             val shortcuts = CollectionShortcuts(
                 onToggleSelect = { index -> mediaIdAt(index)?.let(viewModel::toggleSelection) },
@@ -674,7 +1075,7 @@ fun GalleryScreen(
                     viewModel.cutSelected()
                 },
                 onBack = onBack,
-                onClear = if (state.selectionMode) viewModel::clearSelection else null
+                onClear = if (selectionMode) viewModel::clearSelection else null
             )
             RefreshableContent(
                 isRefreshing = refreshing,
@@ -741,9 +1142,9 @@ fun GalleryScreen(
                                     FileListItem(
                                         file = file,
                                         selected = file.id in state.selection,
-                                        selectionMode = state.selectionMode,
+                                        selectionMode = selectionMode,
                                         onClick = {
-                                            if (state.selectionMode) {
+                                            if (selectionMode) {
                                                 viewModel.toggleSelection(file.id)
                                             } else {
                                                 onOpenFile(file.id, previewSequence)
@@ -810,7 +1211,7 @@ fun GalleryScreen(
                                         selected = file.id in state.selection,
                                         compact = true,
                                         onClick = {
-                                            if (state.selectionMode) {
+                                            if (selectionMode) {
                                                 viewModel.toggleSelection(file.id)
                                             } else {
                                                 onOpenFile(file.id, previewSequence)

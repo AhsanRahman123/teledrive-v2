@@ -92,6 +92,14 @@ object FileQueryBuilder {
         }
         if (spec.backedUpOnly) where.append(" AND backupState = 'BACKED_UP'")
         if (spec.notBackedUpOnly) where.append(" AND backupState != 'BACKED_UP'")
+        if (spec.missingThumbnailOnly) {
+            // "No thumbnail": a file counts as having a thumbnail only when a
+            // generated/cached row exists in the thumbnails table.
+            where.append(" AND id NOT IN (SELECT fileId FROM thumbnails)")
+        }
+        if (spec.withThumbnailOnly) {
+            where.append(" AND id IN (SELECT fileId FROM thumbnails)")
+        }
         if (spec.favoritesOnly) where.append(" AND isFavorite = 1")
         if (spec.availableOfflineOnly) where.append(" AND isAvailableOffline = 1")
         if (spec.hiddenOnly) where.append(" AND isHidden = 1")

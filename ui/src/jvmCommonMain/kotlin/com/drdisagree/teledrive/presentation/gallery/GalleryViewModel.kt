@@ -17,12 +17,20 @@ import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.files_cut_count
+import com.drdisagree.teledrive.resources.files_copied_all
+import com.drdisagree.teledrive.resources.files_copied_partial
+import com.drdisagree.teledrive.resources.files_kept_offline_copies
 import com.drdisagree.teledrive.resources.files_queued_for_download
+import com.drdisagree.teledrive.resources.files_removed_local_copies
+import com.drdisagree.teledrive.resources.files_share_needs_local
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.domain.model.MediaAlbum
+import com.drdisagree.teledrive.domain.model.ViewMode
+import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
@@ -43,6 +51,7 @@ import com.drdisagree.teledrive.presentation.components.zoomedOut
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,18 +59,64 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.milliseconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
+private const val BYTES_PER_MEGABYTE = 1024L * 1024L
+
+private fun String.toSizeBytes(): Long? = trim().toLongOrNull()
+    ?.takeIf { it >= 0L }
+    ?.coerceAtMost(Long.MAX_VALUE / BYTES_PER_MEGABYTE)
+    ?.times(BYTES_PER_MEGABYTE)
+
+private fun String.toStartOfDayMillis(): Long? = trim().takeIf { it.isNotEmpty() }
+    ?.let { value ->
+        runCatching {
+            java.time.LocalDate.parse(value)
+                .atStartOfDay(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull()
+    }
+
+private fun String.toEndOfDayMillis(): Long? = trim().takeIf { it.isNotEmpty() }
+    ?.let { value ->
+        runCatching {
+            java.time.LocalDate.parse(value).plusDays(1)
+                .atStartOfDay(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli() - 1L
+        }.getOrNull()
+    }
+
+private fun albumComparator(
+    field: FileSortField,
+    direction: SortDirection
+): Comparator<MediaAlbum> {
+    val ascending = when (field) {
+        FileSortField.SIZE -> compareBy<MediaAlbum> { it.itemCount }
+        FileSortField.DATE_MODIFIED, FileSortField.DATE_ADDED ->
+            compareBy<MediaAlbum> { it.latestAt }
+        else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name.orEmpty() }
+    }
+    return if (direction == SortDirection.ASCENDING) {
+        ascending.thenBy { it.folderId.orEmpty() }
+    } else {
+        ascending.reversed().thenBy { it.folderId.orEmpty() }
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class GalleryViewModel(
     savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
@@ -84,6 +139,47 @@ class GalleryViewModel(
         if (this is AppResult.Failure) report(error)
     }
 
+    private val _shareRequests = MutableSharedFlow<ShareRequest>(extraBufferCapacity = 2)
+    val shareRequests = _shareRequests.asSharedFlow()
+
+    private val _deleteConsentRequests =
+        MutableSharedFlow<DeleteConsentRequest>(extraBufferCapacity = 1)
+    val deleteConsentRequests = _deleteConsentRequests.asSharedFlow()
+    private var pendingLocalCopyIds: List<String> = emptyList()
+
+    private val _infoTarget = MutableStateFlow<DriveFile?>(null)
+    val infoTarget: StateFlow<DriveFile?> = _infoTarget.asStateFlow()
+
+    /**
+     * Albums are one row per folder, shown flat with no parent context, so two
+     * different folders that share a name are indistinguishable in the list.
+     * When a display name repeats, attach the parent folder's path so they can
+     * be told apart. Nothing is merged here.
+     */
+    private suspend fun labelDuplicateAlbums(albums: List<MediaAlbum>): List<MediaAlbum> {
+        fun key(name: String?) = name?.trim()?.lowercase().orEmpty()
+        val counts = albums.groupingBy { key(it.name) }.eachCount()
+        if (counts.values.none { it > 1 }) return albums
+        return albums.map { album ->
+            if ((counts[key(album.name)] ?: 0) < 2) return@map album
+            val parentId = album.folderId?.let { fileRepository.getFolder(it)?.parentId }
+            album.copy(locationLabel = folderPathLabel(parentId))
+        }
+    }
+
+    private suspend fun folderPathLabel(folderId: String?): String {
+        if (folderId == null) return "Drive root"
+        var currentId: String? = folderId
+        val visited = mutableSetOf<String>()
+        val segments = mutableListOf<String>()
+        while (currentId != null && visited.add(currentId)) {
+            val folder = fileRepository.getFolder(currentId) ?: break
+            segments += folder.name
+            currentId = folder.parentId
+        }
+        return segments.asReversed().joinToString(" / ").ifBlank { "Unknown folder" }
+    }
+
     private val route: Route.GalleryAlbum? = runCatching {
         savedStateHandle.toRoute<Route.GalleryAlbum>()
     }.getOrNull()
@@ -92,11 +188,85 @@ class GalleryViewModel(
     private val isAlbumView: Boolean = route != null
 
     private val tab = MutableStateFlow(GalleryTab.ALL)
-    private val query = MutableStateFlow("")
-    val searchQuery: StateFlow<String> = query.asStateFlow()
+    private val filters = MutableStateFlow(GalleryFilters())
 
-    fun setQuery(value: String) {
-        query.update { value }
+    fun setSearchQuery(value: String) {
+        if (filters.value.searchQuery != value) clearSelection()
+        filters.update { it.copy(searchQuery = value) }
+    }
+
+    fun setFavoritesFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update { it.copy(favoritesOnly = enabled) }
+    }
+
+    fun setOfflineFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update { it.copy(availableOfflineOnly = enabled) }
+    }
+
+    fun setBackedUpFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update {
+            it.copy(
+                backedUpOnly = enabled,
+                notBackedUpOnly = if (enabled) false else it.notBackedUpOnly
+            )
+        }
+    }
+
+    fun setNotBackedUpFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update {
+            it.copy(
+                notBackedUpOnly = enabled,
+                backedUpOnly = if (enabled) false else it.backedUpOnly
+            )
+        }
+    }
+
+    fun setMissingThumbnailFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update {
+            it.copy(
+                missingThumbnailOnly = enabled,
+                withThumbnailOnly = if (enabled) false else it.withThumbnailOnly
+            )
+        }
+    }
+
+    fun setWithThumbnailFilter(enabled: Boolean) {
+        clearSelection()
+        filters.update {
+            it.copy(
+                withThumbnailOnly = enabled,
+                missingThumbnailOnly = if (enabled) false else it.missingThumbnailOnly
+            )
+        }
+    }
+
+    fun setAdvancedFilters(
+        extension: String = filters.value.extensionQuery,
+        minSizeMb: String = filters.value.minSizeMb,
+        maxSizeMb: String = filters.value.maxSizeMb,
+        modifiedAfterDate: String = filters.value.modifiedAfterDate,
+        modifiedBeforeDate: String = filters.value.modifiedBeforeDate
+    ) {
+        clearSelection()
+        filters.update {
+            it.copy(
+                extensionQuery = extension,
+                minSizeMb = minSizeMb,
+                maxSizeMb = maxSizeMb,
+                modifiedAfterDate = modifiedAfterDate,
+                modifiedBeforeDate = modifiedBeforeDate
+            )
+        }
+    }
+
+    fun clearFilters() {
+        clearSelection()
+        filters.update { GalleryFilters() }
     }
 
     private val sort = settingsRepository.preferences
@@ -109,22 +279,44 @@ class GalleryViewModel(
     private var rangeBase: Set<String>? = null
     private val _allSelected = MutableStateFlow(false)
     val allSelected: StateFlow<Boolean> = _allSelected.asStateFlow()
+    private val _selectionModeEnabled = MutableStateFlow(false)
+    val selectionModeEnabled: StateFlow<Boolean> = _selectionModeEnabled.asStateFlow()
+
+    fun startSelectionMode() {
+        _selectionModeEnabled.update { true }
+    }
+
+    // Typing in the search / advanced-filter fields must not re-query on every
+    // keystroke; the chip toggles go through the same short debounce.
+    private val debouncedFilters = filters.debounce(250.milliseconds)
 
     private val spec: Flow<FileQuerySpec> = combine(
         tab,
         sort,
-        query,
+        debouncedFilters,
         settingsRepository.preferences
-    ) { currentTab, (field, direction), currentQuery, _ ->
+    ) { currentTab, (field, direction), currentFilters, _ ->
         FileQuerySpec(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
-            nameQuery = currentQuery.trim().ifEmpty { null },
+            nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
             categories = when (currentTab) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
                 else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
             },
+            favoritesOnly = currentFilters.favoritesOnly,
+            availableOfflineOnly = currentFilters.availableOfflineOnly,
+            backedUpOnly = currentFilters.backedUpOnly,
+            notBackedUpOnly = currentFilters.notBackedUpOnly,
+            missingThumbnailOnly = currentFilters.missingThumbnailOnly,
+            withThumbnailOnly = currentFilters.withThumbnailOnly,
+            extension = currentFilters.extensionQuery.trim().removePrefix(".")
+                .takeIf { it.isNotBlank() },
+            minSizeBytes = currentFilters.minSizeMb.toSizeBytes(),
+            maxSizeBytes = currentFilters.maxSizeMb.toSizeBytes(),
+            modifiedAfter = currentFilters.modifiedAfterDate.toStartOfDayMillis(),
+            modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
             showHidden = false,
             showArchived = false,
             sortField = field,
@@ -132,28 +324,54 @@ class GalleryViewModel(
         )
     }.distinctUntilChanged()
 
-    private val albums: Flow<List<MediaAlbum>> = settingsRepository.preferences
-        .map { it.showHiddenFiles to it.showArchivedFiles }
-        .distinctUntilChanged()
-        .flatMapLatest {
-            if (isAlbumView) flowOf(emptyList())
-            else fileRepository.observeAlbums(showHidden = false, showArchived = false)
+    private val albums: Flow<List<MediaAlbum>> = combine(
+        debouncedFilters.map { it.searchQuery }.distinctUntilChanged(),
+        sort
+    ) { query, sortValue -> query to sortValue }
+        .flatMapLatest { (query, sortValue) ->
+            if (isAlbumView) {
+                flowOf(emptyList())
+            } else {
+                fileRepository.observeAlbums(showHidden = false, showArchived = false)
+                    .mapLatest { rows ->
+                        val filtered = rows.asSequence()
+                            .filter { album ->
+                                query.isBlank() ||
+                                        album.name?.contains(query, ignoreCase = true) == true
+                            }
+                            .sortedWith(albumComparator(sortValue.first, sortValue.second))
+                            .toList()
+                        labelDuplicateAlbums(filtered)
+                    }
+            }
         }
 
     val previewSequence: StateFlow<PreviewSequence> = combine(
         tab,
         sort,
-        query
-    ) { current, (field, dir), currentQuery ->
+        filters
+    ) { current, (field, dir), currentFilters ->
         PreviewSequence(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
-            nameQuery = currentQuery.trim().ifEmpty { null },
+            nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
             categories = when (current) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
                 else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
             },
+            favoritesOnly = currentFilters.favoritesOnly,
+            availableOfflineOnly = currentFilters.availableOfflineOnly,
+            backedUpOnly = currentFilters.backedUpOnly,
+            notBackedUpOnly = currentFilters.notBackedUpOnly,
+            missingThumbnailOnly = currentFilters.missingThumbnailOnly,
+            withThumbnailOnly = currentFilters.withThumbnailOnly,
+            extension = currentFilters.extensionQuery.trim().removePrefix(".")
+                .takeIf { it.isNotBlank() },
+            minSizeBytes = currentFilters.minSizeMb.toSizeBytes(),
+            maxSizeBytes = currentFilters.maxSizeMb.toSizeBytes(),
+            modifiedAfter = currentFilters.modifiedAfterDate.toStartOfDayMillis(),
+            modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
             sortField = field,
             sortDirection = dir
         )
@@ -173,7 +391,7 @@ class GalleryViewModel(
         }
 
     val uiState: StateFlow<GalleryUiState> = combine(
-        tab,
+        combine(tab, filters) { currentTab, currentFilters -> currentTab to currentFilters },
         sort,
         selectionCapabilities,
         settingsRepository.preferences
@@ -183,7 +401,7 @@ class GalleryViewModel(
             albums,
             settingsRepository.preferences.map { it.galleryViewMode }.distinctUntilChanged()
         ) { albumList, mode -> albumList to mode }
-    ) { currentTab, (field, direction), selectionState, sizes, extras ->
+    ) { (currentTab, currentFilters), (field, direction), selectionState, sizes, extras ->
         val (selected, capabilities) = selectionState
         val (albumList, mode) = extras
         val (gridSize, albumGridSize) = sizes
@@ -197,6 +415,7 @@ class GalleryViewModel(
             albumGridSize = albumGridSize,
             sortField = field,
             sortDirection = direction,
+            filters = currentFilters,
             selection = selected,
             capabilities = capabilities,
             loaded = true
@@ -255,6 +474,18 @@ class GalleryViewModel(
         }
     }
 
+    fun setViewMode(mode: ViewMode) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(galleryViewMode = mode) }
+        }
+    }
+
+    fun createAlbum(name: String) {
+        viewModelScope.launch {
+            createFolderIn(parentId = null, name = name)
+        }
+    }
+
     fun zoomIn() = applyZoom(GridZoomLevel::zoomedIn)
 
     fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
@@ -290,6 +521,7 @@ class GalleryViewModel(
 
     fun clearSelection() {
         _allSelected.update { false }
+        _selectionModeEnabled.update { false }
         selection.update { emptySet() }
     }
 
@@ -333,6 +565,91 @@ class GalleryViewModel(
         clearSelection()
         if (ids.isEmpty()) return
         viewModelScope.launch { fileRepository.moveFiles(ids, targetFolderId).reportFailure() }
+    }
+
+    fun copySelected(targetFolderId: String?) {
+        val ids = selection.value.toList()
+        clearSelection()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = fileRepository.copyFiles(ids, targetFolderId)) {
+                is AppResult.Success -> _messages.tryEmit(
+                    if (result.value == ids.size) {
+                        UiText.Resource(Res.string.files_copied_all, result.value)
+                    } else {
+                        UiText.Resource(Res.string.files_copied_partial, result.value, ids.size)
+                    }
+                )
+                is AppResult.Failure -> report(result.error)
+            }
+        }
+    }
+
+    fun shareSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val files = fileRepository.getFiles(ids)
+            val paths = files.mapNotNull { it.localPath }
+            if (files.size != ids.size || paths.size != files.size) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                return@launch
+            }
+            val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+            _shareRequests.tryEmit(ShareRequest(paths, mimeType))
+        }
+    }
+
+    fun deleteLocalCopies() {
+        val ids = selection.value.toList()
+        clearSelection()
+        removeLocalCopies(ids)
+    }
+
+    fun retryLocalCopyRemoval() {
+        removeLocalCopies(pendingLocalCopyIds)
+    }
+
+    private fun removeLocalCopies(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = fileRepository.deleteLocalCopy(ids)) {
+                is AppResult.Success -> {
+                    val consent = result.value.consentRequest
+                    if (consent != null) {
+                        pendingLocalCopyIds = ids
+                        _deleteConsentRequests.tryEmit(consent)
+                    } else {
+                        pendingLocalCopyIds = emptyList()
+                        val kept = result.value.keptOffline
+                        _messages.tryEmit(
+                            if (kept > 0 && result.value.deletedCount == 0) {
+                                UiText.Resource(Res.string.files_kept_offline_copies, kept)
+                            } else {
+                                UiText.Resource(
+                                    Res.string.files_removed_local_copies,
+                                    result.value.deletedCount
+                                )
+                            }
+                        )
+                    }
+                }
+                is AppResult.Failure -> report(result.error)
+            }
+        }
+    }
+
+    fun showInfoForSelection() {
+        val fileId = selection.value.singleOrNull() ?: return
+        viewModelScope.launch {
+            _infoTarget.value = fileRepository.getFile(fileId)
+            clearSelection()
+        }
+    }
+
+    fun dismissInfo() {
+        _infoTarget.value = null
     }
 
     fun cutSelected() {
