@@ -38,8 +38,25 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import com.drdisagree.teledrive.domain.model.CustomCommand
+import com.drdisagree.teledrive.domain.model.CustomCommands
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
+import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.presentation.keyboard.toChord
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.collectAsState
+import org.koin.compose.koinInject
+import com.drdisagree.teledrive.resources.keyboard_category_custom
+import com.drdisagree.teledrive.resources.keyboard_custom_add
+import com.drdisagree.teledrive.resources.keyboard_custom_delete
+import com.drdisagree.teledrive.resources.keyboard_custom_edit
+import com.drdisagree.teledrive.resources.keyboard_custom_empty
+import com.drdisagree.teledrive.resources.keyboard_custom_folder_hint
+import com.drdisagree.teledrive.resources.keyboard_custom_name
+import com.drdisagree.teledrive.resources.keyboard_custom_no_folder
+import com.drdisagree.teledrive.resources.keyboard_custom_operation
+import com.drdisagree.teledrive.resources.keyboard_custom_target_folder
 import com.drdisagree.teledrive.resources.keyboard_clear
 import com.drdisagree.teledrive.resources.transfers_resume
 import com.drdisagree.teledrive.resources.transfers_publish_now
@@ -1728,8 +1745,11 @@ private fun playbackLanguageOptions(noPreference: String): List<Pair<String, Str
 @Composable
 private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
-    val effective = remember(prefs.shortcutOverrides) {
-        ShortcutCatalog.effective(prefs.shortcutOverrides)
+    val customCommands = remember(prefs.customCommands) {
+        CustomCommands.decode(prefs.customCommands)
+    }
+    val effective = remember(prefs.shortcutOverrides, customCommands) {
+        ShortcutCatalog.effective(prefs.shortcutOverrides, customCommands)
     }
     val conflicts = remember(effective) { ShortcutCatalog.conflicts(effective) }
     val labels = mapOf(
@@ -1778,7 +1798,7 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
         ShortcutCatalog.TRANSFERS_CLEAR_FINISHED to
             stringResource(Res.string.transfers_clear_finished),
         ShortcutCatalog.TRANSFERS_PUBLISH_NOW to stringResource(Res.string.transfers_publish_now)
-    )
+    ) + customCommands.associate { it.id to it.name }
     var query by remember { mutableStateOf("") }
     var recordingId by remember { mutableStateOf<String?>(null) }
     val visible = ShortcutCatalog.commands.filter { command ->
@@ -1805,6 +1825,8 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
                             Res.string.keyboard_category_navigation
                         ShortcutCatalog.Category.TRANSFERS ->
                             Res.string.keyboard_category_transfers
+                        ShortcutCatalog.Category.CUSTOM ->
+                            Res.string.keyboard_category_custom
                     }
                 ),
                 style = MaterialTheme.typography.titleSmall,
@@ -1874,7 +1896,8 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
                                                         ShortcutCatalog.withRemovedBinding(
                                                             current.shortcutOverrides,
                                                             command.id,
-                                                            chord
+                                                            chord,
+                                                            customCommands
                                                         )
                                                     )
                                                 }
@@ -1911,7 +1934,8 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
                                                             ShortcutCatalog.withAddedBinding(
                                                                 current.shortcutOverrides,
                                                                 command.id,
-                                                                captured
+                                                                captured,
+                                                                customCommands
                                                             )
                                                         )
                                                     }
@@ -1956,10 +1980,399 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
             }
             Spacer(Modifier.height(8.dp))
         }
+        CustomCommandsSection(
+            viewModel = viewModel,
+            customCommands = customCommands,
+            operationLabels = labels,
+            effective = effective,
+            conflicts = conflicts,
+            query = query
+        )
         TextButton(
             onClick = { viewModel.update { it.copy(shortcutOverrides = "") } }
         ) { Text(stringResource(Res.string.keyboard_reset_all)) }
     }
+}
+
+/**
+ * Your commands (parity 287): create as many commands as you want —
+ * a name, one operation from the app's operation list, an optional
+ * target folder — then bind keys to each exactly like the built-in
+ * commands above. They also appear in the command palette.
+ */
+@Composable
+private fun CustomCommandsSection(
+    viewModel: SettingsViewModel,
+    customCommands: List<CustomCommand>,
+    operationLabels: Map<String, String>,
+    effective: Map<String, List<com.drdisagree.teledrive.domain.model.KeyChord>>,
+    conflicts: Map<com.drdisagree.teledrive.domain.model.KeyChord, List<String>>,
+    query: String
+) {
+    var editing by remember { mutableStateOf<CustomCommand?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var recordingId by remember { mutableStateOf<String?>(null) }
+    val visible = customCommands.filter { command ->
+        query.isBlank() || command.name.contains(query, ignoreCase = true)
+    }
+
+    Text(
+        text = stringResource(Res.string.keyboard_category_custom),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 6.dp)
+    )
+    if (visible.isEmpty()) {
+        Text(
+            text = stringResource(Res.string.keyboard_custom_empty),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
+    } else {
+        SettingsGroup {
+            visible.forEach { command ->
+                add {
+                    val chords = effective[command.id].orEmpty()
+                    val conflictNames = chords
+                        .flatMap { conflicts[it].orEmpty() }
+                        .filter { it != command.id }
+                        .distinct()
+                        .mapNotNull { operationLabels[it] }
+                    val recording = recordingId == command.id
+                    val focusRequester = remember(command.id) { FocusRequester() }
+                    LaunchedEffect(recording) {
+                        if (recording) focusRequester.requestFocus()
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = command.name,
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = buildString {
+                                append(operationLabels[command.operationId] ?: command.operationId)
+                                command.targetFolderName?.let { folder ->
+                                    append(" · ")
+                                    append(folder)
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (chords.isEmpty() && !recording) {
+                                Text(
+                                    text = stringResource(Res.string.keyboard_unassigned),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            chords.forEach { chord ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .border(
+                                            1.dp,
+                                            if (conflictNames.isNotEmpty()) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.outline
+                                            },
+                                            MaterialTheme.shapes.small
+                                        )
+                                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                                ) {
+                                    Text(
+                                        text = chord.display(),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.update { current ->
+                                                current.copy(
+                                                    shortcutOverrides =
+                                                    ShortcutCatalog.withRemovedBinding(
+                                                        current.shortcutOverrides,
+                                                        command.id,
+                                                        chord,
+                                                        customCommands
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close,
+                                            contentDescription =
+                                            stringResource(Res.string.keyboard_clear),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .focusRequester(focusRequester)
+                                    .focusable()
+                                    .onPreviewKeyEvent { event ->
+                                        if (!recording || event.type != KeyEventType.KeyDown) {
+                                            false
+                                        } else if (event.key == Key.Escape) {
+                                            recordingId = null
+                                            true
+                                        } else {
+                                            val captured = event.toChord()
+                                            if (captured == null) {
+                                                false
+                                            } else {
+                                                viewModel.update { current ->
+                                                    current.copy(
+                                                        shortcutOverrides =
+                                                        ShortcutCatalog.withAddedBinding(
+                                                            current.shortcutOverrides,
+                                                            command.id,
+                                                            captured,
+                                                            customCommands
+                                                        )
+                                                    )
+                                                }
+                                                recordingId = null
+                                                true
+                                            }
+                                        }
+                                    }
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        MaterialTheme.shapes.small
+                                    )
+                                    .clickable { recordingId = command.id }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (recording) {
+                                        stringResource(Res.string.keyboard_press_key)
+                                    } else {
+                                        "+ " + stringResource(Res.string.keyboard_add_binding)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { editing = command }) {
+                                Text(stringResource(Res.string.keyboard_custom_edit))
+                            }
+                            TextButton(onClick = {
+                                viewModel.update { current ->
+                                    current.copy(
+                                        customCommands = CustomCommands.encode(
+                                            customCommands.filterNot { it.id == command.id }
+                                        ),
+                                        shortcutOverrides = ShortcutCatalog.withBindings(
+                                            current.shortcutOverrides,
+                                            command.id,
+                                            emptyList(),
+                                            customCommands
+                                        )
+                                    )
+                                }
+                            }) {
+                                Text(stringResource(Res.string.keyboard_custom_delete))
+                            }
+                        }
+                        if (conflictNames.isNotEmpty()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(
+                                    Res.string.keyboard_conflict,
+                                    conflictNames.joinToString(", ")
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    OutlinedButton(onClick = { creating = true }) {
+        Text(stringResource(Res.string.keyboard_custom_add))
+    }
+    Spacer(Modifier.height(8.dp))
+
+    val dialogTarget = editing
+    if (creating || dialogTarget != null) {
+        CustomCommandDialog(
+            existing = dialogTarget,
+            operationLabels = operationLabels,
+            onDismiss = {
+                creating = false
+                editing = null
+            },
+            onSave = { name, operationId, folderId, folderName ->
+                viewModel.update { current ->
+                    val updated = if (dialogTarget == null) {
+                        customCommands + CustomCommand(
+                            id = CustomCommands.newId(customCommands),
+                            name = name,
+                            operationId = operationId,
+                            targetFolderId = folderId,
+                            targetFolderName = folderName
+                        )
+                    } else {
+                        customCommands.map { command ->
+                            if (command.id == dialogTarget.id) {
+                                command.copy(
+                                    name = name,
+                                    operationId = operationId,
+                                    targetFolderId = folderId,
+                                    targetFolderName = folderName
+                                )
+                            } else {
+                                command
+                            }
+                        }
+                    }
+                    current.copy(customCommands = CustomCommands.encode(updated))
+                }
+                creating = false
+                editing = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomCommandDialog(
+    existing: CustomCommand?,
+    operationLabels: Map<String, String>,
+    onDismiss: () -> Unit,
+    onSave: (name: String, operationId: String, folderId: String?, folderName: String?) -> Unit
+) {
+    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    var operationId by remember(existing?.id) {
+        mutableStateOf(existing?.operationId ?: ShortcutCatalog.NAV_FILES)
+    }
+    var folderId by remember(existing?.id) { mutableStateOf(existing?.targetFolderId) }
+    var folderName by remember(existing?.id) { mutableStateOf(existing?.targetFolderName) }
+    var operationMenuOpen by remember { mutableStateOf(false) }
+    var folderMenuOpen by remember { mutableStateOf(false) }
+    val fileRepository = koinInject<FileRepository>()
+    val folders by remember {
+        fileRepository.searchFolders("", showHidden = true, showArchived = true)
+    }.collectAsState(initial = emptyList())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.keyboard_custom_add)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(Res.string.keyboard_custom_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Box {
+                    OutlinedButton(
+                        onClick = { operationMenuOpen = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.keyboard_custom_operation) +
+                                ": " + (operationLabels[operationId] ?: operationId)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = operationMenuOpen,
+                        onDismissRequest = { operationMenuOpen = false }
+                    ) {
+                        ShortcutCatalog.commands.forEach { operation ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(operationLabels[operation.id] ?: operation.id)
+                                },
+                                onClick = {
+                                    operationId = operation.id
+                                    operationMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    OutlinedButton(
+                        onClick = { folderMenuOpen = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.keyboard_custom_target_folder) +
+                                ": " + (folderName
+                                    ?: stringResource(Res.string.keyboard_custom_no_folder))
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = folderMenuOpen,
+                        onDismissRequest = { folderMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(Res.string.keyboard_custom_no_folder))
+                            },
+                            onClick = {
+                                folderId = null
+                                folderName = null
+                                folderMenuOpen = false
+                            }
+                        )
+                        folders.forEach { folder ->
+                            DropdownMenuItem(
+                                text = { Text(folder.name) },
+                                onClick = {
+                                    folderId = folder.id
+                                    folderName = folder.name
+                                    folderMenuOpen = false
+                                }
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = stringResource(Res.string.keyboard_custom_folder_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(name.trim(), operationId, folderId, folderName) },
+                enabled = name.isNotBlank()
+            ) {
+                Text(stringResource(Res.string.common_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.common_cancel))
+            }
+        }
+    )
 }
 
 @Composable

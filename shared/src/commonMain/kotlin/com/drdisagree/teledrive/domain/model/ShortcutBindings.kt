@@ -88,7 +88,7 @@ object ShortcutCatalog {
     const val TRANSFERS_CLEAR_FINISHED = "transfers-clear-finished"
     const val TRANSFERS_PUBLISH_NOW = "transfers-publish-now"
 
-    enum class Category { GENERAL, NAVIGATION, TRANSFERS }
+    enum class Category { GENERAL, NAVIGATION, TRANSFERS, CUSTOM }
 
     data class Command(
         val id: String,
@@ -135,14 +135,26 @@ object ShortcutCatalog {
      * lines when present (possibly several, possibly none when
      * cleared), otherwise the single default.
      */
-    fun effective(overridesEncoded: String): Map<String, List<KeyChord>> {
-        val overrides = decodeOverrides(overridesEncoded)
-        return commands.associate { command ->
+    fun effective(
+        overridesEncoded: String,
+        customCommands: List<CustomCommand> = emptyList()
+    ): Map<String, List<KeyChord>> {
+        val overrides = decodeOverrides(
+            overridesEncoded,
+            knownIds = commands.map { it.id }.toSet() +
+                customCommands.map { it.id }
+        )
+        val builtIn = commands.associate { command ->
             command.id to if (command.id in overrides) {
                 overrides.getValue(command.id)
             } else {
                 listOfNotNull(command.default)
             }
+        }
+        // Custom commands start unassigned; their bindings ride the
+        // same override lines under their own ids.
+        return builtIn + customCommands.associate { custom ->
+            custom.id to overrides[custom.id].orEmpty()
         }
     }
 
@@ -162,30 +174,37 @@ object ShortcutCatalog {
     fun withAddedBinding(
         overridesEncoded: String,
         commandId: String,
-        chord: KeyChord
+        chord: KeyChord,
+        customCommands: List<CustomCommand> = emptyList()
     ): String {
-        val current = effective(overridesEncoded)[commandId].orEmpty()
+        val current = effective(overridesEncoded, customCommands)[commandId].orEmpty()
         if (chord in current) return overridesEncoded
-        return withBindings(overridesEncoded, commandId, current + chord)
+        return withBindings(overridesEncoded, commandId, current + chord, customCommands)
     }
 
     /** Removes [chord] from [commandId]'s bindings. */
     fun withRemovedBinding(
         overridesEncoded: String,
         commandId: String,
-        chord: KeyChord
+        chord: KeyChord,
+        customCommands: List<CustomCommand> = emptyList()
     ): String {
-        val current = effective(overridesEncoded)[commandId].orEmpty()
-        return withBindings(overridesEncoded, commandId, current - chord)
+        val current = effective(overridesEncoded, customCommands)[commandId].orEmpty()
+        return withBindings(overridesEncoded, commandId, current - chord, customCommands)
     }
 
     /** Replaces [commandId]'s bindings with exactly [chords] (empty clears it). */
     fun withBindings(
         overridesEncoded: String,
         commandId: String,
-        chords: List<KeyChord>
+        chords: List<KeyChord>,
+        customCommands: List<CustomCommand> = emptyList()
     ): String {
-        val overrides = decodeOverrides(overridesEncoded).toMutableMap()
+        val overrides = decodeOverrides(
+            overridesEncoded,
+            knownIds = commands.map { it.id }.toSet() +
+                customCommands.map { it.id }
+        ).toMutableMap()
         // Back to exactly the default needs no lines at all.
         if (chords == listOfNotNull(defaultFor(commandId))) overrides.remove(commandId)
         else overrides[commandId] = chords.distinct()
@@ -197,9 +216,12 @@ object ShortcutCatalog {
      * line was cleared (empty list); repeated lines are extra
      * bindings.
      */
-    fun decodeOverrides(encoded: String): Map<String, List<KeyChord>> {
+    fun decodeOverrides(
+        encoded: String,
+        knownIds: Set<String> = commands.map { it.id }.toSet()
+    ): Map<String, List<KeyChord>> {
         if (encoded.isBlank()) return emptyMap()
-        val known = commands.map { it.id }.toSet()
+        val known = knownIds
         val result = LinkedHashMap<String, MutableList<KeyChord>>()
         for (line in encoded.split('\n')) {
             val separator = line.indexOf('=')
@@ -220,4 +242,83 @@ object ShortcutCatalog {
             if (chords.isEmpty()) "$id="
             else chords.joinToString("\n") { "$id=${it.display()}" }
         }
+}
+
+/**
+ * A command Pranto defined himself (parity 287): his name for it, one
+ * operation from the app's operation list ([ShortcutCatalog.commands]
+ * ids), and an optional target folder the operation opens. As many as
+ * he wants; each binds keys through the same override lines as the
+ * built-in commands and appears in Keyboard settings and the palette.
+ */
+data class CustomCommand(
+    val id: String,
+    val name: String,
+    val operationId: String,
+    val targetFolderId: String? = null,
+    val targetFolderName: String? = null
+)
+
+/** Persistence codec for [CustomCommand]s in one preferences string. */
+object CustomCommands {
+
+    const val ID_PREFIX = "custom-"
+
+    fun newId(existing: List<CustomCommand>): String {
+        var candidate: String
+        do {
+            candidate = ID_PREFIX + kotlin.random.Random.nextLong()
+                .toString(36).removePrefix("-")
+        } while (existing.any { it.id == candidate })
+        return candidate
+    }
+
+    fun decode(encoded: String): List<CustomCommand> {
+        if (encoded.isBlank()) return emptyList()
+        val knownOperations = ShortcutCatalog.commands.map { it.id }.toSet()
+        return encoded.split('\n').mapNotNull { line ->
+            val fields = line.split('\t')
+            if (fields.size < 3) return@mapNotNull null
+            val id = unescape(fields[0])
+            val name = unescape(fields[1])
+            val operationId = unescape(fields[2])
+            if (!id.startsWith(ID_PREFIX) || name.isBlank() ||
+                operationId !in knownOperations
+            ) {
+                return@mapNotNull null
+            }
+            CustomCommand(
+                id = id,
+                name = name,
+                operationId = operationId,
+                targetFolderId = fields.getOrNull(3)?.let(::unescape)
+                    ?.takeIf { it.isNotEmpty() },
+                targetFolderName = fields.getOrNull(4)?.let(::unescape)
+                    ?.takeIf { it.isNotEmpty() }
+            )
+        }.distinctBy { it.id }
+    }
+
+    fun encode(commands: List<CustomCommand>): String =
+        commands.joinToString("\n") { command ->
+            listOf(
+                command.id,
+                command.name,
+                command.operationId,
+                command.targetFolderId.orEmpty(),
+                command.targetFolderName.orEmpty()
+            ).joinToString("\t") { escape(it) }
+        }
+
+    private fun escape(value: String): String = value
+        .replace("%", "%25")
+        .replace("\t", "%09")
+        .replace("\n", "%0A")
+        .replace("\r", "%0D")
+
+    private fun unescape(value: String): String = value
+        .replace("%09", "\t")
+        .replace("%0A", "\n")
+        .replace("%0D", "\r")
+        .replace("%25", "%")
 }

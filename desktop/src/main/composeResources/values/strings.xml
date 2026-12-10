@@ -60,6 +60,9 @@
 
     <!-- Archive browser -->
     <string name="archive_entries_count">%1$d entries</string>
+    <string name="archive_packed_summary">%1$s packed from %2$s</string>
+    <string name="archive_packed_summary_saved">%1$s packed from %2$s \u00b7 %3$d%% smaller</string>
+    <string name="archive_remote_browsing_note">Browsing online: only the listing and the entries you open are downloaded, not the whole archive.</string>
     <string name="archive_extract_all">Extract all</string>
     <string name="archive_extract_selected">Extract selected (%1$d)</string>
     <string name="archive_extract_entry">Extract this entry</string>
@@ -272,6 +275,12 @@
     <string name="player_seek_step">Seek step (the −/+ buttons and J/L keys)</string>
     <string name="player_seconds_value">%1$ds</string>
     <string name="player_sleep_timer">Sleep timer</string>
+    <string name="player_sleep_end_of_track">End of track</string>
+    <string name="player_sleep_end_of_video">End of video</string>
+    <string name="player_resumed_at">Resumed at %1$s</string>
+    <string name="player_restart">Restart</string>
+    <string name="player_background_video">Playing in background</string>
+    <string name="player_stop_background">Stop</string>
     <string name="player_minutes_value">%1$dm</string>
     <string name="player_background_playback">Background playback</string>
     <string name="player_decoder_status">Decoder: %1$s · %2$s</string>

@@ -33,6 +33,32 @@ sealed interface PreviewContent {
 
     data class Archive(val entries: List<ArchiveEntry>, val format: String) : PreviewContent
 
+    /** An APK: its true icon (adaptive layers composited on desktop)
+     *  plus the basic facts its manifest declares. Any field may be
+     *  missing on a stripped or unusual package. */
+    data class Apk(
+        val iconBytes: ByteArray?,
+        val label: String?,
+        val packageName: String?,
+        val versionName: String?,
+        val versionCode: Long?,
+        val minSdk: Int?,
+        val targetSdk: Int?
+    ) : PreviewContent {
+        override fun equals(other: Any?): Boolean =
+            other is Apk && label == other.label && packageName == other.packageName &&
+                versionName == other.versionName && versionCode == other.versionCode &&
+                minSdk == other.minSdk && targetSdk == other.targetSdk &&
+                iconBytes.contentEquals(other.iconBytes)
+
+        override fun hashCode(): Int {
+            var result = iconBytes.contentHashCode()
+            result = 31 * result + (packageName?.hashCode() ?: 0)
+            result = 31 * result + (versionCode?.hashCode() ?: 0)
+            return result
+        }
+    }
+
     data class RequiresDownload(val sizeBytes: Long) : PreviewContent
 
     data class Unsupported(val reasonRes: StringResource) : PreviewContent

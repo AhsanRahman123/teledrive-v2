@@ -135,6 +135,10 @@ import com.drdisagree.teledrive.resources.folder_count
 import com.drdisagree.teledrive.resources.item_count
 import com.drdisagree.teledrive.resources.note_edit_action
 import com.drdisagree.teledrive.resources.preview_add_favorites
+import com.drdisagree.teledrive.resources.preview_apk_min_sdk
+import com.drdisagree.teledrive.resources.preview_apk_package
+import com.drdisagree.teledrive.resources.preview_apk_target_sdk
+import com.drdisagree.teledrive.resources.preview_apk_version
 import com.drdisagree.teledrive.resources.preview_archive
 import com.drdisagree.teledrive.resources.preview_archive_format_title
 import com.drdisagree.teledrive.resources.preview_archive_packed_summary
@@ -645,6 +649,61 @@ private fun PreviewPage(
                 Text(
                     text = stringResource(Res.string.preview_truncated_download_view),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        is PreviewContent.Apk -> Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(previewContentPadding()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            content.iconBytes?.let { icon ->
+                ZoomableImage(
+                    model = icon,
+                    contentDescription = content.label ?: file.name,
+                    onTap = onToggleChrome,
+                    modifier = Modifier.size(128.dp)
+                )
+            }
+            Text(
+                text = content.label ?: file.name,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center
+            )
+            content.packageName?.let { packageName ->
+                Text(
+                    text = stringResource(Res.string.preview_apk_package, packageName),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            val version = listOfNotNull(
+                content.versionName,
+                content.versionCode?.let { "($it)" }
+            ).joinToString(" ")
+            if (version.isNotBlank()) {
+                Text(
+                    text = stringResource(Res.string.preview_apk_version, version),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            content.minSdk?.let { minSdk ->
+                Text(
+                    text = stringResource(Res.string.preview_apk_min_sdk, minSdk),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            content.targetSdk?.let { targetSdk ->
+                Text(
+                    text = stringResource(Res.string.preview_apk_target_sdk, targetSdk),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

@@ -53,6 +53,7 @@ import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
 import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
+import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
@@ -276,7 +277,12 @@ fun main() {
                     // Background audio (Phase 5B): the mini player is
                     // how a song playing behind the app is reached
                     // again; it renders only while a session exists.
-                    MiniAudioPlayer(modifier = Modifier.align(Alignment.BottomCenter))
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    ) {
+                        MiniVideoPlayer()
+                        MiniAudioPlayer()
+                    }
                 }
             }
         }

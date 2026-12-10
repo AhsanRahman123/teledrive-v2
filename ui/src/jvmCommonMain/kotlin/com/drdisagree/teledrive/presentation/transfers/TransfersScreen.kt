@@ -2,7 +2,7 @@ package com.drdisagree.teledrive.presentation.transfers
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -88,6 +88,7 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
+import com.drdisagree.teledrive.presentation.platform.LocalFileOpener
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
@@ -147,7 +148,11 @@ import com.drdisagree.teledrive.resources.transfers_move_to_top
 import com.drdisagree.teledrive.resources.transfers_no_match
 import com.drdisagree.teledrive.resources.transfers_no_recent_progress
 import com.drdisagree.teledrive.resources.transfers_no_transfers
+import com.drdisagree.teledrive.resources.transfers_open_default
 import com.drdisagree.teledrive.resources.transfers_open_in_app
+import com.drdisagree.teledrive.resources.transfers_open_with
+import com.drdisagree.teledrive.resources.transfers_queue_position
+import com.drdisagree.teledrive.resources.transfers_transferred_of
 import com.drdisagree.teledrive.resources.transfers_pause
 import com.drdisagree.teledrive.resources.transfers_publish_now
 import com.drdisagree.teledrive.resources.transfers_publish_waiting
@@ -193,6 +198,7 @@ fun TransfersScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
     val fileRevealer = LocalFileRevealer.current
+    val fileOpener = LocalFileOpener.current
     var confirmClearFinished by remember { mutableStateOf(false) }
     var confirmCancelAll by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -407,75 +413,94 @@ fun TransfersScreen(
         val itemModifier: (TransferTask) -> Modifier = { transfer ->
             Modifier.keyboardCollectionItem(keyboard, rows.indexOf(transfer))
         }
-        val activeIncomingIds = visibleActive
-            .filter { it.type.isIncoming }
-            .map { it.id }
-        val dragModifier: (TransferTask) -> Modifier = { transfer ->
-            val canDrag = transfer.type.isIncoming &&
-                    (transfer.state == TransferState.RUNNING ||
-                            transfer.state == TransferState.QUEUED)
+        // Queue position (parity 207): claim order is priority then
+        // age, per direction; only waiting rows carry a position.
+        val queuePositions: Map<String, Int> = buildMap {
+            listOf(true, false).forEach { incoming ->
+                state.active
+                    .filter { it.type.isIncoming == incoming && it.state == TransferState.QUEUED }
+                    .sortedWith(
+                        compareByDescending<TransferTask> { it.priority }
+                            .thenBy { it.createdAt }
+                    )
+                    .forEachIndexed { index, transfer -> put(transfer.id, index + 1) }
+            }
+        }
+        // Mouse drag on the handle (parity 210), uploads and downloads
+        // alike; the row itself keeps its click. Reorder stays inside
+        // the dragged transfer's own direction queue.
+        val dragHandleModifier: (TransferTask) -> Modifier = { transfer ->
+            val canDrag = transfer.state == TransferState.RUNNING ||
+                transfer.state == TransferState.QUEUED
             if (canDrag) {
-                Modifier
-                    .graphicsLayer {
-                        translationY = if (draggedTransferId == transfer.id) draggedOffsetY else 0f
-                    }
-                    .pointerInput(transfer.id, activeIncomingIds) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = {
-                                draggedTransferId = transfer.id
-                                draggedOffsetY = 0f
-                            },
-                            onDragEnd = {
-                                val items = listState.layoutInfo.visibleItemsInfo
-                                val draggedInfo = items.firstOrNull {
-                                    it.key == "active-${transfer.id}"
-                                }
-                                val draggedCenter = draggedInfo?.let {
-                                    it.offset + it.size / 2 + draggedOffsetY
-                                }
-                                val targetId = if (draggedCenter != null) {
-                                    items.asSequence()
-                                        .filter { info ->
-                                            val key = info.key.toString()
-                                            key.startsWith("active-") &&
-                                                    key.removePrefix("active-") in activeIncomingIds
-                                        }
-                                        .minByOrNull { info ->
-                                            abs(draggedCenter - (info.offset + info.size / 2))
-                                        }
-                                        ?.key
-                                        ?.toString()
-                                        ?.removePrefix("active-")
-                                } else {
-                                    null
-                                }
-                                val reordered = activeIncomingIds.toMutableList()
-                                val fromIndex = reordered.indexOf(transfer.id)
-                                val toIndex = targetId?.let(reordered::indexOf) ?: -1
-                                if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
-                                    val moved = reordered.removeAt(fromIndex)
-                                    reordered.add(toIndex, moved)
-                                    // Manual order becomes the active sort after a drop.
-                                    viewModel.setSortOrder("PRIORITY")
-                                    viewModel.reorderDownloads(reordered)
-                                }
-                                draggedTransferId = null
-                                draggedOffsetY = 0f
-                            },
-                            onDragCancel = {
-                                draggedTransferId = null
-                                draggedOffsetY = 0f
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                if (draggedTransferId == transfer.id) {
-                                    draggedOffsetY += dragAmount.y
-                                }
+                val directionIds = visibleActive
+                    .filter { it.type.isIncoming == transfer.type.isIncoming }
+                    .map { it.id }
+                Modifier.pointerInput(transfer.id, directionIds) {
+                    detectDragGestures(
+                        onDragStart = {
+                            draggedTransferId = transfer.id
+                            draggedOffsetY = 0f
+                        },
+                        onDragEnd = {
+                            val items = listState.layoutInfo.visibleItemsInfo
+                            val draggedInfo = items.firstOrNull {
+                                it.key == "active-${transfer.id}"
                             }
-                        )
-                    }
+                            val draggedCenter = draggedInfo?.let {
+                                it.offset + it.size / 2 + draggedOffsetY
+                            }
+                            val targetId = if (draggedCenter != null) {
+                                items.asSequence()
+                                    .filter { info ->
+                                        val key = info.key.toString()
+                                        key.startsWith("active-") &&
+                                            key.removePrefix("active-") in directionIds
+                                    }
+                                    .minByOrNull { info ->
+                                        abs(draggedCenter - (info.offset + info.size / 2))
+                                    }
+                                    ?.key
+                                    ?.toString()
+                                    ?.removePrefix("active-")
+                            } else {
+                                null
+                            }
+                            val reordered = directionIds.toMutableList()
+                            val fromIndex = reordered.indexOf(transfer.id)
+                            val toIndex = targetId?.let(reordered::indexOf) ?: -1
+                            if (fromIndex >= 0 && toIndex >= 0 && fromIndex != toIndex) {
+                                val moved = reordered.removeAt(fromIndex)
+                                reordered.add(toIndex, moved)
+                                // Manual order becomes the active sort after a drop.
+                                viewModel.setSortOrder("PRIORITY")
+                                viewModel.reorderTransfers(
+                                    reordered,
+                                    incoming = transfer.type.isIncoming
+                                )
+                            }
+                            draggedTransferId = null
+                            draggedOffsetY = 0f
+                        },
+                        onDragCancel = {
+                            draggedTransferId = null
+                            draggedOffsetY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            if (draggedTransferId == transfer.id) {
+                                draggedOffsetY += dragAmount.y
+                            }
+                        }
+                    )
+                }
             } else {
                 Modifier
+            }
+        }
+        val dragRowModifier: (TransferTask) -> Modifier = { transfer ->
+            Modifier.graphicsLayer {
+                translationY = if (draggedTransferId == transfer.id) draggedOffsetY else 0f
             }
         }
         val actionsFocusable: (TransferTask) -> Boolean = { transfer ->
@@ -724,15 +749,15 @@ fun TransfersScreen(
                     onPrimary = { viewModel.pause(transfer.id) },
                     onCancel = { viewModel.cancel(transfer.id) },
                     onPriorityChange = { viewModel.setPriority(transfer.id, it) },
-                    onMoveToTop = if (transfer.type.isIncoming) {
-                        { viewModel.moveDownloadToTop(transfer.id) }
-                    } else null,
-                    dragEnabled = transfer.type.isIncoming,
+                    onMoveToTop = { viewModel.moveTransferToTop(transfer.id) },
+                    dragEnabled = true,
+                    dragHandleModifier = dragHandleModifier(transfer),
+                    queuePosition = queuePositions[transfer.id],
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
                     actionsFocusable = actionsFocusable(transfer),
-                    modifier = itemModifier(transfer).then(dragModifier(transfer))
+                    modifier = itemModifier(transfer).then(dragRowModifier(transfer))
                 )
             }
             section("paused", pausedTitle, visiblePaused, pausedTotal) { transfer ->
@@ -744,9 +769,8 @@ fun TransfersScreen(
                     onPrimary = { viewModel.resume(transfer.id) },
                     onCancel = { viewModel.cancel(transfer.id) },
                     onPriorityChange = { viewModel.setPriority(transfer.id, it) },
-                    onMoveToTop = if (transfer.type.isIncoming) {
-                        { viewModel.moveDownloadToTop(transfer.id) }
-                    } else null,
+                    onMoveToTop = { viewModel.moveTransferToTop(transfer.id) },
+                    queuePosition = queuePositions[transfer.id],
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
@@ -778,6 +802,12 @@ fun TransfersScreen(
                     onShowInFolder = transfer.localPath
                         ?.takeIf { fileRevealer != null }
                         ?.let { path -> { fileRevealer?.reveal(path) } },
+                    onOpenWith = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openWith(path) } },
+                    onOpenDefault = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openDefault(path) } },
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
@@ -1060,8 +1090,12 @@ private fun TransferRow(
     onPriorityChange: ((Int) -> Unit)? = null,
     onMoveToTop: (() -> Unit)? = null,
     dragEnabled: Boolean = false,
+    dragHandleModifier: Modifier = Modifier,
+    queuePosition: Int? = null,
     onOpenInApp: (() -> Unit)? = null,
     onShowInFolder: (() -> Unit)? = null,
+    onOpenWith: (() -> Unit)? = null,
+    onOpenDefault: (() -> Unit)? = null,
     selected: Boolean = false,
     onSelect: ((Boolean) -> Unit)? = null,
     onDetails: (() -> Unit)? = null,
@@ -1072,7 +1106,8 @@ private fun TransferRow(
     val actions = Modifier.focusProperties { canFocus = actionsFocusable }
     var showRowMenu by remember { mutableStateOf(false) }
     val hasRowMenu = onPriorityChange != null || onMoveToTop != null ||
-        onOpenInApp != null || onShowInFolder != null || onDetails != null
+        onOpenInApp != null || onShowInFolder != null || onOpenWith != null ||
+        onOpenDefault != null || onDetails != null
     Card(
         shape = MaterialTheme.shapes.large,
         modifier = modifier
@@ -1109,12 +1144,17 @@ private fun TransferRow(
                     )
                 }
                 if (dragEnabled) {
-                    Icon(
-                        Icons.Filled.DragHandle,
-                        contentDescription = stringResource(Res.string.transfers_drag_reorder),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = dragHandleModifier.size(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.DragHandle,
+                            contentDescription = stringResource(Res.string.transfers_drag_reorder),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     Spacer(Modifier.width(4.dp))
                 }
                 TransferThumbnail(transfer = transfer)
@@ -1126,6 +1166,21 @@ private fun TransferRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val queuePositionText = queuePosition?.let {
+                        stringResource(Res.string.transfers_queue_position, it)
+                    }
+                    val transferredText = if (transfer.state == TransferState.RUNNING ||
+                        transfer.state == TransferState.PAUSED ||
+                        transfer.state == TransferState.QUEUED
+                    ) {
+                        stringResource(
+                            Res.string.transfers_transferred_of,
+                            Formatters.bytes(transfer.transferredBytes),
+                            Formatters.bytes(transfer.sizeBytes)
+                        )
+                    } else {
+                        null
+                    }
                     Text(
                         text = buildString {
                             append(transferTypeLabel(transfer.type))
@@ -1133,6 +1188,14 @@ private fun TransferRow(
                             append(Formatters.bytes(transfer.sizeBytes))
                             append(" · ")
                             append(transferStateLabel(transfer, speedClock))
+                            queuePositionText?.let {
+                                append(" · ")
+                                append(it)
+                            }
+                            transferredText?.let {
+                                append(" · ")
+                                append(it)
+                            }
                             transfer.errorMessage?.let {
                                 append(" · ")
                                 append(it)
@@ -1171,9 +1234,7 @@ private fun TransferRow(
                         Icon(Icons.Filled.Cancel, contentDescription = cancelLabel)
                     }
                 }
-                if (onPriorityChange != null || onMoveToTop != null ||
-                    onOpenInApp != null || onShowInFolder != null || onDetails != null
-                ) {
+                if (hasRowMenu) {
                     Box {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.transfers_actions),
@@ -1214,6 +1275,34 @@ private fun TransferRow(
                                     onClick = {
                                         showRowMenu = false
                                         reveal()
+                                    }
+                                )
+                            }
+                            onOpenWith?.let { openWith ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(stringResource(Res.string.transfers_open_with))
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showRowMenu = false
+                                        openWith()
+                                    }
+                                )
+                            }
+                            onOpenDefault?.let { openDefault ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(stringResource(Res.string.transfers_open_default))
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showRowMenu = false
+                                        openDefault()
                                     }
                                 )
                             }
@@ -1297,7 +1386,12 @@ private fun TransferRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = Formatters.percent(transfer.progress),
+                        text = Formatters.percent(transfer.progress) + " · " +
+                            stringResource(
+                                Res.string.transfers_transferred_of,
+                                Formatters.bytes(transfer.transferredBytes),
+                                Formatters.bytes(transfer.sizeBytes)
+                            ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

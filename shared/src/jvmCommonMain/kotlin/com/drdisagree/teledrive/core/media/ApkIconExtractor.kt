@@ -31,13 +31,27 @@ object ApkIconExtractor {
                 if (!isImage) continue
 
                 val priority = when {
-                    name.contains("ic_launcher") -> 100
+                    name.contains("ic_launcher_foreground") -> 90
+                    name.contains("ic_launcher") && !name.contains("round") -> 100
+                    name.contains("ic_launcher") -> 80
                     name.contains("app_icon") -> 50
                     name.contains("icon") -> 20
                     name.contains("res/mipmap") || name.contains("res/drawable") -> 10
                     else -> 1
                 }
-                val score = priority * 1_000_000L + entry.size
+                // Density breaks ties inside one priority band: the
+                // xxxhdpi copy is the sharp one, not the mdpi one.
+                val density = when {
+                    name.contains("xxxhdpi") -> 640
+                    name.contains("xxhdpi") -> 480
+                    name.contains("xhdpi") -> 320
+                    name.contains("hdpi") -> 240
+                    name.contains("mdpi") -> 160
+                    name.contains("ldpi") -> 120
+                    else -> 0
+                }
+                val score = priority * 10_000_000L + density * 10_000L +
+                    entry.size.coerceAtMost(9_999L)
                 if (score > maxScore) {
                     maxScore = score
                     bestEntry = entry

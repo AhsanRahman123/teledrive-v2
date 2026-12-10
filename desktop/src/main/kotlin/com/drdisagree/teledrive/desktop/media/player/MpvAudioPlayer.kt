@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -90,7 +91,13 @@ import com.drdisagree.teledrive.desktop.resources.player_queue
 import com.drdisagree.teledrive.desktop.resources.player_quick_karaoke
 import com.drdisagree.teledrive.desktop.resources.player_rate_value
 import com.drdisagree.teledrive.desktop.resources.player_remove_from_queue
+import com.drdisagree.teledrive.desktop.resources.player_off
+import com.drdisagree.teledrive.desktop.resources.player_minutes_value
 import com.drdisagree.teledrive.desktop.resources.player_repeat
+import com.drdisagree.teledrive.desktop.resources.player_restart
+import com.drdisagree.teledrive.desktop.resources.player_resumed_at
+import com.drdisagree.teledrive.desktop.resources.player_sleep_end_of_track
+import com.drdisagree.teledrive.desktop.resources.player_sleep_timer
 import com.drdisagree.teledrive.desktop.resources.player_save
 import com.drdisagree.teledrive.desktop.resources.player_save_queue
 import com.drdisagree.teledrive.desktop.resources.player_save_sound_as
@@ -283,6 +290,7 @@ internal fun MpvAudioPlayer(
     var volumeUi by remember { mutableIntStateOf(100) }
     var volumeTouched by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     LaunchedEffect(engineState.volume) { if (!volumeTouched) volumeUi = engineState.volume }
@@ -328,6 +336,26 @@ internal fun MpvAudioPlayer(
                         volumeUi = next; volumeTouched = true; service.setVolume(next); true
                     }
                     Key.M -> { service.setMuted(!engineState.muted); true }
+                    Key.J -> { service.seekBy(-seekStepMs); true }
+                    Key.L -> { service.seekBy(seekStepMs); true }
+                    Key.Plus, Key.Equals, Key.NumPadAdd -> {
+                        val next = (volumeUi + 5).coerceAtMost(200)
+                        volumeUi = next; volumeTouched = true; service.setVolume(next); true
+                    }
+                    Key.Minus, Key.NumPadSubtract -> {
+                        val next = (volumeUi - 5).coerceAtLeast(0)
+                        volumeUi = next; volumeTouched = true; service.setVolume(next); true
+                    }
+                    Key.LeftBracket -> {
+                        service.setRate((engineState.rate / 1.1f).coerceAtLeast(0.25f)); true
+                    }
+                    Key.RightBracket -> {
+                        service.setRate((engineState.rate * 1.1f).coerceAtMost(3f)); true
+                    }
+                    Key.MediaPlayPause -> { togglePlay(); true }
+                    Key.MediaNext -> { service.next(); true }
+                    Key.MediaPrevious -> { service.previous(); true }
+                    Key.MediaStop -> { service.stop(); true }
                     else -> false
                 }
             }
@@ -457,6 +485,33 @@ internal fun MpvAudioPlayer(
         }
 
         // -- Transport bar. --
+        session.resumedPositionMs?.let { resumedAt ->
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = stringResource(
+                        Res.string.player_resumed_at,
+                        Formatters.duration(resumedAt)
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { service.restartCurrent() }) {
+                    Text(stringResource(Res.string.player_restart))
+                }
+                IconButton(onClick = { service.dismissResumeNotice() }) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(Res.string.player_restart)
+                    )
+                }
+            }
+        }
         Column(
             modifier = Modifier.fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
@@ -574,6 +629,47 @@ internal fun MpvAudioPlayer(
                             DropdownMenuItem(
                                 text = { Text(stringResource(Res.string.player_rate_value, value)) },
                                 onClick = { showSpeed = false; service.setRate(value) }
+                            )
+                        }
+                    }
+                }
+                Box {
+                    IconButton(onClick = { showSleep = true }) {
+                        Icon(
+                            Icons.Filled.Bedtime,
+                            contentDescription = stringResource(Res.string.player_sleep_timer),
+                            tint = if (session.sleepTimer != SleepTimer.Off) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showSleep,
+                        onDismissRequest = { showSleep = false }
+                    ) {
+                        SleepTimer.CHOICES.forEach { choice ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        when (choice) {
+                                            SleepTimer.Off ->
+                                                stringResource(Res.string.player_off)
+                                            is SleepTimer.Minutes -> stringResource(
+                                                Res.string.player_minutes_value,
+                                                choice.minutes
+                                            )
+                                            SleepTimer.EndOfTrack -> stringResource(
+                                                Res.string.player_sleep_end_of_track
+                                            )
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    showSleep = false
+                                    service.setSleepTimer(choice)
+                                }
                             )
                         }
                     }

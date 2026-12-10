@@ -56,5 +56,11 @@ interface TransferRepository {
 
     suspend fun moveDownloadToTop(id: String) = Unit
 
+    /** Persist a drag-reordered queue (ids in the new claim order), either direction. */
+    suspend fun reorderTransfers(orderedIds: List<String>, incoming: Boolean) = Unit
+
+    /** Move one queued/running transfer to the front of its direction's queue. */
+    suspend fun moveTransferToTop(id: String) = Unit
+
     suspend fun recoverOrphanedTransfers()
 }

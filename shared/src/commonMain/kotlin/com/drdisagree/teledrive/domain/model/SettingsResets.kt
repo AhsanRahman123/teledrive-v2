@@ -84,7 +84,8 @@ object SettingsResets {
             )
 
             ResettableSettingsPage.KEYBOARD -> prefs.copy(
-                shortcutOverrides = defaults.shortcutOverrides
+                shortcutOverrides = defaults.shortcutOverrides,
+                customCommands = defaults.customCommands
             )
         }
 

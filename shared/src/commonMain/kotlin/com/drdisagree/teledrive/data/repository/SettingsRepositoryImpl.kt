@@ -214,6 +214,8 @@ class SettingsRepositoryImpl(
                 ?: defaults.folderViewMemory,
             shortcutOverrides = this[PreferenceKeys.SHORTCUT_OVERRIDES]
                 ?: defaults.shortcutOverrides,
+            customCommands = this[PreferenceKeys.CUSTOM_COMMANDS]
+                ?: defaults.customCommands,
             shellSession = this[PreferenceKeys.SHELL_SESSION]
                 ?: defaults.shellSession,
             favoritePresentation = this[PreferenceKeys.FAVORITE_PRESENTATION]
@@ -294,6 +296,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.USE_NATIVE_FILE_PICKER] = prefs.useNativeFilePicker
         this[PreferenceKeys.FOLDER_VIEW_MEMORY] = prefs.folderViewMemory
         this[PreferenceKeys.SHORTCUT_OVERRIDES] = prefs.shortcutOverrides
+        this[PreferenceKeys.CUSTOM_COMMANDS] = prefs.customCommands
         this[PreferenceKeys.SHELL_SESSION] = prefs.shellSession
         this[PreferenceKeys.FAVORITE_PRESENTATION] = prefs.favoritePresentation
         this[PreferenceKeys.CONTEXT_MENU_CONFIG] = prefs.contextMenuConfig

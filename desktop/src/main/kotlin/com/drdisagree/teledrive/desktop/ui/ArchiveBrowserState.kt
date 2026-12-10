@@ -12,7 +12,9 @@ import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
 import com.drdisagree.teledrive.desktop.archive.ArchiveGuard
 import com.drdisagree.teledrive.desktop.archive.ArchiveReader
 import com.drdisagree.teledrive.desktop.archive.CorruptArchiveException
+import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.desktop.archive.PasswordRequiredException
+import com.drdisagree.teledrive.desktop.archive.RemoteZipReader
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
 import java.io.File
@@ -55,6 +57,32 @@ internal fun sortArchiveEntries(
     return if (ascending) sorted else sorted.reversed()
 }
 
+/** Packed vs unpacked totals for the header summary (parity 187). */
+internal data class ArchivePackedSummary(
+    val packedBytes: Long,
+    val unpackedBytes: Long,
+    /** Percent smaller packed is than unpacked; null when it is not smaller. */
+    val savedPercent: Int?
+)
+
+/**
+ * Sums the readers' per-entry packed sizes. Null when no reader
+ * reported a packed size (plain tar), so the header stays silent
+ * instead of inventing a number.
+ */
+internal fun archivePackedSummary(entries: List<ArchiveEntryInfo>): ArchivePackedSummary? {
+    val files = entries.filter { !it.isDirectory }
+    val packed = files.sumOf { it.compressedBytes.coerceAtLeast(0L) }
+    if (packed <= 0L) return null
+    val unpacked = files.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    val saved = if (unpacked > packed) {
+        ((unpacked - packed) * 100L / unpacked).toInt()
+    } else {
+        null
+    }
+    return ArchivePackedSummary(packed, unpacked, saved)
+}
+
 /** One row of the archive's virtual folder: a folder to walk into, or an entry. */
 sealed interface ArchiveRow {
     data class Folder(val name: String, val path: String) : ArchiveRow
@@ -72,8 +100,16 @@ class ArchiveBrowserState(
     val archivePath: String,
     private val tempRoot: File,
     private val queue: ArchiveExtractionQueue,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    /**
+     * Remote ZIP browsing (parity 188): when set, the listing and
+     * entry bytes come from this ranged source instead of a local
+     * file — the whole archive is never downloaded to look inside.
+     * The factory is called once, on first load.
+     */
+    private val remoteSourceFactory: (() -> MediaByteSource)? = null
 ) {
+    val isRemote: Boolean get() = remoteSourceFactory != null
     var loadState by mutableStateOf<ArchiveLoadState>(ArchiveLoadState.Loading)
         private set
 
@@ -114,6 +150,7 @@ class ArchiveBrowserState(
 
     private var password: String? = null
     private var reader: ArchiveReader? = null
+    private var remoteReader: RemoteZipReader? = null
     private var afterPassword: (() -> Unit)? = null
     private var started = false
 
@@ -148,6 +185,10 @@ class ArchiveBrowserState(
 
     private fun load(after: (() -> Unit)? = null) {
         loadState = ArchiveLoadState.Loading
+        if (isRemote) {
+            loadRemote(after)
+            return
+        }
         val pw = password
         scope.launch {
             val opened = withContext(Dispatchers.IO) {
@@ -176,6 +217,34 @@ class ArchiveBrowserState(
 
                         else -> ArchiveLoadState.Failed(
                             failure.message ?: "This archive could not be opened",
+                            unsupported = false
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun loadRemote(after: (() -> Unit)? = null) {
+        val factory = remoteSourceFactory ?: return
+        scope.launch {
+            val listed = runCatching {
+                val active = remoteReader ?: RemoteZipReader(factory()).also {
+                    remoteReader = it
+                }
+                withContext(Dispatchers.IO) { active.list() }
+            }
+            listed.fold(
+                onSuccess = { entries ->
+                    loadState = ArchiveLoadState.Ready(ArchiveFormat.ZIP, entries)
+                    after?.invoke()
+                },
+                onFailure = { failure ->
+                    loadState = when (failure) {
+                        is UnsupportedArchiveException ->
+                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
+                        else -> ArchiveLoadState.Failed(
+                            failure.message ?: "This archive could not be opened online",
                             unsupported = false
                         )
                     }
@@ -256,6 +325,10 @@ class ArchiveBrowserState(
     /** Extract [paths] (null = every file entry) into [destination] as a queued job. */
     fun extract(paths: List<String>?, destination: File, archiveLabel: String) {
         val ready = loadState as? ArchiveLoadState.Ready ?: return
+        if (isRemote) {
+            extractRemote(paths, destination, ready)
+            return
+        }
         val needsPassword = paths?.any { path ->
             ready.entries.firstOrNull { it.path == path }?.encrypted == true
         } ?: ready.entries.any { it.encrypted }
@@ -277,6 +350,41 @@ class ArchiveBrowserState(
         clearSelection()
     }
 
+    /**
+     * Remote extraction fetches each chosen entry's bytes only; it
+     * runs here instead of the local job queue, which needs a file.
+     */
+    private fun extractRemote(
+        paths: List<String>?,
+        destination: File,
+        ready: ArchiveLoadState.Ready
+    ) {
+        val active = remoteReader ?: return
+        val wanted = ready.entries.filter {
+            !it.isDirectory && (paths == null || it.path in paths)
+        }
+        clearSelection()
+        openingEntry = wanted.firstOrNull()?.path
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = destination.canonicalFile
+                    for (entry in wanted) {
+                        val dest = File(destination, entry.path)
+                        require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
+                            "Entry path escapes the destination"
+                        }
+                        active.extract(entry.path, dest)
+                    }
+                }
+            }
+            openingEntry = null
+            result.onFailure { failure ->
+                openError = failure.message ?: "The entries could not be extracted"
+            }
+        }
+    }
+
     // ---- opening one entry into its viewer --------------------------------
 
     /**
@@ -290,7 +398,9 @@ class ArchiveBrowserState(
             passwordPromptVisible = true
             return
         }
-        val activeReader = reader ?: return
+        val activeReader = reader
+        val activeRemote = remoteReader
+        if (activeReader == null && activeRemote == null) return
         openingEntry = entry.path
         openError = null
         scope.launch {
@@ -301,7 +411,11 @@ class ArchiveBrowserState(
                     require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
                         "Entry path escapes the preview area"
                     }
-                    activeReader.extract(entry.path, dest)
+                    if (activeRemote != null) {
+                        activeRemote.extract(entry.path, dest)
+                    } else {
+                        activeReader!!.extract(entry.path, dest)
+                    }
                     dest
                 }
             }
@@ -333,7 +447,12 @@ class ArchiveBrowserState(
     fun dispose() {
         val held = reader
         reader = null
-        scope.launch(Dispatchers.IO) { runCatching { held?.close() } }
+        val heldRemote = remoteReader
+        remoteReader = null
+        scope.launch(Dispatchers.IO) {
+            runCatching { held?.close() }
+            runCatching { heldRemote?.close() }
+        }
     }
 }
 

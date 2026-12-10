@@ -119,6 +119,14 @@ interface TransferDao {
     )
     suspend fun incomingQueueOrder(): List<TransferEntity>
 
+    /** Outgoing queue in claim order, for priority moves and drag reorder. */
+    @Query(
+        """SELECT * FROM transfers
+           WHERE type NOT IN ('DOWNLOAD', 'RESTORE') AND state IN ('QUEUED', 'RUNNING', 'PAUSED')
+           ORDER BY priority DESC, createdAt ASC"""
+    )
+    suspend fun outgoingQueueOrder(): List<TransferEntity>
+
     @Query("UPDATE transfers SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)
 
