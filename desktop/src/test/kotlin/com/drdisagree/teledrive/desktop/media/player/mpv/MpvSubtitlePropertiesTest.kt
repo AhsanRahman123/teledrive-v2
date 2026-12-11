@@ -72,6 +72,24 @@ class MpvSubtitlePropertiesTest {
     }
 
     @Test
+    fun `window colour takes precedence over background box`() {
+        val appearance = SubtitleAppearance(
+            useSystemDefaults = false,
+            backgroundColor = 0xFF000000.toInt(),
+            backgroundOpacity = 0.65f,
+            windowColor = 0xFF0000FF.toInt(),
+            windowOpacity = 0.5f,
+            edgeType = EDGE_NONE
+        )
+        val properties = appearance.toMpvProperties()
+        assertEquals("#0000FF80", properties["sub-back-color"])
+        assertEquals("background-box", properties["sub-border-style"])
+        // Window invisible: the per-line background stands.
+        val noWindow = appearance.copy(windowOpacity = 0f).toMpvProperties()
+        assertEquals("#000000A6", noWindow["sub-back-color"])
+    }
+
+    @Test
     fun `mpv colour conversion keeps channels and applies opacity as alpha`() {
         assertEquals("#FFFFFF00", mpvColor(0xFFFFFFFF.toInt(), 0f))
         assertEquals("#000000FF", mpvColor(0xFF000000.toInt(), 1f))

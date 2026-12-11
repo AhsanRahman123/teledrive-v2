@@ -41,6 +41,11 @@ internal data class MpvPlaybackState(
     val seeking: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    /** How far the demuxer cache reaches, as an absolute position:
+     *  position + cached seconds. The seek bar's buffered portion is
+     *  drawn from this and nothing else — honest progress, never an
+     *  invented denominator. */
+    val bufferedMs: Long = 0L,
     val volume: Int = 100,
     val muted: Boolean = false,
     val rate: Float = 1f,
@@ -242,6 +247,12 @@ internal class MpvEngine(
 
     fun setPaused(paused: Boolean) = submit { context ->
         setProperty(context, "pause", if (paused) "yes" else "no")
+    }
+
+    /** Stop playback and unload the file (S key / media stop). The
+     *  engine stays alive; loading again starts from the beginning. */
+    fun stop() = submit { context ->
+        command(context, "stop")
     }
 
     fun seekTo(positionMs: Long) = submit { context ->
@@ -478,6 +489,7 @@ internal class MpvEngine(
             seeking = seeking,
             positionMs = positionMs,
             durationMs = (durationSec * 1000).toLong(),
+            bufferedMs = positionMs + (cacheSeconds * 1000).toLong(),
             volume = property(context, "volume")?.toDoubleOrNull()?.toInt() ?: 100,
             muted = property(context, "mute") == "yes",
             rate = property(context, "speed")?.toFloatOrNull() ?: 1f,
