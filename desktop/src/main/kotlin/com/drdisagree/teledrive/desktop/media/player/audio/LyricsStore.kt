@@ -48,7 +48,44 @@ class LyricsStore(root: File) {
         runCatching { File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.lrc").delete() }
     }
 
+    // -- Negative cache: "searched, found nothing", per song per
+    //    source, keyed to the identity that was searched. A
+    //    better identity (embedded tags arriving after a
+    //    filename-only pass) is a new search; the retry path
+    //    clears every marker for the song. --
+
+    fun recentlyMissed(fileId: String, sourceId: String, identity: String): Boolean {
+        val marker = File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.none")
+        if (!marker.isFile) return false
+        if (System.currentTimeMillis() - marker.lastModified() >= MISS_TTL_MS) {
+            return false
+        }
+        val recorded = read(marker).orEmpty()
+        return recorded.isBlank() || recorded == identity
+    }
+
+    fun markMissed(fileId: String, sourceId: String, identity: String) {
+        write(File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.none"), identity)
+    }
+
+    fun clearMissed(fileId: String) {
+        runCatching {
+            cacheDir.listFiles()
+                ?.filter {
+                    it.name.startsWith("${safe(fileId)}__") &&
+                        it.name.endsWith(".none")
+                }
+                ?.forEach { it.delete() }
+        }
+    }
+
     fun saveCached(fileId: String, document: LyricsDocument) {
+        runCatching {
+            File(
+                cacheDir,
+                "${safe(fileId)}__${safe(document.sourceId)}.none"
+            ).delete()
+        }
         write(
             File(cacheDir, "${safe(fileId)}__${safe(document.sourceId)}.lrc"),
             LyricsParser.toLrc(document)
@@ -130,6 +167,10 @@ class LyricsStore(root: File) {
                 tmp.delete()
             }
         }
+    }
+
+    private companion object {
+        const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 
     @Synchronized

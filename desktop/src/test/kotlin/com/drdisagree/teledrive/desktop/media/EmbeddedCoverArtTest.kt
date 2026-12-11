@@ -119,4 +119,52 @@ class EmbeddedCoverArtTest {
             )
         )
     }
+
+    @Test
+    fun `id3v2_2 pic art is extracted`() {
+        val body = ByteArrayOutputStream().apply {
+            write(0) // Latin-1
+            write("JPG".toByteArray(Charsets.US_ASCII))
+            write(3) // front cover
+            write(0) // empty description
+            write(art)
+        }.toByteArray()
+        val frame = ByteArrayOutputStream().apply {
+            write("PIC".toByteArray(Charsets.US_ASCII))
+            write(byteArrayOf(
+                (body.size shr 16).toByte(),
+                (body.size shr 8).toByte(),
+                body.size.toByte()
+            ))
+            write(body)
+        }.toByteArray()
+        val tag = ByteArrayOutputStream().apply {
+            write("ID3".toByteArray(Charsets.US_ASCII))
+            write(byteArrayOf(2, 0, 0))
+            write(synchsafe(frame.size))
+            write(frame)
+        }.toByteArray()
+        assertArrayEquals(art, EmbeddedCoverArt.extract(tempFile(tag)))
+    }
+
+    @Test
+    fun `ogg metadata block picture art is extracted`() {
+        val picture = ByteArrayOutputStream().apply {
+            write(int32(3))
+            write(int32(10)); write("image/jpeg".toByteArray(Charsets.US_ASCII))
+            write(int32(0))
+            write(ByteArray(16))
+            write(int32(art.size)); write(art)
+        }.toByteArray()
+        val encoded = java.util.Base64.getEncoder().encodeToString(picture)
+        val ogg = ByteArrayOutputStream().apply {
+            write("OggS".toByteArray(Charsets.US_ASCII))
+            write(ByteArray(40))
+            write("METADATA_BLOCK_PICTURE=".toByteArray(Charsets.US_ASCII))
+            write(encoded.toByteArray(Charsets.US_ASCII))
+            write(0)
+        }.toByteArray()
+        assertArrayEquals(art, EmbeddedCoverArt.extract(tempFile(ogg)))
+        assertArrayEquals(art, EmbeddedCoverArt.extractFromBytes(ogg))
+    }
 }

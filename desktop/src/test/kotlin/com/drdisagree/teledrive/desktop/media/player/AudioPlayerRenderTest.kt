@@ -1,0 +1,152 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.media.MediaPart
+import com.drdisagree.teledrive.core.media.ThumbnailStore
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
+import com.drdisagree.teledrive.core.telegram.TelegramCredentials
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+
+/**
+ * Field-test problem 20 render gate: the audio bottom bar at
+ * his 1920x1080 window and at narrow widths. The transport
+ * controls must sit in one row inside the bar, play must be the
+ * 36 dp circle, nothing may overlap, and nothing may be cut off
+ * at the window edge. Engine playback is not under test (mpv
+ * disabled); the face layout is.
+ */
+@OptIn(ExperimentalTestApi::class)
+class AudioPlayerRenderTest {
+
+    @After
+    fun tearDown() {
+        stopKoin()
+    }
+
+    private fun startFakes(root: File) {
+        val paths = object : AppStoragePaths {
+            override val filesDir: File = File(root, "files").apply { mkdirs() }
+            override val cacheDir: File = File(root, "cache").apply { mkdirs() }
+            override val externalCacheDir: File? = null
+            override val externalStorageRoot: File? = null
+        }
+        val thumbnails = object : ThumbnailStore {
+            override suspend fun thumbnailBytes(fileId: String): ByteArray? = null
+            override suspend fun uploadThumbnailFile(fileId: String): File? = null
+            override suspend fun storeFromDecrypted(fileId: String, plain: File) {}
+            override suspend fun storeFromStream(
+                fileId: String,
+                parts: List<MediaPart>,
+                encrypted: Boolean
+            ) {}
+        }
+        val settings = object : SettingsRepository {
+            override val preferences: Flow<UserPreferences> =
+                MutableStateFlow(UserPreferences())
+            override suspend fun update(
+                transform: (UserPreferences) -> UserPreferences
+            ) {}
+            override suspend fun getTelegramCredentials(): TelegramCredentials? = null
+            override suspend fun setTelegramCredentials(
+                credentials: TelegramCredentials
+            ) {}
+            override suspend fun hasStoredTelegramCredentials(): Boolean = false
+            override suspend fun exportSettingsBackup(): String = ""
+            override suspend fun importSettingsBackup(json: String): Boolean = false
+            override suspend fun clearTelegramCredentials() {}
+        }
+        startKoin {
+            allowOverride(true)
+            modules(module {
+                single<AppStoragePaths> { paths }
+                single<ThumbnailStore> { thumbnails }
+                single<SettingsRepository> { settings }
+            })
+        }
+    }
+
+    private fun assertBarFits(width: Int, height: Int) {
+        runDesktopComposeUiTest(width = width, height = height) {
+            setContent {
+                MaterialTheme {
+                    MpvAudioPlayer(
+                        fileId = "song-1",
+                        title = "Bruno Mars - Grenade.mp3",
+                        queueItems = listOf(
+                            AudioQueueItem("song-1", "Bruno Mars - Grenade.mp3", 222_000)
+                        ),
+                        startIndex = 0
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithContentDescription("Play or pause")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            fun bounds(description: String): Rect =
+                onNodeWithContentDescription(description)
+                    .fetchSemanticsNode().boundsInRoot
+
+            val play = bounds("Play or pause")
+            val previous = bounds("Previous")
+            val next = bounds("Next")
+            val lyrics = bounds("Lyrics")
+
+            // Play is the one 36 dp filled circle (density 1 in
+            // the offscreen scene).
+            assertTrue(
+                "play size ${play.width}x${play.height} at ${width}x$height",
+                abs(play.width - 36f) <= 2f && abs(play.height - 36f) <= 2f
+            )
+            // One transport row: centres aligned, ordered, disjoint.
+            assertTrue(abs(previous.center.y - play.center.y) <= 2f)
+            assertTrue(abs(next.center.y - play.center.y) <= 2f)
+            assertTrue(previous.right <= play.left)
+            assertTrue(play.right <= next.left)
+            // Inside the window, inside the bottom bar.
+            for (rect in listOf(play, previous, next, lyrics)) {
+                assertTrue("left ${rect.left}", rect.left >= 0f)
+                assertTrue("right ${rect.right} > $width", rect.right <= width + 1f)
+                assertTrue("bottom ${rect.bottom} > $height", rect.bottom <= height + 1f)
+                assertTrue(
+                    "bar top ${rect.top} above ${height - 72}",
+                    rect.top >= height - 72f - 1f
+                )
+            }
+            // Lyrics utility does not overlap the transport.
+            assertTrue(lyrics.left >= next.right)
+            setContent { }
+        }
+    }
+
+    @Test
+    fun `bottom bar fits at his window size and narrow widths`() {
+        System.setProperty("teledrive.disableMpv", "true")
+        val root = Files.createTempDirectory("audio-render-test").toFile()
+        startFakes(root)
+        assertBarFits(width = 1920, height = 1080)
+        assertBarFits(width = 900, height = 700)
+        assertBarFits(width = 480, height = 600)
+        // 480 px minimum window at 150% interface scale.
+        assertBarFits(width = 320, height = 600)
+        root.deleteRecursively()
+    }
+}

@@ -72,4 +72,50 @@ class LyricsClientsTest {
         assertNull(service.fetchHit(LyricsSearchHit(sourceId = "nope", title = "", artist = "")))
         assertTrue(true)
     }
+
+    private class CountingClient(
+        override val sourceId: String,
+        private val raw: String?
+    ) : LyricsClient {
+        var fetches = 0
+        override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+            fetches++
+            return raw?.let { LyricsParser.parse(it, sourceId) }
+        }
+    }
+
+    @Test
+    fun `a miss is negative-cached per identity and force retry searches again`() =
+        runBlocking {
+            val store = LyricsStore(
+                Files.createTempDirectory("lyrics-miss-test").toFile()
+            )
+            val client = CountingClient(LyricsSourceIds.LRCLIB, null)
+            val service = LyricsService(
+                store = store,
+                clients = mapOf(LyricsSourceIds.LRCLIB to client)
+            )
+            val meta = TrackMetadata(title = "Dreamer", artist = "")
+            val progress = mutableListOf<String>()
+            val first = service.resolve("file9", meta) { progress += it }
+            assertNull(first.document)
+            assertEquals(1, client.fetches)
+            assertEquals(listOf(LyricsSourceIds.LRCLIB), progress)
+
+            // Same identity: answered from the negative cache,
+            // no second network search on replay.
+            service.resolve("file9", meta)
+            assertEquals(1, client.fetches)
+
+            // Embedded tags arrive: a better identity is a new
+            // search, not a remembered miss.
+            service.resolve(
+                "file9", TrackMetadata(title = "Dreamer", artist = "Someone")
+            )
+            assertEquals(2, client.fetches)
+
+            // The player's "Search again" forces a fresh search.
+            service.resolve("file9", meta, forceRetry = true)
+            assertEquals(3, client.fetches)
+        }
 }

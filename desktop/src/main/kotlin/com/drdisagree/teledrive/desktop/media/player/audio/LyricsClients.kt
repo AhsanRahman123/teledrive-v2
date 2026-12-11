@@ -152,8 +152,16 @@ class LrclibClient : LyricsClient {
             if (meta.album.isNotBlank()) add("album_name=${LyricsHttp.encode(meta.album)}")
             if (meta.durationMs > 0) add("duration=${meta.durationMs / 1000}")
         }.joinToString("&")
-        val root = parseJson(LyricsHttp.get("https://lrclib.net/api/get?$params")).obj() ?: return null
-        return documentFromRecord(root)
+        val root = parseJson(LyricsHttp.get("https://lrclib.net/api/get?$params")).obj()
+        val direct = root?.let { documentFromRecord(it) }
+        if (direct != null) return direct
+        // The exact get misses when album/duration disagree with
+        // the catalogue entry; the search endpoint with validated
+        // ranking is the fallback that finds the same song (the
+        // synced romaji match that worked came through search
+        // ranking, not the exact get).
+        val hits = search(meta.searchQuery).ifEmpty { search(meta.title) }
+        return fetchBestMatch(meta, hits)
     }
 
     override suspend fun search(query: String): List<LyricsSearchHit> {
@@ -208,8 +216,10 @@ class UnisonClient : LyricsClient {
             if (meta.durationMs > 0) add("duration=${meta.durationMs / 1000}")
         }.joinToString("&")
         val root = parseJson(LyricsHttp.get("https://unison.betterlyrics.org/lyrics?$params")).obj()
-            ?: return null
-        return documentFromData(root["data"].obj())
+        val direct = root?.let { documentFromData(it["data"].obj()) }
+        if (direct != null) return direct
+        val hits = search(meta.searchQuery).ifEmpty { search(meta.title) }
+        return fetchBestMatch(meta, hits)
     }
 
     override suspend fun search(query: String): List<LyricsSearchHit> {
@@ -575,7 +585,18 @@ class LyricsService(
     private val clients: Map<String, LyricsClient> = defaultClients()
 ) {
 
-    suspend fun resolve(fileId: String, meta: TrackMetadata): LyricsResolution {
+    /**
+     * [forceRetry] ignores the negative cache (the player's
+     * "search again"); [onProgress] narrates each source in
+     * plain words while the search runs, so the face never sits
+     * on a silent spinner through eight sequential sources.
+     */
+    suspend fun resolve(
+        fileId: String,
+        meta: TrackMetadata,
+        forceRetry: Boolean = false,
+        onProgress: (String) -> Unit = {} // source id being searched
+    ): LyricsResolution {
         store.loadLocal(fileId)?.let { local ->
             return LyricsResolution(
                 document = local,
@@ -583,6 +604,11 @@ class LyricsService(
                 statuses = mapOf(LyricsSourceIds.LOCAL to LyricsSourceStatus.FOUND)
             )
         }
+        if (forceRetry) store.clearMissed(fileId)
+        val identity = listOf(
+            LyricsMatch.normalize(meta.title),
+            LyricsMatch.normalize(meta.artist)
+        ).joinToString("|")
         val order = store.sourceOrder()
         val disabled = store.disabledSources()
         val perSource = linkedMapOf<String, LyricsDocument?>()
@@ -609,7 +635,18 @@ class LyricsService(
                         document = null
                         rejected = true
                     }
+                    if (document == null && !forceRetry && !userPicked &&
+                        store.recentlyMissed(fileId, sourceId, identity)
+                    ) {
+                        // Searched this identity recently, found
+                        // nothing: answer from the negative cache
+                        // instead of eight network calls per replay.
+                        perSource[sourceId] = null
+                        statuses[sourceId] = LyricsSourceStatus.NOT_FOUND
+                        continue
+                    }
                     if (document == null) {
+                        onProgress(sourceId)
                         val fetched = runCatching { client.fetch(meta) }.getOrNull()
                         document = when {
                             fetched == null -> null
@@ -620,6 +657,9 @@ class LyricsService(
                                 null
                             }
                         }
+                    }
+                    if (document == null) {
+                        store.markMissed(fileId, sourceId, identity)
                     }
                     perSource[sourceId] = document
                     statuses[sourceId] = when {

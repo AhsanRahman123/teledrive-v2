@@ -122,6 +122,29 @@ internal class AudioPlaybackService internal constructor(
 
     val available: Boolean get() = MpvPlayback.available
 
+    /**
+     * How many full player surfaces are on screen right now
+     * (preview pane, expanded dialog). The shell's mini player
+     * must stand down while one is: field-test problem 20 was
+     * the mini pill rendering over the full player's own bottom
+     * bar — two control sets at one place, overlapping and
+     * cutting each other. Controls live in exactly one place at
+     * a time: the full face while it is open, the mini bar
+     * otherwise. Counted, not boolean, so overlapping surfaces
+     * (dialog over preview) cannot unregister each other.
+     */
+    private val _fullPlayerSurfaces = MutableStateFlow(0)
+    val fullPlayerSurfaces: StateFlow<Int> = _fullPlayerSurfaces.asStateFlow()
+
+    fun registerFullPlayerSurface() {
+        _fullPlayerSurfaces.value += 1
+    }
+
+    fun unregisterFullPlayerSurface() {
+        _fullPlayerSurfaces.value =
+            (_fullPlayerSurfaces.value - 1).coerceAtLeast(0)
+    }
+
     private fun ensureEngine(): MpvEngine? {
         engine?.let { return it }
         val created = engineFactory() ?: return null
