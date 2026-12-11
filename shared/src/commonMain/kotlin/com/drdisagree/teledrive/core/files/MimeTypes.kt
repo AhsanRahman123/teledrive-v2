@@ -108,6 +108,14 @@ object MimeTypes {
 
     fun isVideo(mimeType: String): Boolean = mimeType.startsWith("video/")
 
+    /**
+     * A movie uploaded as a document carries a generic mime; the name is
+     * the only honest signal left (#17, the grey Doraemon tile).
+     */
+    fun isVideo(mimeType: String, fileName: String?): Boolean =
+        isVideo(mimeType) ||
+            (fileName != null && fromFileName(fileName).startsWith("video/"))
+
     fun isAudio(mimeType: String): Boolean = mimeType.startsWith("audio/")
 
     fun isPdf(mimeType: String): Boolean = mimeType == "application/pdf"

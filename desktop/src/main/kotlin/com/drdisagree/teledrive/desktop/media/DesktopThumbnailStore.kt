@@ -7,6 +7,8 @@ import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.Urls
 import com.drdisagree.teledrive.core.media.MediaPart
+import com.drdisagree.teledrive.core.media.PartedMediaByteSource
+import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
@@ -21,6 +23,8 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import com.drdisagree.teledrive.core.media.ApkIconExtractor
 import kotlinx.coroutines.flow.first
@@ -42,6 +46,9 @@ class DesktopThumbnailStore(
 ) : ThumbnailStore {
 
     private val generationSemaphore = Semaphore(3)
+
+    /** Remote frame grabs that failed recently; tiles must not hammer TDLib. */
+    private val failedFrameAt = ConcurrentHashMap<String, Long>()
 
     override suspend fun thumbnailBytes(fileId: String): ByteArray? {
         if (!settingsRepository.preferences.first().linkPreviews && isNote(fileId)) {
@@ -107,11 +114,14 @@ class DesktopThumbnailStore(
             toJpeg(local)
         } else {
             val iconFileId = entity.iconFileId
-            if (iconFileId != null) {
+            val remote = if (iconFileId != null) {
                 fetchIconBytes(entity, iconFileId) ?: fetchRemoteThumbnail(entity)
             } else {
                 fetchRemoteThumbnail(entity)
             }
+            // A document-uploaded movie has no Telegram thumbnail (#17):
+            // grab a frame from the remote bytes themselves.
+            remote ?: frameFromRemote(entity)?.let { toJpeg(it) }
         } ?: return null
         return save(fileId, jpegBytes)
     }
@@ -126,11 +136,115 @@ class DesktopThumbnailStore(
         }
     }
 
+    /**
+     * Frame-grab a streamed video's thumbnail (#17). Only the head and
+     * tail of the stream are fetched, laid into a sparse file at their
+     * true offsets so container indexes (mp4 moov at the end, mkv cues)
+     * still resolve; the bundled mpv grabs one frame from that. The
+     * whole movie is never downloaded for a tile.
+     */
     override suspend fun storeFromStream(
         fileId: String,
         parts: List<MediaPart>,
         encrypted: Boolean
-    ) = Unit
+    ) {
+        if (parts.isEmpty()) return
+        if (thumbnailDao.byFileId(fileId)?.let { File(it.path).exists() } == true) return
+        val entity = fileDao.byId(fileId) ?: return
+        generationSemaphore.withPermit {
+            val frame = frameFromParts(entity, parts, encrypted) ?: return@withPermit
+            save(fileId, toJpeg(frame))
+        }
+    }
+
+    private suspend fun frameFromRemote(entity: FileEntity): BufferedImage? {
+        val isVideo = entity.category == FileCategory.VIDEO ||
+            MimeTypes.isVideo(entity.mimeType, entity.name)
+        if (!isVideo) return null
+        val remoteFileId = entity.remoteFileId ?: return null
+        return frameFromParts(
+            entity,
+            listOf(MediaPart(remoteFileId, 0, entity.sizeBytes)),
+            entity.isEncrypted
+        )
+    }
+
+    private suspend fun frameFromParts(
+        entity: FileEntity,
+        parts: List<MediaPart>,
+        encrypted: Boolean
+    ): BufferedImage? {
+        val lastFailure = failedFrameAt[entity.id]
+        if (lastFailure != null &&
+            System.currentTimeMillis() - lastFailure < FRAME_RETRY_COOLDOWN_MS
+        ) {
+            return null
+        }
+        val frame = runCatching {
+            val source = PartedMediaByteSource(
+                telegramClient = telegramClient,
+                streamCrypto = streamCrypto,
+                parts = parts,
+                encrypted = encrypted,
+                contentKey = if (encrypted) {
+                    wrappedKeyRepository.get(CryptoKeys.CONTENT)
+                } else {
+                    null
+                }
+            )
+            try {
+                val total = source.size()
+                if (total <= 0) return@runCatching null
+                val dir = File(storagePaths.cacheDir, "thumb-frames").apply { mkdirs() }
+                val extension = entity.name.substringAfterLast('.', "mkv")
+                    .lowercase().filter { it.isLetterOrDigit() }.take(8)
+                    .ifEmpty { "mkv" }
+                val sparse = File(dir, "${entity.id}.$extension")
+                try {
+                    RandomAccessFile(sparse, "rw").use { file ->
+                        file.setLength(total)
+                        writeRange(source, file, 0, minOf(total, FRAME_HEAD_BYTES))
+                        if (total > FRAME_HEAD_BYTES + FRAME_TAIL_BYTES) {
+                            writeRange(
+                                source,
+                                file,
+                                total - FRAME_TAIL_BYTES,
+                                FRAME_TAIL_BYTES
+                            )
+                        }
+                    }
+                    VideoFrameThumbnailer.grabFrame(sparse)?.let { scaleToThumbnail(it) }
+                } finally {
+                    sparse.delete()
+                }
+            } finally {
+                source.close()
+            }
+        }.getOrNull()
+        if (frame == null) {
+            failedFrameAt[entity.id] = System.currentTimeMillis()
+        } else {
+            failedFrameAt.remove(entity.id)
+        }
+        return frame
+    }
+
+    private suspend fun writeRange(
+        source: PartedMediaByteSource,
+        file: RandomAccessFile,
+        start: Long,
+        length: Long
+    ) {
+        var written = 0L
+        file.seek(start)
+        while (written < length) {
+            val want = minOf(FRAME_CHUNK_BYTES, length - written).toInt()
+            val chunk = source.read(start + written, want)
+            if (chunk.isEmpty()) break
+            file.write(chunk)
+            written += chunk.size
+        }
+    }
 
     private suspend fun save(fileId: String, jpegBytes: ByteArray): ByteArray {
         val encrypt = settingsRepository.preferences.first().encryptThumbnails
@@ -249,5 +363,9 @@ class DesktopThumbnailStore(
         const val LINK_NOTE_LIMIT = 8L * 1024
         const val MAX_DIMENSION = 512
         const val IMAGE_SCALE_MODE = Image.SCALE_SMOOTH
+        const val FRAME_HEAD_BYTES = 6L * 1024 * 1024
+        const val FRAME_TAIL_BYTES = 2L * 1024 * 1024
+        const val FRAME_CHUNK_BYTES = 1024L * 1024
+        const val FRAME_RETRY_COOLDOWN_MS = 10L * 60 * 1000
     }
 }

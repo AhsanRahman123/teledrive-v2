@@ -142,6 +142,44 @@ interface TransferDao {
     @Query("UPDATE transfers SET state = :state, updatedAt = :updatedAt WHERE id = :id")
     suspend fun setState(id: String, state: TransferState, updatedAt: Long)
 
+    /**
+     * Compare-and-set state transition: moves the row to [to] only while it
+     * is still in one of [from]; returns how many rows moved. Pause, resume,
+     * claim and the drainer's outcome writes all go through this so a user
+     * action landing mid-unwind (resume during pause, #13) can never be
+     * overwritten by a stale writer.
+     */
+    @Query(
+        """UPDATE transfers SET state = :to, updatedAt = :updatedAt
+           WHERE id = :id AND state IN (:from)"""
+    )
+    suspend fun transitionState(
+        id: String,
+        from: List<TransferState>,
+        to: TransferState,
+        updatedAt: Long
+    ): Int
+
+    /** Terminal failure, only while the row is still the running one. */
+    @Query(
+        """UPDATE transfers SET state = :state, errorMessage = :error, updatedAt = :updatedAt
+           WHERE id = :id AND state = 'RUNNING'"""
+    )
+    suspend fun setFailedIfRunning(
+        id: String,
+        state: TransferState,
+        error: String?,
+        updatedAt: Long
+    ): Int
+
+    /** Retry reset, only from a settled failure/cancel. */
+    @Query(
+        """UPDATE transfers SET state = 'QUEUED', transferredBytes = 0,
+           errorMessage = NULL, updatedAt = :updatedAt
+           WHERE id = :id AND state IN ('FAILED', 'CANCELLED')"""
+    )
+    suspend fun requeueIfSettled(id: String, updatedAt: Long): Int
+
     @Query(
         """UPDATE transfers SET state = :state, errorMessage = :error, updatedAt = :updatedAt
            WHERE id = :id"""

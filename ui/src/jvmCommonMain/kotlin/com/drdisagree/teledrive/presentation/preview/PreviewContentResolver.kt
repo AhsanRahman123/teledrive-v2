@@ -97,6 +97,10 @@ class PreviewContentResolver(
 
         if (streamMedia && isMedia && parts.isEmpty()) {
             if (!file.isEncrypted) {
+                captureVideoFrame(
+                    file,
+                    listOf(MediaPart(remoteFileId, 0, file.sizeBytes))
+                )
                 emit(
                     PreviewContent.StreamedMedia(
                         remoteFileId = remoteFileId,
@@ -147,9 +151,15 @@ class PreviewContentResolver(
         .flowOn(dispatchers.io)
 
     private fun captureVideoFrame(file: DriveFile, parts: List<MediaPart>) {
-        if (!file.isEncrypted || file.category != FileCategory.VIDEO) return
+        // Any streamed video, encrypted or not: a document-uploaded movie
+        // has no Telegram thumbnail, so the frame grab is its only tile.
+        if (file.category != FileCategory.VIDEO &&
+            !MimeTypes.isVideo(file.mimeType, file.name)
+        ) return
         scope.launch {
-            runCatching { thumbnailStore.storeFromStream(file.id, parts, encrypted = true) }
+            runCatching {
+                thumbnailStore.storeFromStream(file.id, parts, encrypted = file.isEncrypted)
+            }
         }
     }
 

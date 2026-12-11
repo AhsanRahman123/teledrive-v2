@@ -28,7 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class TransferQueueDrainer(
     private val transferDao: TransferDao,
     private val fileDao: FileDao,
-    private val transferExecutor: TransferExecutor,
+    private val transferExecutor: TransferRunner,
     private val backupSessionTracker: BackupSessionTracker,
     private val settingsRepository: SettingsRepository,
     private val networkMonitor: NetworkMonitor,
@@ -158,17 +158,31 @@ class TransferQueueDrainer(
         includeBackups: Boolean,
         prefs: UserPreferences
     ): String? = claimLock.withLock {
-        val runningUploads = executing.values.count { !it.isIncoming }
-        val runningDownloads = executing.values.count { it.isIncoming }
-        val next = nextClaimable(
-            includeBackups = includeBackups,
-            skip = executing.keys,
-            includeUploads = runningUploads < uploadLimitOf(prefs),
-            includeDownloads = runningDownloads < downloadLimitOf(prefs)
-        ) ?: return@withLock null
-        transferDao.setState(next.id, TransferState.RUNNING, System.currentTimeMillis())
-        executing[next.id] = next.type
-        next.id
+        // The claim itself is a compare-and-set: a pause pressed between
+        // reading the queue and claiming must win, not be overwritten back
+        // to RUNNING. A lost claim simply looks for the next row.
+        val lost = mutableSetOf<String>()
+        while (true) {
+            val runningUploads = executing.values.count { !it.isIncoming }
+            val runningDownloads = executing.values.count { it.isIncoming }
+            val next = nextClaimable(
+                includeBackups = includeBackups,
+                skip = executing.keys + lost,
+                includeUploads = runningUploads < uploadLimitOf(prefs),
+                includeDownloads = runningDownloads < downloadLimitOf(prefs)
+            ) ?: return@withLock null
+            val claimed = transferDao.transitionState(
+                next.id,
+                listOf(TransferState.QUEUED),
+                TransferState.RUNNING,
+                System.currentTimeMillis()
+            )
+            if (claimed == 1) {
+                executing[next.id] = next.type
+                return@withLock next.id
+            }
+            lost += next.id
+        }
     }
 
     private suspend fun othersBusy(): Boolean = claimLock.withLock { executing.isNotEmpty() }
@@ -203,12 +217,18 @@ class TransferQueueDrainer(
                 }
 
                 is TransferOutcome.Paused -> {
-                    markState(transferId, TransferState.PAUSED)
+                    // Only settle PAUSED if the row is still paused. If the
+                    // user already resumed during the unwind the row is
+                    // QUEUED again; writing PAUSED here was field-test #13
+                    // (resume silently dead). Leaving it QUEUED lets this
+                    // drain's slot loop claim it again — the re-kick is
+                    // guaranteed, not dependent on a later scheduler pass.
+                    markStateIfStill(transferId, TransferState.PAUSED)
                     return
                 }
 
                 is TransferOutcome.Canceled -> {
-                    markState(transferId, TransferState.CANCELLED)
+                    markStateIfStill(transferId, TransferState.CANCELLED)
                     refreshSession(current.backupSessionId)
                     return
                 }
@@ -217,16 +237,23 @@ class TransferQueueDrainer(
                     attempt++
                     if (attempt > maxRetries) {
                         withContext(NonCancellable) {
-                            transferDao.setFailed(
+                            // A pause/resume landing during the failure
+                            // unwind wins over the failure write.
+                            val settled = transferDao.setFailedIfRunning(
                                 transferId,
                                 TransferState.FAILED,
                                 outcome.message,
                                 System.currentTimeMillis()
                             )
-                            current.fileId?.let { fileId ->
-                                fileDao.setBackupStateIfLocalOnly(fileId, BackupState.FAILED)
+                            if (settled == 1) {
+                                current.fileId?.let { fileId ->
+                                    fileDao.setBackupStateIfLocalOnly(
+                                        fileId,
+                                        BackupState.FAILED
+                                    )
+                                }
+                                onTerminalFailure(current)
                             }
-                            onTerminalFailure(current)
                         }
                         refreshSession(current.backupSessionId)
                         return
@@ -243,9 +270,15 @@ class TransferQueueDrainer(
         withContext(NonCancellable) { backupSessionTracker.refresh(sessionId) }
     }
 
-    private suspend fun markState(transferId: String, state: TransferState) {
+    /** Touch the row only while it is still in [state] (see Paused above). */
+    private suspend fun markStateIfStill(transferId: String, state: TransferState) {
         withContext(NonCancellable) {
-            transferDao.setState(transferId, state, System.currentTimeMillis())
+            transferDao.transitionState(
+                transferId,
+                listOf(state),
+                state,
+                System.currentTimeMillis()
+            )
         }
     }
 

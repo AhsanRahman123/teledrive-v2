@@ -34,7 +34,11 @@ import com.drdisagree.teledrive.domain.model.TransferStage
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -72,7 +76,7 @@ class TransferExecutor(
     private val partDownloader: PartDownloader,
     private val apkIconUploader: ApkIconUploader,
     private val localCopyDeleter: LocalCopyDeleter
-) {
+) : TransferRunner {
 
     /**
      * A dead connection stops emitting without an error, which would leave the row RUNNING forever.
@@ -97,7 +101,7 @@ class TransferExecutor(
         }
     }
 
-    suspend fun execute(transfer: TransferEntity): TransferOutcome = try {
+    override suspend fun execute(transfer: TransferEntity): TransferOutcome = try {
         when (transfer.type) {
             TransferType.UPLOAD, TransferType.BACKUP -> executeUpload(transfer)
             TransferType.DOWNLOAD, TransferType.RESTORE -> executeDownload(transfer)
@@ -210,7 +214,7 @@ class TransferExecutor(
                 mimeType = if (encrypt) "application/octet-stream" else entity.mimeType,
                 caption = caption,
                 thumbnailPath = previewPath
-            ).failWhenIdle(messages.uploadStalled).collect { event ->
+            ).failWhenIdle(messages.uploadStalled).collectWithControl(transfer.id) { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
                     is TelegramUploadEvent.Started -> Unit
@@ -314,7 +318,7 @@ class TransferExecutor(
 
         return try {
             partUploader.upload(entity, sourceFile, chatId, manifest, encrypt, previewPath)
-                .collect { event ->
+                .collectWithControl(transfer.id) { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
                         is PartUploadEvent.Progress -> {
@@ -455,7 +459,7 @@ class TransferExecutor(
                 TransferOutcome.Failed(messages.downloadEnded)
             telegramClient.downloadDocument(remoteFileId)
                 .failWhenIdle(messages.downloadStalled)
-                .collect { event ->
+                .collectWithControl(transfer.id) { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
                         is TelegramDownloadEvent.Progress -> {
@@ -514,7 +518,7 @@ class TransferExecutor(
         return try {
             partDownloader.download(entity.id, entity.isEncrypted, target)
                 .failWhenIdle(messages.downloadStalled)
-                .collect { event ->
+                .collectWithControl(transfer.id) { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
                         is PartDownloadEvent.Progress -> {
@@ -690,6 +694,53 @@ class TransferExecutor(
         if (cleanup.deletedCount > 0) fileDao.setLocalPath(entity.id, null)
     }
 
+    /**
+     * Collects [this] flow while watching the transfer row: pause/cancel
+     * abort the collection promptly instead of waiting for the next
+     * progress event (a stalled upload emitted none, so Pause appeared to
+     * do nothing and the TDLib upload kept running). Cancelling the
+     * collection is what stops TDLib — the upload's pending message is
+     * deleted, the download is cancelled — per the client contract.
+     */
+    private suspend fun <T> Flow<T>.collectWithControl(
+        transferId: String,
+        collector: suspend (T) -> Unit
+    ) {
+        coroutineScope {
+            val control = AtomicReference<Boolean?>(null)
+            val collecting = launch { collect(collector) }
+            val watcher = launch {
+                while (collecting.isActive) {
+                    delay(CONTROL_POLL_MS)
+                    when (transferDao.byId(transferId)?.state) {
+                        TransferState.PAUSED -> {
+                            control.set(true)
+                            collecting.cancel()
+                            break
+                        }
+                        TransferState.CANCELLED -> {
+                            control.set(false)
+                            collecting.cancel()
+                            break
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            try {
+                collecting.join()
+            } catch (e: CancellationException) {
+                control.get()?.let { throw TransferControlException(paused = it) }
+                throw e
+            } finally {
+                watcher.cancel()
+            }
+            // A control abort that landed as the collection ended still
+            // reports as pause/cancel, never as a silent finish.
+            control.get()?.let { throw TransferControlException(paused = it) }
+        }
+    }
+
     private suspend fun checkControl(transferId: String) {
         when (transferDao.byId(transferId)?.state) {
             TransferState.PAUSED -> throw TransferControlException(paused = true)
@@ -706,5 +757,6 @@ class TransferExecutor(
         private const val SPACE_MARGIN_BYTES = 256L * 1024 * 1024
         private const val STALL_TIMEOUT_MS = 180_000L
         private const val STALL_CODE = 408
+        private const val CONTROL_POLL_MS = 400L
     }
 }

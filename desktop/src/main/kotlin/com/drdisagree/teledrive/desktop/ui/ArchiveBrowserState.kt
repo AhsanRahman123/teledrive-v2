@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.desktop.archive.ArchiveGuard
 import com.drdisagree.teledrive.desktop.archive.ArchiveReader
 import com.drdisagree.teledrive.desktop.archive.CorruptArchiveException
 import com.drdisagree.teledrive.core.media.MediaByteSource
+import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.desktop.archive.PasswordRequiredException
 import com.drdisagree.teledrive.desktop.archive.RemoteZipReader
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
@@ -83,6 +84,27 @@ internal fun archivePackedSummary(entries: List<ArchiveEntryInfo>): ArchivePacke
     return ArchivePackedSummary(packed, unpacked, saved)
 }
 
+/** Entry paths a row stands for: itself, or every entry under a folder row. */
+internal fun archiveRowPaths(
+    row: ArchiveRow,
+    entries: List<ArchiveEntryInfo>
+): List<String> = when (row) {
+    is ArchiveRow.Entry -> listOf(row.info.path)
+    is ArchiveRow.Folder -> entries
+        .filter { !it.isDirectory && it.path.startsWith(row.path + "/") }
+        .map { it.path }
+}
+
+/** Paths covered by a drag/Shift range over [rows], folders expanded. */
+internal fun archiveRangePaths(
+    rows: List<ArchiveRow>,
+    range: IntRange,
+    entries: List<ArchiveEntryInfo>
+): Set<String> = range
+    .mapNotNull { rows.getOrNull(it) }
+    .flatMap { archiveRowPaths(it, entries) }
+    .toSet()
+
 /** One row of the archive's virtual folder: a folder to walk into, or an entry. */
 sealed interface ArchiveRow {
     data class Folder(val name: String, val path: String) : ArchiveRow
@@ -129,6 +151,14 @@ class ArchiveBrowserState(
 
     var sortAscending by mutableStateOf(true)
         private set
+
+    /** Grid / list / details, like every other file surface. */
+    var layout by mutableStateOf(ViewMode.LIST)
+        private set
+
+    fun setLayout(value: ViewMode) {
+        layout = value
+    }
 
     fun updateQuery(value: String) {
         query = value
@@ -340,6 +370,63 @@ class ArchiveBrowserState(
         selection = com.drdisagree.teledrive.presentation.components.invertSelection(
             selection.intersect(visible), visible
         )
+    }
+
+    private fun readyEntries(): List<ArchiveEntryInfo> =
+        (loadState as? ArchiveLoadState.Ready)?.entries.orEmpty()
+
+    /** Ctrl+click on a row: toggle everything the row stands for. */
+    fun toggleRowSelection(row: ArchiveRow) {
+        val paths = archiveRowPaths(row, readyEntries()).toSet()
+        if (paths.isEmpty()) return
+        selection = if (paths.all { it in selection }) {
+            selection - paths
+        } else {
+            selection + paths
+        }
+    }
+
+    /** Shift+click / drag range over the visible rows, added to the base. */
+    fun selectRowRange(rows: List<ArchiveRow>, range: IntRange, base: Set<String>) {
+        selection = base + archiveRangePaths(rows, range, readyEntries())
+    }
+
+    fun selectAllVisible(rows: List<ArchiveRow>) {
+        selection = selection + archiveRangePaths(rows, rows.indices, readyEntries())
+    }
+
+    fun invertVisible(rows: List<ArchiveRow>) {
+        val visible = archiveRangePaths(rows, rows.indices, readyEntries())
+        selection = (selection - visible) + (visible - selection)
+    }
+
+    /** Paths covered by arbitrary visible row indices, folders expanded. */
+    fun pathsForRowIndices(rows: List<ArchiveRow>, indices: Collection<Int>): Set<String> =
+        indices.flatMap { index ->
+            rows.getOrNull(index)?.let { archiveRowPaths(it, readyEntries()) }.orEmpty()
+        }.toSet()
+
+    /** A row reads selected when everything it stands for is selected. */
+    fun isRowSelected(row: ArchiveRow): Boolean {
+        val paths = archiveRowPaths(row, readyEntries())
+        return paths.isNotEmpty() && paths.all { it in selection }
+    }
+
+    // Drag-select base, mirroring CollectionViewModel: the selection as it
+    // was when the drag started, so shrinking the drag unselects again.
+    private var rangeBase: Set<String>? = null
+
+    fun startRangeSelection() {
+        rangeBase = selection
+    }
+
+    fun extendRangeSelection(rows: List<ArchiveRow>, range: IntRange) {
+        val base = rangeBase ?: return
+        selectRowRange(rows, range, base)
+    }
+
+    fun endRangeSelection() {
+        rangeBase = null
     }
 
     /** Extract [paths] (null = every file entry) into [destination] as a queued job. */

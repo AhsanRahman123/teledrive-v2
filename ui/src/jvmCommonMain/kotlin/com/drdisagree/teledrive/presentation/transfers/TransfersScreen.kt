@@ -501,8 +501,12 @@ fun TransfersScreen(
         // age, per direction; only waiting rows carry a position.
         val queuePositions: Map<String, Int> = buildMap {
             listOf(true, false).forEach { incoming ->
-                state.active
-                    .filter { it.type.isIncoming == incoming && it.state == TransferState.QUEUED }
+                (state.active + state.paused)
+                    .filter {
+                        it.type.isIncoming == incoming &&
+                            (it.state == TransferState.QUEUED ||
+                                it.state == TransferState.PAUSED)
+                    }
                     .sortedWith(
                         compareByDescending<TransferTask> { it.priority }
                             .thenBy { it.createdAt }
@@ -513,11 +517,13 @@ fun TransfersScreen(
         // Mouse drag on the handle (parity 210), uploads and downloads
         // alike; the row itself keeps its click. Reorder stays inside
         // the dragged transfer's own direction queue.
-        val dragHandleModifier: (TransferTask) -> Modifier = { transfer ->
+        val dragHandleModifier: (TransferTask, String, List<TransferTask>) -> Modifier =
+            { transfer, sectionKey, pool ->
             val canDrag = transfer.state == TransferState.RUNNING ||
-                transfer.state == TransferState.QUEUED
+                transfer.state == TransferState.QUEUED ||
+                transfer.state == TransferState.PAUSED
             if (canDrag) {
-                val directionIds = visibleActive
+                val directionIds = pool
                     .filter { it.type.isIncoming == transfer.type.isIncoming }
                     .map { it.id }
                 Modifier
@@ -536,7 +542,7 @@ fun TransfersScreen(
                         onDragEnd = {
                             val items = listState.layoutInfo.visibleItemsInfo
                             val draggedInfo = items.firstOrNull {
-                                it.key == "active-${transfer.id}"
+                                it.key == "$sectionKey-${transfer.id}"
                             }
                             val draggedCenter = draggedInfo?.let {
                                 it.offset + it.size / 2 + draggedOffsetY
@@ -545,15 +551,15 @@ fun TransfersScreen(
                                 items.asSequence()
                                     .filter { info ->
                                         val key = info.key.toString()
-                                        key.startsWith("active-") &&
-                                            key.removePrefix("active-") in directionIds
+                                        key.startsWith("$sectionKey-") &&
+                                            key.removePrefix("$sectionKey-") in directionIds
                                     }
                                     .minByOrNull { info ->
                                         abs(draggedCenter - (info.offset + info.size / 2))
                                     }
                                     ?.key
                                     ?.toString()
-                                    ?.removePrefix("active-")
+                                    ?.removePrefix("$sectionKey-")
                             } else {
                                 null
                             }
@@ -622,6 +628,53 @@ fun TransfersScreen(
         ) {
             item(key = "transfer-toolbar") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // What the app is doing right now, in words and true
+                    // counts: running/waiting/paused/failed and the bytes
+                    // still left across the unfinished queue.
+                    val runningCount = state.active.count {
+                        it.state == TransferState.RUNNING
+                    }
+                    val waitingCount = state.active.count {
+                        it.state == TransferState.QUEUED
+                    }
+                    val remainingBytes = (state.active + state.paused).sumOf {
+                        (it.sizeBytes - it.transferredBytes).coerceAtLeast(0L)
+                    }
+                    val summaryParts = buildList {
+                        if (runningCount > 0) {
+                            add(stringResource(
+                                Res.string.transfers_summary_running, runningCount
+                            ))
+                        }
+                        if (waitingCount > 0) {
+                            add(stringResource(
+                                Res.string.transfers_summary_waiting, waitingCount
+                            ))
+                        }
+                        if (state.paused.isNotEmpty()) {
+                            add(stringResource(
+                                Res.string.transfers_summary_paused, state.paused.size
+                            ))
+                        }
+                        if (state.failed.isNotEmpty()) {
+                            add(stringResource(
+                                Res.string.transfers_summary_failed, state.failed.size
+                            ))
+                        }
+                        if (remainingBytes > 0) {
+                            add(stringResource(
+                                Res.string.transfers_summary_remaining,
+                                Formatters.bytes(remainingBytes)
+                            ))
+                        }
+                    }
+                    if (summaryParts.isNotEmpty()) {
+                        Text(
+                            text = summaryParts.joinToString(" · "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -856,8 +909,18 @@ fun TransfersScreen(
                     onPriorityChange = { viewModel.setPriority(transfer.id, it) },
                     onMoveToTop = { viewModel.moveTransferToTop(transfer.id) },
                     dragEnabled = true,
-                    dragHandleModifier = dragHandleModifier(transfer),
+                    dragHandleModifier = dragHandleModifier(transfer, "active", visibleActive),
                     queuePosition = queuePositions[transfer.id],
+                    onOpenInApp = transfer.fileId?.let { id -> { onOpenFile(id) } },
+                    onShowInFolder = transfer.localPath
+                        ?.takeIf { fileRevealer != null }
+                        ?.let { path -> { fileRevealer?.reveal(path) } },
+                    onOpenWith = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openWith(path) } },
+                    onOpenDefault = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openDefault(path) } },
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
@@ -875,12 +938,26 @@ fun TransfersScreen(
                     onCancel = { viewModel.cancel(transfer.id) },
                     onPriorityChange = { viewModel.setPriority(transfer.id, it) },
                     onMoveToTop = { viewModel.moveTransferToTop(transfer.id) },
+                    dragEnabled = true,
+                    dragHandleModifier = dragHandleModifier(
+                        transfer, "paused", visiblePaused
+                    ),
                     queuePosition = queuePositions[transfer.id],
+                    onOpenInApp = transfer.fileId?.let { id -> { onOpenFile(id) } },
+                    onShowInFolder = transfer.localPath
+                        ?.takeIf { fileRevealer != null }
+                        ?.let { path -> { fileRevealer?.reveal(path) } },
+                    onOpenWith = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openWith(path) } },
+                    onOpenDefault = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openDefault(path) } },
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
                     actionsFocusable = actionsFocusable(transfer),
-                    modifier = itemModifier(transfer)
+                    modifier = itemModifier(transfer).then(dragRowModifier(transfer))
                 )
             }
             section("failed", failedTitle, visibleFailed, failedTotal) { transfer ->
@@ -892,6 +969,13 @@ fun TransfersScreen(
                     onPrimary = { viewModel.retry(transfer.id) },
                     onCancel = { viewModel.cancel(transfer.id) },
                     onPriorityChange = { viewModel.setPriority(transfer.id, it) },
+                    onOpenInApp = transfer.fileId?.let { id -> { onOpenFile(id) } },
+                    onShowInFolder = transfer.localPath
+                        ?.takeIf { fileRevealer != null }
+                        ?.let { path -> { fileRevealer?.reveal(path) } },
+                    onOpenWith = transfer.localPath
+                        ?.takeIf { fileOpener != null }
+                        ?.let { path -> { fileOpener?.openWith(path) } },
                     selected = transfer.id in selectedTransferIds,
                     onSelect = onSelect(transfer),
                     onDetails = { detailsTransferId = transfer.id },
@@ -1492,7 +1576,16 @@ private fun TransferRow(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = Formatters.percent(transfer.progress) + " · " +
+                        text = (if (transfer.state == TransferState.RUNNING &&
+                            transfer.sizeBytes > 0 &&
+                            transfer.transferredBytes >= transfer.sizeBytes
+                        ) {
+                            // Bytes are in but the transfer is not done:
+                            // say so instead of pinning at 100%.
+                            stringResource(Res.string.transfers_finishing)
+                        } else {
+                            Formatters.percent(transfer.progress)
+                        }) + " · " +
                             stringResource(
                                 Res.string.transfers_transferred_of,
                                 Formatters.bytes(transfer.transferredBytes),

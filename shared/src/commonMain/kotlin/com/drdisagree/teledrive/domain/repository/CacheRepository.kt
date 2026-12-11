@@ -22,9 +22,15 @@ interface CacheRepository {
 
     suspend fun cacheManagerSummary(): CacheManagerSummary = CacheManagerSummary()
 
+    /**
+     * Folder rows honour the same type chip as the entry list (#24):
+     * counts/sizes cover only matching entries, and folders with no
+     * matching entry in their tree are left out when a chip is active.
+     */
     suspend fun cacheFolders(
         parentId: String?,
-        sortOrder: String = "LARGEST"
+        sortOrder: String = "LARGEST",
+        typeFilter: String = "ALL"
     ): List<CacheFolderUsage> = emptyList()
 
     suspend fun cacheEntries(
@@ -82,6 +88,13 @@ interface CacheRepository {
 
     /** All eligible files without a cached preview across the entire drive. */
     suspend fun thumbnailAllMissingFileIds(): List<String> = emptyList()
+
+    /** Every eligible file in a folder tree matching the cache chip (#26). */
+    suspend fun thumbnailFileIdsInFolderTree(
+        folderId: String,
+        cacheFilter: String = "ALL",
+        searchQuery: String = ""
+    ): List<String> = emptyList()
 
     /** Fetch IDs only when the user explicitly selects every file in a folder. */
     suspend fun thumbnailFileIds(

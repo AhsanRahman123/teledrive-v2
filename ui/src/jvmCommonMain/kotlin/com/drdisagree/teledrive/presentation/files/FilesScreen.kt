@@ -2165,6 +2165,18 @@ internal fun NameConflictDialog(
                         label = { Text(stringResource(Res.string.files_conflict_keep_both)) }
                     )
                     Spacer(Modifier.width(8.dp))
+                    // Replace applies to files; folder conflicts keep both
+                    // (effectiveChoice guards them), so the chip is safe.
+                    if (pending.conflicts.any { !it.isFolder }) {
+                        FilterChip(
+                            selected = applyToAll == ConflictChoice.REPLACE,
+                            onClick = { applyToAll = ConflictChoice.REPLACE },
+                            label = {
+                                Text(stringResource(Res.string.files_conflict_replace))
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     FilterChip(
                         selected = applyToAll == ConflictChoice.SKIP,
                         onClick = { applyToAll = ConflictChoice.SKIP },

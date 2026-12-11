@@ -285,16 +285,26 @@ class TransferRepositoryImpl(
 
     override suspend fun pause(id: String) {
         val transfer = transferDao.byId(id) ?: return
-        if (transfer.state == TransferState.QUEUED || transfer.state == TransferState.RUNNING) {
-            transferDao.setState(id, TransferState.PAUSED, System.currentTimeMillis())
-            backupSessionTracker.refresh(transfer.backupSessionId)
-        }
+        // Compare-and-set: the executor watches the row and aborts the
+        // TDLib flow; a completion landing first is never overwritten.
+        val moved = transferDao.transitionState(
+            id,
+            listOf(TransferState.QUEUED, TransferState.RUNNING),
+            TransferState.PAUSED,
+            System.currentTimeMillis()
+        )
+        if (moved == 1) backupSessionTracker.refresh(transfer.backupSessionId)
     }
 
     override suspend fun resume(id: String) {
         val transfer = transferDao.byId(id) ?: return
-        if (transfer.state == TransferState.PAUSED || transfer.state == TransferState.FAILED) {
-            transferDao.setState(id, TransferState.QUEUED, System.currentTimeMillis())
+        val moved = transferDao.transitionState(
+            id,
+            listOf(TransferState.PAUSED, TransferState.FAILED),
+            TransferState.QUEUED,
+            System.currentTimeMillis()
+        )
+        if (moved == 1) {
             backupSessionTracker.refresh(transfer.backupSessionId)
             kickWorker()
         }
@@ -305,8 +315,22 @@ class TransferRepositoryImpl(
         if (transfer.state.isTerminal) {
             transferDao.deleteByIds(listOf(id))
         } else {
-            transferDao.setState(id, TransferState.CANCELLED, System.currentTimeMillis())
-            transfer.fileId?.let { fileDao.setBackupStateIfLocalOnly(it, BackupState.NONE) }
+            val moved = transferDao.transitionState(
+                id,
+                listOf(
+                    TransferState.QUEUED,
+                    TransferState.RUNNING,
+                    TransferState.PAUSED,
+                    TransferState.FAILED
+                ),
+                TransferState.CANCELLED,
+                System.currentTimeMillis()
+            )
+            if (moved == 1) {
+                transfer.fileId?.let {
+                    fileDao.setBackupStateIfLocalOnly(it, BackupState.NONE)
+                }
+            }
         }
         syncFileStates()
         backupSessionTracker.refresh(transfer.backupSessionId)
@@ -337,18 +361,8 @@ class TransferRepositoryImpl(
     }
 
     override suspend fun retry(id: String) {
-        val transfer = transferDao.byId(id) ?: return
-        if (transfer.state == TransferState.FAILED || transfer.state == TransferState.CANCELLED) {
-            transferDao.upsert(
-                transfer.copy(
-                    state = TransferState.QUEUED,
-                    transferredBytes = 0,
-                    errorMessage = null,
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
-            kickWorker()
-        }
+        val moved = transferDao.requeueIfSettled(id, System.currentTimeMillis())
+        if (moved == 1) kickWorker()
     }
 
     override suspend fun setPriority(id: String, priority: Int) {
