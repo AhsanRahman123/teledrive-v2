@@ -33,7 +33,11 @@ object LyricsMatch {
 
     private val ACCEPT = Verdict(true)
 
-    fun validate(meta: TrackMetadata, document: LyricsDocument): Verdict {
+    fun validate(
+        meta: TrackMetadata,
+        document: LyricsDocument,
+        strictDuration: Boolean = true
+    ): Verdict {
         if (document.lines.isEmpty() && !document.instrumental) {
             return Verdict(false, "empty")
         }
@@ -49,8 +53,23 @@ object LyricsMatch {
         if (artistKnown && similarity(meta.artist, document.artist) < ARTIST_FLOOR) {
             return Verdict(false, "artist mismatch")
         }
-        if (!durationAgrees(meta.durationMs, document.declaredLengthMs)) {
+        val durationOk = if (strictDuration) {
+            durationAgrees(meta.durationMs, document.declaredLengthMs)
+        } else {
+            looseDurationAgrees(meta.durationMs, document.declaredLengthMs)
+        }
+        if (!durationOk) {
             return Verdict(false, "duration mismatch")
+        }
+        // Body timing bounds: a document with no declared length
+        // (LyricsPlus shape) must still fit inside the track. Lines
+        // singing on well past the end are a longer cut whose
+        // timestamps drift against this file (All Falls Down).
+        if (meta.durationMs > 0 && document.isSynced) {
+            val lastStart = document.lines.maxOfOrNull { it.startMs } ?: -1L
+            if (lastStart > meta.durationMs + BODY_OVERRUN_MS) {
+                return Verdict(false, "lyrics run past track end")
+            }
         }
         // Script contradiction with no artist evidence to save it:
         // a Latin title+artist whose "lyrics" are overwhelmingly CJK
@@ -62,8 +81,19 @@ object LyricsMatch {
         return ACCEPT
     }
 
-    /** Score for ranking search hits; -1 when the hit must be dropped. */
-    fun hitScore(meta: TrackMetadata, hit: LyricsSearchHit): Double {
+    /**
+     * Score for ranking search hits; -1 when the hit must be dropped.
+     * [strictDuration] is the lyrics rule (near-exact length or it is
+     * a different cut); cover art passes false — a cover from a cut a
+     * few seconds off is still this song's cover, and rejecting it
+     * leaves the placeholder (Dreamer). Ranking penalises duration
+     * distance either way, so the exact cut wins when it exists.
+     */
+    fun hitScore(
+        meta: TrackMetadata,
+        hit: LyricsSearchHit,
+        strictDuration: Boolean = true
+    ): Double {
         if (hit.title.isNotBlank() && meta.title.isNotBlank() &&
             similarity(meta.title, hit.title) < TITLE_FLOOR
         ) return -1.0
@@ -74,29 +104,55 @@ object LyricsMatch {
         if (meta.artist.isNotBlank() && hit.artist.isNotBlank() &&
             artistScore < ARTIST_FLOOR
         ) return -1.0
-        if (!durationAgrees(meta.durationMs, hit.durationMs)) return -1.0
+        val durationOk = if (strictDuration) {
+            durationAgrees(meta.durationMs, hit.durationMs)
+        } else {
+            looseDurationAgrees(meta.durationMs, hit.durationMs)
+        }
+        if (!durationOk) return -1.0
         val titleScore = if (hit.title.isBlank() || meta.title.isBlank()) 0.5
         else similarity(meta.title, hit.title)
+        // Duration distance in seconds, not as a fraction of the
+        // track: 8 s off a 3:19 song is a different intro, and a
+        // fraction-based score called that 96% similar.
         val durationScore = when {
             meta.durationMs <= 0 || hit.durationMs <= 0 -> 0.5
-            else -> 1.0 - (abs(meta.durationMs - hit.durationMs).toDouble() /
-                max(meta.durationMs, hit.durationMs)).coerceIn(0.0, 1.0)
+            else -> {
+                val diffSec = abs(meta.durationMs - hit.durationMs) / 1000.0
+                1.0 / (1.0 + diffSec / 2.0)
+            }
         }
-        return titleScore * 0.5 + artistScore * 0.3 + durationScore * 0.2
+        return titleScore * 0.45 + artistScore * 0.25 + durationScore * 0.3
     }
 
-    /** Plausible hits only, best first. */
+    /**
+     * Plausible hits only, best first. Duration is scored loose
+     * here so a same-song cut survives to [LyricsClient]'s
+     * fallback; the score still puts the exact cut first.
+     */
     fun rankHits(meta: TrackMetadata, hits: List<LyricsSearchHit>): List<LyricsSearchHit> =
-        hits.map { it to hitScore(meta, it) }
+        hits.map { it to hitScore(meta, it, strictDuration = false) }
             .filter { it.second >= 0 }
             .sortedByDescending { it.second }
             .map { it.first }
 
-    /** Exact-length matching with a small tolerance for encoder padding. */
+    /**
+     * Near-exact length matching (Limusic keys on exact length):
+     * catalogue lengths are integer seconds and files carry a
+     * little encoder padding, so ~2.5 s of slack — not the old
+     * max(15 s, 10%), which happily accepted a different cut
+     * whose intro offset put every line out of sync.
+     */
     fun durationAgrees(trackMs: Long, declaredMs: Long): Boolean {
         if (trackMs <= 0 || declaredMs <= 0) return true
         val diff = abs(trackMs - declaredMs)
-        return diff <= max(DURATION_TOLERANCE_MS, trackMs / 10)
+        return diff <= max(DURATION_TOLERANCE_MS, trackMs / 100)
+    }
+
+    /** Cover-art length check: same song, possibly another cut. */
+    fun looseDurationAgrees(trackMs: Long, declaredMs: Long): Boolean {
+        if (trackMs <= 0 || declaredMs <= 0) return true
+        return abs(trackMs - declaredMs) <= max(20_000L, trackMs / 8)
     }
 
     // -- Body shape ----------------------------------------------------
@@ -203,5 +259,6 @@ object LyricsMatch {
 
     private const val TITLE_FLOOR = 0.5
     private const val ARTIST_FLOOR = 0.34
-    private const val DURATION_TOLERANCE_MS = 15_000L
+    private const val DURATION_TOLERANCE_MS = 2_500L
+    private const val BODY_OVERRUN_MS = 10_000L
 }

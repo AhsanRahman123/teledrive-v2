@@ -7,10 +7,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +27,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +72,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,12 +92,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -130,8 +138,6 @@ import com.drdisagree.teledrive.desktop.media.player.audio.VocalTier
 import com.drdisagree.teledrive.desktop.media.player.audio.estimateWordTimings
 import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
 import com.drdisagree.teledrive.desktop.resources.Res
-import com.drdisagree.teledrive.desktop.ui.ViewerControlsState
-import com.drdisagree.teledrive.desktop.resources.player_auto_hide_controls
 import com.drdisagree.teledrive.desktop.resources.player_back
 import com.drdisagree.teledrive.desktop.resources.player_close_player
 import com.drdisagree.teledrive.desktop.resources.player_delete_named
@@ -148,6 +154,7 @@ import com.drdisagree.teledrive.desktop.resources.player_search_again
 import com.drdisagree.teledrive.desktop.resources.player_searching_lyrics_source
 import com.drdisagree.teledrive.desktop.resources.player_searching_cover_deezer
 import com.drdisagree.teledrive.desktop.resources.player_searching_cover_itunes
+import com.drdisagree.teledrive.desktop.resources.player_searching_cover_musicbrainz
 import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_loudness
 import com.drdisagree.teledrive.desktop.resources.player_lyrics
@@ -181,7 +188,6 @@ import com.drdisagree.teledrive.desktop.resources.player_resumed_at
 import com.drdisagree.teledrive.desktop.resources.player_save
 import com.drdisagree.teledrive.desktop.resources.player_save_queue
 import com.drdisagree.teledrive.desktop.resources.player_save_sound_as
-import com.drdisagree.teledrive.desktop.resources.player_show_controls
 import com.drdisagree.teledrive.desktop.resources.player_shuffle
 import com.drdisagree.teledrive.desktop.resources.player_sleep_end_of_track
 import com.drdisagree.teledrive.desktop.resources.player_sleep_timer
@@ -220,9 +226,12 @@ private enum class CoverStatus { LOADING, FOUND, NONE }
  *
  * Playback lives in [AudioPlaybackService]; closing this surface
  * never stops the song (background playback + mini player).
- * Old-app parity on this face: H and a left-click on the artwork
- * toggle the controls, with auto-hide / show-controls toggles in
- * the overflow menu (both two-way, both remembered).
+ * The bottom bar NEVER hides on this face (Limusic rule; hiding
+ * is a theater/fullscreen behaviour): field-test problem 9 was
+ * "there is no play pause icon over here" because auto-hide /
+ * a persisted manual hide could take the whole bar away. H and
+ * a left-click on the artwork toggle the side column instead —
+ * visible, two-way, and play/pause stays put.
  */
 @Composable
 internal fun MpvAudioPlayer(
@@ -312,13 +321,17 @@ internal fun MpvAudioPlayer(
         mutableStateOf<CoverSearchStage?>(null)
     }
     var coverRetryTick by remember(currentFileId) { mutableIntStateOf(0) }
-    LaunchedEffect(currentFileId, meta.title, meta.artist, coverRetryTick) {
+    val durationKnown = meta.durationMs > 0
+    LaunchedEffect(
+        currentFileId, meta.title, meta.artist, durationKnown, coverRetryTick
+    ) {
         if (coverBytes != null) return@LaunchedEffect
         coverStatus = CoverStatus.LOADING
         coverStage = null
         val identity = listOf(
             LyricsMatch.normalize(meta.title),
-            LyricsMatch.normalize(meta.artist)
+            LyricsMatch.normalize(meta.artist),
+            (meta.durationMs / 1000).toString()
         ).joinToString("|")
         val found = withContext(Dispatchers.IO) {
             coverArtStore.load(currentFileId)
@@ -365,7 +378,9 @@ internal fun MpvAudioPlayer(
     var nudgeMs by remember(currentFileId) {
         mutableLongStateOf(lyricsStore.timingOffsetMs(currentFileId))
     }
-    LaunchedEffect(currentFileId, meta.title, meta.artist, lyricsRetryTick) {
+    LaunchedEffect(
+        currentFileId, meta.title, meta.artist, durationKnown, lyricsRetryTick
+    ) {
         val forceRetry = lyricsRetryTick > 0
         val resolved = withContext(Dispatchers.IO) {
             runCatching {
@@ -393,8 +408,28 @@ internal fun MpvAudioPlayer(
         }
     }
     val effectiveOffsetMs = (rawDocument?.fileOffsetMs ?: 0L) + nudgeMs
+    // The engine polls position every 250 ms; rendering lyrics
+    // straight off the poll makes every line land up to a
+    // quarter-second late and the word sweep jump in steps.
+    // Interpolate between polls on the frame clock while playing.
+    var displayPositionMs by remember(currentFileId) {
+        mutableLongStateOf(engineState.positionMs)
+    }
+    LaunchedEffect(
+        engineState.positionMs, engineState.playing, engineState.rate
+    ) {
+        val anchorPosition = engineState.positionMs
+        displayPositionMs = anchorPosition
+        if (!engineState.playing) return@LaunchedEffect
+        val anchorFrame = withFrameMillis { it }
+        while (true) {
+            val frame = withFrameMillis { it }
+            displayPositionMs = anchorPosition +
+                ((frame - anchorFrame) * engineState.rate).toLong()
+        }
+    }
     val activeLineIndex = displayDocument?.activeLineIndex(
-        engineState.positionMs, effectiveOffsetMs
+        displayPositionMs, effectiveOffsetMs
     ) ?: -1
     val activeLine = displayDocument?.lines?.getOrNull(activeLineIndex)
 
@@ -409,52 +444,19 @@ internal fun MpvAudioPlayer(
     var volumeDragging by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
 
-    // Controls visibility: the same shared state machine as the
-    // image viewer (field-test problem 12). Auto-hide off keeps
-    // the bar up; H / left-click hides it and it stays hidden
-    // through mouse moves; a mouse move revives only an
-    // auto-hide. Auto-hide runs only while playing, and a
-    // 0-second setting means never.
-    var controlsState by remember {
-        mutableStateOf(
-            ViewerControlsState.restored(
-                autoHide = PlayerSettings.audioAutoHideControls &&
-                    PlayerSettings.controlsAutoHideSeconds > 0,
-                showControlsPreference = PlayerSettings.audioShowControls,
-                nowMs = System.currentTimeMillis(),
-                hideDelayMs =
-                    PlayerSettings.controlsAutoHideSeconds
-                        .takeIf { it > 0 }?.times(1_000L)
-                        ?: ViewerControlsState.DEFAULT_HIDE_DELAY_MS
-            )
-        )
-    }
-    val controlsVisible = controlsState.visible
-    val autoHideControls = controlsState.autoHide
+    // The bar never hides on this face (see the class doc): the
+    // shell is told controls are visible, once, and they stay.
+    LaunchedEffect(Unit) { onControlsVisibilityChange(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
-    fun applyControls(next: ViewerControlsState, persistPreference: Boolean = false) {
-        controlsState = next
-        if (persistPreference) {
-            PlayerSettings.audioShowControls = next.showControlsPreference
+    val toggleSideColumn = {
+        if (panelClosedByUser || panel == AudioPanel.NONE) {
+            panelClosedByUser = false
+            panel = AudioPanel.LYRICS
+        } else {
+            panelClosedByUser = true
+            panel = AudioPanel.NONE
         }
-    }
-    val toggleControls = {
-        applyControls(
-            controlsState.onToggleManual(System.currentTimeMillis()),
-            persistPreference = true
-        )
         interactionTick++
-    }
-    LaunchedEffect(controlsState, engineState.playing) {
-        if (!engineState.playing) return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        val deadline = controlsState.nextHideDeadlineMs(now)
-            ?: return@LaunchedEffect
-        delay((deadline - now).coerceAtLeast(0L))
-        applyControls(controlsState.onIdleCheck(System.currentTimeMillis()))
-    }
-    LaunchedEffect(controlsVisible) {
-        onControlsVisibilityChange(controlsVisible)
     }
 
     val focusRequester = remember { FocusRequester() }
@@ -494,13 +496,10 @@ internal fun MpvAudioPlayer(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                applyControls(
-                    controlsState.onActivity(System.currentTimeMillis())
-                )
                 interactionTick++
                 when (event.key) {
                     Key.Spacebar, Key.K -> { togglePlay(); true }
-                    Key.H -> { toggleControls(); true }
+                    Key.H -> { toggleSideColumn(); true }
                     Key.DirectionRight -> { service.seekBy(seekStepMs); true }
                     Key.DirectionLeft -> { service.seekBy(-seekStepMs); true }
                     Key.DirectionUp -> { setVolume(volumeUi + 5); true }
@@ -521,32 +520,6 @@ internal fun MpvAudioPlayer(
                     Key.MediaPrevious -> { service.previous(); true }
                     Key.MediaStop -> { service.stop(); true }
                     else -> false
-                }
-            }
-            .pointerInput(Unit) {
-                var lastX = -1f
-                var lastY = -1f
-                var lastTickAt = 0L
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull() ?: continue
-                        if (event.type == PointerEventType.Move) {
-                            val moved = lastX >= 0 &&
-                                kotlin.math.abs(change.position.x - lastX) +
-                                kotlin.math.abs(change.position.y - lastY) > 4f
-                            val now = System.currentTimeMillis()
-                            if (moved && now - lastTickAt > 600) {
-                                lastTickAt = now
-                                // Revives an auto-hide only; a
-                                // manual H/click hide holds.
-                                applyControls(controlsState.onPointerMove(now))
-                                interactionTick++
-                            }
-                            lastX = change.position.x
-                            lastY = change.position.y
-                        }
-                    }
                 }
             }
     ) {
@@ -593,10 +566,15 @@ internal fun MpvAudioPlayer(
                     modifier = Modifier.weight(1f).fillMaxHeight()
                         .padding(horizontal = 24.dp, vertical = 16.dp)
                 ) {
+                    // Reserve the title/artist/current-line block
+                    // under the art: sizing the card off height
+                    // alone squeezed that block (and the card read
+                    // oversized) at shorter windows.
                     val artSize = minOf(
                         maxWidth - 16.dp,
-                        maxHeight * 0.56f
-                    ).coerceIn(120.dp, 560.dp)
+                        maxHeight - 190.dp,
+                        540.dp
+                    ).coerceIn(96.dp, 540.dp)
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -608,7 +586,7 @@ internal fun MpvAudioPlayer(
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                                 .pointerInput(Unit) {
                                     detectTapGestures(
-                                        onTap = { toggleControls() },
+                                        onTap = { toggleSideColumn() },
                                         onDoubleTap = { togglePlay() }
                                     )
                                 },
@@ -667,6 +645,10 @@ internal fun MpvAudioPlayer(
                                                 Res.string.player_searching_cover_itunes
                                             coverStage == CoverSearchStage.DEEZER ->
                                                 Res.string.player_searching_cover_deezer
+                                            coverStage ==
+                                                CoverSearchStage.MUSICBRAINZ ->
+                                                Res.string
+                                                    .player_searching_cover_musicbrainz
                                             else ->
                                                 Res.string.player_checking_cover
                                         }
@@ -730,6 +712,10 @@ internal fun MpvAudioPlayer(
                 if (effectivePanel != AudioPanel.NONE && widthDp >= 700.dp) {
                     AudioSideColumn(
                         panel = effectivePanel,
+                        accent = coverAccent,
+                        background = (coverTint
+                            ?: MaterialTheme.colorScheme.surface)
+                            .copy(alpha = 0.88f),
                         onPanel = { openPanel(it) },
                         onClose = {
                             panelClosedByUser = true
@@ -742,7 +728,7 @@ internal fun MpvAudioPlayer(
                                 resolution = resolution,
                                 searchingSource = lyricsSearchingSource,
                                 onRetrySearch = { lyricsRetryTick++ },
-                                positionMs = engineState.positionMs,
+                                positionMs = displayPositionMs,
                                 effectiveOffsetMs = effectiveOffsetMs,
                                 nudgeMs = nudgeMs,
                                 onNudge = { delta ->
@@ -759,6 +745,7 @@ internal fun MpvAudioPlayer(
                                 onOpenSourcePicker = { showSourcePicker = true },
                                 onOpenRematch = { showRematch = true },
                                 onOpenEditor = { showEditor = true },
+                                accent = coverAccent,
                                 modifier = Modifier.fillMaxSize()
                             )
                         },
@@ -766,6 +753,7 @@ internal fun MpvAudioPlayer(
                             QueuePanel(
                                 service = service,
                                 playlistStore = playlistStore,
+                                accent = coverAccent,
                                 modifier = Modifier.fillMaxSize()
                             )
                         },
@@ -774,6 +762,7 @@ internal fun MpvAudioPlayer(
                                 service = service,
                                 presetStore = presetStore,
                                 vocalService = vocalService,
+                                accent = coverAccent,
                                 modifier = Modifier.fillMaxSize()
                             )
                         },
@@ -813,11 +802,13 @@ internal fun MpvAudioPlayer(
             // pieces drop to overflow in AudioBarLayout's set
             // order as width shrinks; nothing overlaps or wraps.
             val barLayout = AudioBarLayout.forWidth(widthDp.value)
-            if (controlsVisible) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .height(AudioBarLayout.BAR_HEIGHT_DP.dp)
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .background(
+                            (coverTint ?: MaterialTheme.colorScheme.surface)
+                                .copy(alpha = 0.92f)
+                        )
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -881,40 +872,11 @@ internal fun MpvAudioPlayer(
                                 rate = engineState.rate,
                                 podcastMode = session.podcastMode,
                                 sleepTimer = session.sleepTimer,
-                                autoHideControls = autoHideControls,
-                                controlsVisible = controlsVisible,
                                 shuffle = session.shuffle,
                                 repeatMode = session.repeatMode,
                                 volumeUi = volumeUi,
                                 onRate = { service.setRate(it) },
                                 onSleep = { service.setSleepTimer(it) },
-                                onAutoHide = { value ->
-                                    PlayerSettings.audioAutoHideControls = value
-                                    applyControls(
-                                        controlsState.onSetAutoHide(
-                                            enabled = value &&
-                                                PlayerSettings
-                                                    .controlsAutoHideSeconds > 0,
-                                            nowMs = System.currentTimeMillis()
-                                        )
-                                    )
-                                    interactionTick++
-                                },
-                                onShowControls = { value ->
-                                    applyControls(
-                                        if (value) {
-                                            controlsState.onShow(
-                                                System.currentTimeMillis()
-                                            )
-                                        } else {
-                                            controlsState.onHideManual(
-                                                System.currentTimeMillis()
-                                            )
-                                        },
-                                        persistPreference = true
-                                    )
-                                    interactionTick++
-                                },
                                 onShuffle = { service.setShuffle(it) },
                                 onRepeat = { service.cycleRepeatMode() },
                                 onEffects = { openPanel(AudioPanel.EFFECTS) },
@@ -1156,7 +1118,6 @@ internal fun MpvAudioPlayer(
                         }
                     }
                 }
-            }
         }
 
         // Narrow window: the side column overlays the artwork instead
@@ -1164,6 +1125,10 @@ internal fun MpvAudioPlayer(
         if (effectivePanel != AudioPanel.NONE && widthDp < 700.dp) {
             AudioSideColumn(
                 panel = effectivePanel,
+                accent = coverAccent,
+                background = (coverTint
+                    ?: MaterialTheme.colorScheme.surface)
+                    .copy(alpha = 0.92f),
                 onPanel = { openPanel(it) },
                 onClose = {
                     panelClosedByUser = true
@@ -1176,7 +1141,7 @@ internal fun MpvAudioPlayer(
                         resolution = resolution,
                         searchingSource = lyricsSearchingSource,
                         onRetrySearch = { lyricsRetryTick++ },
-                        positionMs = engineState.positionMs,
+                        positionMs = displayPositionMs,
                         effectiveOffsetMs = effectiveOffsetMs,
                         nudgeMs = nudgeMs,
                         onNudge = { delta ->
@@ -1193,6 +1158,7 @@ internal fun MpvAudioPlayer(
                         onOpenSourcePicker = { showSourcePicker = true },
                         onOpenRematch = { showRematch = true },
                         onOpenEditor = { showEditor = true },
+                        accent = coverAccent,
                         modifier = Modifier.fillMaxSize()
                     )
                 },
@@ -1200,6 +1166,7 @@ internal fun MpvAudioPlayer(
                     QueuePanel(
                         service = service,
                         playlistStore = playlistStore,
+                        accent = coverAccent,
                         modifier = Modifier.fillMaxSize()
                     )
                 },
@@ -1208,13 +1175,14 @@ internal fun MpvAudioPlayer(
                         service = service,
                         presetStore = presetStore,
                         vocalService = vocalService,
+                        accent = coverAccent,
                         modifier = Modifier.fillMaxSize()
                     )
                 },
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .width(minOf(360.dp, widthDp * 0.92f))
                     .fillMaxHeight()
-                    .padding(bottom = if (controlsVisible) 72.dp else 0.dp)
+                    .padding(bottom = AudioBarLayout.BAR_HEIGHT_DP.dp)
             )
         }
     }
@@ -1337,6 +1305,8 @@ internal fun PlayCircleButton(
 @Composable
 private fun AudioSideColumn(
     panel: AudioPanel,
+    accent: Color,
+    background: Color,
     onPanel: (AudioPanel) -> Unit,
     onClose: () -> Unit,
     lyricsContent: @Composable () -> Unit,
@@ -1344,9 +1314,13 @@ private fun AudioSideColumn(
     effectsContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Cover-adaptive column over the blurred art — never the
+    // plain white card of field-test problem 9. The tint is
+    // contrast-checked by CoverColour.backgroundTint, so the
+    // lyric text stays readable on it.
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+            .background(background)
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1364,8 +1338,7 @@ private fun AudioSideColumn(
                     Box(
                         modifier = Modifier.clip(RoundedCornerShape(50))
                             .background(
-                                if (selected) MaterialTheme.colorScheme.primary
-                                else Color.Transparent
+                                if (selected) accent else Color.Transparent
                             )
                             .clickable(role = Role.Button) { onPanel(target) }
                             .padding(horizontal = 16.dp, vertical = 5.dp)
@@ -1375,8 +1348,12 @@ private fun AudioSideColumn(
                             fontSize = 13.sp,
                             fontWeight = if (selected) FontWeight.Bold
                             else FontWeight.Normal,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = when {
+                                !selected ->
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                accent.luminance() > 0.5f -> Color.Black
+                                else -> Color.White
+                            }
                         )
                     }
                 }
@@ -1389,7 +1366,7 @@ private fun AudioSideColumn(
                 Icon(
                     Icons.Filled.Tune, contentDescription = null,
                     tint = if (panel == AudioPanel.EFFECTS) {
-                        MaterialTheme.colorScheme.primary
+                        accent
                     } else {
                         MaterialTheme.colorScheme.onSurface
                     }
@@ -1416,8 +1393,8 @@ private fun AudioSideColumn(
 
 /**
  * Everything that does not earn bar space lives here, one click
- * away: speed, sleep timer, seek step, volume steps, the controls
- * toggles, and whatever the narrow-width overflow order dropped.
+ * away: speed, sleep timer, seek step, volume steps, and
+ * whatever the narrow-width overflow order dropped.
  */
 @Composable
 private fun AudioOverflowMenu(
@@ -1427,15 +1404,11 @@ private fun AudioOverflowMenu(
     rate: Float,
     podcastMode: Boolean,
     sleepTimer: SleepTimer,
-    autoHideControls: Boolean,
-    controlsVisible: Boolean,
     shuffle: Boolean,
     repeatMode: RepeatMode,
     volumeUi: Int,
     onRate: (Float) -> Unit,
     onSleep: (SleepTimer) -> Unit,
-    onAutoHide: (Boolean) -> Unit,
-    onShowControls: (Boolean) -> Unit,
     onShuffle: (Boolean) -> Unit,
     onRepeat: () -> Unit,
     onEffects: () -> Unit,
@@ -1546,20 +1519,6 @@ private fun AudioOverflowMenu(
                 onClick = { onDismiss(); onSleep(choice) }
             )
         }
-        DropdownMenuItem(
-            text = { Text(stringResource(Res.string.player_auto_hide_controls)) },
-            leadingIcon = {
-                if (autoHideControls) Icon(Icons.Filled.Check, contentDescription = null)
-            },
-            onClick = { onAutoHide(!autoHideControls) }
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(Res.string.player_show_controls)) },
-            leadingIcon = {
-                if (controlsVisible) Icon(Icons.Filled.Check, contentDescription = null)
-            },
-            onClick = { onShowControls(!controlsVisible) }
-        )
     }
 }
 
@@ -1579,6 +1538,7 @@ private fun LyricsPanel(
     onOpenSourcePicker: () -> Unit,
     onOpenRematch: () -> Unit,
     onOpenEditor: () -> Unit,
+    accent: Color,
     searchingSource: String? = null,
     onRetrySearch: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1625,13 +1585,30 @@ private fun LyricsPanel(
                 else -> {
                     val listState = rememberLazyListState()
                     var lastUserScrollAt by remember { mutableLongStateOf(0L) }
+                    // animateScrollToItem also reports
+                    // isScrollInProgress; counting our own glide
+                    // as a user scroll paused following for 4 s
+                    // after every line change.
+                    var following by remember { mutableStateOf(false) }
                     val activeIndex = document.activeLineIndex(
                         positionMs, effectiveOffsetMs
                     )
                     val latestActive by rememberUpdatedState(activeIndex)
                     LaunchedEffect(listState.isScrollInProgress) {
-                        if (listState.isScrollInProgress) {
+                        if (listState.isScrollInProgress && !following) {
                             lastUserScrollAt = System.currentTimeMillis()
+                        }
+                    }
+                    suspend fun glideTo(index: Int) {
+                        following = true
+                        try {
+                            val viewport =
+                                listState.layoutInfo.viewportSize.height
+                            listState.animateScrollToItem(
+                                index, scrollOffset = -(viewport / 3)
+                            )
+                        } finally {
+                            following = false
                         }
                     }
                     // Glide-follow: active line rests above middle.
@@ -1641,10 +1618,7 @@ private fun LyricsPanel(
                         if (activeIndex >= 0 &&
                             System.currentTimeMillis() - lastUserScrollAt > 4_000
                         ) {
-                            val viewport = listState.layoutInfo.viewportSize.height
-                            listState.animateScrollToItem(
-                                activeIndex, scrollOffset = -(viewport / 3)
-                            )
+                            glideTo(activeIndex)
                         }
                     }
                     LaunchedEffect(lastUserScrollAt) {
@@ -1652,16 +1626,14 @@ private fun LyricsPanel(
                         delay(4_000)
                         val target = latestActive
                         if (target >= 0 && !listState.isScrollInProgress) {
-                            val viewport = listState.layoutInfo.viewportSize.height
-                            listState.animateScrollToItem(
-                                target, scrollOffset = -(viewport / 3)
-                            )
+                            glideTo(target)
                         }
                     }
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                         itemsIndexed(document.lines) { index, line ->
                             LyricsLineRow(
                                 line = line,
+                                accent = accent,
                                 isActive = index == activeIndex,
                                 activeWordIndex = if (index == activeIndex) {
                                     document.activeWordIndex(
@@ -1723,7 +1695,7 @@ private fun LyricsPanel(
             )
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_earlier),
-                onClick = { onNudge(-100) }
+                onClick = { onNudge(-250) }
             ) {
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
             }
@@ -1732,7 +1704,7 @@ private fun LyricsPanel(
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_later),
-                onClick = { onNudge(100) }
+                onClick = { onNudge(250) }
             ) {
                 Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null)
             }
@@ -1746,17 +1718,33 @@ private fun LyricsPanel(
 @Composable
 private fun LyricsLineRow(
     line: LyricLine,
+    accent: Color,
     isActive: Boolean,
     activeWordIndex: Int,
     onClick: () -> Unit
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    // Accent comes from the album art (Limusic standard), not
+    // the app theme. The active line eases in — alpha and a
+    // slight scale — instead of snapping between dim and bright.
     val base = MaterialTheme.colorScheme.onSurface
     val dim = base.copy(alpha = 0.45f)
+    val emphasis by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "lyricLineEmphasis"
+    )
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
+            .graphicsLayer {
+                alpha = 0.75f + 0.25f * emphasis
+                val scale = 1f + 0.02f * emphasis
+                scaleX = scale
+                scaleY = scale
+                transformOrigin =
+                    androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+            }
             .padding(horizontal = 8.dp, vertical = 7.dp)
     ) {
         line.singer?.let { singer ->
@@ -1785,7 +1773,9 @@ private fun LyricsLineRow(
                             !isActive -> SpanStyle(color = dim)
                             index < activeWordIndex -> SpanStyle(color = base)
                             index == activeWordIndex -> SpanStyle(
-                                color = accent, fontWeight = FontWeight.ExtraBold
+                                color = accent,
+                                fontWeight = FontWeight.ExtraBold,
+                                background = accent.copy(alpha = 0.16f)
                             )
                             else -> SpanStyle(color = dim)
                         }
@@ -1826,6 +1816,7 @@ private fun LyricsLineRow(
 private fun QueuePanel(
     service: com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService,
     playlistStore: AudioPlaylistStore,
+    accent: Color,
     modifier: Modifier = Modifier
 ) {
     val session by service.session.collectAsState()
@@ -1840,7 +1831,7 @@ private fun QueuePanel(
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (index == session.currentIndex) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                accent.copy(alpha = 0.18f)
                             } else {
                                 Color.Transparent
                             }
@@ -1937,10 +1928,12 @@ private fun QueuePanel(
 // ---------------------------------------------------------------- Effects panel
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun EffectsPanel(
     service: com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService,
     presetStore: AudioPresetStore,
     vocalService: VocalRemovalService,
+    accent: Color,
     modifier: Modifier = Modifier
 ) {
     val session by service.session.collectAsState()
@@ -1949,10 +1942,21 @@ private fun EffectsPanel(
     var newPresetName by remember { mutableStateOf("") }
     var tier by remember { mutableStateOf(VocalTier.BALANCED) }
     var pitchUi by remember(session.pitchPercent) { mutableIntStateOf(session.pitchPercent) }
-    Column(modifier = modifier.padding(horizontal = 4.dp)) {
+    // Own roomy panel, scrollable: the equalizer/effects were
+    // squeezed inside the card with content clipped off the
+    // bottom (field-test problem 9). Limusic gives effects its
+    // own window/panel; here it is the side column, full height.
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
         Text(stringResource(Res.string.player_sound), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             AudioEffectPreset.entries.forEach { preset ->
                 FilterChip(
                     selected = session.savedPresetName == null && session.effectPreset == preset,
@@ -2034,7 +2038,11 @@ private fun EffectsPanel(
                 // Effects commit on release (Part 1 frame-budget rule).
                 service.updateEffects { it.copy(pitchPercent = pitchUi) }
             },
-            valueRange = 50f..150f
+            valueRange = 50f..150f,
+            colors = SliderDefaults.colors(
+                thumbColor = accent,
+                activeTrackColor = accent
+            )
         )
 
         Spacer(Modifier.height(16.dp))
@@ -2055,7 +2063,10 @@ private fun EffectsPanel(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             VocalTier.entries.forEach { candidate ->
                 FilterChip(
                     selected = tier == candidate,

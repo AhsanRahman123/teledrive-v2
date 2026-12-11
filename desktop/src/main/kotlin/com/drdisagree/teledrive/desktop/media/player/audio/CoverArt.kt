@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets
  * that was searched) are cached per song in [CoverArtStore];
  * the player offers a retry that clears the miss.
  */
-enum class CoverSearchStage { ITUNES, DEEZER }
+enum class CoverSearchStage { ITUNES, DEEZER, MUSICBRAINZ }
 
 object CoverArtLookup {
 
@@ -60,7 +60,8 @@ object CoverArtLookup {
                         title = candidate.title,
                         artist = candidate.artist,
                         durationMs = candidate.durationMs
-                    )
+                    ),
+                    strictDuration = false
                 )
             }
             .filter { it.second >= 0 }
@@ -113,7 +114,54 @@ object CoverArtLookup {
                         title = candidate.title,
                         artist = candidate.artist,
                         durationMs = candidate.durationMs
-                    )
+                    ),
+                    strictDuration = false
+                )
+            }
+            .filter { it.second >= 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    /**
+     * Best validated candidate from a MusicBrainz recording search
+     * body; the artwork URL is the Cover Art Archive front cover
+     * of the recording's first release. Third stage of the chain
+     * (Dreamer): iTunes and Deezer missing must not end the hunt.
+     */
+    fun bestMusicBrainzCandidate(
+        meta: TrackMetadata,
+        responseJson: String?
+    ): Candidate? {
+        val root = parseJson(responseJson).obj() ?: return null
+        val recordings = root["recordings"].arr() ?: return null
+        val candidates = recordings.mapNotNull { element ->
+            val item = element.obj() ?: return@mapNotNull null
+            val releaseId = item["releases"].arr()
+                ?.firstNotNullOfOrNull { it.obj()?.str("id")?.takeIf(String::isNotBlank) }
+                ?: return@mapNotNull null
+            val artist = item["artist-credit"].arr()
+                ?.mapNotNull { it.obj()?.str("name") }
+                ?.joinToString(", ").orEmpty()
+            Candidate(
+                title = item.str("title"),
+                artist = artist,
+                artworkUrl =
+                    "https://coverartarchive.org/release/$releaseId/front-500",
+                durationMs = item.long("length")
+            )
+        }
+        return candidates
+            .map { candidate ->
+                candidate to LyricsMatch.hitScore(
+                    meta,
+                    LyricsSearchHit(
+                        sourceId = "cover",
+                        title = candidate.title,
+                        artist = candidate.artist,
+                        durationMs = candidate.durationMs
+                    ),
+                    strictDuration = false
                 )
             }
             .filter { it.second >= 0 }
@@ -141,17 +189,34 @@ object CoverArtLookup {
             download(candidate.artworkUrl)?.let { return it }
         }
         onProgress(CoverSearchStage.DEEZER)
-        val deezerQuery = if (meta.artist.isNotBlank()) {
-            "artist:\"${meta.artist}\" track:\"${meta.title}\""
-        } else {
-            meta.title
+        val deezerQueries = buildList {
+            if (meta.artist.isNotBlank()) {
+                add("artist:\"${meta.artist}\" track:\"${meta.title}\"")
+            }
+            addAll(queryVariants(meta))
+        }.distinct()
+        for (query in deezerQueries) {
+            val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8)
+            val body = LyricsHttp.get(
+                "https://api.deezer.com/search?q=$encoded&limit=25"
+            )
+            val candidate = bestDeezerCandidate(meta, body) ?: continue
+            download(candidate.artworkUrl)?.let { return it }
         }
-        val encoded = URLEncoder.encode(deezerQuery, StandardCharsets.UTF_8)
-        val body = LyricsHttp.get(
-            "https://api.deezer.com/search?q=$encoded&limit=25"
+        onProgress(CoverSearchStage.MUSICBRAINZ)
+        val mbQuery = buildString {
+            append("recording:\"").append(meta.title).append('"')
+            if (meta.artist.isNotBlank()) {
+                append(" AND artist:\"").append(meta.artist).append('"')
+            }
+        }
+        val mbBody = LyricsHttp.get(
+            "https://musicbrainz.org/ws/2/recording/?query=" +
+                URLEncoder.encode(mbQuery, StandardCharsets.UTF_8) +
+                "&fmt=json&limit=10"
         )
-        val candidate = bestDeezerCandidate(meta, body) ?: return null
-        return download(candidate.artworkUrl)
+        val mbCandidate = bestMusicBrainzCandidate(meta, mbBody) ?: return null
+        return download(mbCandidate.artworkUrl)
     }
 
     private fun download(url: String): ByteArray? = runCatching {

@@ -63,6 +63,12 @@ interface LyricsClient {
         meta: TrackMetadata,
         hits: List<LyricsSearchHit>
     ): LyricsDocument? {
+        // Exact cut first; a same-song cut a few seconds off is
+        // remembered as a fallback and used only when no exact
+        // cut exists anywhere in the hits — synced-ish lyrics
+        // with a nudge beat no lyrics (Dreamer), but they never
+        // outrank the right cut (All Falls Down).
+        var looseFallback: LyricsDocument? = null
         for (hit in LyricsMatch.rankHits(meta, hits)) {
             val document = runCatching { fetchHit(hit) }.getOrNull() ?: continue
             val stamped = document.copy(
@@ -76,8 +82,24 @@ interface LyricsClient {
                 }
             )
             if (LyricsMatch.validate(meta, stamped).accepted) return stamped
+            if (looseFallback == null &&
+                LyricsMatch.validate(
+                    meta, stamped, strictDuration = false
+                ).accepted
+            ) {
+                looseFallback = stamped
+            }
         }
-        return null
+        return looseFallback
+    }
+
+    /** Search every query shape until one returns hits. */
+    suspend fun searchVariants(meta: TrackMetadata): List<LyricsSearchHit> {
+        for (query in meta.queryVariants()) {
+            val hits = runCatching { search(query) }.getOrDefault(emptyList())
+            if (hits.isNotEmpty()) return hits
+        }
+        return emptyList()
     }
 }
 
@@ -154,14 +176,20 @@ class LrclibClient : LyricsClient {
         }.joinToString("&")
         val root = parseJson(LyricsHttp.get("https://lrclib.net/api/get?$params")).obj()
         val direct = root?.let { documentFromRecord(it) }
-        if (direct != null) return direct
+        // A direct hit for the wrong cut must not end the search:
+        // validate it, and fall through to ranked search when it
+        // does not agree with the playing track.
+        if (direct != null &&
+            LyricsMatch.validate(meta, direct, strictDuration = false).accepted
+        ) {
+            return direct
+        }
         // The exact get misses when album/duration disagree with
         // the catalogue entry; the search endpoint with validated
         // ranking is the fallback that finds the same song (the
         // synced romaji match that worked came through search
         // ranking, not the exact get).
-        val hits = search(meta.searchQuery).ifEmpty { search(meta.title) }
-        return fetchBestMatch(meta, hits)
+        return fetchBestMatch(meta, searchVariants(meta))
     }
 
     override suspend fun search(query: String): List<LyricsSearchHit> {
@@ -217,9 +245,12 @@ class UnisonClient : LyricsClient {
         }.joinToString("&")
         val root = parseJson(LyricsHttp.get("https://unison.betterlyrics.org/lyrics?$params")).obj()
         val direct = root?.let { documentFromData(it["data"].obj()) }
-        if (direct != null) return direct
-        val hits = search(meta.searchQuery).ifEmpty { search(meta.title) }
-        return fetchBestMatch(meta, hits)
+        if (direct != null &&
+            LyricsMatch.validate(meta, direct, strictDuration = false).accepted
+        ) {
+            return direct
+        }
+        return fetchBestMatch(meta, searchVariants(meta))
     }
 
     override suspend fun search(query: String): List<LyricsSearchHit> {
@@ -274,9 +305,15 @@ class LyricsPlusClient : LyricsClient {
         ) ?: return null
         // A raw LRC/TTML string anywhere in the payload wins; otherwise
         // the structured line list is converted.
-        findStringLyrics(root)?.let { return LyricsParser.parse(it, sourceId) }
-        val linesArray = findLinesArray(root) ?: return null
-        return documentFromLines(linesArray)
+        val document = findStringLyrics(root)
+            ?.let { LyricsParser.parse(it, sourceId) }
+            ?: findLinesArray(root)?.let { documentFromLines(it) }
+            ?: return null
+        // No declared identity to check; the body must at least
+        // fit inside the track, or it is another cut's timings.
+        return document.takeIf {
+            LyricsMatch.validate(meta, it, strictDuration = false).accepted
+        }
     }
 
     private fun findStringLyrics(element: JsonElement, depth: Int = 0): String? {
@@ -361,8 +398,13 @@ class NeteaseClient : LyricsClient {
 
     private val headers = mapOf("Referer" to "https://music.163.com")
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
-        fetchBestMatch(meta, searchSongs(meta.searchQuery, meta.durationMs))
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        for (query in meta.queryVariants()) {
+            val hits = searchSongs(query, meta.durationMs)
+            if (hits.isNotEmpty()) return fetchBestMatch(meta, hits)
+        }
+        return null
+    }
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query, 0L)
 
@@ -453,8 +495,13 @@ class QqClient : LyricsClient {
 
     private val headers = mapOf("Referer" to "https://y.qq.com")
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
-        fetchBestMatch(meta, searchSongs(meta.searchQuery))
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        for (query in meta.queryVariants()) {
+            val hits = searchSongs(query)
+            if (hits.isNotEmpty()) return fetchBestMatch(meta, hits)
+        }
+        return null
+    }
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query)
 
@@ -518,8 +565,13 @@ class KugouClient : LyricsClient {
 
     override val sourceId: String = LyricsSourceIds.KUGOU
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
-        fetchBestMatch(meta, searchCandidates(meta.searchQuery, meta.durationMs))
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
+        for (query in meta.queryVariants()) {
+            val hits = searchCandidates(query, meta.durationMs)
+            if (hits.isNotEmpty()) return fetchBestMatch(meta, hits)
+        }
+        return null
+    }
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchCandidates(query, 0L)
 
@@ -605,9 +657,13 @@ class LyricsService(
             )
         }
         if (forceRetry) store.clearMissed(fileId)
+        // Duration is part of the searched identity: a verdict
+        // reached before the engine reported the track length
+        // must not block the duration-aware search.
         val identity = listOf(
             LyricsMatch.normalize(meta.title),
-            LyricsMatch.normalize(meta.artist)
+            LyricsMatch.normalize(meta.artist),
+            (meta.durationMs / 1000).toString()
         ).joinToString("|")
         val order = store.sourceOrder()
         val disabled = store.disabledSources()
@@ -650,8 +706,16 @@ class LyricsService(
                         val fetched = runCatching { client.fetch(meta) }.getOrNull()
                         document = when {
                             fetched == null -> null
-                            userPicked || LyricsMatch.validate(meta, fetched).accepted ->
+                            userPicked ||
+                                LyricsMatch.validate(meta, fetched).accepted ->
                                 fetched.also { store.saveCached(fileId, it) }
+                            // Same song, cut a few seconds off: show
+                            // it (the nudge exists for this) but do
+                            // not cache it, so an exact cut found
+                            // later still wins.
+                            LyricsMatch.validate(
+                                meta, fetched, strictDuration = false
+                            ).accepted -> fetched
                             else -> {
                                 rejected = true
                                 null
@@ -675,7 +739,8 @@ class LyricsService(
             override != null && perSource[override] != null -> perSource[override]
             else -> LyricsSelector.choose(
                 order.map { perSource[it] },
-                preferWord = store.preferWordByWord()
+                preferWord = store.preferWordByWord(),
+                meta = meta
             )
         }
         return LyricsResolution(document = chosen, perSource = perSource, statuses = statuses)

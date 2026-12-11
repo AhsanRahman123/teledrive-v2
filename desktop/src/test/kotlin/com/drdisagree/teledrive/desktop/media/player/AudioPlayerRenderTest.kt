@@ -143,6 +143,9 @@ class AudioPlayerRenderTest {
         val root = Files.createTempDirectory("audio-render-test").toFile()
         startFakes(root)
         assertBarFits(width = 1920, height = 1080)
+        // Short windows: the art card must not squeeze the bar
+        // or push play/pause out of sight (problem 9).
+        assertBarFits(width = 1280, height = 480)
         assertBarFits(width = 900, height = 700)
         assertBarFits(width = 480, height = 600)
         // 480 px minimum window at 150% interface scale.

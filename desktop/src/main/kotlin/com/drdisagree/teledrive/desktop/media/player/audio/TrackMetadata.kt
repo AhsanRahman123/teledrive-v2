@@ -15,6 +15,27 @@ data class TrackMetadata(
     val searchQuery: String
         get() = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
 
+    /**
+     * Query shapes worth trying before a source may say "not
+     * found" (Dreamer): full identity, artist + cleaned title
+     * (stores index the plain title, not "(Official Audio)"),
+     * title alone, cleaned title alone, artist + album.
+     * Validation still rejects a wrong song, so a wider net is
+     * safe. Best first, duplicates removed.
+     */
+    fun queryVariants(): List<String> {
+        val cleanedTitle = LyricsMatch.normalize(title)
+        return listOf(
+            searchQuery,
+            listOf(artist, cleanedTitle)
+                .filter { it.isNotBlank() }.joinToString(" "),
+            title,
+            cleanedTitle,
+            listOf(artist, album)
+                .filter { it.isNotBlank() }.joinToString(" ")
+        ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
     companion object {
 
         /**

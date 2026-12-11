@@ -450,6 +450,7 @@
     <string name="player_checking_cover">Checking the file for album art…</string>
     <string name="player_searching_cover_itunes">Searching iTunes for album art…</string>
     <string name="player_searching_cover_deezer">Searching Deezer for album art…</string>
+    <string name="player_searching_cover_musicbrainz">Searching MusicBrainz for album art…</string>
     <string name="player_searching_lyrics_source">Searching %1$s for lyrics…</string>
     <string name="player_search_again">Search again</string>
 </resources>

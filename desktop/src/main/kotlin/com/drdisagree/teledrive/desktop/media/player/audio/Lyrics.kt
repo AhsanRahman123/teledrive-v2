@@ -50,7 +50,11 @@ data class LyricsDocument(
     val title: String = "",
     val artist: String = "",
     val album: String = "",
-    /** Offset declared inside the file itself ([offset:] in LRC). */
+    /**
+     * Offset declared inside the file itself, already converted to
+     * "add to every stamp" form: LRC's [offset:+500] means the
+     * lyrics shift 500 ms earlier, so it is stored as -500.
+     */
     val fileOffsetMs: Long = 0L,
     /** Track length declared by the source, when it declares one —
      *  matching is keyed on exact length (spec §7.2). */
@@ -116,7 +120,7 @@ object LyricsParser {
                         "ti" -> title = value
                         "ar" -> artist = value
                         "al" -> album = value
-                        "offset" -> offsetMs = value.toLongOrNull() ?: 0L
+                        "offset" -> offsetMs = -(value.toLongOrNull() ?: 0L)
                         "length" -> declaredLengthMs = parseClock(value) ?: 0L
                     }
                     continue
@@ -316,6 +320,13 @@ object LyricsParser {
         if (document.title.isNotEmpty()) out.appendLine("[ti:${document.title}]")
         if (document.artist.isNotEmpty()) out.appendLine("[ar:${document.artist}]")
         if (document.album.isNotEmpty()) out.appendLine("[al:${document.album}]")
+        if (document.declaredLengthMs > 0) {
+            out.appendLine("[length:${formatStamp(document.declaredLengthMs)}]")
+        }
+        if (document.fileOffsetMs != 0L) {
+            // Back to LRC form: positive shifts earlier.
+            out.appendLine("[offset:${-document.fileOffsetMs}]")
+        }
         if (document.instrumental) out.appendLine("[instrumental]")
         for (line in document.lines) {
             if (line.startMs < 0) {
@@ -362,10 +373,17 @@ fun estimateWordTimings(document: LyricsDocument, trackDurationMs: Long = 0L): L
         }
         val parts = line.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (parts.isEmpty()) return@mapIndexed line
+        // A line followed by a long instrumental gap is not sung
+        // across the whole gap: cap the sung span so the word
+        // sweep finishes with the singing instead of crawling.
+        val sungMs = minOf(
+            end - line.startMs,
+            maxOf(MIN_SUNG_MS, line.text.length * MS_PER_CHAR)
+        )
         val totalWeight = parts.sumOf { it.length + 1 }.toDouble()
         var cursor = line.startMs.toDouble()
         val words = parts.map { part ->
-            val share = (end - line.startMs) * ((part.length + 1) / totalWeight)
+            val share = sungMs * ((part.length + 1) / totalWeight)
             val word = LyricWord(
                 text = part,
                 startMs = cursor.toLong(),
@@ -382,6 +400,8 @@ fun estimateWordTimings(document: LyricsDocument, trackDurationMs: Long = 0L): L
 }
 
 private const val DEFAULT_LINE_MS = 4_000L
+private const val MIN_SUNG_MS = 4_000L
+private const val MS_PER_CHAR = 180L
 
 /**
  * The source-selection rule (spec §7.2): sources are asked in the
@@ -391,14 +411,40 @@ private const val DEFAULT_LINE_MS = 4_000L
  */
 object LyricsSelector {
 
-    fun choose(resultsInOrder: List<LyricsDocument?>, preferWord: Boolean): LyricsDocument? {
-        val found = resultsInOrder.filterNotNull().filter { it.lines.isNotEmpty() || it.instrumental }
+    fun choose(
+        resultsInOrder: List<LyricsDocument?>,
+        preferWord: Boolean,
+        meta: TrackMetadata? = null
+    ): LyricsDocument? {
+        val found = resultsInOrder.filterNotNull()
+            .filter { it.lines.isNotEmpty() || it.instrumental }
         if (found.isEmpty()) return null
-        if (preferWord) {
-            found.firstOrNull { it.kind == LyricsKind.WORD }?.let { return it }
+        // Rank, do not just take the first synced: a word-timed
+        // document for the wrong cut drifts against the singing,
+        // while a line-timed document for the exact cut is in
+        // sync. Duration agreement outranks kind; source order
+        // breaks ties.
+        fun score(document: LyricsDocument): Int {
+            val kindScore = when {
+                document.instrumental -> 0
+                document.kind == LyricsKind.WORD -> if (preferWord) 0 else 1
+                document.kind == LyricsKind.LINE -> 1
+                else -> 4
+            }
+            val durationScore = when {
+                meta == null || meta.durationMs <= 0 -> 0
+                document.declaredLengthMs <= 0 -> 2
+                LyricsMatch.durationAgrees(
+                    meta.durationMs, document.declaredLengthMs
+                ) -> 0
+                else -> 4
+            }
+            return durationScore + kindScore
         }
-        found.firstOrNull { it.isSynced }?.let { return it }
-        return found.first()
+        return found.withIndex()
+            .minWithOrNull(
+                compareBy({ score(it.value) }, { it.index })
+            )?.value
     }
 
     /** Rank for display in the per-song source picker, as a localisation key. */
