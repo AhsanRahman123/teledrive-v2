@@ -613,12 +613,10 @@ fun CollectionScreen(
             } else {
                 listOfNotNull(folderId)
             }
-            return itemDragSource(
-                state,
+            return itemDragSource(state) {
                 DragPayload(
-                    fileIds = fileIds,
-                    folderIds = folderIds,
                     label = name,
+                    count = fileIds.size + folderIds.size,
                     onDropFolder = { target, operation ->
                         viewModel.dropItems(
                             fileIds, folderIds, target,
@@ -627,7 +625,7 @@ fun CollectionScreen(
                     },
                     onDropTrash = { viewModel.trashItems(fileIds, folderIds) }
                 )
-            )
+            }
         }
         Box(
             modifier = Modifier

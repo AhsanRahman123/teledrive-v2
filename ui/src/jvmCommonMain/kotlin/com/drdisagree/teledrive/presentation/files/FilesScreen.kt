@@ -63,7 +63,6 @@ import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
@@ -245,7 +244,6 @@ import com.drdisagree.teledrive.resources.common_organize
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
-import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.common_selection_count
@@ -1744,6 +1742,7 @@ private fun FilesContent(
         }
     // Dropping on a folder row/grid item files the drag into that
     // folder (copy with Ctrl, move without).
+    @Composable
     fun Modifier.dropOnFolder(folderId: String): Modifier =
         itemDropTarget(itemDragState, "folder-$folderId") { payload ->
             payload.onDropFolder(folderId, itemDragState?.operation

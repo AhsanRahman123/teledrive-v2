@@ -72,6 +72,7 @@ import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_drive_root
 import com.drdisagree.teledrive.resources.common_free_space
+import com.drdisagree.teledrive.resources.common_open
 import com.drdisagree.teledrive.resources.common_refresh
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.settings_tools_cache_all
@@ -81,6 +82,7 @@ import com.drdisagree.teledrive.resources.settings_tools_cache_entries
 import com.drdisagree.teledrive.resources.settings_tools_cache_preview
 import com.drdisagree.teledrive.resources.settings_tools_cache_stream
 import com.drdisagree.teledrive.resources.settings_tools_cache_temp
+import com.drdisagree.teledrive.resources.settings_tools_cache_thumbnail
 import com.drdisagree.teledrive.resources.settings_tools_cache_total
 import com.drdisagree.teledrive.resources.settings_tools_cache_untracked
 import com.drdisagree.teledrive.resources.settings_tools_clear_all_cache

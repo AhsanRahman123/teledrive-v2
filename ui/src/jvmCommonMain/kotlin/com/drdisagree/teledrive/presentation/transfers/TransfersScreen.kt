@@ -152,6 +152,7 @@ import com.drdisagree.teledrive.resources.transfers_filter_all
 import com.drdisagree.teledrive.resources.transfers_filter_completed
 import com.drdisagree.teledrive.resources.transfers_filter_downloads
 import com.drdisagree.teledrive.resources.transfers_filter_uploads
+import com.drdisagree.teledrive.resources.transfers_finishing
 import com.drdisagree.teledrive.resources.transfers_increase_priority
 import com.drdisagree.teledrive.resources.transfers_lower_priority
 import com.drdisagree.teledrive.resources.transfers_more_queued
@@ -175,6 +176,11 @@ import com.drdisagree.teledrive.resources.transfers_search_hint
 import com.drdisagree.teledrive.resources.transfers_section_active
 import com.drdisagree.teledrive.resources.transfers_section_finished
 import com.drdisagree.teledrive.resources.transfers_section_paused
+import com.drdisagree.teledrive.resources.transfers_summary_failed
+import com.drdisagree.teledrive.resources.transfers_summary_paused
+import com.drdisagree.teledrive.resources.transfers_summary_remaining
+import com.drdisagree.teledrive.resources.transfers_summary_running
+import com.drdisagree.teledrive.resources.transfers_summary_waiting
 import com.drdisagree.teledrive.resources.transfers_select_visible
 import com.drdisagree.teledrive.resources.transfers_show_in_folder
 import com.drdisagree.teledrive.resources.transfers_shown_selected

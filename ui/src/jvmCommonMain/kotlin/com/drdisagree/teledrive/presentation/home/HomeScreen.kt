@@ -178,7 +178,6 @@ import com.drdisagree.teledrive.resources.home_scan_now
 import com.drdisagree.teledrive.resources.home_scanning
 import com.drdisagree.teledrive.resources.home_section_categories
 import com.drdisagree.teledrive.resources.home_section_favorites
-import com.drdisagree.teledrive.resources.common_cancel
 import com.drdisagree.teledrive.resources.common_open
 import com.drdisagree.teledrive.resources.common_save
 import com.drdisagree.teledrive.resources.files_undo_action
@@ -225,7 +224,6 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import org.koin.compose.viewmodel.koinViewModel
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.resources.common_actions

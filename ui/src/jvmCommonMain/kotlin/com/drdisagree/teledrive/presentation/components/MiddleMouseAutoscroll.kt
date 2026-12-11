@@ -3,7 +3,9 @@ package com.drdisagree.teledrive.presentation.components
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -16,7 +18,6 @@ import kotlin.math.sign
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withFrameMillis
 
 private const val DEAD_ZONE_PX = 12f
 private const val MAX_VELOCITY_PX_PER_SEC = 4000f
@@ -43,6 +44,7 @@ fun autoscrollVelocityPxPerSec(offsetFromAnchorPx: Float): Float {
  */
 @Composable
 fun Modifier.middleMouseAutoscroll(state: ScrollableState): Modifier {
+    val scope = rememberCoroutineScope()
     if (LocalPlatformCapabilities.current.supportsTouchSelectionActionBar) return this
     val currentState by rememberUpdatedState(state)
     return pointerInput(Unit) {
@@ -61,7 +63,7 @@ fun Modifier.middleMouseAutoscroll(state: ScrollableState): Modifier {
                 anchor = at
                 pointer = at
                 scrollJob?.cancel()
-                scrollJob = launch {
+                scrollJob = scope.launch {
                     var lastFrameMs = withFrameMillis { it }
                     while (isActive && anchor != null) {
                         val frameMs = withFrameMillis { it }

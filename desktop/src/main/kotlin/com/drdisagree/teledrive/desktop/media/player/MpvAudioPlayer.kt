@@ -140,6 +140,7 @@ import com.drdisagree.teledrive.desktop.resources.player_kind_instrumental
 import com.drdisagree.teledrive.desktop.resources.player_later
 import com.drdisagree.teledrive.desktop.resources.player_looking_cover
 import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
+import com.drdisagree.teledrive.desktop.resources.player_loudness
 import com.drdisagree.teledrive.desktop.resources.player_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_from
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_improve

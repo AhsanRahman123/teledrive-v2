@@ -135,10 +135,31 @@ class SettingsToolsRepositoryTest {
             assertEquals(40L, summary.thumbnailBytes)
             assertEquals(1, summary.entryCount)
 
+            // The ALL chip covers thumbnails too; each type chip
+            // narrows folder totals and the entry list to its own rows.
             val folderRows = repository.cacheFolders(null)
-            assertEquals(60L, folderRows.single().totalBytes)
+            assertEquals(100L, folderRows.single().totalBytes)
+            assertEquals(2, folderRows.single().entryCount)
+            assertEquals(
+                60L,
+                repository.cacheFolders(null, typeFilter = "PREVIEW")
+                    .single().totalBytes
+            )
+            assertEquals(
+                40L,
+                repository.cacheFolders(null, typeFilter = "THUMBNAIL")
+                    .single().totalBytes
+            )
             val entries = repository.cacheEntries("folder", 0, 10)
-            assertEquals(listOf("missing.jpg"), entries.map { it.name })
+            assertEquals(
+                listOf("missing.jpg", "cached.jpg"),
+                entries.map { it.name }
+            )
+            assertEquals(
+                listOf("cached.jpg"),
+                repository.cacheEntries("folder", 0, 10, typeFilter = "THUMBNAIL")
+                    .map { it.name }
+            )
 
             val thumbSummary = repository.thumbnailManagerSummary()
             assertEquals(1, thumbSummary.cachedFiles)
@@ -184,7 +205,15 @@ class SettingsToolsRepositoryTest {
             val removed = repository.removeCacheEntries(listOf(previewFile.absolutePath))
             assertEquals(1, removed.removedEntries)
             assertFalse(previewFile.exists())
-            assertTrue(repository.cacheEntries("folder", 0, 10).isEmpty())
+            assertTrue(
+                repository.cacheEntries("folder", 0, 10, typeFilter = "PREVIEW")
+                    .isEmpty()
+            )
+            // The thumbnail row is untouched by removing the preview.
+            assertEquals(
+                listOf("cached.jpg"),
+                repository.cacheEntries("folder", 0, 10).map { it.name }
+            )
         } finally {
             database.close()
             root.deleteRecursively()

@@ -116,6 +116,7 @@ import com.drdisagree.teledrive.presentation.keyboard.toChord
 import com.drdisagree.teledrive.presentation.components.CommandPalette
 import com.drdisagree.teledrive.presentation.components.ShellCommand
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.presentation.components.DragOperation
 import com.drdisagree.teledrive.presentation.components.ItemDragState
 import com.drdisagree.teledrive.presentation.components.LocalItemDragState
 import com.drdisagree.teledrive.presentation.components.itemDropTarget
@@ -145,6 +146,7 @@ import com.drdisagree.teledrive.presentation.navigation.navigateOnce
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.mutableLongStateOf
@@ -1336,7 +1338,8 @@ internal fun ShellTabStrip(
                                 ) { payload ->
                                     payload.onDropFolder(
                                         tabFolderId,
-                                        itemDragState.operation
+                                        itemDragState?.operation
+                                            ?: DragOperation.MOVE
                                     )
                                 }
                             } else {
@@ -1399,7 +1402,7 @@ internal fun ShellTabStrip(
                     onClick = { tabMenuExpanded = true }
                 ) {
                     Icon(
-                        androidx.compose.material.icons.Icons.Filled.MoreVert,
+                        Icons.Filled.MoreVert,
                         contentDescription = stringResource(Res.string.common_actions)
                     )
                 }
