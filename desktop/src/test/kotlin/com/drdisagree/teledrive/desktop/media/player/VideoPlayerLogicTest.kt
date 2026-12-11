@@ -301,14 +301,35 @@ class VideoPlayerLogicTest {
     @Test
     fun `shape zones cover top bottom and side buttons only`() {
         val zones = overlayShapeZones(1280, 720)
-        assertEquals(4, zones.size)
-        // Centre of the video is in no zone: it stays uncovered.
+        // Centre of the video is in no zone: it stays uncovered even
+        // if alpha compositing fails entirely.
         assertTrue(zones.none { it.contains(640, 360) })
-        assertTrue(zones.any { it.contains(640, 20) })
+        // Top pills live in the corners; the empty top-centre spacer
+        // is not window area either.
+        assertTrue(zones.any { it.contains(20, 20) })
+        assertTrue(zones.any { it.contains(1260, 20) })
+        assertTrue(zones.none { it.contains(640, 20) })
+        assertTrue(zones.none { it.contains(640, 80) })
+        // Bottom seek/transport and the side buttons are covered.
         assertTrue(zones.any { it.contains(640, 700) })
         assertTrue(zones.any { it.contains(20, 360) })
         assertTrue(zones.any { it.contains(1260, 360) })
         assertTrue(overlayShapeZones(0, 720).isEmpty())
+        // The render test's geometry: 640 wide, button bottom-centre,
+        // sampled video point top-centre outside every zone.
+        val small = overlayShapeZones(640, 441)
+        assertTrue(small.none { it.contains(320, 80) })
+        assertTrue(small.any { it.contains(320, 441 - 60) })
+        // Density scales the zones with the face.
+        val scaled = overlayShapeZones(1280, 720, density = 1.25f)
+        assertTrue(scaled.any { it.contains(20, 130) })
+        assertTrue(scaled.none { it.contains(640, 360) })
+        // Expanded zones join only while cards / centre messages show.
+        val cards = overlayShapeZones(1280, 720, expandedCards = true)
+        assertTrue(cards.any { it.contains(1100, 360) })
+        assertTrue(cards.none { it.contains(640, 360) })
+        val centre = overlayShapeZones(1280, 720, expandedCentre = true)
+        assertTrue(centre.any { it.contains(640, 360) })
     }
 
     // -- Subtitle fonts --

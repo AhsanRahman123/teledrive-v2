@@ -163,6 +163,24 @@ class ViewerOpenRenderTest {
                     onAllNodesWithText(fixture.name, substring = true)
                         .fetchSemanticsNodes().isNotEmpty()
                 }
+                if (fixture.id == "f-html") {
+                    // This offscreen scene has no Swing interop host,
+                    // so HtmlViewer must land in its named fallback
+                    // state — not crash the composition with
+                    // "LocalInteropContainer not provided" as it did
+                    // on Windows CI. The real engine (scripted counter
+                    // fixture) is proven by HtmlViewerFixtureTest
+                    // where a JavaFX toolkit can start.
+                    waitUntil(timeoutMillis = 15_000) {
+                        onAllNodesWithText("Open in browser")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    waitUntil(timeoutMillis = 15_000) {
+                        onAllNodesWithText(
+                            "The HTML engine is not available in this window."
+                        ).fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
                 setContent { }
             }
             println("ViewerOpenRenderTest opened ${fixture.name}")

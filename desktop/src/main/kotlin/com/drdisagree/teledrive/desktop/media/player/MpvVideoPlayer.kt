@@ -2837,6 +2837,23 @@ internal fun MpvVideoPlayer(
         }
         overlayFailed = true
     }
+    // The overlay window is shaped to the control zones; keep the
+    // shape matched to the face density and to what is actually
+    // showing, so cards and centre messages are inside the window
+    // while they are up and the bare-video centre is outside it the
+    // rest of the time.
+    val overlayCardsShowing = activeCard != PlayerCard.NONE
+    val overlayCentreShowing = state.failed ||
+        ((state.pausedForCache || state.seeking) && !state.ended) ||
+        visibilityNowMs < volumeFlashUntilMs ||
+        activeCard == PlayerCard.SUBTITLE
+    LaunchedEffect(density.density, overlayCardsShowing, overlayCentreShowing) {
+        overlay.setDensity(density.density)
+        overlay.setExpandedZones(
+            cards = overlayCardsShowing,
+            centre = overlayCentreShowing
+        )
+    }
 
     Box(
         modifier = modifier

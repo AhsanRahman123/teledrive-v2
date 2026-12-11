@@ -51,6 +51,7 @@ import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
 import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
+import com.drdisagree.teledrive.desktop.documents.LocalSwingInteropHost
 import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
@@ -91,6 +92,14 @@ import org.koin.core.context.startKoin
 import org.koin.java.KoinJavaComponent.getKoin
 
 fun main() {
+    // Offscreen ComposePanel rendering (renders into Swing graphics
+    // with alpha) is what lets the video overlay's transparent area
+    // composite over the native mpv surface instead of covering it
+    // with an opaque rectangle on Windows. Read once by Compose, so
+    // it is set before any window or panel exists. The overlay also
+    // asks for it per-panel and shapes its window to the control
+    // zones, so no single mechanism carries the whole fix.
+    System.setProperty("compose.swing.render.on.graphics", "true")
     SafeLog.verbose = true
     startKoin {
         modules(desktopModule)
@@ -289,7 +298,12 @@ fun main() {
             CompositionLocalProvider(
                 LocalFullscreenController provides fullscreenController,
                 LocalDirectLookOpener provides directLookHost::open,
-                LocalDensity provides scaledDensity
+                LocalDensity provides scaledDensity,
+                // This is a real AWT window: SwingPanel interop (the
+                // HTML viewer's JavaFX surface) can host here. Hosts
+                // that do not declare this get HtmlViewer's named
+                // fallback instead of an interop crash.
+                LocalSwingInteropHost provides true
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     ProvideDesktopPlatformActions {
