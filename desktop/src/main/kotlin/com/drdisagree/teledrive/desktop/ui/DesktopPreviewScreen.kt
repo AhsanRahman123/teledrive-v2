@@ -60,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -253,6 +254,29 @@ fun DesktopPreviewScreen(
     LaunchedEffect(file?.id) {
         val current = file
         if (current != null && !MimeTypes.isImage(current.mimeType)) slideshow.pause()
+    }
+    LaunchedEffect(file?.id, imageScope) {
+        val current = file ?: return@LaunchedEffect
+        if (!MimeTypes.isImage(current.mimeType)) return@LaunchedEffect
+        val at = imageScope.indexOfFirst { it.id == current.id }
+        if (at < 0) return@LaunchedEffect
+        for (neighbour in listOfNotNull(
+            imageScope.getOrNull(at + 1),
+            imageScope.getOrNull(at - 1)
+        )) {
+            val local = neighbour.localPath?.takeIf { File(it).exists() }
+            if (local != null || !neighbour.hasRemoteCopy) continue
+            if (neighbour.sizeBytes !in 1..NEIGHBOUR_PREFETCH_MAX_BYTES) continue
+            runCatching {
+                viewModel.contentFor(neighbour, PreviewFetchPolicy.DESKTOP_VIEWER)
+                    .first {
+                        it is PreviewContent.Image ||
+                            it is PreviewContent.Failed ||
+                            it is PreviewContent.RequiresDownload ||
+                            it is PreviewContent.Unsupported
+                    }
+            }
+        }
     }
     val infoTarget by viewModel.infoTarget.collectAsState()
     val previewBackgroundMode by viewModel.previewBackgroundMode.collectAsState()
@@ -499,6 +523,22 @@ fun DesktopPreviewScreen(
                     },
                     contentKey = { it.second.id }
                 ) { (_, pageFile) ->
+                    Box(
+                        modifier = Modifier.fillMaxSize().then(
+                            if (pageFile.id == file?.id) {
+                                Modifier
+                            } else {
+                                Modifier.pointerInput(pageFile.id) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            awaitPointerEvent().changes
+                                                .forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    ) {
                     PreviewPane(
                         viewModel = viewModel,
                         file = pageFile,
@@ -522,6 +562,7 @@ fun DesktopPreviewScreen(
                         onEntryNavigationChanged = { entryNavigation = it },
                         onExitArchive = onBack
                     )
+                    }
                 }
             }
             AnimatedVisibility(
@@ -896,7 +937,10 @@ private fun PreviewPane(
     // the key); the pane pops an archive entry first, then this.
     onBack: () -> Unit = {}
 ) {
-    val content by viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER).collectAsState()
+    var retryTick by remember(file.id) { mutableIntStateOf(0) }
+    val content by remember(file.id, retryTick) {
+        viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER)
+    }.collectAsState()
     val urlOpener = LocalUrlOpener.current
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
@@ -1795,7 +1839,13 @@ private fun PreviewPane(
                 onAction = if (file.hasLocalCopy) null else ({ viewModel.download(file) })
             )
 
-            is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+            is PreviewContent.Failed -> ErrorState(
+                message = stringResource(current.messageRes),
+                onRetry = {
+                    viewModel.invalidateContent(file.id)
+                    retryTick++
+                }
+            )
         }
         }
     }
@@ -2096,3 +2146,7 @@ private fun openExternally(path: String): Boolean = runCatching {
     check(target.exists())
     Desktop.getDesktop().open(target)
 }.isSuccess
+
+
+/** Neighbour-image prefetch cap: two neighbours, this size at most each. */
+private const val NEIGHBOUR_PREFETCH_MAX_BYTES: Long = 20L * 1024 * 1024

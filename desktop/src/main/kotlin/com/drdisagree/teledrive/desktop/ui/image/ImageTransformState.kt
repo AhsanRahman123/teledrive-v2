@@ -231,6 +231,45 @@ class ImageTransformState {
         clampOffsets(viewportWidth, viewportHeight, imageWidth, imageHeight)
     }
 
+
+    /**
+     * Zoom without knowing the image size yet (field-test problem 5):
+     * the cursor rule needs no dimensions, only offset clamping does —
+     * and that runs the moment dimensions land. Controls must never be
+     * dead just because a header has not been read.
+     */
+    fun zoomAtOnly(cursorX: Float, cursorY: Float, factor: Float) {
+        if (factor <= 0f || factor == 1f) return
+        val oldZoom = zoom
+        val newZoom = (zoom * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (newZoom == oldZoom) return
+        val ratio = newZoom / oldZoom
+        offsetX = cursorX - (cursorX - offsetX) * ratio
+        offsetY = cursorY - (cursorY - offsetY) * ratio
+        zoom = newZoom
+    }
+
+    fun zoomStepCentre(factor: Float) = zoomAtOnly(0f, 0f, factor)
+
+    fun zoomWheelStepsOnly(steps: Float, cursorX: Float, cursorY: Float) {
+        val clamped = steps.coerceIn(-MAX_WHEEL_STEPS, MAX_WHEEL_STEPS)
+        if (clamped == 0f) return
+        zoomAtOnly(cursorX, cursorY, WHEEL_BASE.pow(clamped))
+    }
+
+    fun panByOnly(dx: Float, dy: Float) {
+        offsetX += dx
+        offsetY += dy
+    }
+
+    /** Mode switch before dimensions arrive; framing applies when they do. */
+    fun setModeOnly(newMode: ImageFitMode) {
+        mode = newMode
+        zoom = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
     /** The image may never be dragged so far that an edge passes the viewport centre line. */
     fun clampOffsets(
         viewportWidth: Float,

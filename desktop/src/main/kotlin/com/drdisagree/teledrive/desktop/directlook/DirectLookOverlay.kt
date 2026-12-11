@@ -69,7 +69,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.mutableIntStateOf
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.drdisagree.teledrive.desktop.ui.image.GifFrameSource
+import com.drdisagree.teledrive.desktop.ui.image.ImageDecodePlan
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import coil3.compose.AsyncImagePainter
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
@@ -125,6 +139,7 @@ import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
+import com.drdisagree.teledrive.presentation.preview.toQuerySpec
 import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
@@ -199,16 +214,31 @@ fun DirectLookHost(hostState: DirectLookHostState) {
     var files by remember(token) { mutableStateOf<List<DriveFile>?>(null) }
     LaunchedEffect(token) {
         val target = request.file
-        val spec = FileQuerySpec(
-            folderId = target.folderId,
-            filterByFolder = true,
-            showHidden = target.isHidden,
-            showArchived = target.isArchived,
-            sortField = request.sortField,
-            sortDirection = request.sortDirection
-        )
-        val siblings = runCatching { fileRepository.observeFiles(spec).first() }
-            .getOrDefault(emptyList())
+        // Scope is where the file was opened from: the section/list
+        // sequence when the caller gave one, else its folder.
+        val sequence = request.sequence
+        val siblings = runCatching {
+            when {
+                sequence == null -> fileRepository.observeFiles(
+                    FileQuerySpec(
+                        folderId = target.folderId,
+                        filterByFolder = true,
+                        showHidden = target.isHidden,
+                        showArchived = target.isArchived,
+                        sortField = request.sortField,
+                        sortDirection = request.sortDirection
+                    )
+                ).first()
+                sequence.fileIds.isNotEmpty() -> {
+                    val byId = fileRepository.observeFilesByIds(sequence.fileIds)
+                        .first().associateBy { it.id }
+                    sequence.fileIds.mapNotNull { byId[it] }
+                }
+                else -> fileRepository.observeFiles(
+                    sequence.toQuerySpec(target)
+                ).first()
+            }
+        }.getOrDefault(emptyList())
         files = if (siblings.any { it.id == target.id }) siblings else listOf(target)
     }
     val resolved = files
@@ -915,8 +945,81 @@ private fun DirectLookImage(model: Any, fileName: String, zoomFactor: Float) {
         )
         return
     }
-    AsyncImage(
-        model = model,
+    // Same full-resolution rule as the image viewer: the decode bound
+    // follows the wheel zoom (only rises), so zooming sharpens instead
+    // of stretching the fit-size bitmap.
+    // GIFs animate here too, same frame source as the full viewer.
+    val isGif = remember(model, fileName) {
+        GifFrameSource.looksLikeGif("", fileName, model)
+    }
+    var gifBitmap by remember(model) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(model, isGif) {
+        if (!isGif) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            val source = GifFrameSource.forModel(model)
+                ?: return@withContext
+            try {
+                while (isActive) {
+                    var frame = source.nextFrame()
+                    if (frame == null) {
+                        if (source.knownFrameCount <= 1) break
+                        source.reset()
+                        frame = source.nextFrame() ?: break
+                    }
+                    gifBitmap = frame.image.toComposeImageBitmap()
+                    delay(frame.delayMs)
+                }
+            } finally {
+                source.close()
+            }
+        }
+    }
+    val context = LocalPlatformContext.current
+    var decodeBound by remember(model) { mutableIntStateOf(0) }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wanted = ImageDecodePlan.boundFor(
+            viewportLongEdge = maxOf(constraints.maxWidth, constraints.maxHeight),
+            zoomPercent = (zoomFactor * 100).toInt(),
+            naturalWidth = null,
+            naturalHeight = null
+        )
+        LaunchedEffect(wanted) {
+            if (wanted > decodeBound) decodeBound = wanted
+        }
+        val request = remember(model, decodeBound) {
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(decodeBound.coerceAtLeast(1024), decodeBound.coerceAtLeast(1024))
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCachePolicy(
+                    if (decodeBound <= 2048) CachePolicy.ENABLED
+                    else CachePolicy.DISABLED
+                )
+                .build()
+        }
+    val animated = gifBitmap
+    if (animated != null) {
+        Image(
+            bitmap = animated,
+            contentDescription = fileName,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = zoomFactor
+                    scaleY = zoomFactor
+                    translationX = pan.x
+                    translationY = pan.y
+                }
+                .pointerInput(model) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        pan += dragAmount
+                    }
+                }
+        )
+    } else AsyncImage(
+        model = request,
         contentDescription = fileName,
         contentScale = ContentScale.Fit,
         onState = { state ->
@@ -937,6 +1040,7 @@ private fun DirectLookImage(model: Any, fileName: String, zoomFactor: Float) {
                 }
             }
     )
+    }
 }
 
 /** Saved track-language preferences, shared by the local and streamed player forms. */

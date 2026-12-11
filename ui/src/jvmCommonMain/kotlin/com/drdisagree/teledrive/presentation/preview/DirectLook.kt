@@ -21,6 +21,13 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 class DirectLookRequest(
     val file: DriveFile,
     val folderId: String?,
+    /**
+     * The section/list scope the file was opened from (Pictures subtype,
+     * Gallery filters, search results, Home recent). When present the
+     * overlay walks exactly that scope, never the file's whole folder,
+     * which leaked unrelated pictures into a GIF/WebP section.
+     */
+    val sequence: PreviewSequence? = null,
     val sortField: FileSortField,
     val sortDirection: SortDirection,
     /** Open [DriveFile] in the full preview destination instead (the overlay closes first). */

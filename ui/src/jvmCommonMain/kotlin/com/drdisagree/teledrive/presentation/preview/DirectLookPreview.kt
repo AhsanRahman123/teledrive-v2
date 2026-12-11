@@ -20,7 +20,8 @@ fun rememberDirectLookPreview(
     sortDirection: SortDirection,
     onOpenFull: (DriveFile) -> Unit,
     onClosed: () -> Unit,
-    toggleAt: (Int) -> Unit
+    toggleAt: (Int) -> Unit,
+    sequence: () -> PreviewSequence? = { null }
 ): ((Int) -> Unit)? {
     val opener = LocalDirectLookOpener.current ?: return null
     return { index ->
@@ -32,6 +33,7 @@ fun rememberDirectLookPreview(
                 DirectLookRequest(
                     file = file,
                     folderId = file.folderId,
+                    sequence = sequence(),
                     sortField = sortField,
                     sortDirection = sortDirection,
                     onOpenFull = onOpenFull,

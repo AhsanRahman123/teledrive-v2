@@ -32,6 +32,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.timeout
+import kotlinx.coroutines.FlowPreview
+import kotlin.time.Duration.Companion.seconds
 import net.lingala.zip4j.ZipFile
 import java.io.File
 
@@ -222,6 +225,7 @@ class PreviewContentResolver(
         }.getOrElse { PreviewContent.Failed(Res.string.preview_archive_failed) }
     }
 
+    @OptIn(FlowPreview::class)
     private suspend fun fetchToCache(
         file: DriveFile,
         onProgress: suspend (Long, Long, Boolean) -> Unit
@@ -229,14 +233,28 @@ class PreviewContentResolver(
         val previewDir = File(storagePaths.cacheDir, "previews").apply { mkdirs() }
         val target = File(previewDir, "${file.id}-${file.name}")
         if (target.exists() && target.length() > 0) {
-            cacheDao.touch(target.absolutePath, System.currentTimeMillis())
-            return target
+            // A truncated cache copy (killed mid-copy in an older build)
+            // must never be served as the picture: it decodes as a stall
+            // or a broken image forever. Size is the truth we have.
+            val truncated = !file.isEncrypted && file.sizeBytes > 0 &&
+                target.length() != file.sizeBytes
+            if (!truncated) {
+                cacheDao.touch(target.absolutePath, System.currentTimeMillis())
+                return target
+            }
+            target.delete()
         }
 
         var tdlibPath: String? = null
         var lastTransferred = 0L
         var lastTotal = file.sizeBytes
+        // Stall watchdog: bytes that stop moving for a full minute are
+        // a failed fetch with a reason and a retry, not a preparing
+        // screen that sits forever (field-test problem 8). Progress
+        // events reset the clock, so a slow-but-moving download is
+        // never cut.
         telegramClient.downloadDocument(file.remoteFileId ?: return null)
+            .timeout(STALL_TIMEOUT_SECONDS.seconds)
             .collect { event ->
                 when (event) {
                     is TelegramDownloadEvent.Progress -> {
@@ -256,22 +274,29 @@ class PreviewContentResolver(
             }
         val source = tdlibPath?.let(::File)?.takeIf { it.exists() } ?: return null
 
+        // Land beside the target and rename into place: a crash or a
+        // second opener mid-copy can never observe a partial picture.
+        val partial = File(previewDir, "${file.id}-${file.name}.part")
         val success = runCatching {
             if (file.isEncrypted) {
                 val key = wrappedKeyRepository.get(CryptoKeys.CONTENT)
                     ?: error("Encryption key missing")
                 source.inputStream().buffered().use { input ->
-                    target.outputStream().buffered().use { output ->
+                    partial.outputStream().buffered().use { output ->
                         streamCrypto.decryptStream(key, input, output)
                     }
                 }
             } else {
-                source.copyTo(target, overwrite = true)
+                source.copyTo(partial, overwrite = true)
+            }
+            if (!partial.renameTo(target)) {
+                partial.copyTo(target, overwrite = true)
+                partial.delete()
             }
         }.isSuccess
 
         if (!success) {
-            target.delete()
+            partial.delete()
             return null
         }
         runCatching { telegramClient.deleteLocalCopy(file.remoteFileId ?: return@runCatching) }
@@ -297,5 +322,6 @@ class PreviewContentResolver(
 
         private const val TAG = "PreviewContent"
         private const val TEXT_LIMIT = 256 * 1024
+        private const val STALL_TIMEOUT_SECONDS = 60L
     }
 }

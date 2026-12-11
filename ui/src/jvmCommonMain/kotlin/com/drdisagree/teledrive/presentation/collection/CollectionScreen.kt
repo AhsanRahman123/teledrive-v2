@@ -611,7 +611,8 @@ fun CollectionScreen(
             onClosed = {
                 if (gridView) gridKeyboard.refocusCurrent() else keyboard.refocusCurrent()
             },
-            toggleAt = toggleAt
+            toggleAt = toggleAt,
+            sequence = { previewSequence }
         )
         val shortcuts = CollectionShortcuts(
             onToggleSelect = toggleAt,

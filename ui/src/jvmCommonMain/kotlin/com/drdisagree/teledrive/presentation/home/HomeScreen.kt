@@ -676,8 +676,7 @@ fun HomeScreen(
                                 onOpenFile(
                                     file.id,
                                     PreviewSequence(
-                                        sortField = FileSortField.DATE_ADDED,
-                                        sortDirection = SortDirection.DESCENDING
+                                        fileIds = state.recentFiles.map { it.id }
                                     )
                                 )
                             },
@@ -690,6 +689,11 @@ fun HomeScreen(
                                         selectedRecentIds + file.id
                                     }
                                 }
+                            },
+                            sequence = {
+                                PreviewSequence(
+                                    fileIds = state.recentFiles.map { it.id }
+                                )
                             }
                         )
                         if (selectedRecentIds.isNotEmpty()) {
@@ -765,8 +769,7 @@ fun HomeScreen(
                                             onOpenFile(
                                                 file.id,
                                                 PreviewSequence(
-                                                    sortField = FileSortField.DATE_ADDED,
-                                                    sortDirection = SortDirection.DESCENDING
+                                                    fileIds = state.recentFiles.map { it.id }
                                                 )
                                             )
                                         }
