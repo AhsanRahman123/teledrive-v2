@@ -722,6 +722,9 @@ private fun ArchiveRowsBody(
         }
     )
 
+    // @Composable because selectionClick reads LocalPlatformCapabilities;
+    // both call sites are lazy-item content, already composable.
+    @Composable
     fun rowModifier(
         index: Int,
         keyboard: KeyboardCollectionState,

@@ -57,8 +57,11 @@ import com.drdisagree.teledrive.desktop.resources.comic_page_of
 import com.drdisagree.teledrive.desktop.resources.comic_previous_page
 import com.drdisagree.teledrive.desktop.resources.comic_rtl
 import com.drdisagree.teledrive.desktop.resources.image_actual_size
+import com.drdisagree.teledrive.desktop.resources.image_auto
 import com.drdisagree.teledrive.desktop.resources.image_fill
 import com.drdisagree.teledrive.desktop.resources.image_fit
+import com.drdisagree.teledrive.desktop.resources.image_fit_height
+import com.drdisagree.teledrive.desktop.resources.image_fit_width
 import com.drdisagree.teledrive.desktop.ui.image.ImageFitMode
 import com.drdisagree.teledrive.desktop.ui.image.ImageSizeReader
 import com.drdisagree.teledrive.desktop.ui.image.ImageTransformState
@@ -212,8 +215,15 @@ fun ComicViewer(
             }) {
                 Text(
                     stringResource(
+                        // Cycling walks every ImageFitMode entry and
+                        // ImageTransformState.setMode already implements
+                        // each one (AUTO/WIDTH/HEIGHT included), so the
+                        // label just names the current mode.
                         when (transform.mode) {
+                            ImageFitMode.AUTO -> DesktopRes.string.image_auto
                             ImageFitMode.FIT -> DesktopRes.string.image_fit
+                            ImageFitMode.WIDTH -> DesktopRes.string.image_fit_width
+                            ImageFitMode.HEIGHT -> DesktopRes.string.image_fit_height
                             ImageFitMode.FILL -> DesktopRes.string.image_fill
                             ImageFitMode.ACTUAL -> DesktopRes.string.image_actual_size
                         }

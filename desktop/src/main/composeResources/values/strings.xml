@@ -113,7 +113,10 @@
     <string name="image_zoom_in">Zoom in</string>
     <string name="image_zoom_out">Zoom out</string>
     <string name="image_zoom_percent">%1$d%%</string>
+    <string name="image_auto">Auto</string>
     <string name="image_fit">Fit</string>
+    <string name="image_fit_width">Fit width</string>
+    <string name="image_fit_height">Fit height</string>
     <string name="image_fill">Fill</string>
     <string name="image_actual_size">100%</string>
     <string name="image_rotate_left">Rotate left</string>

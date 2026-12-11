@@ -14,10 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -209,20 +211,23 @@ class RubberBandPointerTest {
         rule.waitForIdle()
         assertEquals(emptySet<Int>(), selected)
         // Ctrl+click selects; Ctrl+click again deselects (two-way door).
+        // keyDown/keyUp live on KeyInjectionScope, not the mouse scope;
+        // the shared input dispatcher carries the held Ctrl into the
+        // mouse press's keyboardModifiers.
+        rule.onNodeWithTag("row").performKeyInput { keyDown(Key.CtrlLeft) }
         rule.onNodeWithTag("row").performMouseInput {
-            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
             press()
             release()
-            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
         }
+        rule.onNodeWithTag("row").performKeyInput { keyUp(Key.CtrlLeft) }
         rule.waitForIdle()
         assertEquals(setOf(0), selected)
+        rule.onNodeWithTag("row").performKeyInput { keyDown(Key.CtrlLeft) }
         rule.onNodeWithTag("row").performMouseInput {
-            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
             press()
             release()
-            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
         }
+        rule.onNodeWithTag("row").performKeyInput { keyUp(Key.CtrlLeft) }
         rule.waitForIdle()
         assertEquals(emptySet<Int>(), selected)
     }
@@ -267,7 +272,9 @@ class RubberBandPointerTest {
         // Ctrl+drag from tile 0 across tile 1: 0 toggles off, 1 on.
         rule.onNodeWithTag("grid").performMouseInput {
             moveTo(Offset(50f, 50f))
-            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
+        }
+        rule.onNodeWithTag("grid").performKeyInput { keyDown(Key.CtrlLeft) }
+        rule.onNodeWithTag("grid").performMouseInput {
             press()
             moveTo(Offset(160f, 50f))
         }
@@ -280,10 +287,8 @@ class RubberBandPointerTest {
         }
         rule.waitForIdle()
         assertEquals(emptySet<Int>(), selected)
-        rule.onNodeWithTag("grid").performMouseInput {
-            release()
-            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
-        }
+        rule.onNodeWithTag("grid").performMouseInput { release() }
+        rule.onNodeWithTag("grid").performKeyInput { keyUp(Key.CtrlLeft) }
         rule.waitForIdle()
         assertEquals(emptySet<Int>(), selected)
     }
