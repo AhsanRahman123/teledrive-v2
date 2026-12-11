@@ -68,6 +68,7 @@ import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
 import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
 import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
+import com.drdisagree.teledrive.presentation.common.observedItemCount
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
@@ -749,7 +750,7 @@ fun CollectionScreen(
             PublishShellStatus(
                 owner = "collection-${viewModel.type.name}",
                 status = ShellStatus(
-                    itemCount = visibleFolders.size + files.itemCount,
+                    itemCount = visibleFolders.size + files.observedItemCount,
                     selectedCount = selectionCount,
                     note = subtype?.label
                 )
@@ -894,7 +895,7 @@ fun CollectionScreen(
         PublishShellStatus(
             owner = "collection-${viewModel.type.name}",
             status = ShellStatus(
-                itemCount = visibleFolders.size + files.itemCount,
+                itemCount = visibleFolders.size + files.observedItemCount,
                 selectedCount = selectionCount,
                 note = subtype?.label
             )

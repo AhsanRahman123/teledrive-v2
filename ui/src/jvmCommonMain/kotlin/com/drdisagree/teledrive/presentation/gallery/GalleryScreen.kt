@@ -181,6 +181,7 @@ import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.common.DayBucket
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
+import com.drdisagree.teledrive.presentation.common.observedItemCount
 import com.drdisagree.teledrive.presentation.components.RefreshAction
 import com.drdisagree.teledrive.presentation.components.RefreshableContent
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
@@ -1482,7 +1483,7 @@ fun GalleryScreen(
             PublishShellStatus(
                 owner = "gallery",
                 status = ShellStatus(
-                    itemCount = media.itemCount,
+                    itemCount = media.observedItemCount,
                     selectedCount = state.selection.size,
                     selectedBytes = state.capabilities.selectedBytes,
                     note = if (state.filters.missingThumbnailOnly) {

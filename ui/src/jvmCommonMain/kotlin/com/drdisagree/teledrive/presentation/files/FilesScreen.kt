@@ -155,6 +155,7 @@ import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
+import com.drdisagree.teledrive.presentation.common.observedItemCount
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.rememberPosition
@@ -1242,7 +1243,7 @@ fun FilesScreen(
             PublishShellStatus(
                 owner = "files-${state.folderId ?: "root"}",
                 status = ShellStatus(
-                    itemCount = state.folders.size + files.itemCount,
+                    itemCount = state.folders.size + files.observedItemCount,
                     selectedCount = state.selectionCount,
                     selectedBytes = state.capabilities.selectedBytes
                 )
