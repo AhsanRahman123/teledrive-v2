@@ -257,6 +257,10 @@ fun DesktopPreviewScreen(
     var copyTarget by remember { mutableStateOf<DriveFile?>(null) }
     var moveTarget by remember { mutableStateOf<DriveFile?>(null) }
     var playerChromeVisible by remember { mutableStateOf(true) }
+    // While an archive entry is open, next/previous walk the entries
+    // inside that archive — never the archive files outside it. The
+    // pane registers its entry navigation here; null = file paging.
+    var entryNavigation by remember { mutableStateOf<EntryNavigation?>(null) }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -407,13 +411,23 @@ fun DesktopPreviewScreen(
                     when (event.key) {
                         Key.DirectionLeft -> {
                             slideshow.onUserInteraction()
-                            if (index > 0) index--
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canPrevious) nav.onPrevious()
+                            } else if (index > 0) {
+                                index--
+                            }
                             true
                         }
 
                         Key.DirectionRight -> {
                             slideshow.onUserInteraction()
-                            if (index < state.files.lastIndex) index++
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canNext) nav.onNext()
+                            } else if (index < state.files.lastIndex) {
+                                index++
+                            }
                             true
                         }
 
@@ -436,11 +450,21 @@ fun DesktopPreviewScreen(
                         // Bubble phase: a focused text field (PDF find)
                         // consumes these first, so typing never navigates.
                         Key.W -> {
-                            if (index > 0) index--
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canPrevious) nav.onPrevious()
+                            } else if (index > 0) {
+                                index--
+                            }
                             true
                         }
                         Key.E -> {
-                            if (index < state.files.lastIndex) index++
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canNext) nav.onNext()
+                            } else if (index < state.files.lastIndex) {
+                                index++
+                            }
                             true
                         }
                         Key.Delete -> {
@@ -488,7 +512,9 @@ fun DesktopPreviewScreen(
                         // opens, never replacing one already up.
                         onTrashFile = { target ->
                             if (trashTarget == null) trashTarget = target
-                        }
+                        },
+                        onEntryNavigationChanged = { entryNavigation = it },
+                        onExitArchive = onBack
                     )
                 }
             }
@@ -500,7 +526,24 @@ fun DesktopPreviewScreen(
             ) {
                 PreviewTopBar()
             }
-            if (state.files.size > 1) {
+            val nav = entryNavigation
+            if (nav != null) {
+                // Entry-to-entry paging inside the open archive.
+                PreviewPagerButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = stringResource(Res.string.preview_previous),
+                    enabled = nav.canPrevious,
+                    onClick = { nav.onPrevious() },
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
+                )
+                PreviewPagerButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = stringResource(Res.string.preview_next),
+                    enabled = nav.canNext,
+                    onClick = { nav.onNext() },
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
+                )
+            } else if (state.files.size > 1) {
                 PreviewPagerButton(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = stringResource(Res.string.preview_previous),
@@ -800,6 +843,17 @@ private fun PreviewPagerButton(
     }
 }
 
+/** One open archive entry: its synthetic file + the archive state that owns it. */
+private data class ArchiveEntryFrame(val ownerKey: String, val driveFile: DriveFile)
+
+/** Entry-to-entry paging registered by a pane while an entry is open. */
+internal data class EntryNavigation(
+    val canPrevious: Boolean,
+    val canNext: Boolean,
+    val onPrevious: () -> Unit,
+    val onNext: () -> Unit
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PreviewPane(
@@ -812,6 +866,8 @@ private fun PreviewPane(
     slideshow: SlideshowState? = null,
     onOpenImage: (String) -> Unit = {},
     onTrashFile: (DriveFile) -> Unit = {},
+    onEntryNavigationChanged: (EntryNavigation?) -> Unit = {},
+    onExitArchive: () -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER).collectAsState()
@@ -852,8 +908,11 @@ private fun PreviewPane(
     val storagePaths = koinInject<AppStoragePaths>()
     val contentResolver = koinInject<PreviewContentResolver>()
     val extractionQueue = koinInject<ArchiveExtractionQueue>()
-    var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
-    val entryFile = entryStack.lastOrNull()
+    var entryStack by remember(file.id) {
+        mutableStateOf<List<ArchiveEntryFrame>>(emptyList())
+    }
+    val entryFrame = entryStack.lastOrNull()
+    val entryFile = entryFrame?.driveFile
     val effectiveFile = entryFile ?: file
     // Delete inside the video player trashes this pane's file through
     // the preview's trash confirm (old-app parity). Only the current
@@ -919,7 +978,14 @@ private fun PreviewPane(
         (isRemoteZip && remoteParts != null &&
             (effectiveContent is PreviewContent.RequiresDownload ||
                 effectiveContent is PreviewContent.Unsupported))
-    val archiveState = remember(effectiveArchivePath, isRemoteZip, remoteParts) {
+    // Archive states live in a cache keyed by the archive's own file
+    // id, so opening an entry does NOT throw the browser away: Back
+    // returns to the same listing, folder, search and selection.
+    val archiveStates = remember(file.id) {
+        mutableMapOf<String, ArchiveBrowserState>()
+    }
+    val archiveState = remember(effectiveFile.id, effectiveArchivePath, isRemoteZip, remoteParts) {
+        archiveStates[effectiveFile.id] ?: run {
         val tempRoot = File(
             storagePaths.cacheDir,
             "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
@@ -981,19 +1047,30 @@ private fun PreviewPane(
             }
             else -> null
         }
+        }.also { created ->
+            if (created != null) archiveStates[effectiveFile.id] = created
+        }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
         if (showArchiveBrowser) archiveState?.start()
     }
-    DisposableEffect(archiveState) {
-        val held = archiveState
-        onDispose { held?.dispose() }
+    DisposableEffect(file.id) {
+        val held = archiveStates
+        onDispose {
+            held.values.forEach { it.dispose() }
+            held.clear()
+        }
     }
 
-    fun pushEntry(entry: ArchiveEntryInfo, extracted: File) {
+    fun pushEntry(
+        entry: ArchiveEntryInfo,
+        extracted: File,
+        ownerKey: String,
+        replaceTop: Boolean = false
+    ) {
         val entryName = entry.path.substringAfterLast('/')
         val mime = MimeTypes.fromFileName(entryName)
-        entryStack = entryStack + DriveFile(
+        val frame = ArchiveEntryFrame(ownerKey, DriveFile(
             id = "archive-entry:${file.id}:${entry.path}",
             folderId = null,
             name = entryName,
@@ -1018,7 +1095,12 @@ private fun PreviewPane(
             createdAt = 0,
             modifiedAt = entry.modifiedAtMillis ?: 0,
             addedAt = 0
-        )
+        ))
+        entryStack = if (replaceTop && entryStack.isNotEmpty()) {
+            entryStack.dropLast(1) + frame
+        } else {
+            entryStack + frame
+        }
     }
     val localVideoPaths = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
@@ -1106,6 +1188,38 @@ private fun PreviewPane(
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
+    // Entry-to-entry switching: the owner archive state knows the
+    // sibling list; switching replaces the top frame, so Back still
+    // returns to the archive list in one step.
+    val ownerState = entryFrame?.let { archiveStates[it.ownerKey] }
+    fun switchEntry(target: ArchiveEntryInfo?) {
+        val owner = ownerState ?: return
+        val frame = entryFrame ?: return
+        if (target == null || target.path == owner.openedEntryPath) return
+        owner.openEntry(target) { extracted ->
+            pushEntry(target, extracted, frame.ownerKey, replaceTop = true)
+        }
+    }
+    val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
+    val siblingCount = ownerState?.openedSiblings?.size ?: 0
+    androidx.compose.runtime.SideEffect {
+        onEntryNavigationChanged(
+            if (entryFile != null && ownerState != null && siblingCount > 1) {
+                EntryNavigation(
+                    canPrevious = siblingIndex > 0,
+                    canNext = siblingIndex in 0 until siblingCount - 1,
+                    onPrevious = { switchEntry(ownerState.siblingEntry(-1)) },
+                    onNext = { switchEntry(ownerState.siblingEntry(1)) }
+                )
+            } else {
+                null
+            }
+        )
+    }
+    DisposableEffect(file.id) {
+        onDispose { onEntryNavigationChanged(null) }
+    }
+
     val edgeToEdge = when (effectiveContent) {
         is PreviewContent.Image,
         is PreviewContent.LocalMedia,
@@ -1113,18 +1227,124 @@ private fun PreviewPane(
 
         else -> false
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize().onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown || event.key != Key.Escape) {
+                false
+            } else {
+                when (archiveEscapeAction(
+                    entryOpen = entryFile != null,
+                    query = if (showArchiveBrowser) archiveState?.query.orEmpty() else "",
+                    currentFolder = if (showArchiveBrowser) {
+                        archiveState?.currentFolder.orEmpty()
+                    } else {
+                        ""
+                    }
+                )) {
+                    ArchiveEscapeAction.CLOSE_ENTRY -> {
+                        entryStack = entryStack.dropLast(1)
+                        true
+                    }
+                    ArchiveEscapeAction.CLEAR_SEARCH -> {
+                        archiveState?.updateQuery("")
+                        true
+                    }
+                    ArchiveEscapeAction.UP_FOLDER -> {
+                        archiveState?.goUpFolder()
+                        true
+                    }
+                    ArchiveEscapeAction.EXIT_ARCHIVE -> false
+                }
+            }
+        }
+    ) {
         if (entryFile != null) {
             // Viewing an entry from inside an archive: the way back sits
             // in its own row above the viewer, never over it.
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ArchiveEntryBackChip(
                     archiveName = file.name,
                     onBack = { entryStack = entryStack.dropLast(1) }
                 )
+                if (ownerState != null && siblingCount > 1) {
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_first_entry
+                        ),
+                        onClick = { switchEntry(ownerState.firstSiblingEntry()) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_previous_entry
+                        ),
+                        onClick = { switchEntry(ownerState.siblingEntry(-1)) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_entry_position,
+                            siblingIndex + 1,
+                            siblingCount
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_next_entry
+                        ),
+                        onClick = { switchEntry(ownerState.siblingEntry(1)) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_last_entry
+                        ),
+                        onClick = { switchEntry(ownerState.lastSiblingEntry()) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
             }
         }
         Box(
@@ -1145,8 +1365,17 @@ private fun PreviewPane(
                 archiveName = effectiveFile.name,
                 state = archiveState,
                 queue = extractionQueue,
-                onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
-                modifier = Modifier.fillMaxSize()
+                onOpenEntryFile = { entry, extracted ->
+                    pushEntry(entry, extracted, effectiveFile.id)
+                },
+                modifier = Modifier.fillMaxSize(),
+                onExitArchive = {
+                    if (entryStack.isNotEmpty()) {
+                        entryStack = entryStack.dropLast(1)
+                    } else {
+                        onExitArchive()
+                    }
+                }
             )
         } else when (val current = effectiveContent) {
             is PreviewContent.Loading -> LoadingState()

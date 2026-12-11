@@ -29,6 +29,10 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +71,7 @@ import com.drdisagree.teledrive.desktop.archive.ArchiveJob
 import com.drdisagree.teledrive.desktop.archive.ArchiveJobState
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
 import com.drdisagree.teledrive.desktop.resources.archive_back_to_archive
+import com.drdisagree.teledrive.desktop.resources.archive_back_one_level
 import com.drdisagree.teledrive.desktop.resources.archive_cancel_button
 import com.drdisagree.teledrive.desktop.resources.archive_cancel_job
 import com.drdisagree.teledrive.desktop.resources.archive_entries_count
@@ -150,7 +155,9 @@ internal fun ArchiveBrowserPane(
     state: ArchiveBrowserState,
     queue: ArchiveExtractionQueue,
     onOpenEntryFile: (entry: ArchiveEntryInfo, extracted: File) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Leaves the archive entirely (the back button at the root). */
+    onExitArchive: () -> Unit = {}
 ) {
     val folderPicker = LocalFolderPicker.current
     val jobs by queue.jobs.collectAsState()
@@ -176,8 +183,16 @@ internal fun ArchiveBrowserPane(
                 Text(
                     text = "Opening $archiveName",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(bottom = 16.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
+                if (load.stage.isNotBlank()) {
+                    Text(
+                        text = load.stage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
                 if (load.totalBytes > 0) {
                     LinearProgressIndicator(
                         progress = {
@@ -187,9 +202,9 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "${Formatters.bytes(load.transferredBytes)} of " +
+                        text = "${Formatters.bytes(load.transferredBytes)} fetched of " +
                             "${Formatters.bytes(load.totalBytes)} · " +
-                            "${(load.transferredBytes * 100 / load.totalBytes)}%",
+                            "${(load.transferredBytes.coerceAtMost(load.totalBytes) * 100 / load.totalBytes)}%",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp)
@@ -197,7 +212,7 @@ internal fun ArchiveBrowserPane(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
-                        text = "${Formatters.bytes(load.transferredBytes)} so far",
+                        text = "${Formatters.bytes(load.transferredBytes)} fetched so far",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp)
@@ -237,6 +252,7 @@ internal fun ArchiveBrowserPane(
                 ArchiveHeader(
                     archiveName = archiveName,
                     state = state,
+                    onExitArchive = onExitArchive,
                     entryCount = load.entries.count { !it.isDirectory },
                     packedSummary = archivePackedSummary(load.entries),
                     onExtractAll = {
@@ -347,6 +363,7 @@ internal fun ArchiveBrowserPane(
 private fun ArchiveHeader(
     archiveName: String,
     state: ArchiveBrowserState,
+    onExitArchive: () -> Unit = {},
     entryCount: Int,
     packedSummary: ArchivePackedSummary?,
     onExtractAll: () -> Unit,
@@ -361,6 +378,29 @@ private fun ArchiveHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Visible back/escape: one level at a time — search,
+            // then folder, then out of the archive (same as Esc).
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.archive_back_one_level),
+                onClick = {
+                    when (archiveEscapeAction(
+                        entryOpen = false,
+                        query = state.query,
+                        currentFolder = state.currentFolder
+                    )) {
+                        ArchiveEscapeAction.CLEAR_SEARCH -> state.updateQuery("")
+                        ArchiveEscapeAction.UP_FOLDER -> state.goUpFolder()
+                        else -> onExitArchive()
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(
+                        DesktopRes.string.archive_back_one_level
+                    )
+                )
+            }
             Text(
                 text = archiveName,
                 style = MaterialTheme.typography.titleMedium,
@@ -806,6 +846,7 @@ private fun ArchiveRowsBody(
                         }) { index, row ->
                             ArchiveGridCell(
                                 row = row,
+                                state = state,
                                 selected = state.isRowSelected(row),
                                 onClick = { openRow(row) },
                                 modifier = rowModifier(index, keyboard, index)
@@ -944,6 +985,7 @@ private fun ArchiveRowsBody(
 @Composable
 private fun ArchiveGridCell(
     row: ArchiveRow,
+    state: ArchiveBrowserState,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -962,15 +1004,25 @@ private fun ArchiveGridCell(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(
-            imageVector = when (row) {
-                is ArchiveRow.Folder -> Icons.Filled.Folder
-                is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
-            },
-            contentDescription = null,
-            modifier = Modifier.size(28.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        val thumbnail = (row as? ArchiveRow.Entry)?.let { state.thumbnailFor(it.info) }
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)
+            )
+        } else {
+            Icon(
+                imageVector = when (row) {
+                    is ArchiveRow.Folder -> Icons.Filled.Folder
+                    is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
+                },
+                contentDescription = null,
+                modifier = Modifier.size(28.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Text(
             text = when (row) {
                 is ArchiveRow.Folder -> row.name

@@ -1,0 +1,239 @@
+package com.drdisagree.teledrive.desktop.archive
+
+import com.drdisagree.teledrive.core.media.MediaByteSource
+import java.io.File
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Browses any archive that still lives on Telegram without downloading
+ * it whole — the phone's behaviour, for every format:
+ *
+ * - ZIP (and CBZ/APK-shaped zips): central directory at the tail, one
+ *   ranged read for the listing, entry bytes on open
+ *   ([RemoteZipReader]).
+ * - 7z / RAR / plain TAR: the SevenZipJBinding engine over a ranged
+ *   seekable stream — it reads the header/index ranges to list, and
+ *   an entry's own ranges (plus its solid-block prefix, the format's
+ *   honest cost) to open it. Encrypted 7z, which the 2016 binding
+ *   cannot read, goes to Commons Compress over a ranged seekable
+ *   channel instead, with the password.
+ * - tar.gz/.xz/.bz2/.zst: a stream format — listing decompresses
+ *   from the start over ranged reads (no temp copy, nothing saved),
+ *   with the true fetched count shown while it scans. Opening an
+ *   entry re-scans the same way.
+ * - Split volumes (.001…): the other volumes are separate files this
+ *   one cannot see, so it says so plainly instead of downloading
+ *   part one and failing.
+ *
+ * [onBytesFetched] reports true bytes pulled so far, for the honest
+ * progress words. Blocking: call from an IO thread.
+ */
+class RemoteArchiveReader private constructor(
+    private val ranged: RangedByteSource?,
+    private val delegate: ArchiveReader?,
+    private val zipReader: RemoteZipReader?,
+    override val format: ArchiveFormat,
+    override val entries: List<ArchiveEntryInfo>
+) : ArchiveReader {
+
+    override fun extract(
+        entryPath: String,
+        dest: File,
+        guard: ArchiveGuard,
+        onProgress: (written: Long, total: Long) -> Unit
+    ) {
+        val zip = zipReader
+        if (zip != null) {
+            val entry = entries.firstOrNull { it.path == entryPath }
+                ?: throw CorruptArchiveException("Entry not in this archive: $entryPath")
+            guard.check()
+            dest.parentFile?.mkdirs()
+            runBlocking { zip.extract(entryPath, dest) }
+            onProgress(entry.sizeBytes, entry.sizeBytes)
+            return
+        }
+        val reader = delegate
+            ?: throw CorruptArchiveException("This archive is not open")
+        reader.extract(entryPath, dest, guard, onProgress)
+    }
+
+    /** Extracts one entry's bytes in memory (manifest/icon-sized entries). */
+    fun extractBytes(entryPath: String, maxBytes: Long = 64L * 1024 * 1024): ByteArray {
+        val entry = entries.firstOrNull { it.path == entryPath }
+            ?: throw CorruptArchiveException("Entry not in this archive: $entryPath")
+        require(entry.sizeBytes in 0..maxBytes) {
+            "Entry $entryPath is ${entry.sizeBytes} bytes, over the $maxBytes in-memory cap"
+        }
+        val temp = File.createTempFile("remote-entry", ".bin")
+        try {
+            extract(entryPath, temp)
+            return temp.readBytes()
+        } finally {
+            temp.delete()
+        }
+    }
+
+    override fun close() {
+        runCatching { delegate?.close() }
+        runCatching { zipReader?.close() }
+        runCatching { ranged?.close() }
+    }
+
+    companion object {
+
+        /**
+         * Opens [format] over [source]. [password] is exercised where
+         * the format needs it to list (encrypted 7z header, RAR);
+         * encrypted ZIP entries list without one and fail at extract
+         * with [PasswordRequiredException], as locally.
+         */
+        fun open(
+            source: MediaByteSource,
+            format: ArchiveFormat,
+            password: String? = null,
+            guard: ArchiveGuard = ArchiveGuard.withDefaultDeadline(),
+            onBytesFetched: (Long) -> Unit = {}
+        ): RemoteArchiveReader {
+            guard.check()
+            if (format == ArchiveFormat.SPLIT) {
+                runCatching { source.close() }
+                throw UnsupportedArchiveException(
+                    "This is one part of a split archive. The other parts " +
+                        "(.002, .003, ...) are separate files, so it cannot be " +
+                        "browsed online — download all parts into one folder " +
+                        "and open the first part there."
+                )
+            }
+            if (format == ArchiveFormat.ZIP) {
+                // RemoteZipReader counts through its own reads; wrap
+                // the source so the progress words stay true here too.
+                var fetched = 0L
+                val counting = object : MediaByteSource {
+                    override suspend fun size(): Long = source.size()
+                    override suspend fun read(position: Long, count: Int): ByteArray {
+                        val chunk = source.read(position, count)
+                        if (chunk.isNotEmpty()) {
+                            fetched += chunk.size
+                            onBytesFetched(fetched)
+                        }
+                        return chunk
+                    }
+                    override fun close() = source.close()
+                }
+                val zip = RemoteZipReader(counting)
+                try {
+                    val entries = runBlocking { zip.list() }
+                    return RemoteArchiveReader(null, null, zip, format, entries)
+                } catch (failure: Exception) {
+                    runCatching { zip.close() }
+                    throw failure
+                }
+            }
+            val ranged = RangedByteSource(source, onBytesFetched)
+            try {
+                val reader = openRanged(ranged, format, password, guard)
+                return RemoteArchiveReader(ranged, reader, null, format, reader.entries)
+            } catch (failure: Exception) {
+                runCatching { ranged.close() }
+                throw failure
+            }
+        }
+
+        private fun openRanged(
+            ranged: RangedByteSource,
+            format: ArchiveFormat,
+            password: String?,
+            guard: ArchiveGuard
+        ): ArchiveReader = when (format) {
+            ArchiveFormat.SEVEN_ZIP -> openSevenZipRanged(ranged, password, guard)
+            ArchiveFormat.RAR -> {
+                if (!ArchiveEngine.bindingAvailable) {
+                    throw UnsupportedArchiveException(
+                        "RAR archives need the archive engine natives, which " +
+                            "are not available on this computer"
+                    )
+                }
+                SevenZipBindingReader.open(
+                    RangedMediaInStream(ranged), ArchiveFormat.RAR, password, guard,
+                    ArchiveFormat.RAR
+                )
+            }
+            ArchiveFormat.TAR -> {
+                if (ArchiveEngine.bindingAvailable) {
+                    SevenZipBindingReader.open(
+                        RangedMediaInStream(ranged), ArchiveFormat.TAR, password, guard,
+                        ArchiveFormat.TAR
+                    )
+                } else {
+                    // Plain tar skips entry data by seeking, so even
+                    // the scanning reader only fetches headers.
+                    TarArchiveReader.openStream(
+                        { RangedMediaInputStream(ranged) }, ArchiveFormat.TAR, guard
+                    )
+                }
+            }
+            ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
+            ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_ZST ->
+                TarArchiveReader.openStream(
+                    { RangedMediaInputStream(ranged) }, format, guard
+                )
+            else -> throw UnsupportedArchiveException(
+                "This archive format cannot be browsed online"
+            )
+        }
+
+        private fun openSevenZipRanged(
+            ranged: RangedByteSource,
+            password: String?,
+            guard: ArchiveGuard
+        ): ArchiveReader {
+            if (password != null) {
+                // The binding cannot read modern encrypted 7z at all;
+                // Commons Compress over the ranged channel can.
+                return SevenZCompressReader.openChannel(
+                    { RangedMediaByteChannel(ranged) }, password, guard
+                )
+            }
+            if (ArchiveEngine.bindingAvailable) {
+                val reader = runCatching {
+                    SevenZipBindingReader.open(
+                        RangedMediaInStream(ranged), ArchiveFormat.SEVEN_ZIP, null,
+                        guard, ArchiveFormat.SEVEN_ZIP
+                    )
+                }.getOrNull()
+                if (reader != null && reader.entries.none { it.encrypted } &&
+                    reader.entries.all { it.path.isNotBlank() }
+                ) {
+                    return reader
+                }
+                val encrypted = reader != null
+                reader?.close()
+                if (encrypted) throw PasswordRequiredException()
+            }
+            // No binding, or its open failed (header-encrypted 7z
+            // surfaces here): the pure-Java reader over the channel.
+            return runCatching {
+                SevenZCompressReader.openChannel(
+                    { RangedMediaByteChannel(ranged) }, null, guard
+                )
+            }.getOrElse { failure ->
+                if (failure is PasswordRequiredException) throw failure
+                throw CorruptArchiveException(
+                    "This 7z archive could not be read online", failure
+                )
+            }
+        }
+    }
+}
+
+/** Plain-words stage shown while an online archive lists. */
+internal fun remoteListingStage(format: ArchiveFormat): String = when (format) {
+    ArchiveFormat.ZIP -> "Reading the archive index online"
+    ArchiveFormat.SEVEN_ZIP, ArchiveFormat.RAR, ArchiveFormat.TAR ->
+        "Reading the ${format.label} header online — only the listing is fetched"
+    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
+    ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_ZST ->
+        "Scanning this ${format.label} online to list it — a compressed " +
+            "tar has no index, so this reads through it once; nothing is saved"
+    ArchiveFormat.SPLIT -> "Checking this split archive"
+}

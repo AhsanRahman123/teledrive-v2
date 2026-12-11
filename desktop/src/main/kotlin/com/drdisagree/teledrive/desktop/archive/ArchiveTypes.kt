@@ -125,10 +125,10 @@ object ArchiveFormats {
             lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2") ||
                 lower.endsWith(".tbz") -> ArchiveFormat.TAR_BZ2
             lower.endsWith(".tar.zst") -> ArchiveFormat.TAR_ZST
-            lower.endsWith(".zip") -> ArchiveFormat.ZIP
-            lower.endsWith(".7z") -> ArchiveFormat.SEVEN_ZIP
-            lower.endsWith(".rar") -> ArchiveFormat.RAR
-            lower.endsWith(".tar") -> ArchiveFormat.TAR
+            lower.endsWith(".zip") || lower.endsWith(".cbz") -> ArchiveFormat.ZIP
+            lower.endsWith(".7z") || lower.endsWith(".cb7") -> ArchiveFormat.SEVEN_ZIP
+            lower.endsWith(".rar") || lower.endsWith(".cbr") -> ArchiveFormat.RAR
+            lower.endsWith(".tar") || lower.endsWith(".cbt") -> ArchiveFormat.TAR
             else -> null
         }
     }
@@ -157,7 +157,8 @@ object ArchiveFormats {
 
     /** File extensions (no dot, lowercase) that open the archive browser. */
     val EXTENSIONS: Set<String> = setOf(
-        "zip", "7z", "rar", "tar", "tgz", "txz", "tbz", "tbz2"
+        "zip", "7z", "rar", "tar", "tgz", "txz", "tbz", "tbz2",
+        "cbz", "cbr", "cb7", "cbt"
     )
 
     /**

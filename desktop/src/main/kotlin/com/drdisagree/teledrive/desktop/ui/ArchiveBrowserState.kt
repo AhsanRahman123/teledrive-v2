@@ -15,7 +15,11 @@ import com.drdisagree.teledrive.desktop.archive.CorruptArchiveException
 import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.desktop.archive.PasswordRequiredException
-import com.drdisagree.teledrive.desktop.archive.RemoteZipReader
+import com.drdisagree.teledrive.desktop.archive.RemoteArchiveReader
+import com.drdisagree.teledrive.desktop.archive.remoteListingStage
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.runtime.mutableStateMapOf
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
 import java.io.File
@@ -27,9 +31,17 @@ import kotlinx.coroutines.withContext
 /** Where the browser is in its open lifecycle (spec §9.1 failure honesty). */
 sealed interface ArchiveLoadState {
     data object Loading : ArchiveLoadState
-    /** Streaming a remote non-ZIP archive to a temp copy: true counts,
-     *  percent only when [totalBytes] is truly known (> 0). */
-    data class Fetching(val transferredBytes: Long, val totalBytes: Long) : ArchiveLoadState
+    /**
+     * Listing a remote archive over ranged reads: [stage] says in plain
+     * words what is being fetched, [transferredBytes] is the true count
+     * fetched so far, and a percent is shown only against the archive's
+     * own known size — never invented.
+     */
+    data class Fetching(
+        val transferredBytes: Long,
+        val totalBytes: Long,
+        val stage: String = ""
+    ) : ArchiveLoadState
     data class Ready(val format: ArchiveFormat, val entries: List<ArchiveEntryInfo>) : ArchiveLoadState
     data class NeedsPassword(val wrongPassword: Boolean) : ArchiveLoadState
     data class Failed(val message: String, val unsupported: Boolean) : ArchiveLoadState
@@ -190,15 +202,18 @@ class ArchiveBrowserState(
 
     /** Plain-words explanation of how this archive is being read. */
     val remoteExplanation: String?
-        get() = if (!isRemote) null else if (
-            remoteFormat == ArchiveFormat.ZIP || remoteFormat == null
-        ) {
-            "Browsing online: only the listing and the entries you open " +
-                "are fetched, not the whole archive."
-        } else {
-            "Browsing online: this ${remoteFormat.label} archive is streamed " +
-                "to a temporary copy first (its reader needs the whole file), " +
-                "then entries open from there. Nothing is saved to Downloads."
+        get() = if (!isRemote) null else when (remoteFormat) {
+            ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
+            ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_ZST ->
+                "Browsing online: this ${remoteFormat.label} archive has no " +
+                    "index, so listing it reads through it once over ranged " +
+                    "reads. Nothing is saved to Downloads."
+            ArchiveFormat.SPLIT ->
+                "This is one part of a split archive; the other parts are " +
+                    "separate files."
+            else ->
+                "Browsing online: only the listing and the entries you open " +
+                    "are fetched, not the whole archive."
         }
 
     var openingEntry by mutableStateOf<String?>(null)
@@ -212,9 +227,7 @@ class ArchiveBrowserState(
 
     private var password: String? = null
     private var reader: ArchiveReader? = null
-    private var remoteReader: RemoteZipReader? = null
-    private var remoteSource: MediaByteSource? = null
-    private var materialized: File? = null
+    private var remoteReader: RemoteArchiveReader? = null
     private var afterPassword: (() -> Unit)? = null
     private var started = false
 
@@ -291,77 +304,35 @@ class ArchiveBrowserState(
 
     private fun loadRemote(after: (() -> Unit)? = null) {
         val factory = remoteSourceFactory ?: return
-        // ZIP: ranged central-directory listing, never whole-file.
-        // 7z/RAR/tar.*: their readers need a seekable local file, so
-        // stream the archive to a temp copy with honest progress and
-        // open it with the same local engines — never a silent wall.
-        if (remoteFormat != null && remoteFormat != ArchiveFormat.ZIP) {
-            loadRemoteStreamed(factory, after)
-            return
-        }
-        scope.launch {
-            val listed = runCatching {
-                val active = remoteReader ?: RemoteZipReader(factory()).also {
-                    remoteReader = it
-                }
-                withContext(Dispatchers.IO) { active.list() }
-            }
-            listed.fold(
-                onSuccess = { entries ->
-                    loadState = ArchiveLoadState.Ready(ArchiveFormat.ZIP, entries)
-                    after?.invoke()
-                },
-                onFailure = { failure ->
-                    loadState = when (failure) {
-                        is UnsupportedArchiveException ->
-                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
-                        else -> ArchiveLoadState.Failed(
-                            failure.message ?: "This archive could not be opened online",
-                            unsupported = false
-                        )
-                    }
-                }
-            )
-        }
-    }
-
-    private fun loadRemoteStreamed(factory: () -> MediaByteSource, after: (() -> Unit)?) {
+        val format = remoteFormat ?: ArchiveFormat.ZIP
         val pw = password
+        // Every format lists over ranged reads now (2.1.1): ZIP from
+        // its central directory, 7z/RAR/TAR from their headers through
+        // a seekable ranged stream, compressed tar by one honest scan.
+        // The whole archive is never downloaded just to look inside.
+        loadState = ArchiveLoadState.Fetching(0L, remoteSizeBytes, remoteListingStage(format))
         scope.launch {
-            val opened = runCatching {
-                withContext(Dispatchers.IO) {
-                    val target = materialized?.takeIf { it.isFile && it.length() > 0 }
-                        ?: run {
-                            val source = remoteSource ?: factory().also { remoteSource = it }
-                            val total = runCatching { source.size() }
-                                .getOrDefault(remoteSizeBytes)
-                                .takeIf { it > 0 } ?: remoteSizeBytes
-                            tempRoot.mkdirs()
-                            val dest = File(tempRoot, File(archivePath).name)
-                            var position = 0L
-                            dest.outputStream().buffered().use { out ->
-                                while (true) {
-                                    val chunk = source.read(position, STREAM_CHUNK)
-                                    if (chunk.isEmpty()) break
-                                    out.write(chunk)
-                                    position += chunk.size
-                                    loadState = ArchiveLoadState.Fetching(position, total)
-                                    if (total > 0 && position >= total) break
-                                }
-                            }
-                            check(position > 0) { "This archive arrived empty" }
-                            materialized = dest
-                            dest
-                        }
-                    val previous = reader
-                    reader = null
+            val opened = withContext(Dispatchers.IO) {
+                runCatching {
+                    val previous = remoteReader
+                    remoteReader = null
                     runCatching { previous?.close() }
-                    ArchiveEngine.open(target, pw, ArchiveGuard.withDefaultDeadline())
+                    RemoteArchiveReader.open(
+                        source = factory(),
+                        format = format,
+                        password = pw,
+                        guard = ArchiveGuard.withDefaultDeadline(),
+                        onBytesFetched = { fetched ->
+                            loadState = ArchiveLoadState.Fetching(
+                                fetched, remoteSizeBytes, remoteListingStage(format)
+                            )
+                        }
+                    )
                 }
             }
             opened.fold(
                 onSuccess = { newReader ->
-                    reader = newReader
+                    remoteReader = newReader
                     loadState = ArchiveLoadState.Ready(newReader.format, newReader.entries)
                     after?.invoke()
                 },
@@ -547,7 +518,7 @@ class ArchiveBrowserState(
         }
         queue.enqueue(
             ArchiveExtractionRequest(
-                archiveFile = materialized ?: File(archivePath),
+                archiveFile = File(archivePath),
                 archiveLabel = archiveLabel,
                 entryPaths = paths,
                 destinationDir = destination,
@@ -598,7 +569,24 @@ class ArchiveBrowserState(
      * Extract the single [entry] into the capped temp area and hand the
      * file to [onReady]. The whole archive is never unpacked for this.
      */
+    /** Sibling entries of the last opened entry, in visible row order. */
+    var openedSiblings by mutableStateOf<List<ArchiveEntryInfo>>(emptyList())
+        private set
+
+    /** The entry currently open in its viewer, if any. */
+    var openedEntryPath by mutableStateOf<String?>(null)
+        private set
+
     fun openEntry(entry: ArchiveEntryInfo, onReady: (File) -> Unit) {
+        // Next/previous inside an archive walk these siblings — the
+        // entries of the folder/search the entry was opened from —
+        // never the archive files outside.
+        val visible = rows().filterIsInstance<ArchiveRow.Entry>().map { it.info }
+        if (visible.any { it.path == entry.path }) {
+            openedSiblings = visible
+        } else if (openedSiblings.none { it.path == entry.path }) {
+            openedSiblings = readyEntries().filter { !it.isDirectory }
+        }
         if (entry.encrypted && password == null) {
             afterPassword = { openEntry(entry, onReady) }
             passwordWrong = false
@@ -628,7 +616,10 @@ class ArchiveBrowserState(
             }
             openingEntry = null
             result.fold(
-                onSuccess = { file -> onReady(file) },
+                onSuccess = { file ->
+                        openedEntryPath = entry.path
+                        onReady(file)
+                    },
                 onFailure = { failure ->
                     when (failure) {
                         is PasswordRequiredException -> {
@@ -651,26 +642,150 @@ class ArchiveBrowserState(
         }
     }
 
+
+    // ---- one-level back + entry-to-entry navigation ---------------------
+
+    /** Walks up one virtual folder; false when already at the root. */
+    fun goUpFolder(): Boolean {
+        if (currentFolder.isEmpty()) return false
+        currentFolder = currentFolder.substringBeforeLast('/', "")
+        return true
+    }
+
+    /** Index of the open entry among its siblings, or -1. */
+    fun openedSiblingIndex(): Int =
+        openedSiblings.indexOfFirst { it.path == openedEntryPath }
+
+    /**
+     * The sibling [delta] steps from the open entry (clamped, no
+     * wraparound — first/last are their own controls), or null at the
+     * edge. Pure index math lives in [archiveSiblingAt].
+     */
+    fun siblingEntry(delta: Int): ArchiveEntryInfo? =
+        archiveSiblingAt(openedSiblings, openedSiblingIndex(), delta)
+
+    fun firstSiblingEntry(): ArchiveEntryInfo? = openedSiblings.firstOrNull()
+
+    fun lastSiblingEntry(): ArchiveEntryInfo? = openedSiblings.lastOrNull()
+
+    // ---- entry thumbnails ------------------------------------------------
+
+    private val thumbnailCache = mutableStateMapOf<String, ImageBitmap?>()
+    private val thumbnailsInFlight = mutableSetOf<String>()
+
+    /**
+     * A decoded thumbnail for an image entry, fetched (only that
+     * entry's ranges, when remote) and cached on disk + in memory.
+     * Null while loading or when the entry is not a decodable image
+     * of a sane size — the cell keeps its icon then, never a grey lie.
+     */
+    fun thumbnailFor(entry: ArchiveEntryInfo): ImageBitmap? {
+        if (!isArchiveImageEntry(entry)) return null
+        if (thumbnailCache.containsKey(entry.path)) return thumbnailCache[entry.path]
+        if (!thumbnailsInFlight.add(entry.path)) return null
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching { loadEntryThumbnail(entry) }.getOrNull()
+            }
+            thumbnailCache[entry.path] = bitmap
+            thumbnailsInFlight.remove(entry.path)
+        }
+        return null
+    }
+
+    private fun loadEntryThumbnail(entry: ArchiveEntryInfo): ImageBitmap? {
+        val thumbDir = File(tempRoot, "thumbs").apply { mkdirs() }
+        val cached = File(
+            thumbDir,
+            entry.path.hashCode().toUInt().toString(16) + "-" +
+                entry.path.substringAfterLast('/')
+        )
+        if (!cached.isFile || cached.length() == 0L) {
+            val activeRemote = remoteReader
+            val activeReader = reader
+            when {
+                activeRemote != null -> activeRemote.extract(entry.path, cached)
+                activeReader != null -> activeReader.extract(entry.path, cached)
+                else -> return null
+            }
+        }
+        val source = javax.imageio.ImageIO.read(cached) ?: return null
+        val maxSide = 320
+        val scale = minOf(
+            1f,
+            maxSide.toFloat() / maxOf(source.width, source.height).coerceAtLeast(1)
+        )
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        val scaled = java.awt.image.BufferedImage(
+            width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB
+        )
+        scaled.createGraphics().apply {
+            setRenderingHint(
+                java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR
+            )
+            drawImage(source, 0, 0, width, height, null)
+            dispose()
+        }
+        return scaled.asImageBitmap()
+    }
+
     fun dispose() {
         val held = reader
         reader = null
         val heldRemote = remoteReader
         remoteReader = null
-        val heldSource = remoteSource
-        remoteSource = null
         scope.launch(Dispatchers.IO) {
             runCatching { held?.close() }
             runCatching { heldRemote?.close() }
-            runCatching { heldSource?.close() }
         }
     }
 }
+
+
+/** What one Esc / back press does inside an archive, innermost first. */
+enum class ArchiveEscapeAction { CLOSE_ENTRY, CLEAR_SEARCH, UP_FOLDER, EXIT_ARCHIVE }
+
+/**
+ * Esc backs exactly ONE level (2.1.1): an open entry returns to the
+ * archive list, a search clears, a folder walks up, and only at the
+ * archive root does Esc leave the archive. Pure, pinned by tests.
+ */
+internal fun archiveEscapeAction(
+    entryOpen: Boolean,
+    query: String,
+    currentFolder: String
+): ArchiveEscapeAction = when {
+    entryOpen -> ArchiveEscapeAction.CLOSE_ENTRY
+    query.isNotBlank() -> ArchiveEscapeAction.CLEAR_SEARCH
+    currentFolder.isNotEmpty() -> ArchiveEscapeAction.UP_FOLDER
+    else -> ArchiveEscapeAction.EXIT_ARCHIVE
+}
+
+/** Sibling [delta] steps from [index] in [siblings], clamped; null at edges. */
+internal fun <T> archiveSiblingAt(siblings: List<T>, index: Int, delta: Int): T? {
+    if (siblings.isEmpty() || index !in siblings.indices) return null
+    val target = index + delta
+    return if (target in siblings.indices) siblings[target] else null
+}
+
+private val ARCHIVE_IMAGE_EXTENSIONS = setOf(
+    "jpg", "jpeg", "png", "gif", "webp", "bmp"
+)
+
+/** Image entries small enough to thumbnail without a huge fetch. */
+internal fun isArchiveImageEntry(entry: ArchiveEntryInfo): Boolean =
+    !entry.isDirectory && !entry.encrypted &&
+        entry.path.substringAfterLast('.', "").lowercase() in ARCHIVE_IMAGE_EXTENSIONS &&
+        entry.sizeBytes in 1..MAX_THUMBNAIL_ENTRY_BYTES
+
+private const val MAX_THUMBNAIL_ENTRY_BYTES = 32L * 1024 * 1024
 
 /** Failures of a finished extraction job, flattened for display. */
 fun ArchiveExtractionQueue.failuresOf(jobId: Long): List<ArchiveEntryFailure> =
     jobs.value.firstOrNull { it.id == jobId }?.failures.orEmpty()
 
-private const val STREAM_CHUNK = 256 * 1024
 
 /** Plain-words explanation for an archive failure, by its named cause. */
 internal fun archiveExplanation(message: String): String {

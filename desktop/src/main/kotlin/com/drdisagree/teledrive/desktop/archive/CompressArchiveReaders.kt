@@ -25,7 +25,7 @@ internal fun SevenZArchiveEntry.isEncryptedEntry(): Boolean =
  * by progress simply taking the time it takes (spec §9.1).
  */
 internal class SevenZCompressReader private constructor(
-    private val file: File,
+    private val handleFactory: () -> SevenZFile,
     private val password: String?,
     override val entries: List<ArchiveEntryInfo>
 ) : ArchiveReader {
@@ -80,12 +80,7 @@ internal class SevenZCompressReader private constructor(
         if (!found) throw CorruptArchiveException("Entry not found in archive: $entryPath")
     }
 
-    private fun newHandle(): SevenZFile =
-        if (password != null) {
-            SevenZFile.Builder().setFile(file).setPassword(password.toCharArray()).get()
-        } else {
-            SevenZFile.Builder().setFile(file).get()
-        }
+    private fun newHandle(): SevenZFile = handleFactory()
 
     private fun skipFully(input: SevenZFile, size: Long, guard: ArchiveGuard) {
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
@@ -101,16 +96,42 @@ internal class SevenZCompressReader private constructor(
     override fun close() = Unit
 
     companion object {
-        fun open(file: File, password: String?, guard: ArchiveGuard): SevenZCompressReader {
+        fun open(file: File, password: String?, guard: ArchiveGuard): SevenZCompressReader =
+            openWith({ builder(password).setFile(file).get() }, password, guard)
+
+        /**
+         * The same reader over a seekable channel — the ranged online
+         * path. Each handle gets a fresh channel from [channelFactory]
+         * over the shared ranged source, so listing reads the header
+         * ranges only and an entry open fetches its own ranges.
+         */
+        fun openChannel(
+            channelFactory: () -> java.nio.channels.SeekableByteChannel,
+            password: String?,
+            guard: ArchiveGuard
+        ): SevenZCompressReader =
+            openWith(
+                { builder(password).setSeekableByteChannel(channelFactory()).get() },
+                password,
+                guard
+            )
+
+        private fun builder(password: String?): SevenZFile.Builder =
+            if (password != null) {
+                SevenZFile.Builder().setPassword(password.toCharArray())
+            } else {
+                SevenZFile.Builder()
+            }
+
+        private fun openWith(
+            handleFactory: () -> SevenZFile,
+            password: String?,
+            guard: ArchiveGuard
+        ): SevenZCompressReader {
             guard.check()
             val entries = mutableListOf<ArchiveEntryInfo>()
             try {
-                val handle = if (password != null) {
-                    SevenZFile.Builder().setFile(file).setPassword(password.toCharArray()).get()
-                } else {
-                    SevenZFile.Builder().setFile(file).get()
-                }
-                handle.use { sevenZ ->
+                handleFactory().use { sevenZ ->
                     while (true) {
                         val entry = sevenZ.nextEntry ?: break
                         guard.check()
@@ -131,7 +152,7 @@ internal class SevenZCompressReader private constructor(
             } catch (failure: IOException) {
                 throw mapOpenFailure(password, failure)
             }
-            return SevenZCompressReader(file, password, entries)
+            return SevenZCompressReader(handleFactory, password, entries)
         }
 
         private fun mapOpenFailure(password: String?, failure: IOException): Exception = when {
@@ -172,7 +193,7 @@ internal class SevenZCompressReader private constructor(
  * to its entry, which for a stream format is the only honest way.
  */
 internal class TarArchiveReader private constructor(
-    private val file: File,
+    private val streamFactory: () -> InputStream,
     override val format: ArchiveFormat,
     override val entries: List<ArchiveEntryInfo>
 ) : ArchiveReader {
@@ -223,7 +244,7 @@ internal class TarArchiveReader private constructor(
     }
 
     private fun openTarStream(): TarArchiveInputStream {
-        val raw: InputStream = BufferedInputStream(file.inputStream())
+        val raw: InputStream = BufferedInputStream(streamFactory())
         val staged: InputStream = when (format) {
             ArchiveFormat.TAR -> raw
             ArchiveFormat.TAR_GZ ->
@@ -250,14 +271,30 @@ internal class TarArchiveReader private constructor(
 
     companion object {
         fun openPlain(file: File, guard: ArchiveGuard): TarArchiveReader =
-            open(file, ArchiveFormat.TAR, guard)
+            open({ file.inputStream() }, ArchiveFormat.TAR, guard)
 
         fun openCompressed(file: File, format: ArchiveFormat, guard: ArchiveGuard): TarArchiveReader =
-            open(file, format, guard)
+            open({ file.inputStream() }, format, guard)
 
-        private fun open(file: File, format: ArchiveFormat, guard: ArchiveGuard): TarArchiveReader {
+        /**
+         * The same reader over a ranged stream factory — the online
+         * path. A plain tar skips entry data by seeking; a compressed
+         * tar decompresses from the start (the format's honest cost),
+         * but neither is downloaded to a temp copy first.
+         */
+        fun openStream(
+            streamFactory: () -> InputStream,
+            format: ArchiveFormat,
+            guard: ArchiveGuard
+        ): TarArchiveReader = open(streamFactory, format, guard)
+
+        private fun open(
+            streamFactory: () -> InputStream,
+            format: ArchiveFormat,
+            guard: ArchiveGuard
+        ): TarArchiveReader {
             guard.check()
-            val probe = TarArchiveReader(file, format, emptyList())
+            val probe = TarArchiveReader(streamFactory, format, emptyList())
             val entries = mutableListOf<ArchiveEntryInfo>()
             try {
                 probe.openTarStream().use { tar ->
@@ -279,7 +316,7 @@ internal class TarArchiveReader private constructor(
             } catch (failure: IOException) {
                 throw CorruptArchiveException("This archive could not be read", failure)
             }
-            return TarArchiveReader(file, format, entries)
+            return TarArchiveReader(streamFactory, format, entries)
         }
     }
 }
