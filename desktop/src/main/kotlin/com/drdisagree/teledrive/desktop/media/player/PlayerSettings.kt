@@ -51,8 +51,28 @@ internal object PlayerSettings {
             }
         }
 
+    /** Auto-next: roll into the next queue item at end of video. */
+    var autoNext: Boolean
+        get() = preferences.getBoolean("auto_next", true)
+        set(value) {
+            runCatching {
+                preferences.putBoolean("auto_next", value)
+                preferences.flush()
+            }
+        }
+
+    /** Manual video brightness (0-100, 50 = neutral), remembered per app. */
+    var videoBrightness: Int
+        get() = preferences.getInt("video_brightness", 50).coerceIn(0, 100)
+        set(value) {
+            runCatching {
+                preferences.putInt("video_brightness", value.coerceIn(0, 100))
+                preferences.flush()
+            }
+        }
+
     const val DEFAULT_VIDEO_VOLUME = 100
-    const val MAX_VIDEO_VOLUME = 150
+    const val MAX_VIDEO_VOLUME = 200
     const val DEFAULT_AUTO_HIDE_SECONDS = 3
     const val MAX_AUTO_HIDE_SECONDS = 30
     val AUTO_HIDE_CHOICES = listOf(0, 2, 3, 5, 10)

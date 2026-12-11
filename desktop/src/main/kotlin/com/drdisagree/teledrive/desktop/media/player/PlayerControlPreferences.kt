@@ -1,0 +1,112 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import java.util.prefs.Preferences
+
+/**
+ * The old app's "Player slider settings", restored: per-slider auto-hide
+ * toggles (volume, brightness), auto-hide player buttons, Show player
+ * controls, the shared hide delay, and remember-volume with its toggle.
+ *
+ * Values live in the v2 prefs node. On first read, any value the old app
+ * already stored on this machine (its own node) is carried over, so the
+ * settings he chose there are the settings he finds here; writes go to
+ * the v2 node only, never back into the old app's.
+ */
+internal data class PlayerControlPreferences(
+    val autoHideVolumeSlider: Boolean = false,
+    val autoHideBrightnessSlider: Boolean = false,
+    val autoHidePlayerControls: Boolean = true,
+    val showPlayerControls: Boolean = true,
+    val hideDelayMillis: Long = 3_000L,
+    val rememberVolume: Boolean = true,
+    val volume: Int = 100
+) {
+    fun normalized(): PlayerControlPreferences = copy(
+        hideDelayMillis = hideDelayMillis.coerceIn(MIN_HIDE_DELAY_MS, MAX_HIDE_DELAY_MS),
+        volume = volume.coerceIn(0, MAX_PLAYER_VOLUME)
+    )
+
+    companion object {
+        const val MIN_HIDE_DELAY_MS = 500L
+        const val MAX_HIDE_DELAY_MS = 10_000L
+        val HIDE_DELAY_CHOICES_MS = listOf(1_000L, 2_000L, 3_000L, 5_000L, 10_000L)
+    }
+}
+
+/** Volume cap for the video player (old app value; engine allows 200). */
+internal const val MAX_PLAYER_VOLUME = 200
+
+internal object PlayerControlPreferencesStore {
+
+    private val preferences: Preferences by lazy {
+        Preferences.userRoot().node("com/drdisagree/teledrive/v2/player-controls")
+    }
+
+    /** The old app's node, read once as a carry-over source. */
+    private val legacyPreferences: Preferences by lazy {
+        Preferences.userRoot().node("com/drdisagree/teledrive/player-controls")
+    }
+
+    fun load(): PlayerControlPreferences = load(preferences, legacyPreferences)
+
+    internal fun load(
+        source: Preferences,
+        legacy: Preferences?
+    ): PlayerControlPreferences = runCatching {
+        fun bool(key: String, default: Boolean): Boolean =
+            if (source.get(key, null) != null) {
+                source.getBoolean(key, default)
+            } else {
+                legacy?.getBoolean(key, default) ?: default
+            }
+        fun long(key: String, default: Long): Long =
+            if (source.get(key, null) != null) {
+                source.getLong(key, default)
+            } else {
+                legacy?.getLong(key, default) ?: default
+            }
+        fun int(key: String, default: Int): Int =
+            if (source.get(key, null) != null) {
+                source.getInt(key, default)
+            } else {
+                legacy?.getInt(key, default) ?: default
+            }
+        PlayerControlPreferences(
+            autoHideVolumeSlider = bool(KEY_AUTO_HIDE_VOLUME, false),
+            autoHideBrightnessSlider = bool(KEY_AUTO_HIDE_BRIGHTNESS, false),
+            // The one default that differs from the old app: auto-hide
+            // starts on (the CloudStream face hides after stillness);
+            // the toggle restores the old always-up behaviour, and a
+            // value carried over from the old app wins either way.
+            autoHidePlayerControls = bool(KEY_AUTO_HIDE_PLAYER_CONTROLS, true),
+            showPlayerControls = bool(KEY_SHOW_PLAYER_CONTROLS, true),
+            hideDelayMillis = long(KEY_HIDE_DELAY, 3_000L),
+            rememberVolume = bool(KEY_REMEMBER_VOLUME, true),
+            volume = int(KEY_VOLUME, 100)
+        ).normalized()
+    }.getOrDefault(PlayerControlPreferences())
+
+    fun save(value: PlayerControlPreferences) = save(preferences, value)
+
+    internal fun save(target: Preferences, value: PlayerControlPreferences) {
+        val normalized = value.normalized()
+        runCatching {
+            target.putBoolean(KEY_AUTO_HIDE_VOLUME, normalized.autoHideVolumeSlider)
+            target.putBoolean(KEY_AUTO_HIDE_BRIGHTNESS, normalized.autoHideBrightnessSlider)
+            target.putBoolean(KEY_AUTO_HIDE_PLAYER_CONTROLS, normalized.autoHidePlayerControls)
+            target.putBoolean(KEY_SHOW_PLAYER_CONTROLS, normalized.showPlayerControls)
+            target.putLong(KEY_HIDE_DELAY, normalized.hideDelayMillis)
+            target.putBoolean(KEY_REMEMBER_VOLUME, normalized.rememberVolume)
+            target.putInt(KEY_VOLUME, normalized.volume)
+            target.flush()
+        }
+    }
+
+    private const val KEY_AUTO_HIDE_VOLUME = "auto_hide_volume_slider"
+    private const val KEY_AUTO_HIDE_BRIGHTNESS = "auto_hide_brightness_slider_v2"
+    private const val KEY_AUTO_HIDE_PLAYER_CONTROLS = "auto_hide_player_controls_v2"
+    private const val KEY_SHOW_PLAYER_CONTROLS = "show_player_controls"
+    private const val KEY_HIDE_DELAY = "slider_hide_delay_ms"
+    private const val KEY_REMEMBER_VOLUME = "remember_volume_across_media"
+    private const val KEY_VOLUME = "last_player_volume"
+}

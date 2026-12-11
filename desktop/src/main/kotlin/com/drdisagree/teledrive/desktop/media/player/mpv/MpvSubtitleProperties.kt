@@ -29,11 +29,19 @@ internal fun SubtitleAppearance.toMpvProperties(): Map<String, String> {
     properties["sub-font"] = value.fontFamily
     properties["sub-color"] = mpvColor(value.textColor, value.textOpacity)
     properties["sub-border-color"] = mpvColor(value.edgeColor, value.edgeOpacity)
-    properties["sub-back-color"] = mpvColor(value.backgroundColor, value.backgroundOpacity)
+    // mpv has one background-box colour for both the per-line
+    // background and the old app's window box; a visible window colour
+    // is the more deliberate choice, so it takes precedence.
+    val windowVisible = value.windowOpacity > 0.05f
+    properties["sub-back-color"] = if (windowVisible) {
+        mpvColor(value.windowColor, value.windowOpacity)
+    } else {
+        mpvColor(value.backgroundColor, value.backgroundOpacity)
+    }
     properties["sub-border-style"] = when {
-        // A visible background box wins over the outline when the user
-        // gave the background real opacity; otherwise outline/shadow.
-        value.backgroundOpacity > 0.05f -> "background-box"
+        // A visible background/window box wins over the outline when
+        // the user gave it real opacity; otherwise outline/shadow.
+        windowVisible || value.backgroundOpacity > 0.05f -> "background-box"
         value.edgeType == EDGE_NONE -> "none"
         value.edgeType == EDGE_SHADOW -> "outline-and-shadow"
         else -> "outline-and-shadow"

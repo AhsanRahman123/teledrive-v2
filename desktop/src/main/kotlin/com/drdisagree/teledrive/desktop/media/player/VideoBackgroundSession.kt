@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -149,6 +151,10 @@ internal object VideoBackgroundSession {
         engine.setPaused(_state.value.engineState.playing)
     }
 
+    fun seekTo(positionMs: Long) {
+        engine?.seekTo(positionMs)
+    }
+
     fun step(direction: Int) {
         val parked = _state.value.parked ?: return
         val nextIndex = parked.index + direction
@@ -219,13 +225,15 @@ internal object VideoBackgroundSession {
 fun MiniVideoPlayer(modifier: Modifier = Modifier) {
     val background by VideoBackgroundSession.state.collectAsState()
     val parked = background.parked ?: return
-    Row(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+    Row(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -263,5 +271,15 @@ fun MiniVideoPlayer(modifier: Modifier = Modifier) {
                 contentDescription = stringResource(Res.string.player_stop_background)
             )
         }
+    }
+    if (background.engineState.durationMs > 0L) {
+        Slider(
+            value = background.engineState.positionMs.toFloat(),
+            onValueChange = { value ->
+                VideoBackgroundSession.seekTo(value.toLong())
+            },
+            valueRange = 0f..background.engineState.durationMs.toFloat()
+        )
+    }
     }
 }

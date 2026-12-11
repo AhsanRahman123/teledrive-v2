@@ -69,6 +69,37 @@ class PlaybackOrderTest {
     }
 
     @Test
+    fun `upcoming order shows the shuffle permutation truthfully`() {
+        val order = PlaybackOrder(size = 5, random = Random(3))
+        order.shuffle = true
+        val upcoming = order.upcomingOrder(0)
+        assertEquals(0, upcoming.first())
+        assertEquals((0 until 5).toSet(), upcoming.toSet())
+        // What the panel showed is what actually plays next.
+        assertEquals(upcoming[1], order.onNext(0))
+        assertEquals(upcoming[2], order.onEnded(upcoming[1]))
+    }
+
+    @Test
+    fun `manual jump leaves the shuffle permutation`() {
+        val order = PlaybackOrder(size = 4, random = Random(5))
+        order.shuffle = true
+        val upcoming = order.upcomingOrder(0)
+        order.onManualJump(upcoming[2])
+        val after = order.upcomingOrder(0)
+        assertTrue(upcoming[2] !in after.drop(1))
+    }
+
+    @Test
+    fun `next peek does not consume the shuffle queue`() {
+        val order = PlaybackOrder(size = 4, random = Random(9))
+        order.shuffle = true
+        val peeked = order.onNextPeek(0)
+        assertEquals(peeked, order.onNextPeek(0))
+        assertEquals(peeked, order.onNext(0))
+    }
+
+    @Test
     fun `single item queue replays under repeat all and stops otherwise`() {
         val order = PlaybackOrder(size = 1, random = Random(1))
         assertNull(order.onEnded(0))
