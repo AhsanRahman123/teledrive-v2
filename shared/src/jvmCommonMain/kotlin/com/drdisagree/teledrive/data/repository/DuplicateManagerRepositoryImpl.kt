@@ -75,7 +75,7 @@ class DuplicateManagerRepositoryImpl(
     @Volatile private var activeFileId: String? = null
     @Volatile private var cancelAllRequested = false
 
-    override suspend fun startScan(folderId: String, resetQueue: Boolean) {
+    override suspend fun startScan(folderId: String?, resetQueue: Boolean) {
         startMutex.withLock {
             scanGeneration++
             val generation = scanGeneration
@@ -86,7 +86,15 @@ class DuplicateManagerRepositoryImpl(
             val restoredPaused = restoreControlState(folderId, resetQueue)
             cancelAllRequested = false
 
-            val ids = fileRepository.fileIdsInTree(folderId).distinct()
+            // Null folder = whole drive (field test problem 11:
+            // the finder was unreachable from the root).
+            val ids = if (folderId == null) {
+                fileRepository.fileIds(
+                    com.drdisagree.teledrive.domain.model.FileQuerySpec(showHidden = true)
+                )
+            } else {
+                fileRepository.fileIdsInTree(folderId)
+            }.distinct()
             val entities = mutableListOf<FileEntity>()
             for (batch in ids.chunked(SQL_BATCH_SIZE)) {
                 entities += fileDao.byIds(batch)
@@ -301,7 +309,7 @@ class DuplicateManagerRepositoryImpl(
         )
     }
 
-    private suspend fun restoreControlState(folderId: String, resetQueue: Boolean): Boolean {
+    private suspend fun restoreControlState(folderId: String?, resetQueue: Boolean): Boolean {
         if (resetQueue) {
             synchronized(pausedFileIds) { pausedFileIds.clear() }
             synchronized(cancelledFileIds) { cancelledFileIds.clear() }
@@ -317,7 +325,7 @@ class DuplicateManagerRepositoryImpl(
                 }
             }.getOrNull()
         }
-        if (properties?.getProperty("folderId") != folderId) {
+        if (properties?.getProperty("folderId") != (folderId ?: "")) {
             synchronized(pausedFileIds) { pausedFileIds.clear() }
             synchronized(cancelledFileIds) { cancelledFileIds.clear() }
             return false
@@ -343,7 +351,7 @@ class DuplicateManagerRepositoryImpl(
      * for folders containing tens of thousands of files.
      */
     private fun persistControlState() {
-        val folderId = _state.value.folderId ?: return
+        val folderId = _state.value.folderId ?: ""
         val version = persistenceVersion.incrementAndGet()
         val paused = _state.value.isPaused
         val pausedSnapshot = synchronized(pausedFileIds) { pausedFileIds.toList().sorted() }

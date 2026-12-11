@@ -73,7 +73,7 @@ private enum class DuplicateTypeFilter(val label: String) {
 
 @Composable
 fun DuplicateManagerScreen(
-    folderId: String,
+    folderId: String?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {

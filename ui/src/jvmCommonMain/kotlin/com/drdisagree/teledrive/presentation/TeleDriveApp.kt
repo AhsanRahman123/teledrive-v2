@@ -136,6 +136,7 @@ import com.drdisagree.teledrive.resources.common_storage_channels
 import com.drdisagree.teledrive.resources.files_search
 import com.drdisagree.teledrive.resources.transfers_clear_finished
 import com.drdisagree.teledrive.resources.transfers_pause
+import com.drdisagree.teledrive.resources.files_find_duplicates_all
 import com.drdisagree.teledrive.resources.transfers_publish_now
 import com.drdisagree.teledrive.resources.transfers_resume
 import org.jetbrains.compose.resources.stringResource
@@ -676,6 +677,14 @@ private fun MainScaffold(
                 id = "transfers-clear-finished",
                 label = stringResource(Res.string.transfers_clear_finished)
             ) { paletteScope.launch { transferRepository.clearFinished() } }
+        )
+        // Duplicate finder by name in the palette too (field test
+        // problem 11: he searched for it and found nothing).
+        add(
+            ShellCommand(
+                id = "find-duplicates",
+                label = stringResource(Res.string.files_find_duplicates_all)
+            ) { navController.navigateOnce(Route.DuplicateManager()) }
         )
         add(
             ShellCommand(

@@ -267,6 +267,7 @@ import com.drdisagree.teledrive.resources.files_folder_exists_message
 import com.drdisagree.teledrive.resources.files_folder_exists_title
 import com.drdisagree.teledrive.resources.files_folder_keep_both
 import com.drdisagree.teledrive.resources.files_find_duplicates
+import com.drdisagree.teledrive.resources.files_find_duplicates_all
 import com.drdisagree.teledrive.resources.files_find_empty_items
 import com.drdisagree.teledrive.resources.files_folder_merge
 import com.drdisagree.teledrive.resources.files_storage_locations
@@ -334,7 +335,7 @@ fun FilesScreen(
     onOpenSearchInFolder: (String) -> Unit = {},
     onNewNote: (String?) -> Unit,
     onEditNote: (String, String) -> Unit,
-    onOpenDuplicates: (String) -> Unit = {},
+    onOpenDuplicates: (String?) -> Unit = {},
     onOpenEmptyItems: (String?) -> Unit = {},
     onBack: (() -> Unit)?,
     viewModel: FilesViewModel = koinViewModel()
@@ -1051,16 +1052,22 @@ fun FilesScreen(
                                         icon = Icons.Outlined.FolderOff
                                     ) { onOpenEmptyItems(state.folderId) }
                                 )
-                                state.folderId?.let { currentFolderId ->
-                                    add(
-                                        PaneAction(
-                                            label = stringResource(
+                                // Always reachable, root included:
+                                // at the root it scans the whole
+                                // drive (field test problem 11 — it
+                                // used to exist only inside a folder).
+                                add(
+                                    PaneAction(
+                                        label = stringResource(
+                                            if (state.folderId == null) {
+                                                Res.string.files_find_duplicates_all
+                                            } else {
                                                 Res.string.files_find_duplicates
-                                            ),
-                                            icon = Icons.Filled.ContentCopy
-                                        ) { onOpenDuplicates(currentFolderId) }
-                                    )
-                                }
+                                            }
+                                        ),
+                                        icon = Icons.Filled.ContentCopy
+                                    ) { onOpenDuplicates(state.folderId) }
+                                )
                             }
                         )
                     }

@@ -78,7 +78,8 @@ data class DuplicateManagerState(
 interface DuplicateManagerRepository {
     val state: StateFlow<DuplicateManagerState>
 
-    suspend fun startScan(folderId: String, resetQueue: Boolean = false)
+    /** Null [folderId] scans the whole drive. */
+    suspend fun startScan(folderId: String?, resetQueue: Boolean = false)
 
     fun pauseAll()
     fun resumeAll()
