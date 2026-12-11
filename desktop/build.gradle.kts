@@ -1114,14 +1114,24 @@ val verifyHtmlEngineRuntime = tasks.register("verifyHtmlEngineRuntime") {
                 "Packaged app image not found under $appParent " +
                     "(looked for $appImageName and $appImageName.app)"
             )
-        val javaBin = listOf(
-            "runtime/bin/java.exe",
-            "runtime/bin/java",
-            "lib/runtime/bin/java",
-            "Contents/runtime/Contents/Home/bin/java",
-            "runtime/Contents/Home/bin/java"
-        ).map { File(appRoot, it) }.firstOrNull { it.isFile }
-            ?: error("Packaged runtime java binary not found under $appRoot")
+        // jpackage strips the java launcher from some app images, so
+        // search the app image first, then the runtime image the
+        // distributable was built from (same jlink output, launcher
+        // intact) — either way it is the packaged runtime, not the
+        // build JDK.
+        val javaNames = setOf("java.exe", "java")
+        fun findJava(root: File): File? =
+            root.walkTopDown()
+                .firstOrNull { it.isFile && it.name in javaNames && it.parentFile?.name == "bin" }
+        val javaBin = findJava(appRoot)
+            ?: File(buildDirPath, "compose").walkTopDown()
+                .filter { it.isFile && it.name in javaNames && it.parentFile?.name == "bin" }
+                .firstOrNull()
+            ?: error(
+                "Packaged runtime java binary not found under $appRoot " +
+                    "or the compose runtime image; app image contains: " +
+                    appRoot.walkTopDown().take(40).joinToString { it.name }
+            )
         val jarsDir = listOf("app", "lib/app", "Contents/app")
             .map { File(appRoot, it) }
             .firstOrNull { dir ->
