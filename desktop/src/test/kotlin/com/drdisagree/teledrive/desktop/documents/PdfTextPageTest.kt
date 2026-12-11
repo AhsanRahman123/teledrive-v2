@@ -146,4 +146,38 @@ class PdfTextPageTest {
         assertEquals(0..15, page.wordFlowRange(0..4, 12))
         assertEquals(0..10, page.wordFlowRange(6..10, 1))
     }
+
+    @Test
+    fun charIndexAtNearRejectsFarMarginClicks() {
+        val page = page()
+        assertEquals(0, page.charIndexAtNear(5f, 5f, maxDistance = 20f))
+        // A click far below the text must not anchor a selection that
+        // then selects everything above it on a small drag.
+        assertNull(page.charIndexAtNear(5f, 500f, maxDistance = 20f))
+        assertNull(page.charIndexAtNear(500f, 5f, maxDistance = 20f))
+    }
+
+    @Test
+    fun verticalLinesSelectByColumnWhenRotated() {
+        // Rotated 90 degrees: line 0 is the left column, line 1 the
+        // right column; glyphs run down each column.
+        val chars = mutableListOf<PdfChar>()
+        var index = 0
+        for (line in 0..1) {
+            for (row in 0..2) {
+                chars += PdfChar(
+                    index = index++, ch = 'a' + index,
+                    bounds = PdfRectF(
+                        left = line * 20f, top = row * 10f,
+                        right = line * 20f + 10f, bottom = row * 10f + 10f
+                    ),
+                    line = line
+                )
+            }
+        }
+        val rotated = PdfTextPage(0, "abcdef", chars, verticalLines = true)
+        assertEquals(1, rotated.charIndexAt(5f, 15f))
+        assertEquals(4, rotated.charIndexAt(25f, 15f))
+        assertEquals(5, rotated.charIndexAt(25f, 500f))
+    }
 }

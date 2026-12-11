@@ -50,7 +50,13 @@ data class PdfChar(
 data class PdfTextPage(
     val pageIndex: Int,
     val text: String,
-    val chars: List<PdfChar>
+    val chars: List<PdfChar>,
+    /**
+     * True when the page is displayed rotated a quarter turn, so text
+     * lines run vertically (columns) and nearest-line maths must use
+     * the x axis. Selection stays glued to glyphs at every rotation.
+     */
+    val verticalLines: Boolean = false
 ) {
     /** All (possibly overlapping) occurrences of [query] in [text], in order. */
     fun findAll(query: String, ignoreCase: Boolean = true): List<IntRange> {
@@ -110,22 +116,65 @@ data class PdfTextPage(
         val placed = chars.filter { it.bounds.width > 0f && it.bounds.height > 0f }
         if (placed.isEmpty()) return null
         val lines = placed.groupBy { it.line }
+        // Nearest line first (by y for horizontal text, by x for the
+        // vertical columns of a quarter-turned page), then the
+        // nearest glyph on that line along the reading axis.
         val nearestLine = lines.minByOrNull { (_, lineChars) ->
-            val top = lineChars.minOf { it.bounds.top }
-            val bottom = lineChars.maxOf { it.bounds.bottom }
-            when {
-                y < top -> top - y
-                y > bottom -> y - bottom
-                else -> 0f
+            if (verticalLines) {
+                val left = lineChars.minOf { it.bounds.left }
+                val right = lineChars.maxOf { it.bounds.right }
+                when {
+                    x < left -> left - x
+                    x > right -> x - right
+                    else -> 0f
+                }
+            } else {
+                val top = lineChars.minOf { it.bounds.top }
+                val bottom = lineChars.maxOf { it.bounds.bottom }
+                when {
+                    y < top -> top - y
+                    y > bottom -> y - bottom
+                    else -> 0f
+                }
             }
         }?.value ?: return null
         return nearestLine.minByOrNull { char ->
-            when {
-                x < char.bounds.left -> char.bounds.left - x
-                x > char.bounds.right -> x - char.bounds.right
-                else -> 0f
+            if (verticalLines) {
+                when {
+                    y < char.bounds.top -> char.bounds.top - y
+                    y > char.bounds.bottom -> y - char.bounds.bottom
+                    else -> 0f
+                }
+            } else {
+                when {
+                    x < char.bounds.left -> char.bounds.left - x
+                    x > char.bounds.right -> x - char.bounds.right
+                    else -> 0f
+                }
             }
         }?.index
+    }
+
+    /**
+     * Like [charIndexAt] but null when the point is farther than
+     * [maxDistance] px from the nearest glyph box. A press in the
+     * page margin must not anchor a selection (2.1.1: click selected
+     * everything); the viewer pans instead, SumatraPDF-style.
+     */
+    fun charIndexAtNear(x: Float, y: Float, maxDistance: Float): Int? {
+        val index = charIndexAt(x, y) ?: return null
+        val bounds = chars.getOrNull(index)?.bounds ?: return null
+        val dx = when {
+            x < bounds.left -> bounds.left - x
+            x > bounds.right -> x - bounds.right
+            else -> 0f
+        }
+        val dy = when {
+            y < bounds.top -> bounds.top - y
+            y > bounds.bottom -> y - bounds.bottom
+            else -> 0f
+        }
+        return if (kotlin.math.hypot(dx, dy) <= maxDistance) index else null
     }
 
     /** This page's chars with every bound scaled by [factor]. */

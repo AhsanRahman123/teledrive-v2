@@ -169,19 +169,27 @@ object ArchiveFormats {
     fun sniff(file: File): ArchiveFormat? = runCatching {
         val head = ByteArray(512)
         val read = file.inputStream().use { it.read(head) }
-        if (read < 6) return null
+        if (read < 6) null else sniffBytes(head.copyOf(read))
+    }.getOrNull()
+
+    /** [sniff] over an already-read head (remote ranged reads). */
+    fun sniffBytes(head: ByteArray): ArchiveFormat? {
+        if (head.size < 6) return null
         fun at(offset: Int, vararg bytes: Int): Boolean =
-            bytes.indices.all { head[offset + it] == bytes[it].toByte() }
-        when {
-            at(0, 0x50, 0x4B, 0x03, 0x04) || at(0, 0x50, 0x4B, 0x05, 0x06) -> ArchiveFormat.ZIP
+            head.size >= offset + bytes.size &&
+                bytes.indices.all { head[offset + it] == bytes[it].toByte() }
+        return when {
+            at(0, 0x50, 0x4B, 0x03, 0x04) || at(0, 0x50, 0x4B, 0x05, 0x06) ||
+                at(0, 0x50, 0x4B, 0x07, 0x08) -> ArchiveFormat.ZIP
             at(0, 0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C) -> ArchiveFormat.SEVEN_ZIP
             at(0, 0x52, 0x61, 0x72, 0x21, 0x1A, 0x07) -> ArchiveFormat.RAR
             at(0, 0x1F, 0x8B) -> ArchiveFormat.TAR_GZ
             at(0, 0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00) -> ArchiveFormat.TAR_XZ
             at(0, 0x42, 0x5A, 0x68) -> ArchiveFormat.TAR_BZ2
             at(0, 0x28, 0xB5, 0x2F, 0xFD) -> ArchiveFormat.TAR_ZST
-            read >= 262 && String(head, 257, 5, Charsets.US_ASCII) == "ustar" -> ArchiveFormat.TAR
+            head.size >= 262 &&
+                String(head, 257, 5, Charsets.US_ASCII) == "ustar" -> ArchiveFormat.TAR
             else -> null
         }
-    }.getOrNull()
+    }
 }

@@ -72,6 +72,8 @@ data class DocumentViewState(
     val zoom: Float = 1f,
     val rotationQuarter: Int = 0,
     val continuous: Boolean = true,
+    /** PdfSpreadMode name; facing/book must survive reopening. */
+    val spreadMode: String = PdfSpreadMode.SINGLE.name,
     val fitMode: String = PdfFitMode.WIDTH.name,
     val invertColours: Boolean = false,
     val favorites: List<DocumentFavorite> = emptyList(),
