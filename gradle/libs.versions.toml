@@ -157,6 +157,8 @@ vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
 onnxruntime = { group = "com.microsoft.onnxruntime", name = "onnxruntime", version.ref = "onnxruntime" }
 javafx-base = { group = "org.openjfx", name = "javafx-base", version.ref = "javafx" }
 javafx-graphics = { group = "org.openjfx", name = "javafx-graphics", version.ref = "javafx" }
+javafx-controls = { group = "org.openjfx", name = "javafx-controls", version.ref = "javafx" }
+javafx-media = { group = "org.openjfx", name = "javafx-media", version.ref = "javafx" }
 javafx-web = { group = "org.openjfx", name = "javafx-web", version.ref = "javafx" }
 javafx-swing = { group = "org.openjfx", name = "javafx-swing", version.ref = "javafx" }
 

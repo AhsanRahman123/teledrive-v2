@@ -43,6 +43,14 @@ compose.resources {
     packageOfResClass = "com.drdisagree.teledrive.desktop.resources"
 }
 
+// Host OS classifier for the JavaFX jars (see the HTML viewer note in
+// dependencies below); also used by verifyHtmlEnginePackaging.
+val javafxClassifier = when {
+    System.getProperty("os.name").lowercase().contains("win") -> "win"
+    System.getProperty("os.name").lowercase().contains("mac") -> "mac"
+    else -> "linux"
+}
+
 dependencies {
     implementation(project(":shared"))
     implementation(project(":ui"))
@@ -73,13 +81,22 @@ dependencies {
     implementation(libs.metadata.extractor)
     // HTML viewer: JavaFX WebView with the host OS classifier (the
     // Windows CI build gets win natives, Linux dev gets linux).
-    val javafxClassifier = when {
-        System.getProperty("os.name").lowercase().contains("win") -> "win"
-        System.getProperty("os.name").lowercase().contains("mac") -> "mac"
-        else -> "linux"
-    }
+    // EVERY module in javafx.web's module graph must be declared here
+    // with the classifier, explicitly: base, graphics, controls, media,
+    // web, swing. OpenJFX's unclassified jars are empty stubs, and the
+    // transitive dependencies of javafx-web resolve to those stubs —
+    // so leaving controls/media to transitivity shipped an installer
+    // whose engine died on his PC with NoClassDefFoundError
+    // javafx/scene/control/Control (2.1.0 field test, problem 2),
+    // while compile and tests stayed green because nothing referenced
+    // Control directly and the engine probe skipped when the toolkit
+    // would not start. verifyHtmlEnginePackaging below fails the
+    // packaging build if any of these classified jars (with real
+    // classes inside) drops out of the runtime classpath again.
     implementation(libs.javafx.base) { artifact { classifier = javafxClassifier } }
     implementation(libs.javafx.graphics) { artifact { classifier = javafxClassifier } }
+    implementation(libs.javafx.controls) { artifact { classifier = javafxClassifier } }
+    implementation(libs.javafx.media) { artifact { classifier = javafxClassifier } }
     implementation(libs.javafx.web) { artifact { classifier = javafxClassifier } }
     implementation(libs.javafx.swing) { artifact { classifier = javafxClassifier } }
     implementation(libs.coil.svg)
@@ -866,3 +883,63 @@ tasks.withType<Test>().configureEach {
     // Headless CI has no GPU/audio stack; native libmpv load wedges there.
     systemProperty("teledrive.disableMpv", "true")
 }
+
+// Packaging gate for the HTML engine (2.1.0 field test, problem 2): the
+// installer shipped without a real javafx-controls jar and the engine
+// died on his PC with NoClassDefFoundError javafx/scene/control/Control,
+// while compile/tests passed. This task inspects the exact runtime
+// classpath Compose copies into the app image and fails unless every
+// JavaFX module in javafx.web's graph is present as the classified jar
+// for this OS AND that jar really contains its key class (the
+// unclassified OpenJFX stubs are empty, so a name check alone would
+// pass on the broken configuration). Wired into createDistributable so
+// no MSI/DEB/DMG/AppImage can be packaged without the engine again.
+val verifyHtmlEnginePackaging = tasks.register("verifyHtmlEnginePackaging") {
+    description = "Fails packaging if any classified JavaFX module jar is missing or empty"
+    group = "verification"
+    val runtimeClasspath = configurations.named("runtimeClasspath")
+    inputs.files(runtimeClasspath)
+    val classifier = javafxClassifier
+    val version = libs.versions.javafx.get()
+    doLast {
+        val required = mapOf(
+            "javafx-base" to "javafx/beans/Observable.class",
+            "javafx-graphics" to "javafx/scene/Scene.class",
+            "javafx-controls" to "javafx/scene/control/Control.class",
+            "javafx-media" to "javafx/scene/media/MediaPlayer.class",
+            "javafx-web" to "javafx/scene/web/WebView.class",
+            "javafx-swing" to "javafx/embed/swing/JFXPanel.class"
+        )
+        val jars = runtimeClasspath.get().files.filter { it.extension == "jar" }
+        val problems = mutableListOf<String>()
+        required.forEach { (module, keyClass) ->
+            val expectedName = "$module-$version-$classifier.jar"
+            val jar = jars.firstOrNull { it.name == expectedName }
+            if (jar == null) {
+                problems += "$expectedName is not on the runtime classpath " +
+                    "(found: ${jars.filter { it.name.startsWith(module) }.map { it.name }})"
+            } else {
+                val hasClass = java.util.zip.ZipFile(jar).use { zip ->
+                    zip.getEntry(keyClass) != null
+                }
+                if (!hasClass) {
+                    problems += "$expectedName does not contain $keyClass (empty stub jar?)"
+                }
+            }
+        }
+        check(problems.isEmpty()) {
+            "HTML engine packaging is broken; the packaged app would fail to " +
+                "start JavaFX on the user's PC:\n" + problems.joinToString("\n")
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf(
+        "createDistributable",
+        "packageMsi",
+        "packageDeb",
+        "packageDmg",
+        "packageDistributionForCurrentOS"
+    )
+}.configureEach { dependsOn(verifyHtmlEnginePackaging) }
