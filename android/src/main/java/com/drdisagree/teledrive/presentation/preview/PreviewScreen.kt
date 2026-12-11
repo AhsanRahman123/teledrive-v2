@@ -603,6 +603,12 @@ private fun PreviewPage(
             )
 
         is PreviewContent.Pdf -> PdfPreview(path = content.path)
+        // Desktop-only content (browser engine); Android's policy never
+        // produces it, this branch only satisfies exhaustiveness.
+        is PreviewContent.HtmlDocument -> EmptyState(
+            icon = Icons.Outlined.Description,
+            title = stringResource(Res.string.preview_no_preview)
+        )
         is PreviewContent.PlainText -> if (soleUrlOf(content.text) != null) {
             val url = normalizeUrl(soleUrlOf(content.text).orEmpty())
             val linkContext = LocalContext.current

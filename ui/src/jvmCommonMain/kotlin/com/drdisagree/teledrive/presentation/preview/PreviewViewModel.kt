@@ -222,7 +222,10 @@ class PreviewViewModel(
      * switches when it lands.
      */
     fun contentFor(file: DriveFile): StateFlow<PreviewContent> =
-        contentCache.getOrPut(file.id) {
+        contentFor(file, PreviewFetchPolicy.DEFAULT)
+
+    fun contentFor(file: DriveFile, policy: PreviewFetchPolicy): StateFlow<PreviewContent> =
+        contentCache.getOrPut(file.id + "|" + policy.hashCode()) {
             combine(
                 fileRepository.observeFile(file.id),
                 transferRepository.observeActiveForFile(file.id)
@@ -240,7 +243,7 @@ class PreviewViewModel(
                             )
                         )
                     } else {
-                        contentResolver.resolve(latest)
+                        contentResolver.resolve(latest, policy)
                     }
                 }
                 .stateIn(

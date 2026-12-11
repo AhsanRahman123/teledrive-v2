@@ -2,6 +2,8 @@ package com.drdisagree.teledrive.presentation.preview
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -66,5 +68,29 @@ class PreviewFetchPolicyTest {
         // Even the extended policy never auto-fetches a video file itself;
         // media reaches the preview through the stream, not a download.
         assertFalse(isAutoFetchable("video/mp4", "a.mp4", 1 * mb, policy))
+    }
+
+    @Test
+    fun `desktop viewer opens big files directly with no wall`() {
+        val policy = PreviewFetchPolicy.DESKTOP_VIEWER
+        // His field-test files: 15 MB image, 16.7 MB HTML, big PDF.
+        assertTrue(isAutoFetchable("image/jpeg", "flower.jpg", 15 * mb, policy))
+        assertTrue(isAutoFetchable("text/html", "bookmarks.html", 17 * mb, policy))
+        assertTrue(isAutoFetchable("application/pdf", "book.pdf", 200 * mb, policy))
+        // Archives defer to the archive browser (ranged ZIP / streamed
+        // 7z), so the resolver never downloads them blind.
+        assertFalse(isAutoFetchable("application/zip", "Hidden 2.zip", 102 * mb, policy))
+        assertFalse(isAutoFetchable("application/octet-stream", "a.7z", 50 * mb, policy))
+        assertTrue(isArchiveFile("application/octet-stream", "a.rar"))
+        // Media still streams, never downloads whole.
+        assertFalse(isAutoFetchable("video/mp4", "a.mp4", 500 * mb, policy))
+    }
+
+    @Test
+    fun `percent exists only when total is known`() {
+        assertEquals(50, fetchProgressPercent(50, 100))
+        assertEquals(100, fetchProgressPercent(150, 100))
+        assertNull(fetchProgressPercent(50, 0))
+        assertNull(fetchProgressPercent(50, -1))
     }
 }

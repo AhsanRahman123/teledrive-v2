@@ -26,6 +26,9 @@ import kotlinx.coroutines.withContext
 /** Where the browser is in its open lifecycle (spec §9.1 failure honesty). */
 sealed interface ArchiveLoadState {
     data object Loading : ArchiveLoadState
+    /** Streaming a remote non-ZIP archive to a temp copy: true counts,
+     *  percent only when [totalBytes] is truly known (> 0). */
+    data class Fetching(val transferredBytes: Long, val totalBytes: Long) : ArchiveLoadState
     data class Ready(val format: ArchiveFormat, val entries: List<ArchiveEntryInfo>) : ArchiveLoadState
     data class NeedsPassword(val wrongPassword: Boolean) : ArchiveLoadState
     data class Failed(val message: String, val unsupported: Boolean) : ArchiveLoadState
@@ -107,7 +110,10 @@ class ArchiveBrowserState(
      * file — the whole archive is never downloaded to look inside.
      * The factory is called once, on first load.
      */
-    private val remoteSourceFactory: (() -> MediaByteSource)? = null
+    private val remoteSourceFactory: (() -> MediaByteSource)? = null,
+    /** Format of a remote archive; ZIP lists ranged, others stream. */
+    private val remoteFormat: ArchiveFormat? = null,
+    private val remoteSizeBytes: Long = 0L
 ) {
     val isRemote: Boolean get() = remoteSourceFactory != null
     var loadState by mutableStateOf<ArchiveLoadState>(ArchiveLoadState.Loading)
@@ -124,10 +130,19 @@ class ArchiveBrowserState(
     var query by mutableStateOf("")
         private set
 
-    var sort by mutableStateOf(ArchiveSort.NAME)
+    // Archive sort remembered across opens (old app pref).
+    private val sortPrefs = java.util.prefs.Preferences
+        .userNodeForPackage(ArchiveBrowserState::class.java)
+    var sort by mutableStateOf(
+        runCatching {
+            ArchiveSort.valueOf(sortPrefs.get("archive_sort_field", ArchiveSort.NAME.name))
+        }.getOrDefault(ArchiveSort.NAME)
+    )
         private set
 
-    var sortAscending by mutableStateOf(true)
+    var sortAscending by mutableStateOf(
+        sortPrefs.getBoolean("archive_sort_ascending", true)
+    )
         private set
 
     fun updateQuery(value: String) {
@@ -137,7 +152,22 @@ class ArchiveBrowserState(
     fun setSort(value: ArchiveSort, ascending: Boolean) {
         sort = value
         sortAscending = ascending
+        sortPrefs.put("archive_sort_field", value.name)
+        sortPrefs.putBoolean("archive_sort_ascending", ascending)
     }
+
+    /** Plain-words explanation of how this archive is being read. */
+    val remoteExplanation: String?
+        get() = if (!isRemote) null else if (
+            remoteFormat == ArchiveFormat.ZIP || remoteFormat == null
+        ) {
+            "Browsing online: only the listing and the entries you open " +
+                "are fetched, not the whole archive."
+        } else {
+            "Browsing online: this ${remoteFormat.label} archive is streamed " +
+                "to a temporary copy first (its reader needs the whole file), " +
+                "then entries open from there. Nothing is saved to Downloads."
+        }
 
     var openingEntry by mutableStateOf<String?>(null)
         private set
@@ -151,6 +181,8 @@ class ArchiveBrowserState(
     private var password: String? = null
     private var reader: ArchiveReader? = null
     private var remoteReader: RemoteZipReader? = null
+    private var remoteSource: MediaByteSource? = null
+    private var materialized: File? = null
     private var afterPassword: (() -> Unit)? = null
     private var started = false
 
@@ -227,6 +259,14 @@ class ArchiveBrowserState(
 
     private fun loadRemote(after: (() -> Unit)? = null) {
         val factory = remoteSourceFactory ?: return
+        // ZIP: ranged central-directory listing, never whole-file.
+        // 7z/RAR/tar.*: their readers need a seekable local file, so
+        // stream the archive to a temp copy with honest progress and
+        // open it with the same local engines — never a silent wall.
+        if (remoteFormat != null && remoteFormat != ArchiveFormat.ZIP) {
+            loadRemoteStreamed(factory, after)
+            return
+        }
         scope.launch {
             val listed = runCatching {
                 val active = remoteReader ?: RemoteZipReader(factory()).also {
@@ -243,6 +283,64 @@ class ArchiveBrowserState(
                     loadState = when (failure) {
                         is UnsupportedArchiveException ->
                             ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
+                        else -> ArchiveLoadState.Failed(
+                            failure.message ?: "This archive could not be opened online",
+                            unsupported = false
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun loadRemoteStreamed(factory: () -> MediaByteSource, after: (() -> Unit)?) {
+        val pw = password
+        scope.launch {
+            val opened = runCatching {
+                withContext(Dispatchers.IO) {
+                    val target = materialized?.takeIf { it.isFile && it.length() > 0 }
+                        ?: run {
+                            val source = remoteSource ?: factory().also { remoteSource = it }
+                            val total = runCatching { source.size() }
+                                .getOrDefault(remoteSizeBytes)
+                                .takeIf { it > 0 } ?: remoteSizeBytes
+                            tempRoot.mkdirs()
+                            val dest = File(tempRoot, File(archivePath).name)
+                            var position = 0L
+                            dest.outputStream().buffered().use { out ->
+                                while (true) {
+                                    val chunk = source.read(position, STREAM_CHUNK)
+                                    if (chunk.isEmpty()) break
+                                    out.write(chunk)
+                                    position += chunk.size
+                                    loadState = ArchiveLoadState.Fetching(position, total)
+                                    if (total > 0 && position >= total) break
+                                }
+                            }
+                            check(position > 0) { "This archive arrived empty" }
+                            materialized = dest
+                            dest
+                        }
+                    val previous = reader
+                    reader = null
+                    runCatching { previous?.close() }
+                    ArchiveEngine.open(target, pw, ArchiveGuard.withDefaultDeadline())
+                }
+            }
+            opened.fold(
+                onSuccess = { newReader ->
+                    reader = newReader
+                    loadState = ArchiveLoadState.Ready(newReader.format, newReader.entries)
+                    after?.invoke()
+                },
+                onFailure = { failure ->
+                    loadState = when (failure) {
+                        is PasswordRequiredException -> ArchiveLoadState.NeedsPassword(false)
+                        is WrongPasswordException -> ArchiveLoadState.NeedsPassword(true)
+                        is UnsupportedArchiveException ->
+                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
+                        is CorruptArchiveException ->
+                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = false)
                         else -> ArchiveLoadState.Failed(
                             failure.message ?: "This archive could not be opened online",
                             unsupported = false
@@ -325,7 +423,7 @@ class ArchiveBrowserState(
     /** Extract [paths] (null = every file entry) into [destination] as a queued job. */
     fun extract(paths: List<String>?, destination: File, archiveLabel: String) {
         val ready = loadState as? ArchiveLoadState.Ready ?: return
-        if (isRemote) {
+        if (isRemote && reader == null) {
             extractRemote(paths, destination, ready)
             return
         }
@@ -340,7 +438,7 @@ class ArchiveBrowserState(
         }
         queue.enqueue(
             ArchiveExtractionRequest(
-                archiveFile = File(archivePath),
+                archiveFile = materialized ?: File(archivePath),
                 archiveLabel = archiveLabel,
                 entryPaths = paths,
                 destinationDir = destination,
@@ -449,9 +547,12 @@ class ArchiveBrowserState(
         reader = null
         val heldRemote = remoteReader
         remoteReader = null
+        val heldSource = remoteSource
+        remoteSource = null
         scope.launch(Dispatchers.IO) {
             runCatching { held?.close() }
             runCatching { heldRemote?.close() }
+            runCatching { heldSource?.close() }
         }
     }
 }
@@ -459,3 +560,28 @@ class ArchiveBrowserState(
 /** Failures of a finished extraction job, flattened for display. */
 fun ArchiveExtractionQueue.failuresOf(jobId: Long): List<ArchiveEntryFailure> =
     jobs.value.firstOrNull { it.id == jobId }?.failures.orEmpty()
+
+private const val STREAM_CHUNK = 256 * 1024
+
+/** Plain-words explanation for an archive failure, by its named cause. */
+internal fun archiveExplanation(message: String): String {
+    val lower = message.lowercase()
+    return when {
+        "password" in lower ->
+            "This archive is encrypted. Enter its password to list and open entries."
+        "corrupt" in lower || "too small" in lower || "central directory" in lower ->
+            "The archive data looks damaged or incomplete, so its listing " +
+                "cannot be trusted. Re-download it or check the original copy."
+        "split" in lower || "volume" in lower || "multi" in lower ->
+            "This looks like one part of a split archive. Keep all parts " +
+                "(.001, .002, ...) together in the same folder and open the first part."
+        "unsupported" in lower || "cannot be read" in lower ->
+            "This archive format or compression method has no reader here. " +
+                "Download it and open it with your archive app."
+        "empty" in lower ->
+            "The archive arrived empty — the transfer did not complete. Try again."
+        else ->
+            "The archive could not be opened. The file itself is untouched; " +
+                "try again, or download it and open it with your archive app."
+    }
+}

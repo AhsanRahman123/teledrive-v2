@@ -147,11 +147,21 @@ fun main() {
         var placementBeforeFullscreen by remember {
             mutableStateOf(WindowPlacement.Floating)
         }
+        var sizeBeforeFullscreen by remember { mutableStateOf(windowState.size) }
+        var positionBeforeFullscreen by remember {
+            mutableStateOf(windowState.position)
+        }
         val toggleFullscreen = {
             if (windowState.placement == WindowPlacement.Fullscreen) {
+                // Exact restore: placement, size and position as they
+                // were before entering (F11 / Esc / button all land here).
                 windowState.placement = placementBeforeFullscreen
+                windowState.size = sizeBeforeFullscreen
+                windowState.position = positionBeforeFullscreen
             } else {
                 placementBeforeFullscreen = windowState.placement
+                sizeBeforeFullscreen = windowState.size
+                positionBeforeFullscreen = windowState.position
                 windowState.placement = WindowPlacement.Fullscreen
             }
         }

@@ -133,4 +133,24 @@ class ImageTransformStateTest {
         state.reset()
         assertTrue(state.isIdentity)
     }
+
+    @Test
+    fun autoZoomIsDefaultAndNeverUpscalesSmallImages() {
+        val state = ImageTransformState()
+        assertEquals(ImageFitMode.AUTO, state.mode)
+        // Big image: fit (50%).
+        assertEquals(50, state.zoomPercent(vw, vh, iw, ih))
+        // Small image in a big window: exactly 100%, not stretched.
+        assertEquals(100, state.zoomPercent(vw, vh, 400, 300))
+    }
+
+    @Test
+    fun neighbourPrefetchIsCappedFor8Gb() {
+        val sizes = mapOf(0 to 5L * 1024 * 1024, 2 to 90L * 1024 * 1024, 3 to null)
+        val plan = neighbourPrefetchPlan(1, 4) { sizes[it] }
+        assertEquals(listOf(0, 2), plan.map { it.index })
+        assertTrue(plan[0].fullDecode)
+        assertFalse(plan[1].fullDecode) // 90 MB neighbour: thumbnail only
+        assertEquals(emptyList<NeighbourPrefetch>(), neighbourPrefetchPlan(0, 1) { 1L })
+    }
 }

@@ -116,4 +116,34 @@ class PdfTextPageTest {
         assertEquals("", PdfTextPage.reflow(""))
         assertEquals("one line", PdfTextPage.reflow("one line"))
     }
+
+    @Test
+    fun charIndexAtGluesToNearestGlyph() {
+        val page = page()
+        assertEquals(0, page.charIndexAt(5f, 5f))
+        assertEquals(10, page.charIndexAt(500f, 5f)) // past line end -> last glyph
+        assertEquals(11, page.charIndexAt(5f, 25f))
+        assertEquals(21, page.charIndexAt(500f, 500f)) // below all -> last line end
+    }
+
+    @Test
+    fun flowRangeIsTextFlowEitherDirection() {
+        val page = page()
+        assertEquals(2..14, page.flowRange(2, 14))
+        assertEquals(2..14, page.flowRange(14, 2))
+        // Flow crosses lines in reading order, not a rectangle.
+        assertEquals("llo world\nhell", page.textFor(page.flowRange(2, 14)!!))
+    }
+
+    @Test
+    fun wordRangeAndWordFlow() {
+        val page = page()
+        assertEquals(0..4, page.wordRangeAt(2))
+        assertEquals(6..10, page.wordRangeAt(8))
+        assertEquals(5..5, page.wordRangeAt(5)) // space selects itself
+        // Double-click-drag extends one whole word at a time.
+        assertEquals(0..10, page.wordFlowRange(0..4, 7))
+        assertEquals(0..15, page.wordFlowRange(0..4, 12))
+        assertEquals(0..10, page.wordFlowRange(6..10, 1))
+    }
 }

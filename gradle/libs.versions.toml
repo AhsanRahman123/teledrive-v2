@@ -58,6 +58,9 @@ cmpMaterialIcons = "1.7.3"
 jna = "5.19.1"
 vlcj = "4.12.1"
 onnxruntime = "1.32.0"
+# HTML viewer engine (slice E): JavaFX WebView (WebKit) — real CSS/JS,
+# ~33 MB win jar vs JCEF ~150 MB runtime download; offline-safe.
+javafx = "21.0.5"
 metadataExtractor = "2.19.0"
 turbine = "1.2.1"
 coroutinesTest = "1.11.0"
@@ -152,6 +155,10 @@ metadata-extractor = { group = "com.drewnoakes", name = "metadata-extractor", ve
 coil-svg = { group = "io.coil-kt.coil3", name = "coil-svg", version.ref = "coil" }
 vlcj = { group = "uk.co.caprica", name = "vlcj", version.ref = "vlcj" }
 onnxruntime = { group = "com.microsoft.onnxruntime", name = "onnxruntime", version.ref = "onnxruntime" }
+javafx-base = { group = "org.openjfx", name = "javafx-base", version.ref = "javafx" }
+javafx-graphics = { group = "org.openjfx", name = "javafx-graphics", version.ref = "javafx" }
+javafx-web = { group = "org.openjfx", name = "javafx-web", version.ref = "javafx" }
+javafx-swing = { group = "org.openjfx", name = "javafx-swing", version.ref = "javafx" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

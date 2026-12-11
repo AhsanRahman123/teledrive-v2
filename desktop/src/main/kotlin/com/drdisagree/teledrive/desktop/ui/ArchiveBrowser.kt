@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Download
@@ -97,6 +98,7 @@ import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
 import java.io.File
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import org.jetbrains.compose.resources.stringResource
@@ -131,6 +133,43 @@ internal fun ArchiveBrowserPane(
         when (val load = state.loadState) {
             ArchiveLoadState.Loading -> LoadingState()
 
+            is ArchiveLoadState.Fetching -> Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Opening $archiveName",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+                if (load.totalBytes > 0) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (load.transferredBytes.toFloat() / load.totalBytes)
+                                .coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "${Formatters.bytes(load.transferredBytes)} of " +
+                            "${Formatters.bytes(load.totalBytes)} · " +
+                            "${(load.transferredBytes * 100 / load.totalBytes)}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "${Formatters.bytes(load.transferredBytes)} so far",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+            }
+
             is ArchiveLoadState.NeedsPassword -> ArchivePasswordPrompt(
                 wrongPassword = load.wrongPassword,
                 onSubmit = { state.submitInitialPassword(it) }
@@ -142,6 +181,11 @@ internal fun ArchiveBrowserPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ErrorState(message = load.message)
+                Text(
+                    text = archiveExplanation(load.message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (load.unsupported && !state.isRemote) {
                     Button(onClick = {
                         runCatching { java.awt.Desktop.getDesktop().open(File(state.archivePath)) }
@@ -183,7 +227,8 @@ internal fun ArchiveBrowserPane(
                 )
                 if (state.isRemote) {
                     Text(
-                        text = stringResource(DesktopRes.string.archive_remote_browsing_note),
+                        text = state.remoteExplanation
+                            ?: stringResource(DesktopRes.string.archive_remote_browsing_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -218,8 +263,12 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
+                val archiveListState = rememberLazyListState()
+                val archiveScope = androidx.compose.runtime.rememberCoroutineScope()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = archiveListState,
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
                 ) {
                     items(state.rows(), key = { row ->
@@ -258,6 +307,21 @@ internal fun ArchiveBrowserPane(
                             )
                         }
                     }
+                }
+                Column(
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(onClick = {
+                        archiveScope.launch { archiveListState.animateScrollToItem(0) }
+                    }) { Text("Top") }
+                    TextButton(onClick = {
+                        archiveScope.launch {
+                            val last = (state.rows().size - 1).coerceAtLeast(0)
+                            archiveListState.animateScrollToItem(last)
+                        }
+                    }) { Text("Bottom") }
+                }
                 }
             }
         }

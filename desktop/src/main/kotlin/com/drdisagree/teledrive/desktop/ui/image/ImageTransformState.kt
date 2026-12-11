@@ -12,8 +12,18 @@ import kotlin.math.roundToInt
 
 /** How the image is based into the viewport before the user's own zoom multiplier applies. */
 enum class ImageFitMode {
+    /** ImageGlass Auto Zoom (the default): 100% if smaller than the
+     *  window, fit if larger. Never upscales a small image into blur. */
+    AUTO,
+
     /** Whole image visible, letterboxed. */
     FIT,
+
+    /** Image width matches the viewport width. */
+    WIDTH,
+
+    /** Image height matches the viewport height. */
+    HEIGHT,
 
     /** Image covers the whole viewport, edges cropped. */
     FILL,
@@ -38,7 +48,7 @@ enum class ImageFitMode {
  */
 class ImageTransformState {
 
-    var mode: ImageFitMode by mutableStateOf(ImageFitMode.FIT)
+    var mode: ImageFitMode by mutableStateOf(ImageFitMode.AUTO)
         private set
 
     /** Zoom multiplier over the fit rendering; the mode factor multiplies this. */
@@ -64,11 +74,11 @@ class ImageTransformState {
     val rotationDegrees: Float get() = rotationQuarter * 90f
 
     val isIdentity: Boolean
-        get() = mode == ImageFitMode.FIT && zoom == 1f && offsetX == 0f && offsetY == 0f &&
+        get() = mode == ImageFitMode.AUTO && zoom == 1f && offsetX == 0f && offsetY == 0f &&
                 rotationQuarter == 0 && !flippedHorizontally && !flippedVertically
 
     fun reset() {
-        mode = ImageFitMode.FIT
+        mode = ImageFitMode.AUTO
         zoom = 1f
         offsetX = 0f
         offsetY = 0f
@@ -106,7 +116,17 @@ class ImageTransformState {
         val fit = fitScale(viewportWidth, viewportHeight, imageWidth, imageHeight)
         if (fit <= 0f) return 1f
         return when (mode) {
+            // Auto: fit factor, but never above 100% (1/fit when fit>1).
+            ImageFitMode.AUTO -> if (fit >= 1f) 1f / fit else 1f
             ImageFitMode.FIT -> 1f
+            ImageFitMode.WIDTH -> {
+                val (rw, _) = rotatedDims(imageWidth, imageHeight)
+                if (rw <= 0f) 1f else (viewportWidth / rw) / fit
+            }
+            ImageFitMode.HEIGHT -> {
+                val (_, rh) = rotatedDims(imageWidth, imageHeight)
+                if (rh <= 0f) 1f else (viewportHeight / rh) / fit
+            }
             ImageFitMode.FILL -> {
                 val (rw, rh) = rotatedDims(imageWidth, imageHeight)
                 if (rw <= 0f || rh <= 0f) {
@@ -265,3 +285,31 @@ class ImageTransformState {
         private const val MAX_WHEEL_STEPS = 6f
     }
 }
+
+/**
+ * Neighbour prefetch plan, capped for an 8 GB PC: at most the two
+ * adjacent images, thumbnails always, full decode only for a local
+ * copy that is not huge, and decode bounded well below the old
+ * full-size warm. Pure, pinned by tests.
+ */
+internal data class NeighbourPrefetch(val index: Int, val fullDecode: Boolean)
+
+internal fun neighbourPrefetchPlan(
+    currentIndex: Int,
+    scopeSize: Int,
+    localSizeBytes: (Int) -> Long?
+): List<NeighbourPrefetch> {
+    if (currentIndex < 0 || scopeSize <= 1) return emptyList()
+    return listOf(currentIndex - 1, currentIndex + 1)
+        .filter { it in 0 until scopeSize }
+        .map { index ->
+            val size = localSizeBytes(index)
+            NeighbourPrefetch(
+                index = index,
+                fullDecode = size != null && size in 1..MAX_PREFETCH_BYTES
+            )
+        }
+}
+
+internal const val MAX_PREFETCH_BYTES: Long = 32L * 1024 * 1024
+internal const val PREFETCH_DECODE_BOUND: Int = 1600

@@ -34,6 +34,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -74,6 +77,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.runtime.mutableLongStateOf
+import kotlinx.coroutines.delay
+import java.awt.Cursor
+import java.awt.Point
+import java.awt.Toolkit
+import java.awt.image.BufferedImage
+import java.util.prefs.Preferences
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -154,8 +166,48 @@ fun ImageViewer(
     scopeImages: List<DriveFile>,
     slideshow: SlideshowState,
     onOpenImage: (String) -> Unit,
+    onControlsVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // Controls discipline (old app + ImageGlass): H and left-click
+    // toggle, auto-hide after idle (cursor too), both toggles persist.
+    val viewerPrefs = remember {
+        Preferences.userNodeForPackage(ImageTransformState::class.java)
+    }
+    var autoHideControls by remember {
+        mutableStateOf(viewerPrefs.getBoolean("image_auto_hide_controls", true))
+    }
+    var controlsVisible by remember {
+        mutableStateOf(viewerPrefs.getBoolean("image_show_controls", true))
+    }
+    var lastPointerMoveMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    fun setControlsVisible(visible: Boolean, persist: Boolean = true) {
+        controlsVisible = visible
+        if (persist) viewerPrefs.putBoolean("image_show_controls", visible)
+        onControlsVisibilityChange(visible)
+    }
+    fun pokeControls() {
+        val now = System.currentTimeMillis()
+        // Throttle: state writes on every mouse-move would recompose
+        // the whole viewer; 250 ms granularity is plenty for a 3 s timer.
+        if (!controlsVisible) {
+            lastPointerMoveMs = now
+            setControlsVisible(true, persist = false)
+        } else if (now - lastPointerMoveMs > 250) {
+            lastPointerMoveMs = now
+        }
+    }
+    LaunchedEffect(autoHideControls, controlsVisible, lastPointerMoveMs) {
+        if (!autoHideControls || !controlsVisible) return@LaunchedEffect
+        delay(CONTROLS_AUTO_HIDE_MS)
+        if (System.currentTimeMillis() - lastPointerMoveMs >= CONTROLS_AUTO_HIDE_MS) {
+            setControlsVisible(false, persist = false)
+        }
+    }
+    LaunchedEffect(file.id) {
+        lastPointerMoveMs = System.currentTimeMillis()
+        onControlsVisibilityChange(controlsVisible)
+    }
     val transform = remember(file.id) { ImageTransformState() }
     val viewport = remember { ViewportTracker() }
     var undecodable by remember(file.id) { mutableStateOf(false) }
@@ -201,18 +253,23 @@ fun ImageViewer(
         val index = scopeImages.indexOfFirst { it.id == file.id }
         if (index < 0) return@LaunchedEffect
         val loader = SingletonImageLoader.get(context)
-        for (neighbourIndex in listOf(index - 1, index + 1)) {
-            val neighbour = scopeImages.getOrNull(neighbourIndex) ?: continue
+        val plan = neighbourPrefetchPlan(index, scopeImages.size) { i ->
+            scopeImages.getOrNull(i)?.takeIf { it.localPath != null }?.sizeBytes
+        }
+        for (step in plan) {
+            val neighbour = scopeImages[step.index]
             loader.enqueue(
                 ImageRequest.Builder(context).data(ThumbnailModel(neighbour.id)).build()
             )
-            neighbour.localPath?.let { path ->
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(File(path))
-                        .size(DECODE_BOUND, DECODE_BOUND)
-                        .build()
-                )
+            if (step.fullDecode) {
+                neighbour.localPath?.let { path ->
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(File(path))
+                            .size(PREFETCH_DECODE_BOUND, PREFETCH_DECODE_BOUND)
+                            .build()
+                    )
+                }
             }
         }
     }
@@ -234,6 +291,10 @@ fun ImageViewer(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerHoverIcon(
+                if (controlsVisible) PointerIcon.Default else PointerIcon(BLANK_CURSOR)
+            )
+            .onPointerEvent(PointerEventType.Move) { pokeControls() }
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -262,16 +323,28 @@ fun ImageViewer(
 
                     Key.Zero -> {
                         slideshow.onUserInteraction()
-                        transform.reset()
-                        true
-                    }
-
-                    Key.One -> {
-                        slideshow.onUserInteraction()
                         if (size != null) {
                             transform.setMode(
                                 ImageFitMode.ACTUAL,
                                 viewport.width, viewport.height, size.first, size.second
+                            )
+                        }
+                        true
+                    }
+
+                    Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six -> {
+                        slideshow.onUserInteraction()
+                        val mode = when (event.key) {
+                            Key.One -> ImageFitMode.AUTO
+                            Key.Three -> ImageFitMode.WIDTH
+                            Key.Four -> ImageFitMode.HEIGHT
+                            Key.Six -> ImageFitMode.FILL
+                            else -> ImageFitMode.FIT
+                        }
+                        if (size != null) {
+                            transform.setMode(
+                                mode, viewport.width, viewport.height,
+                                size.first, size.second
                             )
                         }
                         true
@@ -284,9 +357,29 @@ fun ImageViewer(
                     }
 
                     Key.H -> {
-                        slideshow.onUserInteraction()
-                        transform.flipHorizontal()
+                        if (event.isShiftPressed) {
+                            slideshow.onUserInteraction()
+                            transform.flipHorizontal()
+                        } else {
+                            // Old app: H hides/shows the controls.
+                            setControlsVisible(!controlsVisible)
+                            lastPointerMoveMs = System.currentTimeMillis()
+                        }
                         true
+                    }
+
+                    Key.F11 -> {
+                        fullscreen?.toggle()
+                        fullscreen != null
+                    }
+
+                    Key.Escape -> {
+                        if (fullscreen?.isFullscreen() == true) {
+                            fullscreen.toggle()
+                            true
+                        } else {
+                            false
+                        }
                     }
 
                     Key.V -> {
@@ -371,18 +464,28 @@ fun ImageViewer(
                         }
                         .pointerInput(file.id, imageWidth, imageHeight) {
                             detectTapGestures(
-                                onTap = { slideshow.onUserInteraction() },
+                                onTap = {
+                                    slideshow.onUserInteraction()
+                                    // Left-click toggles controls (old app).
+                                    setControlsVisible(!controlsVisible)
+                                    lastPointerMoveMs = System.currentTimeMillis()
+                                },
                                 onDoubleTap = { offset ->
                                     slideshow.onUserInteraction()
-                                    if (transform.zoom > DOUBLE_TAP_THRESHOLD ||
-                                        transform.mode != ImageFitMode.FIT
-                                    ) {
+                                    pokeControls()
+                                    val percent = transform.zoomPercent(
+                                        viewportWidth, viewportHeight,
+                                        imageWidth, imageHeight
+                                    )
+                                    if (percent >= 99) {
+                                        // 100% -> back to Auto Zoom framing.
                                         transform.reset()
                                     } else {
+                                        // Fit/Auto -> exactly 100% at cursor.
                                         transform.zoomAt(
                                             cursorX = offset.x - viewportWidth / 2f,
                                             cursorY = offset.y - viewportHeight / 2f,
-                                            factor = DOUBLE_TAP_ZOOM / transform.zoom,
+                                            factor = 100f / percent.coerceAtLeast(1),
                                             viewportWidth = viewportWidth,
                                             viewportHeight = viewportHeight,
                                             imageWidth = imageWidth,
@@ -431,20 +534,35 @@ fun ImageViewer(
             }
         }
 
-        ImageToolbar(
-            transform = transform,
-            viewport = viewport,
-            dims = dims,
-            slideshow = slideshow,
-            infoOpen = infoOpen,
-            onToggleInfo = { infoOpen = !infoOpen },
-            onRefocus = { focusRequester.requestFocus() },
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = TOOLBAR_TOP_PADDING)
-        )
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (scopeImages.size > 1) 92.dp else 16.dp)
+        ) {
+            ImageToolbar(
+                transform = transform,
+                viewport = viewport,
+                dims = dims,
+                slideshow = slideshow,
+                infoOpen = infoOpen,
+                autoHideControls = autoHideControls,
+                onToggleAutoHide = {
+                    autoHideControls = !autoHideControls
+                    viewerPrefs.putBoolean(
+                        "image_auto_hide_controls", autoHideControls
+                    )
+                    if (!autoHideControls) pokeControls()
+                },
+                onToggleControls = { setControlsVisible(!controlsVisible) },
+                onToggleInfo = { infoOpen = !infoOpen },
+                onRefocus = { focusRequester.requestFocus() }
+            )
+        }
 
-        if (scopeImages.size > 1) {
+        if (scopeImages.size > 1 && controlsVisible) {
             Filmstrip(
                 images = scopeImages,
                 currentId = file.id,
@@ -462,7 +580,7 @@ fun ImageViewer(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 16.dp, top = TOOLBAR_TOP_PADDING, bottom = 96.dp)
+                .padding(end = 16.dp, top = 84.dp, bottom = 96.dp)
         ) {
             ImageInfoPanel(file = file, dims = dims, exif = exif) { infoOpen = false }
         }
@@ -476,6 +594,9 @@ private fun ImageToolbar(
     dims: Pair<Int, Int>?,
     slideshow: SlideshowState,
     infoOpen: Boolean,
+    autoHideControls: Boolean = true,
+    onToggleAutoHide: () -> Unit = {},
+    onToggleControls: () -> Unit = {},
     onToggleInfo: () -> Unit,
     onRefocus: () -> Unit,
     modifier: Modifier = Modifier
@@ -548,6 +669,12 @@ private fun ImageToolbar(
             }
         )
         ToolbarDivider()
+        ModeButton(
+            label = "Auto",
+            selected = transform.mode == ImageFitMode.AUTO,
+            enabled = dims != null,
+            onClick = { setMode(ImageFitMode.AUTO) }
+        )
         ModeButton(
             label = stringResource(DesktopRes.string.image_fit),
             selected = transform.mode == ImageFitMode.FIT,
@@ -693,10 +820,26 @@ private fun ImageToolbar(
             selected = infoOpen,
             onClick = { act { onToggleInfo() } }
         )
+        ToolButton(
+            icon = if (autoHideControls) Icons.Filled.VisibilityOff
+            else Icons.Filled.Visibility,
+            label = if (autoHideControls) "Auto-hide on" else "Auto-hide off",
+            selected = autoHideControls,
+            onClick = { act { onToggleAutoHide() } }
+        )
+        ToolButton(
+            icon = Icons.Filled.VisibilityOff,
+            label = "Hide (H)",
+            onClick = { act { onToggleControls() } }
+        )
         if (fullscreen != null) {
+            val inFullscreen = fullscreen.isFullscreen()
             ToolButton(
-                icon = Icons.Filled.Fullscreen,
-                label = stringResource(DesktopRes.string.image_fullscreen),
+                icon = if (inFullscreen) Icons.Filled.FullscreenExit
+                else Icons.Filled.Fullscreen,
+                label = if (inFullscreen) "Exit fullscreen"
+                else stringResource(DesktopRes.string.image_fullscreen),
+                selected = inFullscreen,
                 onClick = { act { fullscreen.toggle() } }
             )
         }
@@ -954,4 +1097,7 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 private const val DECODE_BOUND = 2048
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
-private val TOOLBAR_TOP_PADDING = 84.dp
+private const val CONTROLS_AUTO_HIDE_MS = 3_000L
+private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(
+    BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "blank"
+)
