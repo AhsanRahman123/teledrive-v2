@@ -82,6 +82,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -216,6 +217,7 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
@@ -247,7 +249,8 @@ private fun DayHeaderRow(dayStartMillis: Long, modifier: Modifier = Modifier) {
 @Composable
 private fun GalleryTabSelector(
     selected: GalleryTab,
-    onSelect: (GalleryTab) -> Unit
+    onSelect: (GalleryTab) -> Unit,
+    itemCount: Int? = null
 ) {
     Row(
         modifier = Modifier
@@ -276,6 +279,17 @@ private fun GalleryTabSelector(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        // The count stays visible even when the header is compact
+        // (#24: clicked counts were hidden by the small header).
+        if (itemCount != null) {
+            Text(
+                text = itemCount.toString(),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
     }
 }
@@ -336,13 +350,15 @@ private fun AlbumGrid(
     }
     val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val effectiveColumns = galleryColumns(columns, maxWidth.value.toInt(), 360)
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
     ) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(columns),
+        columns = GridCells.Fixed(effectiveColumns),
         modifier = Modifier
             .fillMaxSize()
             .keyboardCollection(keyboard, albums.size)
@@ -368,6 +384,7 @@ private fun AlbumGrid(
                     .animateItem()
             )
         }
+    }
     }
     }
 }
@@ -749,13 +766,6 @@ fun GalleryScreen(
                                 }
                             }
                         )
-                        add(
-                            PaneAction(
-                                label = stringResource(Res.string.files_invert_selection),
-                                icon = Icons.Filled.SwapHoriz,
-                                onClick = viewModel::invertSelection
-                            )
-                        )
                         if (state.selection.isNotEmpty()) {
                             add(
                                 PaneAction(
@@ -765,7 +775,13 @@ fun GalleryScreen(
                             )
                         }
                     },
-                    extraOverflow = actions
+                    extraOverflow = listOf(
+                        MenuAction(
+                            label = stringResource(Res.string.files_invert_selection),
+                            icon = Icons.Filled.SwapHoriz,
+                            onClick = viewModel::invertSelection
+                        )
+                    ) + actions
                 )
             } else {
                 PaneBar(
@@ -1032,7 +1048,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.extensionQuery,
                         onValueChange = { viewModel.setAdvancedFilters(extension = it) },
-                        modifier = Modifier.width(110.dp).height(44.dp),
+                        modifier = Modifier.width(110.dp).height(52.dp),
                         singleLine = true,
                         label = { Text("Extension") },
                         placeholder = { Text("jpg") },
@@ -1041,7 +1057,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.minSizeMb,
                         onValueChange = { viewModel.setAdvancedFilters(minSizeMb = it) },
-                        modifier = Modifier.width(110.dp).height(44.dp),
+                        modifier = Modifier.width(110.dp).height(52.dp),
                         singleLine = true,
                         label = { Text("Min MB") },
                         textStyle = MaterialTheme.typography.bodySmall
@@ -1049,7 +1065,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.maxSizeMb,
                         onValueChange = { viewModel.setAdvancedFilters(maxSizeMb = it) },
-                        modifier = Modifier.width(110.dp).height(44.dp),
+                        modifier = Modifier.width(110.dp).height(52.dp),
                         singleLine = true,
                         label = { Text("Max MB") },
                         textStyle = MaterialTheme.typography.bodySmall
@@ -1059,7 +1075,7 @@ fun GalleryScreen(
                         onValueChange = {
                             viewModel.setAdvancedFilters(modifiedAfterDate = it)
                         },
-                        modifier = Modifier.width(150.dp).height(44.dp),
+                        modifier = Modifier.width(150.dp).height(52.dp),
                         singleLine = true,
                         label = { Text("From") },
                         placeholder = { Text("YYYY-MM-DD") },
@@ -1070,7 +1086,7 @@ fun GalleryScreen(
                         onValueChange = {
                             viewModel.setAdvancedFilters(modifiedBeforeDate = it)
                         },
-                        modifier = Modifier.width(150.dp).height(44.dp),
+                        modifier = Modifier.width(150.dp).height(52.dp),
                         singleLine = true,
                         label = { Text("To") },
                         placeholder = { Text("YYYY-MM-DD") },
@@ -1087,7 +1103,8 @@ fun GalleryScreen(
                 ) {
                     GalleryTabSelector(
                         selected = state.tab,
-                        onSelect = viewModel::setTab
+                        onSelect = viewModel::setTab,
+                        itemCount = media.observedItemCount
                     )
                 }
             }
@@ -1378,13 +1395,18 @@ fun GalleryScreen(
                     }
                     }
 
-                    else -> DesktopVerticalScrollContainer(
+                    else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val columns = galleryColumns(
+                            state.gridSize,
+                            maxWidth.value.toInt()
+                        )
+                        DesktopVerticalScrollContainer(
                         state = mediaGridState,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         LazyVerticalGrid(
                         state = mediaGridState,
-                        columns = GridCells.Fixed(state.gridSize),
+                        columns = GridCells.Fixed(columns),
                         modifier = Modifier
                             .fillMaxSize()
                             .keyboardCollection(
@@ -1472,6 +1494,7 @@ fun GalleryScreen(
                                 null -> Unit
                             }
                         }
+                    }
                     }
                     }
                 }

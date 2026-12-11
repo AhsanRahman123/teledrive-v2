@@ -106,3 +106,21 @@ enum class TopLevelDestination(
         showInBottomBar = true
     )
 }
+
+/**
+ * Where the Files place goes when it is tapped from somewhere else:
+ * back to the folder that was open when Files was left, not the
+ * drive root (field test 2.1.0 #5: "It should remember my
+ * positions"). [hasLast] distinguishes "never visited" from
+ * "last visited the root" (folderId null). Tapping Files while
+ * already in Files keeps the current folder.
+ */
+fun rememberedFilesRoute(
+    current: Route?,
+    lastFolderId: String?,
+    hasLast: Boolean
+): Route.Files = when {
+    current is Route.Files -> current
+    hasLast -> Route.Files(lastFolderId)
+    else -> Route.Files()
+}

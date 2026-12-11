@@ -207,6 +207,8 @@ import com.drdisagree.teledrive.presentation.components.LocalItemDragState
 import com.drdisagree.teledrive.presentation.components.itemDropTarget
 import com.drdisagree.teledrive.presentation.components.itemDragSource
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.isRowMoveZone
+import com.drdisagree.teledrive.presentation.components.isTileMoveZone
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
@@ -876,7 +878,7 @@ fun FilesScreen(
                         PaneBar(
                             title = stringResource(
                                 Res.string.common_selection_count,
-                                state.selectionCount
+                                state.selectionCount + state.folderSelection.size
                             ),
                             navigationIcon = {
                                 TooltipIconButton(
@@ -913,15 +915,18 @@ fun FilesScreen(
                                     }
                                 },
                                 PaneAction(
-                                    label = stringResource(Res.string.files_invert_selection),
-                                    icon = Icons.Filled.SwapHoriz
-                                ) { viewModel.invertSelection() },
-                                PaneAction(
                                     label = stringResource(Res.string.files_move),
                                     icon = Icons.AutoMirrored.Filled.DriveFileMove
                                 ) { showMovePicker = true }
                             ),
-                            extraOverflow = appliedActions
+                            // Invert lives in the overflow, not as a
+                            // prominent header icon (field test 13:36).
+                            extraOverflow = listOf(
+                                MenuAction(
+                                    label = stringResource(Res.string.files_invert_selection),
+                                    icon = Icons.Filled.SwapHoriz
+                                ) { viewModel.invertSelection() }
+                            ) + appliedActions
                         )
                     } else {
                         PaneBar(
@@ -1721,7 +1726,13 @@ private fun FilesContent(
             viewModel.extendRangeSelection(fileIds, folderIds)
         },
         onBandEnd = viewModel::endRangeSelection,
-        onEmptyClick = viewModel::clearSelection
+        onEmptyClick = viewModel::clearSelection,
+        // Generous band start: only the icon/name zone moves an
+        // item; the rest of the row/tile starts the band.
+        moveZone = { _, local, size ->
+            if (state.viewMode == ViewMode.GRID) isTileMoveZone(local, size)
+            else isRowMoveZone(local, size)
+        }
     )
     // Drag onto a tab / rail destination to move (audit item 54):
     // dragging a selected item carries the whole selection, dragging
@@ -1729,7 +1740,13 @@ private fun FilesContent(
     // (Android, where there is no tab strip).
     val itemDragState = LocalItemDragState.current
     fun Modifier.dragToTab(fileId: String?, folderId: String?, name: String): Modifier =
-        itemDragSource(itemDragState) {
+        itemDragSource(
+            itemDragState,
+            moveZone = { local, size ->
+                if (state.viewMode == ViewMode.GRID) isTileMoveZone(local, size)
+                else isRowMoveZone(local, size)
+            }
+        ) {
             val inSelection = (fileId != null && fileId in state.selection) ||
                 (folderId != null && folderId in state.folderSelection)
             val fileIds = if (inSelection) {

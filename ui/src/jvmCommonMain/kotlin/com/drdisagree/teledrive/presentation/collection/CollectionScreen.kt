@@ -110,6 +110,8 @@ import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.isRowMoveZone
+import com.drdisagree.teledrive.presentation.components.isTileMoveZone
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
@@ -391,13 +393,6 @@ fun CollectionScreen(
                                     }
                                 }
                             )
-                            add(
-                                PaneAction(
-                                    label = stringResource(Res.string.files_invert_selection),
-                                    icon = Icons.Filled.SwapHoriz,
-                                    onClick = viewModel::invertSelection
-                                )
-                            )
                             if (selectionCount > 0 &&
                                 viewModel.type.category == null
                             ) {
@@ -422,8 +417,14 @@ fun CollectionScreen(
                             }
                         }
                     },
-                    extraOverflow = if (selectionMode && selectionCount > 0) {
-                        selectionActions
+                    extraOverflow = if (selectionMode) {
+                        listOf(
+                            MenuAction(
+                                label = stringResource(Res.string.files_invert_selection),
+                                icon = Icons.Filled.SwapHoriz,
+                                onClick = viewModel::invertSelection
+                            )
+                        ) + if (selectionCount > 0) selectionActions else emptyList()
                     } else {
                         emptyList()
                     }
@@ -510,13 +511,15 @@ fun CollectionScreen(
             },
             onEnd = viewModel::endRangeSelection,
             selectionMode = selectionMode,
+            itemDragEnabled = LocalItemDragState.current != null,
             onBandStart = viewModel::startBandSelection,
             onBandHits = { hits ->
                 val (fileIds, folderIds) = idsAt(hits)
                 viewModel.extendRangeSelection(fileIds, folderIds)
             },
             onBandEnd = viewModel::endRangeSelection,
-            onEmptyClick = viewModel::clearSelection
+            onEmptyClick = viewModel::clearSelection,
+            moveZone = { _, local, size -> isRowMoveZone(local, size) }
         )
         val keyboard = rememberKeyboardCollection(listState)
         val gridKeyboard = rememberKeyboardCollection(gridState, viewState.gridSize.coerceIn(2, 8))
@@ -529,13 +532,15 @@ fun CollectionScreen(
             },
             onEnd = viewModel::endRangeSelection,
             selectionMode = selectionMode,
+            itemDragEnabled = LocalItemDragState.current != null,
             onBandStart = viewModel::startBandSelection,
             onBandHits = { hits ->
                 val (fileIds, folderIds) = idsAt(hits)
                 viewModel.extendRangeSelection(fileIds, folderIds)
             },
             onBandEnd = viewModel::endRangeSelection,
-            onEmptyClick = viewModel::clearSelection
+            onEmptyClick = viewModel::clearSelection,
+            moveZone = { _, local, size -> isTileMoveZone(local, size) }
         )
         val toggleAt: (Int) -> Unit = { index ->
             if (index < visibleFolders.size) {
@@ -614,7 +619,13 @@ fun CollectionScreen(
             } else {
                 listOfNotNull(folderId)
             }
-            return itemDragSource(state) {
+            return itemDragSource(
+                state,
+                moveZone = { local, size ->
+                    if (gridView) isTileMoveZone(local, size)
+                    else isRowMoveZone(local, size)
+                }
+            ) {
                 DragPayload(
                     label = name,
                     count = fileIds.size + folderIds.size,

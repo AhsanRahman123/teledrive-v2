@@ -288,11 +288,6 @@ fun TrashScreen(
                             }
                         },
                         PaneAction(
-                            label = stringResource(Res.string.files_invert_selection),
-                            icon = Icons.Filled.SwapHoriz,
-                            onClick = viewModel::invertSelection
-                        ),
-                        PaneAction(
                             label = stringResource(Res.string.common_restore),
                             icon = Icons.Filled.RestoreFromTrash,
                             onClick = viewModel::restoreSelected
@@ -306,7 +301,13 @@ fun TrashScreen(
                             icon = Icons.Filled.DeleteForever
                         ) { confirmDeleteSelected = true }
                     ),
-                    extraOverflow = selectionActions
+                    extraOverflow = listOf(
+                        MenuAction(
+                            label = stringResource(Res.string.files_invert_selection),
+                            icon = Icons.Filled.SwapHoriz,
+                            onClick = viewModel::invertSelection
+                        )
+                    ) + selectionActions
                 )
             } else {
                 PaneBar(

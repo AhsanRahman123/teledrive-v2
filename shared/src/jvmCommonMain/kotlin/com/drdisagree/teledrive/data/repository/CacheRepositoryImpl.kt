@@ -157,21 +157,23 @@ class CacheRepositoryImpl(
     ): List<CacheFolderUsage> {
         val folders = folderDao.allFoldersAnyOwner().filter { it.trashedAt == null }
         val filesById = fileDao.allFiles().associateBy { it.id }
-        // (fileId, sizeBytes) pairs for the active chip, thumbnails included.
-        val owned: List<Pair<String?, Long>> = buildList {
+        // (fileId, sizeBytes, createdAt) for the active chip, thumbnails included.
+        val owned: List<Triple<String?, Long, Long>> = buildList {
             if (typeFilter == "ALL" || typeFilter != "THUMBNAIL") {
                 cacheDao.all()
                     .filter { typeFilter == "ALL" || it.type.name == typeFilter }
-                    .forEach { add(it.fileId to it.sizeBytes) }
+                    .forEach { add(Triple(it.fileId, it.sizeBytes, it.createdAt)) }
             }
             if (typeFilter == "ALL" || typeFilter == "THUMBNAIL") {
-                thumbnailDao.all().forEach { add(it.fileId to it.sizeBytes) }
+                thumbnailDao.all().forEach {
+                    add(Triple(it.fileId, it.sizeBytes, it.generatedAt))
+                }
             }
         }
         val children = folders.filter { it.parentId == parentId }
         val usages = children.map { folder ->
             val subtree = subtreeFolderIds(folder.id, folders)
-            val mine = owned.filter { (fileId, _) ->
+            val mine = owned.filter { (fileId, _, _) ->
                 val file = fileId?.let(filesById::get)
                 file != null && effectiveFolderId(file) in subtree
             }
@@ -180,11 +182,17 @@ class CacheRepositoryImpl(
                 name = folder.name,
                 parentId = folder.parentId,
                 totalBytes = mine.sumOf { it.second },
-                entryCount = mine.size
+                entryCount = mine.size,
+                newestAt = mine.maxOfOrNull { it.third } ?: 0L
             )
         }.filter { typeFilter == "ALL" || it.entryCount > 0 }
+        // Every sort the UI offers must order the folders too —
+        // NEWEST/OLDEST used to fall through to largest, so the
+        // folder rows never moved and the sort looked dead.
         return when (sortOrder) {
             "SMALLEST" -> usages.sortedBy { it.totalBytes }
+            "NEWEST" -> usages.sortedByDescending { it.newestAt }
+            "OLDEST" -> usages.sortedBy { it.newestAt }
             "NAME_ASC" -> usages.sortedBy { it.name.lowercase() }
             "NAME_DESC" -> usages.sortedByDescending { it.name.lowercase() }
             else -> usages.sortedByDescending { it.totalBytes }
@@ -204,7 +212,7 @@ class CacheRepositoryImpl(
                 when (sortOrder) {
                     "SMALLEST" -> rows.sortedBy { it.sizeBytes }
                     "NEWEST" -> rows.sortedByDescending { it.createdAt }
-                    "OLDEST" -> rows.sortedBy { it.lastAccessAt }
+                    "OLDEST" -> rows.sortedBy { it.createdAt }
                     "NAME_ASC" -> rows.sortedBy { it.name.lowercase() }
                     "NAME_DESC" -> rows.sortedByDescending { it.name.lowercase() }
                     else -> rows.sortedByDescending { it.sizeBytes }

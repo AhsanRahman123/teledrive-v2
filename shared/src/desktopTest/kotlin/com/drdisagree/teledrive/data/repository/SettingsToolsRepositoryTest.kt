@@ -257,4 +257,123 @@ class SettingsToolsRepositoryTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `cache sort orders and type chips order folders and entries accurately`() = runBlocking {
+        val root = Files.createTempDirectory("teledrive-cache-sort-test").toFile()
+        val database = openDatabase(File(root, "test.db"))
+        try {
+            val paths = TestPaths(root)
+            val repository = CacheRepositoryImpl(
+                storagePaths = paths,
+                telegramClient = object : TelegramClient by unused() {},
+                cacheDao = database.cacheDao(),
+                thumbnailDao = database.thumbnailDao(),
+                storageInspector = StorageInspector(paths),
+                thumbnailMemoryCache = object : ThumbnailMemoryCache {
+                    override fun remove(fileId: String) = Unit
+                    override fun clear() = Unit
+                },
+                fileDao = database.fileDao(),
+                folderDao = database.folderDao(),
+                thumbnailJobDao = database.thumbnailJobDao(),
+                thumbnailPolicyDao = database.thumbnailPolicyDao()
+            )
+            // Two folders: "big-old" holds the largest, oldest entry;
+            // "small-new" holds a small, newest thumbnail.
+            database.folderDao().upsert(
+                FolderEntity(id = "big-old", chatId = 7L, parentId = null, name = "big-old", createdAt = 1L, modifiedAt = 1L)
+            )
+            database.folderDao().upsert(
+                FolderEntity(id = "small-new", chatId = 7L, parentId = null, name = "small-new", createdAt = 1L, modifiedAt = 1L)
+            )
+            database.fileDao().upsert(imageFile("a", "big-old"))
+            database.fileDao().upsert(imageFile("b", "big-old"))
+            database.fileDao().upsert(imageFile("c", "small-new"))
+            database.cacheDao().upsert(
+                CacheEntryEntity(
+                    path = File(paths.cacheDir, "a.bin").absolutePath,
+                    fileId = "a", type = CacheEntryType.PREVIEW,
+                    sizeBytes = 900L, encrypted = false,
+                    createdAt = 100L, lastAccessAt = 999L
+                )
+            )
+            database.cacheDao().upsert(
+                CacheEntryEntity(
+                    path = File(paths.cacheDir, "b.bin").absolutePath,
+                    fileId = "b", type = CacheEntryType.STREAM,
+                    sizeBytes = 500L, encrypted = false,
+                    createdAt = 200L, lastAccessAt = 200L
+                )
+            )
+            database.thumbnailDao().upsert(
+                ThumbnailEntity(
+                    fileId = "c",
+                    path = File(paths.cacheDir, "c.jpg").absolutePath,
+                    encrypted = false, width = 10, height = 10,
+                    sizeBytes = 50L, generatedAt = 300L, lastAccessAt = 300L
+                )
+            )
+
+            // Folder rows follow every sort, newest/oldest included.
+            assertEquals(
+                listOf("big-old", "small-new"),
+                repository.cacheFolders(null, "LARGEST", "ALL").map { it.name }
+            )
+            assertEquals(
+                listOf("small-new", "big-old"),
+                repository.cacheFolders(null, "SMALLEST", "ALL").map { it.name }
+            )
+            assertEquals(
+                listOf("small-new", "big-old"),
+                repository.cacheFolders(null, "NEWEST", "ALL").map { it.name }
+            )
+            assertEquals(
+                listOf("big-old", "small-new"),
+                repository.cacheFolders(null, "OLDEST", "ALL").map { it.name }
+            )
+            // Chips narrow folder rows to folders holding that type.
+            assertEquals(
+                listOf("small-new"),
+                repository.cacheFolders(null, "LARGEST", "THUMBNAIL").map { it.name }
+            )
+            assertEquals(
+                listOf("big-old"),
+                repository.cacheFolders(null, "LARGEST", "STREAM").map { it.name }
+            )
+            assertTrue(repository.cacheFolders(null, "LARGEST", "TEMP").isEmpty())
+
+            // Entries: largest/smallest/newest/oldest by creation,
+            // not last access (a was accessed last but created first).
+            assertEquals(
+                listOf("a.jpg", "b.jpg"),
+                repository.cacheEntries("big-old", 0, 10, sortOrder = "LARGEST")
+                    .map { it.name }
+            )
+            assertEquals(
+                listOf("b.jpg", "a.jpg"),
+                repository.cacheEntries("big-old", 0, 10, sortOrder = "SMALLEST")
+                    .map { it.name }
+            )
+            assertEquals(
+                listOf("b.jpg", "a.jpg"),
+                repository.cacheEntries("big-old", 0, 10, sortOrder = "NEWEST")
+                    .map { it.name }
+            )
+            assertEquals(
+                listOf("a.jpg", "b.jpg"),
+                repository.cacheEntries("big-old", 0, 10, sortOrder = "OLDEST")
+                    .map { it.name }
+            )
+            assertEquals(
+                listOf("b.jpg"),
+                repository.cacheEntries(
+                    "big-old", 0, 10, typeFilter = "STREAM"
+                ).map { it.name }
+            )
+        } finally {
+            database.close()
+            root.deleteRecursively()
+        }
+    }
 }

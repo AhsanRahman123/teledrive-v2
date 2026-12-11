@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +65,7 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberListSelection
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.platform.LocalFileOpener
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.resources.Res
@@ -107,6 +109,7 @@ import com.drdisagree.teledrive.resources.settings_tools_free_selected_title
 import com.drdisagree.teledrive.resources.settings_tools_load_more
 import com.drdisagree.teledrive.resources.settings_tools_local_empty
 import com.drdisagree.teledrive.resources.settings_tools_local_missing
+import com.drdisagree.teledrive.resources.settings_tools_local_on_disk
 import com.drdisagree.teledrive.resources.settings_tools_local_total
 import com.drdisagree.teledrive.resources.settings_tools_modified
 import com.drdisagree.teledrive.resources.settings_tools_remove_selected
@@ -136,6 +139,7 @@ import com.drdisagree.teledrive.resources.settings_tools_storage_locations
 import com.drdisagree.teledrive.resources.settings_tools_storage_total
 import com.drdisagree.teledrive.resources.settings_tools_up
 import java.io.File
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -152,11 +156,16 @@ internal const val TOOL_PAGE_SIZE = 100
 
 @Composable
 internal fun ToolSummaryLine(text: String) {
+    // One slim line, never a stack of summary rows eating the list
+    // (field test 2.1.0 #6: manager headers took too much space and
+    // squeezed the folders). Callers join their facts with " · ".
     Text(
         text = text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp)
     )
 }
 
@@ -169,11 +178,12 @@ internal fun ToolSearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        placeholder = { Text(label) },
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(48.dp)
+            .padding(horizontal = 16.dp, vertical = 2.dp)
     )
 }
 
@@ -183,7 +193,7 @@ internal fun ToolActionRow(content: @Composable () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -199,7 +209,10 @@ internal fun ToolSortButton(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        ) {
             Text(
                 stringResource(
                     Res.string.settings_tools_sort,
@@ -269,22 +282,33 @@ fun CacheManagerSection() {
     val folderId = stack.lastOrNull()?.first
     val rootLabel = stringResource(Res.string.common_drive_root)
 
+    // Capture the request and cancel the previous one: chip/sort
+    // changes fired overlapping reloads and a slow earlier result
+    // could land after a newer one, showing the wrong filter/sort
+    // ("none of these works", field test 2.1.0 #6).
+    var reloadJob by remember { mutableStateOf<Job?>(null) }
     fun reload() {
-        scope.launch {
+        val requestFolderId = folderId
+        val requestQuery = query
+        val requestType = typeFilter
+        val requestSort = sort
+        val requestLimit = pageLimit
+        reloadJob?.cancel()
+        reloadJob = scope.launch {
             loading = true
             summary = repository.cacheManagerSummary()
-            folders = if (query.isBlank()) {
-                repository.cacheFolders(folderId, sort, typeFilter)
+            folders = if (requestQuery.isBlank()) {
+                repository.cacheFolders(requestFolderId, requestSort, requestType)
             } else {
                 emptyList()
             }
             entries = repository.cacheEntries(
-                folderId = folderId,
+                folderId = requestFolderId,
                 offset = 0,
-                limit = pageLimit,
-                typeFilter = typeFilter,
-                searchQuery = query,
-                sortOrder = sort
+                limit = requestLimit,
+                typeFilter = requestType,
+                searchQuery = requestQuery,
+                sortOrder = requestSort
             )
             loading = false
         }
@@ -362,30 +386,36 @@ fun CacheManagerSection() {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Slim header (#6): one summary line with the shown counts so
+        // a chip's effect is visible, search, chips+sort, then one
+        // actions row that swaps to selection actions in place —
+        // the list never jumps when a selection appears mid-band.
         summary?.let { current ->
             ToolSummaryLine(
-                stringResource(
-                    Res.string.settings_tools_cache_total,
-                    Formatters.bytes(current.totalBytes)
-                )
-            )
-            ToolSummaryLine(
-                stringResource(
-                    Res.string.settings_tools_cache_breakdown,
-                    Formatters.bytes(current.previewBytes),
-                    Formatters.bytes(current.streamBytes),
-                    Formatters.bytes(current.tempBytes),
-                    Formatters.bytes(current.thumbnailBytes)
-                )
-            )
-            if (current.untrackedBytes > 0) {
-                ToolSummaryLine(
+                listOfNotNull(
                     stringResource(
-                        Res.string.settings_tools_cache_untracked,
-                        Formatters.bytes(current.untrackedBytes)
-                    )
-                )
-            }
+                        Res.string.settings_tools_cache_total,
+                        Formatters.bytes(current.totalBytes)
+                    ),
+                    stringResource(
+                        Res.string.settings_tools_cache_breakdown,
+                        Formatters.bytes(current.previewBytes),
+                        Formatters.bytes(current.streamBytes),
+                        Formatters.bytes(current.tempBytes),
+                        Formatters.bytes(current.thumbnailBytes)
+                    ),
+                    if (current.untrackedBytes > 0) {
+                        stringResource(
+                            Res.string.settings_tools_cache_untracked,
+                            Formatters.bytes(current.untrackedBytes)
+                        )
+                    } else {
+                        null
+                    },
+                    folders.size.toString() + " folders · " +
+                        entries.size + " entries shown"
+                ).joinToString(" · ")
+            )
         }
         ToolSearchField(query, { query = it }, stringResource(Res.string.settings_tools_search_cache))
         ToolActionRow {
@@ -433,11 +463,11 @@ fun CacheManagerSection() {
                 text = stack.joinToString(" / ") { it.second }
                     .ifBlank { rootLabel },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-        }
-        if (selected.isNotEmpty()) {
-            ToolActionRow {
+            if (selected.isNotEmpty()) {
                 Text(
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
@@ -448,33 +478,36 @@ fun CacheManagerSection() {
                 TextButton(onClick = {
                     val all = entries.map { it.path }.toSet()
                     selected = invertSelection(selected.intersect(all), all)
+                    selectedFolders = emptySet()
                 }) {
                     Text(stringResource(Res.string.files_invert_selection))
                 }
-                TextButton(onClick = { selected = emptySet() }) {
+                TextButton(onClick = {
+                    selected = emptySet()
+                    selectedFolders = emptySet()
+                }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
-            }
-        }
-        ToolActionRow {
-            OutlinedButton(onClick = {
-                selected = selected + entries.map { it.path }
-            }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    selected = selected + repository.cacheEntryPathsMatching(
-                        folderId, typeFilter, query
-                    )
+            } else {
+                OutlinedButton(onClick = {
+                    selected = selected + entries.map { it.path }
+                }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        selected = selected + repository.cacheEntryPathsMatching(
+                            folderId, typeFilter, query
+                        )
+                    }
+                }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
+                OutlinedButton(onClick = { confirmClearThumbnails = true }) {
+                    Text(stringResource(Res.string.settings_tools_clear_thumbnails))
                 }
-            }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
-            OutlinedButton(onClick = { confirmClearThumbnails = true }) {
-                Text(stringResource(Res.string.settings_tools_clear_thumbnails))
-            }
-            OutlinedButton(onClick = { confirmClearOther = true }) {
-                Text(stringResource(Res.string.settings_tools_clear_other_cache))
-            }
-            OutlinedButton(onClick = { confirmClearAll = true }) {
-                Text(stringResource(Res.string.settings_tools_clear_all_cache))
+                OutlinedButton(onClick = { confirmClearOther = true }) {
+                    Text(stringResource(Res.string.settings_tools_clear_other_cache))
+                }
+                OutlinedButton(onClick = { confirmClearAll = true }) {
+                    Text(stringResource(Res.string.settings_tools_clear_all_cache))
+                }
             }
         }
         if (loading && entries.isEmpty() && folders.isEmpty()) {
@@ -488,7 +521,10 @@ fun CacheManagerSection() {
                 selected = selected,
                 onChange = { selected = it },
                 idAt = { index -> entries.getOrNull(index - entryStart)?.path },
-                allIds = { entries.map { it.path }.toSet() }
+                allIds = { entries.map { it.path }.toSet() },
+                bandItemAt = { index ->
+                    folders.isNotEmpty() && index in 1..folders.size
+                }
             )
             val keyboard = rememberKeyboardCollection(listState) {
                 entries.getOrNull(it - entryStart) != null
@@ -508,8 +544,27 @@ fun CacheManagerSection() {
                         SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
                     }
                     items(folders, key = { "folder-" + it.id }) { folder ->
+                        fun toggleFolderTree() {
+                            val checked = folder.id !in selectedFolders
+                            scope.launch {
+                                val paths = repository.cacheEntryPathsInFolderTree(
+                                    folder.id, typeFilter, query
+                                )
+                                if (checked) {
+                                    selectedFolders = selectedFolders + folder.id
+                                    selected = selected + paths
+                                } else {
+                                    selectedFolders = selectedFolders - folder.id
+                                    selected = selected - paths.toSet()
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier
+                                .selectionClick(
+                                    onToggle = { toggleFolderTree() },
+                                    onRange = { toggleFolderTree() }
+                                )
                                 .fillMaxWidth()
                                 .clickable { stack = stack + (folder.id to folder.name) }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -520,21 +575,7 @@ fun CacheManagerSection() {
                             // unchecking removes exactly those again.
                             Checkbox(
                                 checked = folder.id in selectedFolders,
-                                onCheckedChange = { checked ->
-                                    scope.launch {
-                                        val paths = repository
-                                            .cacheEntryPathsInFolderTree(
-                                                folder.id, typeFilter, query
-                                            )
-                                        if (checked) {
-                                            selectedFolders = selectedFolders + folder.id
-                                            selected = selected + paths
-                                        } else {
-                                            selectedFolders = selectedFolders - folder.id
-                                            selected = selected - paths.toSet()
-                                        }
-                                    }
-                                }
+                                onCheckedChange = { toggleFolderTree() }
                             )
                             Icon(
                                 Icons.Filled.Folder,
@@ -674,8 +715,10 @@ fun StorageExplorerSection() {
     var infoPath by remember { mutableStateOf<String?>(null) }
     val progress by repository.scanProgress.collectAsStateWithLifecycle()
 
+    var reloadJob by remember { mutableStateOf<Job?>(null) }
     fun reload() {
-        scope.launch {
+        reloadJob?.cancel()
+        reloadJob = scope.launch {
             loading = true
             snapshot = repository.scan()
             loading = false
@@ -756,6 +799,7 @@ fun StorageExplorerSection() {
         when (sort) {
             "SMALLEST" -> filtered.sortedBy { it.sizeBytes }
             "NEWEST" -> filtered.sortedByDescending { it.lastModifiedAt }
+            "OLDEST" -> filtered.sortedBy { it.lastModifiedAt }
             "NAME_ASC" -> filtered.sortedBy { it.name.lowercase() }
             "NAME_DESC" -> filtered.sortedByDescending { it.name.lowercase() }
             else -> filtered.sortedByDescending { it.sizeBytes }
@@ -765,14 +809,15 @@ fun StorageExplorerSection() {
     Column(modifier = Modifier.fillMaxSize()) {
         current?.let {
             ToolSummaryLine(
-                stringResource(
-                    Res.string.settings_tools_storage_total,
-                    Formatters.bytes(it.totalBytes)
-                )
+                (listOf(
+                    stringResource(
+                        Res.string.settings_tools_storage_total,
+                        Formatters.bytes(it.totalBytes)
+                    ),
+                    visibleEntries.size.toString() + " items shown"
+                ) + it.warnings + listOfNotNull(progress)).joinToString(" · ")
             )
-            it.warnings.forEach { warning -> ToolSummaryLine(warning) }
         }
-        progress?.let { ToolSummaryLine(it) }
         ToolSearchField(
             query,
             { query = it },
@@ -795,6 +840,7 @@ fun StorageExplorerSection() {
                     "LARGEST" to stringResource(Res.string.settings_tools_sort_largest),
                     "SMALLEST" to stringResource(Res.string.settings_tools_sort_smallest),
                     "NEWEST" to stringResource(Res.string.settings_tools_sort_newest),
+                    "OLDEST" to stringResource(Res.string.settings_tools_sort_oldest),
                     "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc),
                     "NAME_DESC" to stringResource(Res.string.settings_tools_sort_name_desc)
                 ),
@@ -810,8 +856,8 @@ fun StorageExplorerSection() {
                 )
             }
         }
-        if (selected.isNotEmpty()) {
-            ToolActionRow {
+        ToolActionRow {
+            if (selected.isNotEmpty()) {
                 Text(
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
@@ -828,14 +874,13 @@ fun StorageExplorerSection() {
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
-            }
-        }
-        ToolActionRow {
+            } else {
             OutlinedButton(onClick = {
                 selected = selected + visibleEntries.filter { it.canDelete }.map { it.path }
             }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
             OutlinedButton(onClick = { confirmTelegram = true }) {
                 Text(stringResource(Res.string.settings_tools_clear_telegram_cache))
+            }
             }
         }
         if (currentPath != null) {
@@ -869,6 +914,9 @@ fun StorageExplorerSection() {
                 },
                 allIds = {
                     visibleEntries.filter { it.canDelete }.map { it.path }.toSet()
+                },
+                bandItemAt = { index ->
+                    index in 1..current?.roots.orEmpty().size
                 }
             )
             val keyboard = rememberKeyboardCollection(listState) {
@@ -1057,6 +1105,8 @@ fun LocalCopiesSection() {
     val scope = rememberCoroutineScope()
     val revealer = LocalFileRevealer.current
     var query by remember { mutableStateOf("") }
+    var sort by remember { mutableStateOf("LARGEST") }
+    var existenceFilter by remember { mutableStateOf("ALL") }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmFree by remember { mutableStateOf(false) }
     val files by fileRepository.observeFiles(
@@ -1065,16 +1115,25 @@ fun LocalCopiesSection() {
 
     val localCopies = remember(files) {
         files.filter { it.hasLocalCopy && it.hasRemoteCopy && !it.isTrashed }
-            .sortedByDescending { it.sizeBytes }
     }
-    val visible = remember(localCopies, query) {
-        if (query.isBlank()) {
-            localCopies
-        } else {
-            localCopies.filter {
-                it.name.contains(query, ignoreCase = true) ||
-                    (it.localPath?.contains(query, ignoreCase = true) == true)
-            }
+    val visible = remember(localCopies, query, sort, existenceFilter) {
+        val filtered = localCopies.filter { file ->
+            (query.isBlank() ||
+                file.name.contains(query, ignoreCase = true) ||
+                (file.localPath?.contains(query, ignoreCase = true) == true)) &&
+                when (existenceFilter) {
+                    "EXISTS" -> file.localPath?.let { File(it).exists() } == true
+                    "MISSING" -> file.localPath?.let { File(it).exists() } != true
+                    else -> true
+                }
+        }
+        when (sort) {
+            "SMALLEST" -> filtered.sortedBy { it.sizeBytes }
+            "NEWEST" -> filtered.sortedByDescending { it.modifiedAt }
+            "OLDEST" -> filtered.sortedBy { it.modifiedAt }
+            "NAME_ASC" -> filtered.sortedBy { it.name.lowercase() }
+            "NAME_DESC" -> filtered.sortedByDescending { it.name.lowercase() }
+            else -> filtered.sortedByDescending { it.sizeBytes }
         }
     }
     val existingBytes = remember(visible) {
@@ -1117,6 +1176,29 @@ fun LocalCopiesSection() {
             stringResource(Res.string.settings_tools_search_local)
         )
         ToolActionRow {
+            listOf(
+                "ALL" to stringResource(Res.string.settings_tools_cache_all),
+                "EXISTS" to stringResource(Res.string.settings_tools_local_on_disk),
+                "MISSING" to stringResource(Res.string.settings_tools_local_missing)
+            ).forEach { (value, label) ->
+                FilterChip(
+                    selected = existenceFilter == value,
+                    onClick = { existenceFilter = value },
+                    label = { Text(label) }
+                )
+            }
+            ToolSortButton(
+                options = listOf(
+                    "LARGEST" to stringResource(Res.string.settings_tools_sort_largest),
+                    "SMALLEST" to stringResource(Res.string.settings_tools_sort_smallest),
+                    "NEWEST" to stringResource(Res.string.settings_tools_sort_newest),
+                    "OLDEST" to stringResource(Res.string.settings_tools_sort_oldest),
+                    "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc),
+                    "NAME_DESC" to stringResource(Res.string.settings_tools_sort_name_desc)
+                ),
+                selected = sort,
+                onSelect = { sort = it }
+            )
             OutlinedButton(onClick = {
                 selected = selected + visible.map { it.id }
             }) { Text(stringResource(Res.string.common_select_all)) }

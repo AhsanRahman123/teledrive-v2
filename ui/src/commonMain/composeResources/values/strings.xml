@@ -1371,6 +1371,7 @@
     <string name="settings_tools_local_total">Visible backed-up items: %1$d · Existing app-copy size: %2$s</string>
     <string name="settings_tools_local_empty">No backed-up files have a local copy on this device.</string>
     <string name="settings_tools_local_missing">Copy missing on disk</string>
+    <string name="settings_tools_local_on_disk">On disk</string>
     <string name="settings_tools_reveal_copy">Reveal app copy</string>
     <string name="settings_tools_free_selected">Free up selected</string>
     <string name="settings_tools_free_selected_title">Free up selected local copies?</string>
