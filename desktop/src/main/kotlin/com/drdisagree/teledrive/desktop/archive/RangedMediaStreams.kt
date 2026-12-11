@@ -17,7 +17,7 @@ import net.sf.sevenzipjbinding.SevenZipException
  * phone does: the header/index ranges first, an entry's own ranges when
  * it is opened, never the whole file just to list it.
  *
- * Every read is served from an aligned 256 KiB chunk LRU cache, so the
+ * Every read is served from an aligned 64 KiB chunk LRU cache, so the
  * engines' many small header reads collapse into a handful of ranged
  * fetches and header/index ping-pong never refetches.
  * [onBytesFetched] reports the true count of bytes pulled over the
@@ -39,11 +39,20 @@ class RangedByteSource(
 
     /**
      * Aligned-chunk LRU cache. The old single-chunk buffer made the
-     * engines' header/index ping-pong refetch 256 KiB on every jump,
-     * so the fetched counter ran past the archive's own size
-     * ("12.0 MB fetched of 4.3 MB", 2.1.1 field test). With aligned
-     * chunks kept, a range is fetched once while it stays cached and
-     * the counter stays truthful. Capped: 48 chunks = 12 MiB.
+     * engines' header/index ping-pong refetch on every jump, so the
+     * fetched counter ran past the archive's own size ("12.0 MB
+     * fetched of 4.3 MB", 2.1.1 field test). With aligned chunks
+     * kept, a range is fetched once while it stays cached and the
+     * counter stays truthful. Capped: 192 chunks = 12 MiB.
+     *
+     * 64 KiB, not 256 KiB: an aligned 256 KiB fetch for a header
+     * near the tail drags in up to 256 KiB of entry data before it,
+     * so listing a plain tar fetched 340,480 of 602,624 bytes
+     * instead of skipping the big entry by seeking (2.1.2 CI). At
+     * 64 KiB the same listing fetches 78,336 bytes — the two header
+     * chunks — and a scattered header never costs more than 64 KiB
+     * of wire. Sequential entry reads pay more, smaller requests;
+     * the source serves those from its already-downloaded prefix.
      */
     private val chunks = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) {
         override fun removeEldestEntry(
@@ -113,8 +122,8 @@ class RangedByteSource(
     override fun close() = close(closeSource = true)
 
     private companion object {
-        const val CHUNK_BYTES = 256 * 1024
-        const val MAX_CACHED_CHUNKS = 48
+        const val CHUNK_BYTES = 64 * 1024
+        const val MAX_CACHED_CHUNKS = 192
     }
 }
 
