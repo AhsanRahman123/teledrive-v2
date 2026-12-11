@@ -36,6 +36,7 @@ import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -82,7 +83,12 @@ class TransferExecutor(
      * A dead connection stops emitting without an error, which would leave the row RUNNING forever.
      */
     private fun <T> Flow<T>.failWhenIdle(message: String): Flow<T> = channelFlow {
-        val relay = Channel<T>(Channel.BUFFERED)
+        // Rendezvous, not buffered: the producer must not run ahead
+        // of the collector. With a buffer, a part upload raced past
+        // the collector's pause/cancel check, threw its own error
+        // (source-changed validation) and masked the user's cancel,
+        // so already-sent parts were never dropped (2.1.2 CI).
+        val relay = Channel<T>()
         launch {
             try {
                 collect { relay.send(it) }
@@ -733,10 +739,13 @@ class TransferExecutor(
     ) {
         coroutineScope {
             val control = AtomicReference<Boolean?>(null)
-            val collecting = launch { collect(collector) }
+            // async, not launch: a producer/collector failure is
+            // captured here instead of racing the watcher through the
+            // scope, so the recorded pause/cancel state below always
+            // gets the final word on the outcome.
+            val collecting = async { collect(collector) }
             val watcher = launch {
                 while (collecting.isActive) {
-                    delay(CONTROL_POLL_MS)
                     when (transferDao.byId(transferId)?.state) {
                         TransferState.PAUSED -> {
                             control.set(true)
@@ -748,15 +757,28 @@ class TransferExecutor(
                             collecting.cancel()
                             break
                         }
-                        else -> Unit
+                        else -> delay(CONTROL_POLL_MS)
                     }
                 }
             }
             try {
-                collecting.join()
+                collecting.await()
             } catch (e: CancellationException) {
                 control.get()?.let { throw TransferControlException(paused = it) }
                 throw e
+            } catch (e: Throwable) {
+                if (e is TransferControlException) throw e
+                // The row is the user's word: if they paused or
+                // cancelled, that is the outcome even when the
+                // producer failed at the same moment. Reporting the
+                // producer error instead kept a cancelled first
+                // upload's already-sent parts on Telegram (2.1.2 CI:
+                // source-changed validation masked the cancel).
+                when (transferDao.byId(transferId)?.state) {
+                    TransferState.PAUSED -> throw TransferControlException(paused = true)
+                    TransferState.CANCELLED -> throw TransferControlException(paused = false)
+                    else -> throw e
+                }
             } finally {
                 watcher.cancel()
             }
