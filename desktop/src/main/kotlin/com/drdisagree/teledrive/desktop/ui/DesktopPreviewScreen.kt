@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -1397,7 +1398,21 @@ private fun PreviewPane(
         if (!heavyReady) {
             // Handover in progress: the previous viewer's release is
             // completing before this pane's heavy content may compose.
-            Box(modifier = Modifier.fillMaxSize())
+            // Named and dark — never the white blank freeze.
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Preparing ${effectiveFile.name}…",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                )
+            }
         } else if (showArchiveBrowser && archiveState != null) {
             // The archive as a virtual folder; opening an entry pushes it
             // onto the entry stack and this pane re-renders as that
@@ -1488,7 +1503,7 @@ private fun PreviewPane(
                 modifier = Modifier.fillMaxSize()
             )
 
-            is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
+            is PreviewContent.LocalMedia -> if (true) {
                 DesktopMediaPlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
@@ -1532,7 +1547,8 @@ private fun PreviewPane(
                     } else {
                         null
                     },
-                    onDelete = onDeleteVideo
+                    onDelete = onDeleteVideo,
+                    onClose = onBack
                 )
             } else {
                 OpenExternallyState(
@@ -1613,7 +1629,7 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
+            is PreviewContent.StreamedMedia -> if (true) {
                 InlineStreamPlayer(
                     file = file,
                     content = current,
@@ -1627,7 +1643,8 @@ private fun PreviewPane(
                     queueItems = if (current.isAudio) audioQueueItems else emptyList(),
                     startIndex = audioStartIndex,
                     mrlResolver = if (current.isAudio) audioResolver else null,
-                    onDelete = onDeleteVideo
+                    onDelete = onDeleteVideo,
+                    onClose = onBack
                 )
             } else {
                 StreamState(
@@ -1946,7 +1963,8 @@ internal fun InlineStreamPlayer(
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
     mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    onClose: (() -> Unit)? = null
 ) {
     val streamServer = koinInject<MediaStreamServer>()
     val telegramClient = koinInject<TelegramClient>()
@@ -1983,7 +2001,8 @@ internal fun InlineStreamPlayer(
         queueItems = queueItems,
         startIndex = startIndex,
         mrlResolver = playerResolver,
-        onDelete = onDelete
+        onDelete = onDelete,
+        onClose = onClose
     )
 }
 

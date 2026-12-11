@@ -22,6 +22,8 @@ class PartedMediaByteSource(
     private val contentKey: ByteArray?
 ) : MediaByteSource {
 
+    @Volatile
+    private var closed = false
     private var open: OpenPart? = null
     private var preloaded: Int = -1
     private var frameIndex: Int = -1
@@ -32,6 +34,7 @@ class PartedMediaByteSource(
     override suspend fun size(): Long = totalSize
 
     override suspend fun read(position: Long, count: Int): ByteArray {
+        if (closed) return ByteArray(0)
         val part = parts.firstOrNull {
             position < it.plainOffset + it.plainSize && position >= it.plainOffset
         } ?: return ByteArray(0)
@@ -41,6 +44,7 @@ class PartedMediaByteSource(
         if (toRead <= 0) return ByteArray(0)
 
         val active = openPart(part)
+        if (closed) return ByteArray(0)
         preloadNext(part, within)
         return if (encrypted) {
             readEncrypted(active, within, toRead)
@@ -116,6 +120,7 @@ class PartedMediaByteSource(
     }
 
     private suspend fun preloadNext(part: MediaPart, within: Long) {
+        if (closed) return
         val nextIndex = parts.indexOf(part) + 1
         val next = parts.getOrNull(nextIndex) ?: return
         if (preloaded == nextIndex) return
@@ -157,6 +162,7 @@ class PartedMediaByteSource(
     }
 
     override fun close() {
+        closed = true
         open?.let { active ->
             runCatching { runBlocking { telegramClient.cancelFileDownload(active.fileId) } }
         }

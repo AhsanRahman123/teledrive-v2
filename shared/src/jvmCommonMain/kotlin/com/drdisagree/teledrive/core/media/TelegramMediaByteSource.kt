@@ -13,6 +13,8 @@ class TelegramMediaByteSource(
     private val remoteFileId: String
 ) : MediaByteSource {
 
+    @Volatile
+    private var closed = false
     private var fileId: Int = 0
     private var totalSize: Long = -1
 
@@ -22,7 +24,9 @@ class TelegramMediaByteSource(
     }
 
     override suspend fun read(position: Long, count: Int): ByteArray {
+        if (closed) return ByteArray(0)
         resolve()
+        if (closed) return ByteArray(0)
         val toRead = minOf(count.toLong(), totalSize - position)
         if (toRead <= 0) return ByteArray(0)
         readDownloaded(fileId, position, toRead)?.let { return it }
@@ -76,6 +80,7 @@ class TelegramMediaByteSource(
     }
 
     override fun close() {
+        closed = true
         if (fileId != 0) {
             runCatching { runBlocking { telegramClient.cancelFileDownload(fileId) } }
         }

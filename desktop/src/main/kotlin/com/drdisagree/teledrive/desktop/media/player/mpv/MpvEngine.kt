@@ -1,7 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player.mpv
 
 import com.drdisagree.teledrive.core.common.SafeLog
-import com.drdisagree.teledrive.desktop.media.player.SubtitleAppearance
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import java.awt.Canvas
@@ -46,6 +45,11 @@ internal data class MpvPlaybackState(
      *  drawn from this and nothing else — honest progress, never an
      *  invented denominator. */
     val bufferedMs: Long = 0L,
+    /** Demuxer cache reach in seconds and its fill speed — the
+     *  true counts behind any buffering readout, never a percent
+     *  against an invented total. */
+    val cacheSeconds: Double = 0.0,
+    val cacheSpeedBytesPerSec: Long = 0L,
     val volume: Int = 100,
     val muted: Boolean = false,
     val rate: Float = 1f,
@@ -116,8 +120,18 @@ internal class MpvEngine(
     @Volatile
     var onEnded: (() -> Unit)? = null
 
+    @Volatile
     private var ctx: Pointer? = null
+    @Volatile
     private var destroyed = false
+    // Latest-wins coalescing for continuous controls (volume,
+    // brightness, speed, aspect/zoom): a slider drag must never
+    // queue dozens of stale native writes ahead of the value the
+    // hand is on now — that queue is what made controls lag.
+    private val coalescedProperties =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val coalescedDrainScheduled =
+        java.util.concurrent.atomic.AtomicBoolean(false)
     private var pendingMrl: String? = null
     private var pendingStartMs: Long = 0L
     private var currentMrl: String? = null
@@ -186,6 +200,11 @@ internal class MpvEngine(
         lib.mpv_set_option_string(created, "input-default-bindings", "no")
         lib.mpv_set_option_string(created, "input-vo-keyboard", "no")
         lib.mpv_set_option_string(created, "cache", "yes")
+        // Bounded demuxer cache: enough to ride out network dips,
+        // never a memory resident movie on an 8 GB PC. Released
+        // whole on destroy; nothing survives into the next viewer.
+        lib.mpv_set_option_string(created, "demuxer-max-bytes", "64MiB")
+        lib.mpv_set_option_string(created, "demuxer-max-back-bytes", "16MiB")
         // 200, not 150: the audio player boosts above 100% (spec
         // §7.1, Pranto's demonstration video). The video UI still
         // caps its own slider at 150.
@@ -271,9 +290,8 @@ internal class MpvEngine(
         command(context, "seek", (deltaMs / 1000.0).toString(), "relative")
     }
 
-    fun setVolume(volume: Int) = submit { context ->
-        setProperty(context, "volume", volume.coerceIn(0, 200).toString())
-    }
+    fun setVolume(volume: Int) =
+        submitCoalesced("volume", volume.coerceIn(0, 200).toString())
 
     // -- Playlist (audio service): the service keeps [current, next] in
     //    the mpv playlist so the advance between them is gapless, while
@@ -339,13 +357,10 @@ internal class MpvEngine(
         setProperty(context, "mute", if (muted) "yes" else "no")
     }
 
-    fun setRate(rate: Float) = submit { context ->
-        setProperty(context, "speed", rate.toString())
-    }
+    fun setRate(rate: Float) = submitCoalesced("speed", rate.toString())
 
-    fun setBrightness(brightness: Int) = submit { context ->
-        setProperty(context, "brightness", brightness.coerceIn(-100, 100).toString())
-    }
+    fun setBrightness(brightness: Int) =
+        submitCoalesced("brightness", brightness.coerceIn(-100, 100).toString())
 
     fun setLoopFile(loop: Boolean) = submit { context ->
         setProperty(context, "loop-file", if (loop) "inf" else "no")
@@ -353,10 +368,10 @@ internal class MpvEngine(
 
     /** Aspect & zoom popup: override is a ratio string ("16:9") or "-1"
      *  for the source's own; zoom is log2 scale (0 = 1x, 1 = 2x). */
-    fun setAspectZoom(aspectOverride: String, zoomLog2: Double, panscan: Double) = submit { context ->
-        setProperty(context, "video-aspect-override", aspectOverride)
-        setProperty(context, "video-zoom", zoomLog2.toString())
-        setProperty(context, "panscan", panscan.toString())
+    fun setAspectZoom(aspectOverride: String, zoomLog2: Double, panscan: Double) {
+        submitCoalesced("video-aspect-override", aspectOverride)
+        submitCoalesced("video-zoom", zoomLog2.toString())
+        submitCoalesced("panscan", panscan.toString())
     }
 
     /** Quarter-turn rotation of the video (0/90/180/270 degrees). */
@@ -423,12 +438,6 @@ internal class MpvEngine(
         command(context, "script-binding", "stats/display-stats-toggle")
     }
 
-    fun applyAppearance(appearance: SubtitleAppearance) = submit { context ->
-        appearance.toMpvProperties().forEach { (name, value) ->
-            setProperty(context, name, value)
-        }
-    }
-
     /** One transaction on the engine thread: clear, then append in plan
      *  order — the UI never observes a half-applied shader set. */
     fun applyShaders(plan: ShaderPlan) = submit { context ->
@@ -438,16 +447,66 @@ internal class MpvEngine(
         }
     }
 
+    /**
+     * Releases the pipeline now, not whenever the command queue
+     * drains: a load wedged on the network must not keep the
+     * stream (and its data) alive after the viewer has left.
+     * libmpv's client API is thread-safe, so terminate runs on its
+     * own thread while a wedged command unwinds on the executor.
+     */
     fun destroy() {
         if (destroyed) return
         destroyed = true
-        executor.execute {
-            val context = ctx ?: return@execute
-            runCatching { command(context, "stop") }
-            runCatching { lib.mpv_terminate_destroy(context) }
-            ctx = null
-        }
+        coalescedProperties.clear()
+        val context = ctx
+        ctx = null
         executor.shutdown()
+        if (context != null) {
+            // Terminate directly: a "stop" command first could
+            // itself wedge behind the load it is meant to kill.
+            // mpv_terminate_destroy stops playback and releases
+            // every buffer and the network stream with it.
+            Thread({
+                runCatching { lib.mpv_terminate_destroy(context) }
+            }, "MpvEngine-destroy").apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun submitCoalesced(name: String, value: String) {
+        if (destroyed) return
+        coalescedProperties[name] = value
+        if (!coalescedDrainScheduled.compareAndSet(false, true)) return
+        runCatching {
+            executor.execute {
+                try {
+                    while (true) {
+                        val pending = coalescedProperties.entries
+                            .map { it.key to it.value }
+                        if (pending.isEmpty()) break
+                        pending.forEach { (key, latest) ->
+                            // Only drain the value still current;
+                            // a newer drag value stays for the
+                            // next pass instead of being overwritten
+                            // by this stale snapshot.
+                            if (coalescedProperties.remove(key, latest)) {
+                                val context = ctx
+                                if (context != null && !destroyed) {
+                                    runCatching { setProperty(context, key, latest) }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    coalescedDrainScheduled.set(false)
+                    if (coalescedProperties.isNotEmpty() && !destroyed) {
+                        // A value landed between the last pass and
+                        // clearing the flag; drain it too.
+                        val first = coalescedProperties.entries.firstOrNull()
+                        if (first != null) submitCoalesced(first.key, first.value)
+                    }
+                }
+            }
+        }.onFailure { coalescedDrainScheduled.set(false) }
     }
 
     // -- Poll / state / watchdog. --
@@ -498,6 +557,8 @@ internal class MpvEngine(
             positionMs = positionMs,
             durationMs = (durationSec * 1000).toLong(),
             bufferedMs = positionMs + (cacheSeconds * 1000).toLong(),
+            cacheSeconds = cacheSeconds,
+            cacheSpeedBytesPerSec = cacheSpeed,
             volume = property(context, "volume")?.toDoubleOrNull()?.toInt() ?: 100,
             muted = property(context, "mute") == "yes",
             rate = property(context, "speed")?.toFloatOrNull() ?: 1f,

@@ -88,6 +88,19 @@ internal object PlayerControlPreferencesStore {
 
     fun save(value: PlayerControlPreferences) = save(preferences, value)
 
+    /**
+     * Persist only the last volume value. Called by the debounced IO
+     * writer, never by the slider callback or keyboard handler.
+     */
+    fun saveVolume(value: Int) = saveVolume(preferences, value)
+
+    internal fun saveVolume(target: Preferences, value: Int) {
+        runCatching {
+            target.putInt(KEY_VOLUME, value.coerceIn(0, MAX_PLAYER_VOLUME))
+            target.flush()
+        }
+    }
+
     internal fun save(target: Preferences, value: PlayerControlPreferences) {
         val normalized = value.normalized()
         runCatching {

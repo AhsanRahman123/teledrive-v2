@@ -97,7 +97,10 @@ class MediaStreamServer {
             while (position <= end && !stream.closed) {
                 val toRead = minOf(CHUNK.toLong(), end - position + 1).toInt()
                 val data = lockedRead(stream) { stream.source.read(position, toRead) }
-                if (data.isEmpty()) break
+                // Shutdown during the read: discard the chunk and
+                // end the response — the viewer has left, and its
+                // stream must stop here, not after one more write.
+                if (data.isEmpty() || stream.closed) break
                 output.write(data)
                 position += data.size
             }
@@ -105,12 +108,18 @@ class MediaStreamServer {
         }
     }
 
-    private fun <T> lockedRead(stream: ActiveStream, block: suspend () -> T): T =
-        runBlocking {
-            stream.scope.async {
-                stream.readLock.withLock { block() }
-            }.await()
+    private fun <T> lockedRead(stream: ActiveStream, block: suspend () -> T): T {
+        check(stream.beginRead()) { "stream is shut down" }
+        try {
+            return runBlocking {
+                stream.scope.async {
+                    stream.readLock.withLock { block() }
+                }.await()
+            }
+        } finally {
+            stream.endRead()
         }
+    }
 
     private fun parseRange(header: String?, size: Long): Pair<Long, Long>? {
         val value = header?.trim()?.takeIf { it.startsWith(PREFIX) } ?: return null
