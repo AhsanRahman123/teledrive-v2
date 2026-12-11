@@ -1166,10 +1166,12 @@ val verifyHtmlEngineRuntime = tasks.register("verifyHtmlEngineRuntime") {
             }
             ?: error("Packaged app jars not found under $appRoot")
         val packagedJars = jarsDir.listFiles().orEmpty().map { it.name }
+        // Compose hash-suffixes packaged jar names
+        // (javafx-base-21.0.5-win-<hash>.jar), so match by prefix.
         listOf("base", "graphics", "controls", "media", "web", "swing").forEach { module ->
-            val expected = "javafx-$module-$version-$classifier.jar"
-            check(expected in packagedJars) {
-                "$expected is not in the packaged app image ($jarsDir); " +
+            val expected = "javafx-$module-$version-$classifier"
+            check(packagedJars.any { it.startsWith("$expected-") || it == "$expected.jar" }) {
+                "$expected*.jar is not in the packaged app image ($jarsDir); " +
                     "found JavaFX jars: ${packagedJars.filter { it.startsWith("javafx-") }}"
             }
         }
