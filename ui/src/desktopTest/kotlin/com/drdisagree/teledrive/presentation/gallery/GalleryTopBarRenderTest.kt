@@ -80,7 +80,10 @@ class GalleryTopBarRenderTest {
         }
         waitForIdle()
         onNodeWithContentDescription("Select").assertIsDisplayed()
-        onNodeWithContentDescription("List view").assertIsDisplayed()
+        // View-mode trio uses the shared Grid/List/Details labels.
+        onNodeWithContentDescription("Grid").assertIsDisplayed()
+        onNodeWithContentDescription("List").assertIsDisplayed()
+        onNodeWithContentDescription("Details").assertIsDisplayed()
         onNodeWithContentDescription("Increase gallery thumbnail size").assertIsDisplayed()
         onNodeWithContentDescription("Decrease gallery thumbnail size").assertIsDisplayed()
         onNodeWithContentDescription("Sort").assertIsDisplayed()

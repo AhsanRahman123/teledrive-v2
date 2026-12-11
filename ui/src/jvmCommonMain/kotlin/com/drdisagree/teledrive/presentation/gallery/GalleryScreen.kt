@@ -174,8 +174,6 @@ import com.drdisagree.teledrive.resources.gallery_filter_no_thumbnail
 import com.drdisagree.teledrive.resources.gallery_filter_not_backed_up
 import com.drdisagree.teledrive.resources.gallery_filter_with_thumbnail
 import com.drdisagree.teledrive.resources.gallery_search_hint
-import com.drdisagree.teledrive.resources.gallery_view_grid
-import com.drdisagree.teledrive.resources.gallery_view_list
 import com.drdisagree.teledrive.resources.gallery_title
 import com.drdisagree.teledrive.resources.nav_gallery
 import com.drdisagree.teledrive.domain.model.MediaAlbum

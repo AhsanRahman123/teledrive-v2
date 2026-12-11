@@ -161,7 +161,11 @@ class ShellLayoutRenderTest {
             onNodeWithText("Pictures").assertIsDisplayed()
             onNodeWithText("Downloads").assertIsDisplayed()
             onNodeWithText("annual-report.pdf").assertIsDisplayed()
-            // Status bar: 1 folder + 1 file.
+            // Status bar: 1 folder + 1 file. The count is published
+            // from the paging/folder flows, so wait for it to land.
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("2 items").fetchSemanticsNodes().isNotEmpty()
+            }
             onNodeWithText("2 items").assertIsDisplayed()
         }
 

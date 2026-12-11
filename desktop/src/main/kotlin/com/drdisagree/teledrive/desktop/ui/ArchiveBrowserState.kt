@@ -171,7 +171,9 @@ class ArchiveBrowserState(
     var layout by mutableStateOf(ViewMode.LIST)
         private set
 
-    fun setLayout(value: ViewMode) {
+    // Named update*, not set*: a setLayout/setSelection function has
+    // the same JVM signature as the layout/selection property setter.
+    fun updateLayout(value: ViewMode) {
         layout = value
     }
 
@@ -451,7 +453,7 @@ class ArchiveBrowserState(
     }
 
     /** Rubber-band / range selection writes the whole set at once. */
-    fun setSelection(paths: Set<String>) {
+    fun updateSelection(paths: Set<String>) {
         selection = paths
     }
 

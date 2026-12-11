@@ -654,7 +654,7 @@ private fun ArchiveLayoutToggle(state: ArchiveBrowserState) {
         val (icon, label) = iconAndLabel
         TooltipIconButton(
             tooltip = stringResource(label),
-            onClick = { state.setLayout(mode) }
+            onClick = { state.updateLayout(mode) }
         ) {
             Icon(
                 imageVector = icon,
@@ -695,7 +695,7 @@ private fun ArchiveRowsBody(
     val archiveScope = rememberCoroutineScope()
     val anchor = rememberSelectionAnchor()
     val bandSelection = rememberLocalBandSelection(state.selection) {
-        state.setSelection(it)
+        state.updateSelection(it)
     }
 
     fun rowPaths(indices: Collection<Int>): Set<String> =

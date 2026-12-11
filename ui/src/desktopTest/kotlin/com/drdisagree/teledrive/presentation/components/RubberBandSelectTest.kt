@@ -2,11 +2,13 @@ package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,6 +24,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
+import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -155,7 +159,9 @@ class RubberBandPointerTest {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(3),
-                modifier = Modifier.size(330.dp, 330.dp).testTag("grid").then(band)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.size(320.dp, 320.dp).testTag("grid").then(band)
             ) {
                 items(9) { index ->
                     Box(
@@ -166,19 +172,19 @@ class RubberBandPointerTest {
                 }
             }
         }
-        // Press in the gap below/right area is hard to hit precisely;
-        // press on empty space under the grid content is not available,
-        // so start in the 10dp gap between tiles (x=105) and drag over
-        // the first two rows, then retreat to one row.
+        // Start in the real 10dp gap between tiles (x=105; without
+        // spacedBy the cells are 110dp wide with no gap and the band
+        // overlaps every tile) and drag over the first two rows,
+        // then retreat to one row.
         rule.onNodeWithTag("grid").performMouseInput {
             moveTo(Offset(105f, 50f))
             press()
-            moveTo(Offset(320f, 220f))
+            moveTo(Offset(315f, 215f))
         }
         rule.waitForIdle()
         assertEquals(setOf(1, 2, 4, 5), selected)
         rule.onNodeWithTag("grid").performMouseInput {
-            moveTo(Offset(320f, 90f))
+            moveTo(Offset(315f, 90f))
         }
         rule.waitForIdle()
         assertEquals(setOf(1, 2), selected)
@@ -191,16 +197,29 @@ class RubberBandPointerTest {
     fun `ctrl click toggles off again - two way door`() {
         var selected by mutableStateOf<Set<Int>>(emptySet())
         rule.setContent {
-            Box(
-                Modifier.size(100.dp).testTag("row")
-                    .selectionClick(
-                        onToggle = {
-                            selected = if (0 in selected) selected - 0 else selected + 0
-                        },
-                        onRange = {}
-                    )
-                    .clickable {}
-            )
+            // selectionClick reads the platform capabilities the app
+            // shell provides (desktop: no touch selection action bar).
+            CompositionLocalProvider(
+                LocalPlatformCapabilities provides object : PlatformCapabilities {
+                    override val supportsAutoBackup = false
+                    override val requiresPermissions = false
+                    override val supportsPullToRefresh = false
+                    override val supportsAppLock = false
+                    override val supportsScreenCaptureBlocking = false
+                    override val supportsDynamicColor = false
+                }
+            ) {
+                Box(
+                    Modifier.size(100.dp).testTag("row")
+                        .selectionClick(
+                            onToggle = {
+                                selected = if (0 in selected) selected - 0 else selected + 0
+                            },
+                            onRange = {}
+                        )
+                        .clickable {}
+                )
+            }
         }
         // Plain click does not toggle via selectionClick.
         rule.onNodeWithTag("row").performMouseInput {
@@ -258,7 +277,9 @@ class RubberBandPointerTest {
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Fixed(3),
-                modifier = Modifier.size(330.dp, 330.dp).testTag("grid").then(band)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.size(320.dp, 320.dp).testTag("grid").then(band)
             ) {
                 items(9) { index ->
                     Box(

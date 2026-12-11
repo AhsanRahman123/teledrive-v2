@@ -102,13 +102,25 @@ class ItemDragState {
         refreshHover()
     }
 
-    /** Ends the drag, delivering the payload to the hovered target if any. */
+    /**
+     * Ends the drag, delivering the payload to the hovered target if
+     * any. Targets read [operation] inside their drop callback, so
+     * the operation held at release must survive until delivery is
+     * done; it resets afterwards (unless delivery started a new drag).
+     */
     fun drop() {
         val current = payload
         val target = hoverTargetId?.let { targets[it] }
-        clear()
-        if (current != null && target != null) {
-            target.onDrop(current)
+        payload = null
+        hoverTargetId = null
+        try {
+            if (current != null && target != null) {
+                target.onDrop(current)
+            }
+        } finally {
+            if (payload == null) {
+                operation = DragOperation.MOVE
+            }
         }
     }
 

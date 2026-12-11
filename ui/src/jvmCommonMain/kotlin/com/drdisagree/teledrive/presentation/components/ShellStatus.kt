@@ -15,8 +15,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * items it holds and, while a selection exists, how much is
  * selected (Arke status bar: count + selection size). Screens
  * publish; the shell renders. In split view each pane publishes
- * under its own owner and the bar follows the most recent publisher
- * — the pane the user last touched.
+ * and the bar follows the most recent publisher — the pane the
+ * user last touched.
  */
 data class ShellStatus(
     val itemCount: Int,
@@ -27,32 +27,49 @@ data class ShellStatus(
 )
 
 class ShellStatusState {
-    private val byOwner = mutableStateMapOf<String, ShellStatus>()
-    var latestOwner by mutableStateOf<String?>(null)
-        private set
+    // Keyed by publisher instance, not by owner name: two composed
+    // instances can share an owner (both split panes on the root
+    // folder, or the outgoing and incoming screens of a navigation
+    // transition), and disposing one must never clear the other's
+    // status — the survivor would not recompose to republish, and
+    // the bar would go blank over a populated place.
+    private val byPublisher = mutableStateMapOf<Any, ShellStatus>()
+    private val publishOrder = mutableListOf<Any>()
+    private var latestPublisher by mutableStateOf<Any?>(null)
 
     val current: ShellStatus?
-        get() = latestOwner?.let { byOwner[it] } ?: byOwner.values.lastOrNull()
+        get() = latestPublisher?.let { byPublisher[it] }
+            ?: byPublisher.values.lastOrNull()
 
-    fun publish(owner: String, status: ShellStatus) {
-        byOwner[owner] = status
-        latestOwner = owner
+    fun publish(publisher: Any, status: ShellStatus) {
+        byPublisher[publisher] = status
+        publishOrder.remove(publisher)
+        publishOrder.add(publisher)
+        latestPublisher = publisher
     }
 
-    fun clear(owner: String) {
-        byOwner.remove(owner)
-        if (latestOwner == owner) latestOwner = byOwner.keys.lastOrNull()
+    fun clear(publisher: Any) {
+        byPublisher.remove(publisher)
+        publishOrder.remove(publisher)
+        if (latestPublisher == publisher) {
+            latestPublisher = publishOrder.lastOrNull()
+        }
     }
 }
 
 val LocalShellStatusState = staticCompositionLocalOf<ShellStatusState?> { null }
 
-/** Publishes this screen's counts to the shell status bar while composed. */
+/**
+ * Publishes this screen's counts to the shell status bar while
+ * composed. [owner] names the place for readability; the entry is
+ * keyed by this composition instance (see [ShellStatusState]).
+ */
 @Composable
 fun PublishShellStatus(owner: String, status: ShellStatus) {
     val state = LocalShellStatusState.current ?: return
-    SideEffect { state.publish(owner, status) }
-    DisposableEffect(state, owner) {
-        onDispose { state.clear(owner) }
+    val publisher = remember { Any() }
+    SideEffect { state.publish(publisher, status) }
+    DisposableEffect(state, publisher) {
+        onDispose { state.clear(publisher) }
     }
 }
