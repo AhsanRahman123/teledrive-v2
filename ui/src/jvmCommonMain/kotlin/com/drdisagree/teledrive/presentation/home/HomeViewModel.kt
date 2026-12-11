@@ -313,6 +313,13 @@ class HomeViewModel(
         viewModelScope.launch { fileRepository.setFolderFavorite(folderId, true) }
     }
 
+    /** Download the Recent selection made on Home. */
+    fun downloadFiles(fileIds: List<String>) {
+        viewModelScope.launch {
+            fileIds.forEach { transferRepository.enqueueDownload(it) }
+        }
+    }
+
     val sections: StateFlow<HomeSections> = settingsRepository.preferences
         .map(HomeSections::of)
         .distinctUntilChanged()

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -57,6 +59,11 @@ import com.drdisagree.teledrive.domain.repository.StorageExplorerRepository
 import com.drdisagree.teledrive.domain.repository.StorageExplorerSnapshot
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
+import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.rememberListSelection
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_cancel
@@ -109,6 +116,7 @@ import com.drdisagree.teledrive.resources.settings_tools_search_storage
 import com.drdisagree.teledrive.resources.settings_tools_select_matching
 import com.drdisagree.teledrive.resources.settings_tools_select_visible
 import com.drdisagree.teledrive.resources.settings_tools_selected_count
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.settings_tools_sort
 import com.drdisagree.teledrive.resources.settings_tools_sort_largest
 import com.drdisagree.teledrive.resources.settings_tools_sort_name_asc
@@ -430,6 +438,12 @@ fun CacheManagerSection() {
                 OutlinedButton(onClick = { confirmRemove = true }) {
                     Text(stringResource(Res.string.settings_tools_remove_selected))
                 }
+                TextButton(onClick = {
+                    val all = entries.map { it.path }.toSet()
+                    selected = invertSelection(selected.intersect(all), all)
+                }) {
+                    Text(stringResource(Res.string.files_invert_selection))
+                }
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
@@ -459,7 +473,29 @@ fun CacheManagerSection() {
         if (loading && entries.isEmpty() && folders.isEmpty()) {
             ToolLoading()
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            val entryStart = (if (folders.isNotEmpty()) 1 + folders.size else 0) + 1 +
+                if (entries.isEmpty()) 1 else 0
+            val listState = rememberLazyListState()
+            val listSelection = rememberListSelection(
+                listState = listState,
+                selected = selected,
+                onChange = { selected = it },
+                idAt = { index -> entries.getOrNull(index - entryStart)?.path },
+                allIds = { entries.map { it.path }.toSet() }
+            )
+            val keyboard = rememberKeyboardCollection(listState) {
+                entries.getOrNull(it - entryStart) != null
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .keyboardCollection(
+                        keyboard,
+                        entryStart + entries.size + 2,
+                        listSelection.shortcuts()
+                    )
+                    .then(listSelection.bandModifier)
+            ) {
                 if (folders.isNotEmpty()) {
                     item {
                         SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
@@ -513,9 +549,11 @@ fun CacheManagerSection() {
                         ToolEmpty(stringResource(Res.string.settings_tools_cache_empty))
                     }
                 }
-                items(entries, key = { it.path }) { entry ->
+                itemsIndexed(entries, key = { _, entry -> entry.path }) { index, entry ->
                     Row(
                         modifier = Modifier
+                            .keyboardCollectionItem(keyboard, entryStart + index)
+                            .then(listSelection.rowModifier(entryStart + index))
                             .fillMaxWidth()
                             .clickable {
                                 selected = if (entry.path in selected) {
@@ -742,6 +780,12 @@ fun StorageExplorerSection() {
                 OutlinedButton(onClick = { confirmDelete = true }) {
                     Text(stringResource(Res.string.settings_tools_delete_selected))
                 }
+                TextButton(onClick = {
+                    val all = visibleEntries.filter { it.canDelete }.map { it.path }.toSet()
+                    selected = invertSelection(selected.intersect(all), all)
+                }) {
+                    Text(stringResource(Res.string.files_invert_selection))
+                }
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
@@ -758,7 +802,34 @@ fun StorageExplorerSection() {
         if (loading && current == null) {
             ToolLoading()
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            val entryStart = 1 + current?.roots.orEmpty().size + 1 +
+                if (visibleEntries.isEmpty()) 1 else 0
+            val listState = rememberLazyListState()
+            val listSelection = rememberListSelection(
+                listState = listState,
+                selected = selected,
+                onChange = { selected = it },
+                idAt = { index ->
+                    visibleEntries.getOrNull(index - entryStart)
+                        ?.takeIf { it.canDelete }?.path
+                },
+                allIds = {
+                    visibleEntries.filter { it.canDelete }.map { it.path }.toSet()
+                }
+            )
+            val keyboard = rememberKeyboardCollection(listState) {
+                visibleEntries.getOrNull(it - entryStart)?.canDelete == true
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .keyboardCollection(
+                        keyboard,
+                        entryStart + visibleEntries.size + 1,
+                        listSelection.shortcuts()
+                    )
+                    .then(listSelection.bandModifier)
+            ) {
                 item {
                     SettingsSectionTitle(
                         stringResource(Res.string.settings_tools_storage_locations)
@@ -817,9 +888,14 @@ fun StorageExplorerSection() {
                 if (visibleEntries.isEmpty()) {
                     item { ToolEmpty(stringResource(Res.string.settings_tools_storage_empty)) }
                 }
-                items(visibleEntries, key = { it.rootId + "|" + it.path }) { entry ->
+                itemsIndexed(
+                    visibleEntries,
+                    key = { _, entry -> entry.rootId + "|" + entry.path }
+                ) { index, entry ->
                     Row(
                         modifier = Modifier
+                            .keyboardCollectionItem(keyboard, entryStart + index)
+                            .then(listSelection.rowModifier(entryStart + index))
                             .fillMaxWidth()
                             .clickable { infoPath = entry.path }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -964,6 +1040,12 @@ fun LocalCopiesSection() {
                 OutlinedButton(onClick = { confirmFree = true }) {
                     Text(stringResource(Res.string.settings_tools_free_selected))
                 }
+                TextButton(onClick = {
+                    val all = visible.map { it.id }.toSet()
+                    selected = invertSelection(selected.intersect(all), all)
+                }) {
+                    Text(stringResource(Res.string.files_invert_selection))
+                }
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
@@ -972,12 +1054,32 @@ fun LocalCopiesSection() {
         if (visible.isEmpty()) {
             ToolEmpty(stringResource(Res.string.settings_tools_local_empty))
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(visible, key = { it.id }) { file ->
+            val listState = rememberLazyListState()
+            val listSelection = rememberListSelection(
+                listState = listState,
+                selected = selected,
+                onChange = { selected = it },
+                idAt = { index -> visible.getOrNull(index)?.id },
+                allIds = { visible.map { it.id }.toSet() }
+            )
+            val keyboard = rememberKeyboardCollection(listState)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .keyboardCollection(
+                        keyboard,
+                        visible.size + 1,
+                        listSelection.shortcuts()
+                    )
+                    .then(listSelection.bandModifier)
+            ) {
+                itemsIndexed(visible, key = { _, file -> file.id }) { index, file ->
                     val path = file.localPath.orEmpty()
                     val exists = remember(path) { File(path).exists() }
                     Row(
                         modifier = Modifier
+                            .keyboardCollectionItem(keyboard, index)
+                            .then(listSelection.rowModifier(index))
                             .fillMaxWidth()
                             .clickable {
                                 selected = if (file.id in selected) {

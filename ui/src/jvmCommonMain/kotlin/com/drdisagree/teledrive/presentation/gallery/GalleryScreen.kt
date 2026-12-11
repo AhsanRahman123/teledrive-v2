@@ -104,6 +104,7 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.ButtonGroupDefaults
@@ -156,6 +157,7 @@ import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.date_days_ago
@@ -748,6 +750,13 @@ fun GalleryScreen(
                                 }
                             }
                         )
+                        add(
+                            PaneAction(
+                                label = stringResource(Res.string.files_invert_selection),
+                                icon = Icons.Filled.SwapHoriz,
+                                onClick = viewModel::invertSelection
+                            )
+                        )
                         if (state.selection.isNotEmpty()) {
                             add(
                                 PaneAction(
@@ -1122,7 +1131,17 @@ fun GalleryScreen(
                 onRange = { range ->
                     viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
                 },
-                onEnd = viewModel::endRangeSelection
+                onEnd = viewModel::endRangeSelection,
+                selectionMode = selectionMode,
+                isItem = { index ->
+                    index < media.itemCount && media.peek(index) is GalleryListItem.Media
+                },
+                onBandStart = viewModel::startBandSelection,
+                onBandHits = { hits ->
+                    viewModel.extendRangeSelection(hits.mapNotNull(mediaIdAt))
+                },
+                onBandEnd = viewModel::endRangeSelection,
+                onEmptyClick = viewModel::clearSelection
             )
             val gridDragSelect = rememberDragSelect(
                 gridState = mediaGridState,
@@ -1130,7 +1149,17 @@ fun GalleryScreen(
                 onRange = { range ->
                     viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
                 },
-                onEnd = viewModel::endRangeSelection
+                onEnd = viewModel::endRangeSelection,
+                selectionMode = selectionMode,
+                isItem = { index ->
+                    index < media.itemCount && media.peek(index) is GalleryListItem.Media
+                },
+                onBandStart = viewModel::startBandSelection,
+                onBandHits = { hits ->
+                    viewModel.extendRangeSelection(hits.mapNotNull(mediaIdAt))
+                },
+                onBandEnd = viewModel::endRangeSelection,
+                onEmptyClick = viewModel::clearSelection
             )
             val isMedia: (Int) -> Boolean = { index ->
                 index < media.itemCount && media.peek(index) is GalleryListItem.Media
@@ -1185,7 +1214,11 @@ fun GalleryScreen(
                 onUndo = viewModel::undo,
                 onRedo = viewModel::redo,
                 onBack = onBack,
-                onClear = if (selectionMode) viewModel::clearSelection else null
+                onClear = if (selectionMode) viewModel::clearSelection else null,
+                onExtendSelection = { range, reset ->
+                    if (reset) viewModel.startRangeSelection()
+                    viewModel.extendRangeSelection(range.mapNotNull(mediaIdAt))
+                }
             )
             RefreshableContent(
                 isRefreshing = refreshing,

@@ -1593,11 +1593,10 @@ private fun FilesContent(
     }
     val selectIfNone: (Int) -> Unit = { index -> if (!selectionMode) toggleAt(index) }
     val selectionAnchor = rememberSelectionAnchor()
-    val selectRange: (IntRange) -> Unit = { range ->
-        viewModel.startRangeSelection()
+    val idsAt: (Collection<Int>) -> Pair<List<String>, List<String>> = { indices ->
         val folderIds = mutableListOf<String>()
         val fileIds = mutableListOf<String>()
-        for (index in range) {
+        for (index in indices) {
             if (index < state.folders.size) {
                 folderIds += state.folders[index].id
             } else {
@@ -1607,6 +1606,11 @@ private fun FilesContent(
                 }
             }
         }
+        fileIds to folderIds
+    }
+    val selectRange: (IntRange) -> Unit = { range ->
+        viewModel.startRangeSelection()
+        val (fileIds, folderIds) = idsAt(range.toList())
         viewModel.extendRangeSelection(fileIds, folderIds)
         viewModel.endRangeSelection()
     }
@@ -1678,27 +1682,31 @@ private fun FilesContent(
         onPaste = viewModel::paste,
         onNewFolder = onNewFolder,
         onBack = onBack,
-        onClear = if (selectionMode) viewModel::clearSelection else null
+        onClear = if (selectionMode) viewModel::clearSelection else null,
+        onExtendSelection = { range, reset ->
+            if (reset) viewModel.startRangeSelection()
+            val (fileIds, folderIds) = idsAt(range.toList())
+            viewModel.extendRangeSelection(fileIds, folderIds)
+        }
     )
     val dragSelect = rememberDragSelect(
         gridState = gridState,
         onStart = viewModel::startRangeSelection,
         onRange = { range ->
-            val folderIds = mutableListOf<String>()
-            val fileIds = mutableListOf<String>()
-            for (index in range) {
-                if (index < state.folders.size) {
-                    folderIds += state.folders[index].id
-                } else {
-                    val fileIndex = index - state.folders.size
-                    if (fileIndex < files.itemCount) {
-                        files.peek(fileIndex)?.let { fileIds += it.id }
-                    }
-                }
-            }
+            val (fileIds, folderIds) = idsAt(range.toList())
             viewModel.extendRangeSelection(fileIds, folderIds)
         },
-        onEnd = viewModel::endRangeSelection
+        onEnd = viewModel::endRangeSelection,
+        selectionMode = selectionMode,
+        // Plain drag on an item is drag-to-tab; Ctrl+drag bands.
+        itemDragEnabled = LocalItemDragState.current != null,
+        onBandStart = viewModel::startBandSelection,
+        onBandHits = { hits ->
+            val (fileIds, folderIds) = idsAt(hits)
+            viewModel.extendRangeSelection(fileIds, folderIds)
+        },
+        onBandEnd = viewModel::endRangeSelection,
+        onEmptyClick = viewModel::clearSelection
     )
     // Drag onto a tab / rail destination to move (audit item 54):
     // dragging a selected item carries the whole selection, dragging

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -101,6 +102,20 @@ import java.text.DateFormat
 import java.util.Date
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.BandSelectMode
+import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
+import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.rememberLocalBandSelection
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
+import com.drdisagree.teledrive.resources.Res as UiRes
+import com.drdisagree.teledrive.resources.common_deselect_all
+import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.files_invert_selection
 
 /**
  * The archive as a virtual folder (spec §9.1): navigate inside it, open
@@ -218,17 +233,92 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
+                val rows = state.rows()
+                val listState = rememberLazyListState()
+                val bandSelection = rememberLocalBandSelection(state.selection) {
+                    state.setSelection(it)
+                }
+                val selectionAnchor = rememberSelectionAnchor()
+                val pathAt: (Int) -> String? = { index ->
+                    (rows.getOrNull(index) as? ArchiveRow.Entry)?.info?.path
+                }
+                val toggleAt: (Int) -> Unit = { index ->
+                    pathAt(index)?.let(state::toggleSelection)
+                }
+                val keyboard = rememberKeyboardCollection(listState) { pathAt(it) != null }
+                val dragSelect = rememberDragSelect(
+                    listState = listState,
+                    onStart = { bandSelection.start(BandSelectMode.ADD) },
+                    onRange = { range ->
+                        bandSelection.hits(range.mapNotNull(pathAt).toSet())
+                    },
+                    onEnd = bandSelection::end,
+                    selectionMode = state.selection.isNotEmpty(),
+                    isItem = { pathAt(it) != null },
+                    onBandStart = bandSelection::start,
+                    onBandHits = { hits ->
+                        bandSelection.hits(hits.mapNotNull(pathAt).toSet())
+                    },
+                    onBandEnd = bandSelection::end,
+                    onEmptyClick = state::clearSelection
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            UiRes.string.common_selection_count, state.selection.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = state::selectAllVisible) {
+                        Text(stringResource(UiRes.string.common_select_all))
+                    }
+                    TextButton(onClick = state::invertSelection) {
+                        Text(stringResource(UiRes.string.files_invert_selection))
+                    }
+                    TextButton(
+                        onClick = state::clearSelection,
+                        enabled = state.selection.isNotEmpty()
+                    ) {
+                        Text(stringResource(UiRes.string.common_deselect_all))
+                    }
+                }
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .keyboardCollection(
+                            keyboard,
+                            rows.size,
+                            CollectionShortcuts(
+                                onToggleSelect = toggleAt,
+                                onSelectAll = state::selectAllVisible,
+                                onClear = if (state.selection.isNotEmpty()) {
+                                    state::clearSelection
+                                } else {
+                                    null
+                                },
+                                onExtendSelection = { range, reset ->
+                                    bandSelection.extendRange(
+                                        range.mapNotNull(pathAt).toSet(), reset
+                                    )
+                                }
+                            )
+                        )
+                        .then(dragSelect),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
                 ) {
-                    items(state.rows(), key = { row ->
-                        when (row) {
+                    items(rows.size, key = { index ->
+                        when (val row = rows[index]) {
                             is ArchiveRow.Folder -> "folder:${row.path}"
                             is ArchiveRow.Entry -> "entry:${row.info.path}"
                         }
-                    }) { row ->
-                        when (row) {
+                    }) { index ->
+                        when (val row = rows[index]) {
                             is ArchiveRow.Folder -> ArchiveFolderRow(
                                 name = row.name,
                                 onClick = { state.openFolder(row.path) }
@@ -239,6 +329,22 @@ internal fun ArchiveBrowserPane(
                                 showFullPath = state.query.isNotBlank(),
                                 selected = row.info.path in state.selection,
                                 onToggleSelection = { state.toggleSelection(row.info.path) },
+                                modifier = Modifier
+                                    .keyboardCollectionItem(keyboard, index)
+                                    .selectionClick(
+                                        onToggle = {
+                                            selectionAnchor.toggle(index, toggleAt)
+                                        },
+                                        onRange = {
+                                            selectionAnchor.range(index, toggleAt) { range ->
+                                                bandSelection.extendRange(
+                                                    range.mapNotNull(pathAt).toSet(),
+                                                    reset = true
+                                                )
+                                                bandSelection.end()
+                                            }
+                                        }
+                                    ),
                                 onOpen = {
                                     state.openEntry(row.info) { file ->
                                         onOpenEntryFile(row.info, file)
@@ -487,10 +593,12 @@ private fun ArchiveEntryRow(
     selected: Boolean,
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
-    onExtract: () -> Unit
+    onExtract: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
+        modifier = modifier.fillMaxWidth()
+            .clickable(onClick = onOpen)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

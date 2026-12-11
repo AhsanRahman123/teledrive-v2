@@ -1,7 +1,6 @@
 package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -17,6 +16,10 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
@@ -152,17 +155,29 @@ fun Modifier.itemDragSource(
             }
             .pointerInput(state) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(
-                        requireUnconsumed = false,
-                        pass = PointerEventPass.Initial
-                    )
-                    if (down.type != PointerType.Mouse) return@awaitEachGesture
+                    // Ctrl/Shift+drag is rubber-band selection, never
+                    // item-drag; the modifiers are only on the press
+                    // event, so wait for the press itself.
+                    var down: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                    var modified = false
+                    while (down == null) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type != PointerEventType.Press) continue
+                        down = event.changes.firstOrNull { it.pressed } ?: continue
+                        modified = event.keyboardModifiers.isCtrlPressed ||
+                            event.keyboardModifiers.isMetaPressed ||
+                            event.keyboardModifiers.isShiftPressed
+                    }
+                    val press = down ?: return@awaitEachGesture
+                    if (press.type != PointerType.Mouse || modified) {
+                        return@awaitEachGesture
+                    }
                     var dragging = false
                     var total = Offset.Zero
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes
-                            .firstOrNull { it.id == down.id } ?: break
+                            .firstOrNull { it.id == press.id } ?: break
                         if (!change.pressed) {
                             if (dragging) state.drop()
                             break

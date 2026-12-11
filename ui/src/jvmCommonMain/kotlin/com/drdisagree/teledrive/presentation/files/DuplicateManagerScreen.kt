@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,7 +53,11 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
 import com.drdisagree.teledrive.presentation.components.DesktopScrollEdgeControls
-import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
+import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.rememberListSelection
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -86,7 +91,6 @@ fun DuplicateManagerScreen(
     var queueSearch by remember(folderId) { mutableStateOf("") }
     var queueSort by remember(folderId) { mutableStateOf(DuplicateFileSort.OLDEST_FIRST) }
     var showQueueSortMenu by remember { mutableStateOf(false) }
-    var queueSelectionBase by remember(folderId) { mutableStateOf(emptySet<String>()) }
     val queueListState = rememberLazyListState()
     var search by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf(DuplicateTypeFilter.ALL) }
@@ -237,17 +241,15 @@ fun DuplicateManagerScreen(
         selectedQueueIds = emptySet()
         queueListState.scrollToItem(0)
     }
-    // v2's drag-select has no isSelected/deselect mode; dragging adds to the
-    // selection that existed when the drag started.
-    val queueDragSelect = rememberDragSelect(
+    // Rubber band / Ctrl+drag / Shift+arrow, same rules as Files.
+    val queueSelection = rememberListSelection(
         listState = queueListState,
-        onStart = { queueSelectionBase = selectedQueueIds },
-        onRange = { range ->
-            val ids = range.mapNotNull { sortedQueue.getOrNull(it)?.file?.id }.toSet()
-            selectedQueueIds = queueSelectionBase + ids
-        },
-        onEnd = { queueSelectionBase = emptySet() }
+        selected = selectedQueueIds,
+        onChange = { selectedQueueIds = it },
+        idAt = { index -> sortedQueue.getOrNull(index)?.file?.id },
+        allIds = { sortedQueue.map { it.file.id }.toSet() }
     )
+    val queueKeyboard = rememberKeyboardCollection(queueListState)
     val individuallyPausedCount = state.queue.count { it.status == DuplicateScanStatus.PAUSED }
     val pendingQueueCount = state.waitingCount + state.generatingCount + individuallyPausedCount
     val activeQueueCount = state.waitingCount + state.generatingCount
@@ -527,6 +529,15 @@ fun DuplicateManagerScreen(
                         onClick = { selectedQueueIds = sortedQueue.map { it.file.id }.toSet() }
                     ) { Text("Select visible") }
                     TextButton(
+                        enabled = sortedQueue.isNotEmpty(),
+                        onClick = {
+                            val all = sortedQueue.map { it.file.id }.toSet()
+                            selectedQueueIds = invertSelection(
+                                selectedQueueIds.intersect(all), all
+                            )
+                        }
+                    ) { Text("Invert") }
+                    TextButton(
                         enabled = selectedQueueIds.isNotEmpty(),
                         onClick = { selectedQueueIds = emptySet() }
                     ) { Text("Clear") }
@@ -578,13 +589,36 @@ fun DuplicateManagerScreen(
                     LazyColumn(
                         state = queueListState,
                         modifier = Modifier.fillMaxSize().then(
-                            if (showCheckedQueue) Modifier else queueDragSelect
+                            if (showCheckedQueue) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .keyboardCollection(
+                                        queueKeyboard,
+                                        sortedQueue.size,
+                                        queueSelection.shortcuts()
+                                    )
+                                    .then(queueSelection.bandModifier)
+                            }
                         ),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(sortedQueue, key = { it.file.id }) { item ->
+                        itemsIndexed(
+                            sortedQueue,
+                            key = { _, item -> item.file.id }
+                        ) { index, item ->
                             Surface(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .then(
+                                        if (showCheckedQueue) {
+                                            Modifier
+                                        } else {
+                                            Modifier
+                                                .keyboardCollectionItem(queueKeyboard, index)
+                                                .then(queueSelection.rowModifier(index))
+                                        }
+                                    )
+                                    .fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow
                             ) {

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Photo
@@ -48,9 +50,15 @@ import com.drdisagree.teledrive.domain.repository.ThumbnailQueueItem
 import com.drdisagree.teledrive.domain.repository.ThumbnailTargetType
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
+import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.rememberListSelection
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_clear_selection
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.common_drive_root
 import com.drdisagree.teledrive.resources.common_pause
 import com.drdisagree.teledrive.resources.common_refresh
@@ -466,6 +474,12 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 OutlinedButton(onClick = { confirmRemoveSelected = true }) {
                     Text(stringResource(Res.string.settings_tools_thumb_delete_selected))
                 }
+                TextButton(onClick = {
+                    val all = files.map { it.fileId }.toSet()
+                    selected = invertSelection(selected.intersect(all), all)
+                }) {
+                    Text(stringResource(Res.string.files_invert_selection))
+                }
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
@@ -486,7 +500,29 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
         if (loading && files.isEmpty() && folders.isEmpty()) {
             ToolLoading()
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            val fileStart = (if (folders.isNotEmpty()) 1 + folders.size else 0) +
+                if (files.isEmpty()) 1 else 0
+            val listState = rememberLazyListState()
+            val listSelection = rememberListSelection(
+                listState = listState,
+                selected = selected,
+                onChange = { selected = it },
+                idAt = { index -> files.getOrNull(index - fileStart)?.fileId },
+                allIds = { files.map { it.fileId }.toSet() }
+            )
+            val keyboard = rememberKeyboardCollection(listState) {
+                files.getOrNull(it - fileStart) != null
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .keyboardCollection(
+                        keyboard,
+                        fileStart + files.size + 2,
+                        listSelection.shortcuts()
+                    )
+                    .then(listSelection.bandModifier)
+            ) {
                 if (folders.isNotEmpty()) {
                     item {
                         SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
@@ -538,9 +574,11 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 if (files.isEmpty()) {
                     item { ToolEmpty(stringResource(Res.string.settings_tools_thumb_empty)) }
                 }
-                items(files, key = { it.fileId }) { file ->
+                itemsIndexed(files, key = { _, file -> file.fileId }) { index, file ->
                     Row(
                         modifier = Modifier
+                            .keyboardCollectionItem(keyboard, fileStart + index)
+                            .then(listSelection.rowModifier(fileStart + index))
                             .fillMaxWidth()
                             .clickable {
                                 selected = if (file.fileId in selected) {
@@ -790,6 +828,12 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                         reload()
                     }
                 }) { Text(stringResource(Res.string.settings_tools_queue_cancel_selected)) }
+                TextButton(onClick = {
+                    val all = queueItems.map { it.fileId }.toSet()
+                    selected = invertSelection(selected.intersect(all), all)
+                }) {
+                    Text(stringResource(Res.string.files_invert_selection))
+                }
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
@@ -810,10 +854,30 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
         } else if (queueItems.isEmpty()) {
             ToolEmpty(stringResource(Res.string.settings_tools_queue_empty))
         } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(queueItems, key = { it.fileId }) { item ->
+            val listState = rememberLazyListState()
+            val listSelection = rememberListSelection(
+                listState = listState,
+                selected = selected,
+                onChange = { selected = it },
+                idAt = { index -> queueItems.getOrNull(index)?.fileId },
+                allIds = { queueItems.map { it.fileId }.toSet() }
+            )
+            val keyboard = rememberKeyboardCollection(listState)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize()
+                    .keyboardCollection(
+                        keyboard,
+                        queueItems.size + 2,
+                        listSelection.shortcuts()
+                    )
+                    .then(listSelection.bandModifier)
+            ) {
+                itemsIndexed(queueItems, key = { _, item -> item.fileId }) { index, item ->
                     Row(
                         modifier = Modifier
+                            .keyboardCollectionItem(keyboard, index)
+                            .then(listSelection.rowModifier(index))
                             .fillMaxWidth()
                             .clickable {
                                 selected = if (item.fileId in selected) {

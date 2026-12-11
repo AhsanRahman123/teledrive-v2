@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -133,6 +134,7 @@ import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.files_view_grid
@@ -388,6 +390,13 @@ fun CollectionScreen(
                                     }
                                 }
                             )
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.files_invert_selection),
+                                    icon = Icons.Filled.SwapHoriz,
+                                    onClick = viewModel::invertSelection
+                                )
+                            )
                             if (selectionCount > 0 &&
                                 viewModel.type.category == null
                             ) {
@@ -476,25 +485,37 @@ fun CollectionScreen(
         // A subtype filter narrows to files of that kind; folders
         // would only be noise while it is on.
         val visibleFolders = if (subtype == null) folders else emptyList()
+        val idsAt: (Collection<Int>) -> Pair<List<String>, List<String>> = { indices ->
+            val folderIds = mutableListOf<String>()
+            val fileIds = mutableListOf<String>()
+            for (index in indices) {
+                if (index < visibleFolders.size) {
+                    folderIds += visibleFolders[index].id
+                } else {
+                    val fileIndex = index - visibleFolders.size
+                    if (fileIndex < files.itemCount) {
+                        files.peek(fileIndex)?.let { fileIds += it.id }
+                    }
+                }
+            }
+            fileIds to folderIds
+        }
         val dragSelect = rememberDragSelect(
             listState = listState,
             onStart = viewModel::startRangeSelection,
             onRange = { range ->
-                val folderIds = mutableListOf<String>()
-                val fileIds = mutableListOf<String>()
-                for (index in range) {
-                    if (index < visibleFolders.size) {
-                        folderIds += visibleFolders[index].id
-                    } else {
-                        val fileIndex = index - visibleFolders.size
-                        if (fileIndex < files.itemCount) {
-                            files.peek(fileIndex)?.let { fileIds += it.id }
-                        }
-                    }
-                }
+                val (fileIds, folderIds) = idsAt(range.toList())
                 viewModel.extendRangeSelection(fileIds, folderIds)
             },
-            onEnd = viewModel::endRangeSelection
+            onEnd = viewModel::endRangeSelection,
+            selectionMode = selectionMode,
+            onBandStart = viewModel::startBandSelection,
+            onBandHits = { hits ->
+                val (fileIds, folderIds) = idsAt(hits)
+                viewModel.extendRangeSelection(fileIds, folderIds)
+            },
+            onBandEnd = viewModel::endRangeSelection,
+            onEmptyClick = viewModel::clearSelection
         )
         val keyboard = rememberKeyboardCollection(listState)
         val gridKeyboard = rememberKeyboardCollection(gridState, viewState.gridSize.coerceIn(2, 8))
@@ -502,21 +523,18 @@ fun CollectionScreen(
             gridState = gridState,
             onStart = viewModel::startRangeSelection,
             onRange = { range ->
-                val folderIds = mutableListOf<String>()
-                val fileIds = mutableListOf<String>()
-                for (index in range) {
-                    if (index < visibleFolders.size) {
-                        folderIds += visibleFolders[index].id
-                    } else {
-                        val fileIndex = index - visibleFolders.size
-                        if (fileIndex < files.itemCount) {
-                            files.peek(fileIndex)?.let { fileIds += it.id }
-                        }
-                    }
-                }
+                val (fileIds, folderIds) = idsAt(range.toList())
                 viewModel.extendRangeSelection(fileIds, folderIds)
             },
-            onEnd = viewModel::endRangeSelection
+            onEnd = viewModel::endRangeSelection,
+            selectionMode = selectionMode,
+            onBandStart = viewModel::startBandSelection,
+            onBandHits = { hits ->
+                val (fileIds, folderIds) = idsAt(hits)
+                viewModel.extendRangeSelection(fileIds, folderIds)
+            },
+            onBandEnd = viewModel::endRangeSelection,
+            onEmptyClick = viewModel::clearSelection
         )
         val toggleAt: (Int) -> Unit = { index ->
             if (index < visibleFolders.size) {
@@ -528,18 +546,7 @@ fun CollectionScreen(
         val selectionAnchor = rememberSelectionAnchor()
         val selectRange: (IntRange) -> Unit = { range ->
             viewModel.startRangeSelection()
-            val folderIds = mutableListOf<String>()
-            val fileIds = mutableListOf<String>()
-            for (index in range) {
-                if (index < visibleFolders.size) {
-                    folderIds += visibleFolders[index].id
-                } else {
-                    val fileIndex = index - visibleFolders.size
-                    if (fileIndex < files.itemCount) {
-                        files.peek(fileIndex)?.let { fileIds += it.id }
-                    }
-                }
-            }
+            val (fileIds, folderIds) = idsAt(range.toList())
             viewModel.extendRangeSelection(fileIds, folderIds)
             viewModel.endRangeSelection()
         }
@@ -582,7 +589,12 @@ fun CollectionScreen(
             onUndo = viewModel::undo,
             onRedo = viewModel::redo,
             onBack = onBack,
-            onClear = if (selectionMode) viewModel::clearSelection else null
+            onClear = if (selectionMode) viewModel::clearSelection else null,
+            onExtendSelection = { range, reset ->
+                if (reset) viewModel.startRangeSelection()
+                val (fileIds, folderIds) = idsAt(range.toList())
+                viewModel.extendRangeSelection(fileIds, folderIds)
+            }
         )
         val itemDragState = LocalItemDragState.current
         fun Modifier.dragFromCollection(

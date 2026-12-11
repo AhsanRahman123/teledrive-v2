@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +105,7 @@ import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.files_sort_ascending
 import com.drdisagree.teledrive.resources.files_sort_name
 import com.drdisagree.teledrive.resources.files_sort_date_modified
@@ -200,7 +202,13 @@ fun SearchScreen(
         listState = listState,
         onStart = viewModel::startRangeSelection,
         onRange = { range -> viewModel.extendRangeSelection(range.mapNotNull(fileIdAt)) },
-        onEnd = viewModel::endRangeSelection
+        onEnd = viewModel::endRangeSelection,
+        selectionMode = state.selectionMode,
+        isItem = { index -> fileIdAt(index) != null },
+        onBandStart = viewModel::startBandSelection,
+        onBandHits = { hits -> viewModel.extendRangeSelection(hits.mapNotNull(fileIdAt)) },
+        onBandEnd = viewModel::endRangeSelection,
+        onEmptyClick = viewModel::clearSelection
     )
     val previewAt = rememberDirectLookPreview(
         fileAt = { index -> state.results.getOrNull(index - fileStart) },
@@ -242,7 +250,11 @@ fun SearchScreen(
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
         onBack = onBack,
-        onClear = if (state.selectionMode) viewModel::clearSelection else null
+        onClear = if (state.selectionMode) viewModel::clearSelection else null,
+        onExtendSelection = { range, reset ->
+            if (reset) viewModel.startRangeSelection()
+            viewModel.extendRangeSelection(range.mapNotNull(fileIdAt))
+        }
     )
 
     Scaffold(
@@ -700,6 +712,11 @@ private fun SearchSelectionBar(
                 label = stringResource(Res.string.common_select_all),
                 icon = Icons.Filled.SelectAll,
                 onClick = viewModel::selectAll
+            ),
+            PaneAction(
+                label = stringResource(Res.string.files_invert_selection),
+                icon = Icons.Filled.SwapHoriz,
+                onClick = viewModel::invertSelection
             )
         ),
         extraOverflow = actions

@@ -301,15 +301,53 @@ class CollectionViewModel(
         }
     }
 
+    private var bandMode =
+        com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+
     fun startRangeSelection() {
+        startBandSelection(
+            com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+        )
+    }
+
+    fun startBandSelection(
+        mode: com.drdisagree.teledrive.presentation.components.BandSelectMode
+    ) {
         rangeBase = _selection.value to _folderSelection.value
+        bandMode = mode
     }
 
     fun extendRangeSelection(fileIds: List<String>, folderIds: List<String>) {
         val base = rangeBase ?: return
         _allSelected.update { false }
-        _selection.update { base.first + fileIds }
-        _folderSelection.update { base.second + folderIds }
+        _selection.update {
+            com.drdisagree.teledrive.presentation.components.combineBandSelection(
+                base.first, fileIds.toSet(), bandMode
+            )
+        }
+        _folderSelection.update {
+            com.drdisagree.teledrive.presentation.components.combineBandSelection(
+                base.second, folderIds.toSet(), bandMode
+            )
+        }
+    }
+
+    fun invertSelection() {
+        viewModelScope.launch {
+            val allFileIds = fileRepository.fileIds(specFor(_sort.value)).toSet()
+            val allFolderIds = folders.value.map { it.id }.toSet()
+            _selection.update {
+                com.drdisagree.teledrive.presentation.components.invertSelection(it, allFileIds)
+            }
+            _folderSelection.update {
+                com.drdisagree.teledrive.presentation.components.invertSelection(it, allFolderIds)
+            }
+            _allSelected.update {
+                _selection.value.size == allFileIds.size &&
+                    _folderSelection.value.size == allFolderIds.size &&
+                    (allFileIds.isNotEmpty() || allFolderIds.isNotEmpty())
+            }
+        }
     }
 
     fun endRangeSelection() {
