@@ -46,6 +46,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Test
 import org.koin.compose.KoinApplication
+import org.koin.core.context.stopKoin
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -69,6 +70,9 @@ class RailShellRenderTest {
 
     @After
     fun tearDownMain() {
+        // See ShellLayoutRenderTest: a leaked GlobalContext makes
+        // the next test class reuse this test's fakes.
+        stopKoin()
         Dispatchers.resetMain()
     }
 

@@ -81,6 +81,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import org.koin.compose.KoinApplication
+import org.koin.core.context.stopKoin
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -95,6 +96,10 @@ class FilesDestinationRenderTest {
 
     @org.junit.After
     fun tearDownMain() {
+        // See ShellLayoutRenderTest: a leaked GlobalContext makes
+        // the next test class reuse this test's fakes (this
+        // catalogue leaked into the shell test as "4 items").
+        stopKoin()
         Dispatchers.resetMain()
     }
 

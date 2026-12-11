@@ -49,6 +49,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Test
 import org.koin.compose.KoinApplication
+import org.koin.core.context.stopKoin
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -64,6 +65,14 @@ class ShellLayoutRenderTest {
 
     @After
     fun tearDownMain() {
+        // KoinApplication registers in the process-wide
+        // GlobalContext; if it is still alive when the next test
+        // class composes, that class silently reuses THIS test's
+        // fakes (CI: this shell showed FilesDestinationRenderTest's
+        // 2 folders + 2 files as "4 items"). Stop it explicitly so
+        // every test starts from its own module, whatever order
+        // the classes run in and whenever the composition disposes.
+        stopKoin()
         Dispatchers.resetMain()
     }
 
