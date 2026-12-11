@@ -157,7 +157,8 @@ fun DesktopMediaPlayer(
                 )
             },
             startIndex = startIndex,
-            modifier = modifier
+            modifier = modifier,
+            onControlsVisibilityChange = onControlsVisibilityChange
         )
         return
     }

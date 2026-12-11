@@ -51,4 +51,57 @@ class CoverArtTest {
         assertArrayEquals(bytes, store.load("song1"))
         assertFalse("saving art clears the miss marker", store.recentlyMissed("song1"))
     }
+
+    @Test
+    fun `query variants try full identity then title then album`() {
+        val meta = TrackMetadata(
+            title = "Grenade (Official Audio)", artist = "Bruno Mars",
+            album = "Doo-Wops & Hooligans"
+        )
+        val variants = CoverArtLookup.queryVariants(meta)
+        assertEquals("Bruno Mars Grenade (Official Audio)", variants.first())
+        assertTrue(variants.contains("Bruno Mars grenade"))
+        assertTrue(variants.contains("Grenade (Official Audio)"))
+        assertTrue(variants.contains("Bruno Mars Doo-Wops & Hooligans"))
+        assertEquals(variants.distinct(), variants)
+    }
+
+    @Test
+    fun `deezer candidate must validate title artist and duration`() {
+        val body = """
+            {"data":[
+              {"title":"Grenade","duration":222,
+               "artist":{"name":"Bruno Mars"},
+               "album":{"cover_xl":"https://example.com/right.jpg"}},
+              {"title":"Grenade","duration":222,
+               "artist":{"name":"Someone Else"},
+               "album":{"cover_xl":"https://example.com/wrong.jpg"}}
+            ]}
+        """.trimIndent()
+        val meta = TrackMetadata(
+            title = "Grenade", artist = "Bruno Mars", durationMs = 222_000
+        )
+        assertEquals(
+            "https://example.com/right.jpg",
+            CoverArtLookup.bestDeezerCandidate(meta, body)?.artworkUrl
+        )
+        // A wildly different length is a different cut: no cover
+        // beats a wrong cover.
+        assertNull(
+            CoverArtLookup.bestDeezerCandidate(
+                meta.copy(durationMs = 60_000), body
+            )
+        )
+    }
+
+    @Test
+    fun `miss is keyed to the searched identity and retry clears it`() {
+        val store = CoverArtStore(Files.createTempDirectory("cover-miss").toFile())
+        store.markMissed("song1", identity = "dreamer|")
+        assertTrue(store.recentlyMissed("song1", identity = "dreamer|"))
+        // Embedded tags arrived: a better identity searches again.
+        assertFalse(store.recentlyMissed("song1", identity = "dreamer|artist"))
+        store.clearMiss("song1")
+        assertFalse(store.recentlyMissed("song1", identity = "dreamer|"))
+    }
 }

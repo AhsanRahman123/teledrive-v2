@@ -18,18 +18,42 @@ object EmbeddedCoverArt {
 
     private const val MAX_HEADER_BYTES = 8 * 1024 * 1024
     private const val MAX_ART_BYTES = 16 * 1024 * 1024
+    private const val MAX_TAG_BYTES = 32L * 1024 * 1024
 
     fun extract(file: File): ByteArray? {
         if (!file.isFile || file.length() == 0L) return null
         val head = runCatching {
             file.inputStream().use { input ->
-                input.readNBytes(minOf(file.length(), MAX_HEADER_BYTES.toLong()).toInt())
+                val first = input.readNBytes(
+                    minOf(file.length(), MAX_HEADER_BYTES.toLong()).toInt()
+                )
+                // A big embedded picture makes the ID3 tag itself
+                // larger than the head cap; the APIC frame then
+                // sits past the buffer and art read as "none".
+                // Local files can afford the whole tag.
+                if (first.startsWithAscii("ID3") && first.size >= 10) {
+                    val tagSize = synchsafe(first, 6)
+                    val wanted = if (tagSize != null) {
+                        minOf(file.length(), 10L + tagSize, MAX_TAG_BYTES)
+                    } else {
+                        first.size.toLong()
+                    }
+                    if (wanted > first.size) {
+                        val rest = input.readNBytes((wanted - first.size).toInt())
+                        first + rest
+                    } else {
+                        first
+                    }
+                } else {
+                    first
+                }
             }
         }.getOrNull() ?: return null
         return runCatching {
             when {
                 head.startsWithAscii("ID3") -> id3Apic(head)
                 head.startsWithAscii("fLaC") -> flacPicture(head)
+                head.startsWithAscii("OggS") -> oggPicture(head)
                 head.size >= 8 && head.asciiAt(4, 4) == "ftyp" -> mp4Covr(file)
                 else -> null
             }
@@ -61,6 +85,7 @@ object EmbeddedCoverArt {
         when {
             head.startsWithAscii("ID3") -> id3Apic(head)
             head.startsWithAscii("fLaC") -> flacPicture(head)
+            head.startsWithAscii("OggS") -> oggPicture(head)
             else -> null
         }
     }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ART_BYTES }
@@ -71,6 +96,7 @@ object EmbeddedCoverArt {
         if (bytes.size < 10) return null
         val major = bytes[3].toInt() and 0xFF
         val tagSize = synchsafe(bytes, 6) ?: return null
+        if (major == 2) return id3v22Pic(bytes, minOf(bytes.size, 10 + tagSize))
         var offset = 10
         val end = minOf(bytes.size, 10 + tagSize)
         while (offset + 10 <= end) {
@@ -87,6 +113,79 @@ object EmbeddedCoverArt {
                 return apicPicture(bytes, frameStart, frameSize)
             }
             offset = frameStart + frameSize
+        }
+        return null
+    }
+
+    /** ID3v2.2 PIC: 3-char frame id, 3-byte size; body is encoding,
+     *  3-char image format, picture type, description, image. */
+    private fun id3v22Pic(bytes: ByteArray, end: Int): ByteArray? {
+        var offset = 10
+        while (offset + 6 <= end) {
+            val frameId = bytes.asciiAt(offset, 3)
+            if (frameId.isBlank() || frameId[0] == '\u0000') break
+            val frameSize = bytes.int24Be(offset + 3) ?: return null
+            val frameStart = offset + 6
+            if (frameSize <= 0 || frameStart + frameSize > bytes.size) return null
+            if (frameId == "PIC") {
+                var cursor = frameStart
+                val frameEnd = frameStart + frameSize
+                if (cursor + 5 > frameEnd) return null
+                val encoding = bytes[cursor].toInt() and 0xFF
+                cursor += 1 + 3 + 1 // encoding, format, picture type
+                if (encoding == 1 || encoding == 2) {
+                    while (cursor + 1 < frameEnd &&
+                        !(bytes[cursor] == 0.toByte() &&
+                            bytes[cursor + 1] == 0.toByte())
+                    ) {
+                        cursor += 2
+                    }
+                    cursor += 2
+                } else {
+                    while (cursor < frameEnd && bytes[cursor] != 0.toByte()) cursor++
+                    cursor++
+                }
+                if (cursor >= frameEnd) return null
+                return bytes.copyOfRange(cursor, frameEnd)
+            }
+            offset = frameStart + frameSize
+        }
+        return null
+    }
+
+    /**
+     * Ogg (Vorbis/Opus/FLAC-in-Ogg): the comment header carries
+     * METADATA_BLOCK_PICTURE=<base64 of a FLAC PICTURE block>.
+     * The head buffer holds the comment packet for typical files;
+     * anything past it falls through to the online lookup.
+     */
+    private fun oggPicture(bytes: ByteArray): ByteArray? {
+        val marker = "METADATA_BLOCK_PICTURE=".toByteArray(Charsets.US_ASCII)
+        val start = indexOf(bytes, marker) ?: return null
+        val valueStart = start + marker.size
+        var valueEnd = valueStart
+        while (valueEnd < bytes.size && isBase64Byte(bytes[valueEnd])) valueEnd++
+        if (valueEnd <= valueStart) return null
+        val decoded = runCatching {
+            java.util.Base64.getDecoder().decode(
+                bytes.copyOfRange(valueStart, valueEnd)
+            )
+        }.getOrNull() ?: return null
+        return flacPictureData(decoded, 0, decoded.size)
+    }
+
+    private fun isBase64Byte(byte: Byte): Boolean {
+        val c = byte.toInt().toChar()
+        return c.isLetterOrDigit() || c == '+' || c == '/' || c == '='
+    }
+
+    private fun indexOf(bytes: ByteArray, marker: ByteArray): Int? {
+        if (marker.isEmpty() || bytes.size < marker.size) return null
+        outer@ for (i in 0..bytes.size - marker.size) {
+            for (j in marker.indices) {
+                if (bytes[i + j] != marker[j]) continue@outer
+            }
+            return i
         }
         return null
     }

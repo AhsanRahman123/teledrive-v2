@@ -501,27 +501,50 @@ fun DesktopPreviewScreen(
             ) {
                 PreviewTopBar()
             }
+            // Next/previous live at the left/right side corners,
+            // vertically centred on the edges (ImageGlass; field-
+            // test problem 14) — never in the top area — and they
+            // are part of the viewer chrome: when the controls are
+            // hidden (H, click, auto-hide) the arrows hide too.
+            // Each button sits in its own aligned Box so the edge
+            // placement cannot be lost through a tooltip wrapper.
             if (state.files.size > 1) {
-                PreviewPagerButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = stringResource(Res.string.preview_previous),
-                    enabled = index > 0,
-                    onClick = {
-                        slideshow.onUserInteraction()
-                        index--
-                    },
-                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
-                )
-                PreviewPagerButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = stringResource(Res.string.preview_next),
-                    enabled = index < state.files.lastIndex,
-                    onClick = {
-                        slideshow.onUserInteraction()
-                        index++
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 16.dp)
-                )
+                AnimatedVisibility(
+                    visible = playerChromeVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Box(modifier = Modifier.padding(start = 16.dp)) {
+                        PreviewPagerButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(Res.string.preview_previous),
+                            enabled = index > 0,
+                            onClick = {
+                                slideshow.onUserInteraction()
+                                index--
+                            }
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = playerChromeVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                ) {
+                    Box(modifier = Modifier.padding(end = 16.dp)) {
+                        PreviewPagerButton(
+                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(Res.string.preview_next),
+                            enabled = index < state.files.lastIndex,
+                            onClick = {
+                                slideshow.onUserInteraction()
+                                index++
+                            }
+                        )
+                    }
+                }
             }
         }
     }

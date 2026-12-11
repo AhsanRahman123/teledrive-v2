@@ -69,6 +69,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val service = AudioPlaybackService.instance
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
+    // One control set at a time (field-test problem 20): while a
+    // full player surface is open, this pill stands down instead
+    // of overlapping its bottom bar.
+    val fullPlayerSurfaces by service.fullPlayerSurfaces.collectAsState()
     val current = session.currentItem
     var expanded by remember { mutableStateOf(false) }
     var volumeUi by remember { mutableIntStateOf(100) }
@@ -87,7 +91,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
     }
 
-    if (session.hasSession && current != null) {
+    if (session.hasSession && current != null && fullPlayerSurfaces == 0) {
         Row(
             modifier = modifier
                 .fillMaxWidth()

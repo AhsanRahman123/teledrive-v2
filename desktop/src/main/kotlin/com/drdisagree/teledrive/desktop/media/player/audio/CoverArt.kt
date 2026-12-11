@@ -10,17 +10,29 @@ import java.nio.charset.StandardCharsets
  * Album art for songs that carry none locally (field-test #19):
  * streamed songs showed a plain music-note placeholder everywhere.
  *
- * Order of attempts in the player: Telegram/local thumbnail, then
- * embedded art read from the stream head, then this online lookup by
- * title+artist. The lookup uses Apple's public iTunes Search API
- * (no key, documented) and only accepts a result whose title and
- * artist pass the same [LyricsMatch] validation as lyrics — a wrong
- * cover is worse than the placeholder. Results (and "none found",
- * for a week) are cached per song in [CoverArtStore].
+ * Order of attempts in the player: cached art, Telegram/local
+ * thumbnail, embedded art (local file, then stream head), then
+ * this online lookup. The lookup tries several query shapes
+ * against Apple's public iTunes Search API and then Deezer's
+ * public search (both no-key), and only accepts a result whose
+ * title, artist and duration pass the same [LyricsMatch]
+ * validation as lyrics — a wrong cover is worse than the
+ * placeholder. One query shape missing (the field test's
+ * "Grenade: no album art found") must not end the search.
+ * Results (and "none found", for a week, keyed to the identity
+ * that was searched) are cached per song in [CoverArtStore];
+ * the player offers a retry that clears the miss.
  */
+enum class CoverSearchStage { ITUNES, DEEZER }
+
 object CoverArtLookup {
 
-    data class Candidate(val title: String, val artist: String, val artworkUrl: String)
+    data class Candidate(
+        val title: String,
+        val artist: String,
+        val artworkUrl: String,
+        val durationMs: Long = 0L
+    )
 
     /** Best validated candidate from an iTunes Search response body. */
     fun bestCandidate(meta: TrackMetadata, responseJson: String?): Candidate? {
@@ -35,7 +47,8 @@ object CoverArtLookup {
                 artist = item.str("artistName"),
                 // The API serves sized art by URL token; ask for 600px.
                 artworkUrl = url.replace("100x100bb", "600x600bb")
-                    .replace("60x60bb", "600x600bb")
+                    .replace("60x60bb", "600x600bb"),
+                durationMs = item.long("trackTimeMillis")
             )
         }
         return candidates
@@ -45,7 +58,8 @@ object CoverArtLookup {
                     LyricsSearchHit(
                         sourceId = "cover",
                         title = candidate.title,
-                        artist = candidate.artist
+                        artist = candidate.artist,
+                        durationMs = candidate.durationMs
                     )
                 )
             }
@@ -54,14 +68,89 @@ object CoverArtLookup {
             ?.first
     }
 
-    /** Fetches cover bytes for [meta], or null when none validates. */
-    fun fetch(meta: TrackMetadata): ByteArray? {
+    /**
+     * Query shapes worth trying, best first: the full identity,
+     * the title alone (validation still rejects a wrong artist),
+     * and artist+album when the album is known. A featuring/
+     * qualifier-laden title is also tried cleaned, since stores
+     * index the plain title.
+     */
+    fun queryVariants(meta: TrackMetadata): List<String> {
+        val cleanedTitle = LyricsMatch.normalize(meta.title)
+        return listOf(
+            meta.searchQuery,
+            listOf(meta.artist, cleanedTitle)
+                .filter { it.isNotBlank() }.joinToString(" "),
+            meta.title,
+            listOf(meta.artist, meta.album)
+                .filter { it.isNotBlank() }.joinToString(" ")
+        ).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    /** Best validated candidate from a Deezer search response body. */
+    fun bestDeezerCandidate(meta: TrackMetadata, responseJson: String?): Candidate? {
+        val root = parseJson(responseJson).obj() ?: return null
+        val data = root["data"].arr() ?: return null
+        val candidates = data.mapNotNull { element ->
+            val item = element.obj() ?: return@mapNotNull null
+            val album = item["album"].obj()
+            val url = album?.str("cover_xl").orEmpty()
+                .ifBlank { album?.str("cover_big").orEmpty() }
+            if (url.isBlank()) return@mapNotNull null
+            Candidate(
+                title = item.str("title"),
+                artist = item["artist"].obj()?.str("name").orEmpty(),
+                artworkUrl = url,
+                durationMs = item.long("duration") * 1000
+            )
+        }
+        return candidates
+            .map { candidate ->
+                candidate to LyricsMatch.hitScore(
+                    meta,
+                    LyricsSearchHit(
+                        sourceId = "cover",
+                        title = candidate.title,
+                        artist = candidate.artist,
+                        durationMs = candidate.durationMs
+                    )
+                )
+            }
+            .filter { it.second >= 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    /**
+     * Fetches cover bytes for [meta], or null when none validates.
+     * [onProgress] narrates each stage in plain words so the face
+     * can say what it is doing instead of spinning silently.
+     */
+    fun fetch(
+        meta: TrackMetadata,
+        onProgress: (CoverSearchStage) -> Unit = {}
+    ): ByteArray? {
         if (meta.title.isBlank()) return null
-        val term = URLEncoder.encode(meta.searchQuery, StandardCharsets.UTF_8)
+        for (query in queryVariants(meta)) {
+            onProgress(CoverSearchStage.ITUNES)
+            val term = URLEncoder.encode(query, StandardCharsets.UTF_8)
+            val body = LyricsHttp.get(
+                "https://itunes.apple.com/search?term=$term&entity=song&limit=25"
+            )
+            val candidate = bestCandidate(meta, body) ?: continue
+            download(candidate.artworkUrl)?.let { return it }
+        }
+        onProgress(CoverSearchStage.DEEZER)
+        val deezerQuery = if (meta.artist.isNotBlank()) {
+            "artist:\"${meta.artist}\" track:\"${meta.title}\""
+        } else {
+            meta.title
+        }
+        val encoded = URLEncoder.encode(deezerQuery, StandardCharsets.UTF_8)
         val body = LyricsHttp.get(
-            "https://itunes.apple.com/search?term=$term&entity=song&limit=8"
-        ) ?: return null
-        val candidate = bestCandidate(meta, body) ?: return null
+            "https://api.deezer.com/search?q=$encoded&limit=25"
+        )
+        val candidate = bestDeezerCandidate(meta, body) ?: return null
         return download(candidate.artworkUrl)
     }
 
@@ -120,15 +209,28 @@ class CoverArtStore(root: File) {
         }
     }
 
-    /** True when a recent lookup already found nothing for this song. */
-    fun recentlyMissed(fileId: String): Boolean {
+    /**
+     * True when a recent lookup for this same [identity] already
+     * found nothing. A different identity (embedded tags arrived
+     * after a filename-only search) is a new search, not a miss.
+     */
+    fun recentlyMissed(fileId: String, identity: String = ""): Boolean {
         val marker = File(dir, "${safe(fileId)}.none")
-        return marker.isFile &&
-            System.currentTimeMillis() - marker.lastModified() < MISS_TTL_MS
+        if (!marker.isFile) return false
+        if (System.currentTimeMillis() - marker.lastModified() >= MISS_TTL_MS) {
+            return false
+        }
+        val recorded = runCatching { marker.readText() }.getOrDefault("")
+        return recorded.isBlank() || recorded == identity
     }
 
-    fun markMissed(fileId: String) {
-        runCatching { File(dir, "${safe(fileId)}.none").writeText("") }
+    fun markMissed(fileId: String, identity: String = "") {
+        runCatching { File(dir, "${safe(fileId)}.none").writeText(identity) }
+    }
+
+    /** The retry path: forget the miss so the next open searches. */
+    fun clearMiss(fileId: String) {
+        runCatching { File(dir, "${safe(fileId)}.none").delete() }
     }
 
     private companion object {

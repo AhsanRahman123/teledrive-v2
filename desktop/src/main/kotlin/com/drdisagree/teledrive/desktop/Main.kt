@@ -21,7 +21,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
@@ -56,6 +58,7 @@ import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
+import com.drdisagree.teledrive.desktop.ui.FullscreenRestore
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
@@ -153,24 +156,39 @@ fun main() {
         // F11 (and the players' fullscreen buttons) toggle the whole
         // window; leaving fullscreen returns to the placement the
         // window had before — a maximised window stays maximised.
-        var placementBeforeFullscreen by remember {
-            mutableStateOf(WindowPlacement.Floating)
-        }
-        var sizeBeforeFullscreen by remember { mutableStateOf(windowState.size) }
-        var positionBeforeFullscreen by remember {
-            mutableStateOf(windowState.position)
+        // Exact-restore bookkeeping is pure and unit-tested
+        // (FullscreenRestore): entering twice never overwrites the
+        // saved rectangle with the fullscreen one, and F11 / Esc /
+        // the viewer button all land in this one toggle.
+        val fullscreenRestore = remember {
+            FullscreenRestore<Triple<WindowPlacement, DpSize, WindowPosition>>()
         }
         val toggleFullscreen = {
             if (windowState.placement == WindowPlacement.Fullscreen) {
-                // Exact restore: placement, size and position as they
-                // were before entering (F11 / Esc / button all land here).
-                windowState.placement = placementBeforeFullscreen
-                windowState.size = sizeBeforeFullscreen
-                windowState.position = positionBeforeFullscreen
-            } else {
-                placementBeforeFullscreen = windowState.placement
-                sizeBeforeFullscreen = windowState.size
-                positionBeforeFullscreen = windowState.position
+                val saved = fullscreenRestore.exit()
+                if (saved != null) {
+                    val (placement, size, position) = saved
+                    // Size/position first, placement last: restoring
+                    // a maximised window must not be undone by a
+                    // size write landing after the placement.
+                    windowState.size = size
+                    windowState.position = position
+                    windowState.placement = placement
+                } else {
+                    // Fullscreen was entered outside this toggle
+                    // (OS gesture): fall back to floating rather
+                    // than trapping the window fullscreen.
+                    windowState.placement = WindowPlacement.Floating
+                }
+            } else if (
+                fullscreenRestore.enter(
+                    Triple(
+                        windowState.placement,
+                        windowState.size,
+                        windowState.position
+                    )
+                )
+            ) {
                 windowState.placement = WindowPlacement.Fullscreen
             }
         }

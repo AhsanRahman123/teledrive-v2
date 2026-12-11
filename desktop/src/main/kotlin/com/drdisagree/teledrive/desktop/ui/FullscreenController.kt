@@ -8,3 +8,4 @@ class FullscreenController(
 )
 
 val LocalFullscreenController = staticCompositionLocalOf<FullscreenController?> { null }
+

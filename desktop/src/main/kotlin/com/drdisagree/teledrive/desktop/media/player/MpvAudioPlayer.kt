@@ -66,6 +66,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,10 +112,12 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaylistStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPresetStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtLookup
+import com.drdisagree.teledrive.desktop.media.player.audio.CoverSearchStage
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricLine
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocument
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsKind
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsMatch
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsResolution
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSelector
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsService
@@ -127,6 +130,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.VocalTier
 import com.drdisagree.teledrive.desktop.media.player.audio.estimateWordTimings
 import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
 import com.drdisagree.teledrive.desktop.resources.Res
+import com.drdisagree.teledrive.desktop.ui.ViewerControlsState
 import com.drdisagree.teledrive.desktop.resources.player_auto_hide_controls
 import com.drdisagree.teledrive.desktop.resources.player_back
 import com.drdisagree.teledrive.desktop.resources.player_close_player
@@ -139,7 +143,11 @@ import com.drdisagree.teledrive.desktop.resources.player_karaoke
 import com.drdisagree.teledrive.desktop.resources.player_karaoke_cache
 import com.drdisagree.teledrive.desktop.resources.player_kind_instrumental
 import com.drdisagree.teledrive.desktop.resources.player_later
-import com.drdisagree.teledrive.desktop.resources.player_looking_cover
+import com.drdisagree.teledrive.desktop.resources.player_checking_cover
+import com.drdisagree.teledrive.desktop.resources.player_search_again
+import com.drdisagree.teledrive.desktop.resources.player_searching_lyrics_source
+import com.drdisagree.teledrive.desktop.resources.player_searching_cover_deezer
+import com.drdisagree.teledrive.desktop.resources.player_searching_cover_itunes
 import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_loudness
 import com.drdisagree.teledrive.desktop.resources.player_lyrics
@@ -222,9 +230,16 @@ internal fun MpvAudioPlayer(
     title: String,
     queueItems: List<AudioQueueItem>,
     startIndex: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onControlsVisibilityChange: (Boolean) -> Unit = {}
 ) {
     val service = AudioPlaybackService.instance
+    // While this full face is on screen the shell mini pill
+    // stands down (one control set at one place, problem 20).
+    DisposableEffect(service) {
+        service.registerFullPlayerSurface()
+        onDispose { service.unregisterFullPlayerSurface() }
+    }
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
     val storagePaths = koinInject<AppStoragePaths>()
@@ -293,25 +308,36 @@ internal fun MpvAudioPlayer(
     // face says which state it is in; the placeholder is last resort.
     var coverBytes by remember(currentFileId) { mutableStateOf<ByteArray?>(null) }
     var coverStatus by remember(currentFileId) { mutableStateOf(CoverStatus.LOADING) }
-    LaunchedEffect(currentFileId, meta.title, meta.artist) {
+    var coverStage by remember(currentFileId) {
+        mutableStateOf<CoverSearchStage?>(null)
+    }
+    var coverRetryTick by remember(currentFileId) { mutableIntStateOf(0) }
+    LaunchedEffect(currentFileId, meta.title, meta.artist, coverRetryTick) {
         if (coverBytes != null) return@LaunchedEffect
         coverStatus = CoverStatus.LOADING
+        coverStage = null
+        val identity = listOf(
+            LyricsMatch.normalize(meta.title),
+            LyricsMatch.normalize(meta.artist)
+        ).joinToString("|")
         val found = withContext(Dispatchers.IO) {
             coverArtStore.load(currentFileId)
                 ?: runCatching { thumbnailStore.thumbnailBytes(currentFileId) }.getOrNull()
                 ?: currentItem?.localPath?.let { EmbeddedCoverArt.extract(File(it)) }
                 ?: service.currentMrl?.let { EmbeddedCoverArt.extractFromStreamHead(it) }
-                ?: if (coverArtStore.recentlyMissed(currentFileId)) {
+                ?: if (coverArtStore.recentlyMissed(currentFileId, identity)) {
                     null
                 } else {
-                    CoverArtLookup.fetch(meta).also { bytes ->
-                        // Only remember a miss once the true artist
-                        // is known; a filename-only miss may succeed
-                        // when embedded tags arrive.
-                        if (bytes == null && meta.artist.isNotBlank()) {
-                            coverArtStore.markMissed(currentFileId)
+                    CoverArtLookup.fetch(meta) { stage -> coverStage = stage }
+                        .also { bytes ->
+                            // Remember the miss against the identity
+                            // actually searched; a better identity
+                            // (tags arriving) searches again, and
+                            // "Search again" clears it outright.
+                            if (bytes == null) {
+                                coverArtStore.markMissed(currentFileId, identity)
+                            }
                         }
-                    }
                 }
         }
         if (found != null) {
@@ -332,13 +358,25 @@ internal fun MpvAudioPlayer(
     // validation evicts any wrong match the first pass cached.
     var resolution by remember(currentFileId) { mutableStateOf<LyricsResolution?>(null) }
     var chosenDocument by remember(currentFileId) { mutableStateOf<LyricsDocument?>(null) }
+    var lyricsSearchingSource by remember(currentFileId) {
+        mutableStateOf<String?>(null)
+    }
+    var lyricsRetryTick by remember(currentFileId) { mutableIntStateOf(0) }
     var nudgeMs by remember(currentFileId) {
         mutableLongStateOf(lyricsStore.timingOffsetMs(currentFileId))
     }
-    LaunchedEffect(currentFileId, meta.title, meta.artist) {
+    LaunchedEffect(currentFileId, meta.title, meta.artist, lyricsRetryTick) {
+        val forceRetry = lyricsRetryTick > 0
         val resolved = withContext(Dispatchers.IO) {
-            runCatching { lyricsService.resolve(currentFileId, meta) }.getOrNull()
+            runCatching {
+                lyricsService.resolve(
+                    currentFileId, meta,
+                    forceRetry = forceRetry,
+                    onProgress = { sourceId -> lyricsSearchingSource = sourceId }
+                )
+            }.getOrNull()
         }
+        lyricsSearchingSource = null
         resolution = resolved
         // Keep showing the previous document while a re-match runs;
         // only replace it with the new verdict.
@@ -371,23 +409,52 @@ internal fun MpvAudioPlayer(
     var volumeDragging by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
 
-    // Controls visibility (old-app parity): H / left-click toggles,
-    // remembered; auto-hide only while playing, mouse move revives.
-    var controlsVisible by remember { mutableStateOf(PlayerSettings.audioShowControls) }
-    var autoHideControls by remember { mutableStateOf(PlayerSettings.audioAutoHideControls) }
+    // Controls visibility: the same shared state machine as the
+    // image viewer (field-test problem 12). Auto-hide off keeps
+    // the bar up; H / left-click hides it and it stays hidden
+    // through mouse moves; a mouse move revives only an
+    // auto-hide. Auto-hide runs only while playing, and a
+    // 0-second setting means never.
+    var controlsState by remember {
+        mutableStateOf(
+            ViewerControlsState.restored(
+                autoHide = PlayerSettings.audioAutoHideControls &&
+                    PlayerSettings.controlsAutoHideSeconds > 0,
+                showControlsPreference = PlayerSettings.audioShowControls,
+                nowMs = System.currentTimeMillis(),
+                hideDelayMs =
+                    PlayerSettings.controlsAutoHideSeconds
+                        .takeIf { it > 0 }?.times(1_000L)
+                        ?: ViewerControlsState.DEFAULT_HIDE_DELAY_MS
+            )
+        )
+    }
+    val controlsVisible = controlsState.visible
+    val autoHideControls = controlsState.autoHide
     var interactionTick by remember { mutableIntStateOf(0) }
+    fun applyControls(next: ViewerControlsState, persistPreference: Boolean = false) {
+        controlsState = next
+        if (persistPreference) {
+            PlayerSettings.audioShowControls = next.showControlsPreference
+        }
+    }
     val toggleControls = {
-        controlsVisible = !controlsVisible
-        PlayerSettings.audioShowControls = controlsVisible
+        applyControls(
+            controlsState.onToggleManual(System.currentTimeMillis()),
+            persistPreference = true
+        )
         interactionTick++
     }
-    LaunchedEffect(autoHideControls, controlsVisible, engineState.playing, interactionTick) {
-        if (!autoHideControls || !controlsVisible || !engineState.playing) {
-            return@LaunchedEffect
-        }
-        val seconds = PlayerSettings.controlsAutoHideSeconds.takeIf { it > 0 } ?: 3
-        delay(seconds * 1_000L)
-        controlsVisible = false
+    LaunchedEffect(controlsState, engineState.playing) {
+        if (!engineState.playing) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val deadline = controlsState.nextHideDeadlineMs(now)
+            ?: return@LaunchedEffect
+        delay((deadline - now).coerceAtLeast(0L))
+        applyControls(controlsState.onIdleCheck(System.currentTimeMillis()))
+    }
+    LaunchedEffect(controlsVisible) {
+        onControlsVisibilityChange(controlsVisible)
     }
 
     val focusRequester = remember { FocusRequester() }
@@ -427,6 +494,9 @@ internal fun MpvAudioPlayer(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                applyControls(
+                    controlsState.onActivity(System.currentTimeMillis())
+                )
                 interactionTick++
                 when (event.key) {
                     Key.Spacebar, Key.K -> { togglePlay(); true }
@@ -453,7 +523,7 @@ internal fun MpvAudioPlayer(
                     else -> false
                 }
             }
-            .pointerInput(autoHideControls) {
+            .pointerInput(Unit) {
                 var lastX = -1f
                 var lastY = -1f
                 var lastTickAt = 0L
@@ -468,9 +538,9 @@ internal fun MpvAudioPlayer(
                             val now = System.currentTimeMillis()
                             if (moved && now - lastTickAt > 600) {
                                 lastTickAt = now
-                                if (autoHideControls && !controlsVisible) {
-                                    controlsVisible = true
-                                }
+                                // Revives an auto-hide only; a
+                                // manual H/click hide holds.
+                                applyControls(controlsState.onPointerMove(now))
                                 interactionTick++
                             }
                             lastX = change.position.x
@@ -580,17 +650,44 @@ internal fun MpvAudioPlayer(
                             )
                         }
                         if (coverStatus != CoverStatus.FOUND) {
-                            Text(
-                                text = stringResource(
-                                    if (coverStatus == CoverStatus.LOADING) {
-                                        Res.string.player_looking_cover
-                                    } else {
-                                        Res.string.player_no_cover
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (coverStatus == CoverStatus.LOADING) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.5.dp
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    text = stringResource(
+                                        when {
+                                            coverStatus == CoverStatus.NONE ->
+                                                Res.string.player_no_cover
+                                            coverStage == CoverSearchStage.ITUNES ->
+                                                Res.string.player_searching_cover_itunes
+                                            coverStage == CoverSearchStage.DEEZER ->
+                                                Res.string.player_searching_cover_deezer
+                                            else ->
+                                                Res.string.player_checking_cover
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (coverStatus == CoverStatus.NONE) {
+                                    TextButton(
+                                        onClick = {
+                                            coverArtStore.clearMiss(currentFileId)
+                                            coverRetryTick++
+                                        }
+                                    ) {
+                                        Text(
+                                            stringResource(Res.string.player_search_again),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
                                     }
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                                }
+                            }
                         }
                         Spacer(Modifier.height(10.dp))
                         Box(
@@ -643,6 +740,10 @@ internal fun MpvAudioPlayer(
                                 document = displayDocument,
                                 rawDocument = rawDocument,
                                 resolution = resolution,
+                        searchingSource = lyricsSearchingSource,
+                        onRetrySearch = { lyricsRetryTick++ },
+                                searchingSource = lyricsSearchingSource,
+                                onRetrySearch = { lyricsRetryTick++ },
                                 positionMs = engineState.positionMs,
                                 effectiveOffsetMs = effectiveOffsetMs,
                                 nudgeMs = nudgeMs,
@@ -710,27 +811,25 @@ internal fun MpvAudioPlayer(
                 }
             }
 
-            // -- Slim bottom bar: 72 dp, three fixed zones. --
+            // -- Slim bottom bar: 72 dp, three fixed zones. Zone
+            // pieces drop to overflow in AudioBarLayout's set
+            // order as width shrinks; nothing overlaps or wraps.
+            val barLayout = AudioBarLayout.forWidth(widthDp.value)
             if (controlsVisible) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(72.dp)
+                    modifier = Modifier.fillMaxWidth()
+                        .height(AudioBarLayout.BAR_HEIGHT_DP.dp)
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Left zone: thumb + title/artist (truncates) + overflow.
                     Row(
-                        modifier = Modifier.width(
-                            when {
-                                widthDp >= 1100.dp -> 280.dp
-                                widthDp >= 860.dp -> 200.dp
-                                else -> 92.dp
-                            }
-                        ),
+                        modifier = Modifier.width(barLayout.leftZoneWidthDp.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier.size(48.dp)
+                        if (barLayout.showCoverThumb) Box(
+                            modifier = Modifier.size(AudioBarLayout.COVER_THUMB_DP.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
@@ -751,7 +850,7 @@ internal fun MpvAudioPlayer(
                                 )
                             }
                         }
-                        if (widthDp >= 860.dp) {
+                        if (barLayout.showLeftTitle) {
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -792,18 +891,36 @@ internal fun MpvAudioPlayer(
                                 onRate = { service.setRate(it) },
                                 onSleep = { service.setSleepTimer(it) },
                                 onAutoHide = { value ->
-                                    autoHideControls = value
                                     PlayerSettings.audioAutoHideControls = value
+                                    applyControls(
+                                        controlsState.onSetAutoHide(
+                                            enabled = value &&
+                                                PlayerSettings
+                                                    .controlsAutoHideSeconds > 0,
+                                            nowMs = System.currentTimeMillis()
+                                        )
+                                    )
                                     interactionTick++
                                 },
                                 onShowControls = { value ->
-                                    controlsVisible = value
-                                    PlayerSettings.audioShowControls = value
+                                    applyControls(
+                                        if (value) {
+                                            controlsState.onShow(
+                                                System.currentTimeMillis()
+                                            )
+                                        } else {
+                                            controlsState.onHideManual(
+                                                System.currentTimeMillis()
+                                            )
+                                        },
+                                        persistPreference = true
+                                    )
                                     interactionTick++
                                 },
                                 onShuffle = { service.setShuffle(it) },
                                 onRepeat = { service.cycleRepeatMode() },
                                 onEffects = { openPanel(AudioPanel.EFFECTS) },
+                                onQueue = { openPanel(AudioPanel.QUEUE) },
                                 onSeekBy = { service.seekBy(it) },
                                 seekStepMs = seekStepMs,
                                 onVolume = { setVolume(it) }
@@ -820,13 +937,14 @@ internal fun MpvAudioPlayer(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (widthDp >= 700.dp) {
+                            if (barLayout.showShuffleRepeat) {
                                 SlimIconButton(
                                     tooltip = stringResource(Res.string.player_shuffle),
                                     onClick = { service.setShuffle(!session.shuffle) }
                                 ) {
                                     Icon(
-                                        Icons.Filled.Shuffle, contentDescription = null,
+                                        Icons.Filled.Shuffle,
+                                        contentDescription = stringResource(Res.string.player_shuffle),
                                         tint = if (session.shuffle) coverAccent
                                         else MaterialTheme.colorScheme.onSurface
                                     )
@@ -836,7 +954,10 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_previous),
                                 onClick = { service.previous() }
                             ) {
-                                Icon(Icons.Filled.SkipPrevious, contentDescription = null)
+                                Icon(
+                                    Icons.Filled.SkipPrevious,
+                                    contentDescription = stringResource(Res.string.player_previous)
+                                )
                             }
                             if (session.podcastMode) {
                                 SlimIconButton(
@@ -864,9 +985,12 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_next),
                                 onClick = { service.next() }
                             ) {
-                                Icon(Icons.Filled.SkipNext, contentDescription = null)
+                                Icon(
+                                    Icons.Filled.SkipNext,
+                                    contentDescription = stringResource(Res.string.player_next)
+                                )
                             }
-                            if (widthDp >= 700.dp) {
+                            if (barLayout.showShuffleRepeat) {
                                 SlimIconButton(
                                     tooltip = stringResource(
                                         Res.string.player_repeat, session.repeatMode
@@ -918,12 +1042,14 @@ internal fun MpvAudioPlayer(
                                 modifier = Modifier.weight(1f).height(20.dp)
                                     .padding(horizontal = 6.dp)
                             )
-                            Text(
-                                text = Formatters.duration(engineState.durationMs),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(38.dp)
-                            )
+                            if (barLayout.showSeekTotalTime) {
+                                Text(
+                                    text = Formatters.duration(engineState.durationMs),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(38.dp)
+                                )
+                            }
                         }
                     }
 
@@ -947,7 +1073,7 @@ internal fun MpvAudioPlayer(
                                 contentDescription = null
                             )
                         }
-                        if (widthDp >= 950.dp) {
+                        if (barLayout.showVolumeSlider) {
                             Slider(
                                 value = volumeUi.toFloat(),
                                 onValueChange = { value ->
@@ -973,7 +1099,7 @@ internal fun MpvAudioPlayer(
                                 modifier = Modifier.width(40.dp)
                             )
                         }
-                        if (widthDp >= 1100.dp) {
+                        if (barLayout.showEffects) {
                             SlimIconButton(
                                 tooltip = stringResource(Res.string.player_effects_karaoke),
                                 onClick = { openPanel(AudioPanel.EFFECTS) }
@@ -993,23 +1119,24 @@ internal fun MpvAudioPlayer(
                             onClick = { openPanel(AudioPanel.LYRICS) }
                         ) {
                             Icon(
-                                Icons.Filled.Lyrics, contentDescription = null,
+                                Icons.Filled.Lyrics,
+                                    contentDescription = stringResource(Res.string.player_lyrics),
                                 tint = if (effectivePanel == AudioPanel.LYRICS) coverAccent
                                 else MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        SlimIconButton(
+                        if (barLayout.showQueueButton) SlimIconButton(
                             tooltip = stringResource(Res.string.player_queue),
                             onClick = { openPanel(AudioPanel.QUEUE) }
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.QueueMusic,
-                                contentDescription = null,
+                                contentDescription = stringResource(Res.string.player_queue),
                                 tint = if (effectivePanel == AudioPanel.QUEUE) coverAccent
                                 else MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        SlimIconButton(
+                        if (barLayout.showPanelChevron) SlimIconButton(
                             tooltip = stringResource(Res.string.player_close_player),
                             onClick = {
                                 if (effectivePanel == AudioPanel.NONE) {
@@ -1049,6 +1176,8 @@ internal fun MpvAudioPlayer(
                         document = displayDocument,
                         rawDocument = rawDocument,
                         resolution = resolution,
+                        searchingSource = lyricsSearchingSource,
+                        onRetrySearch = { lyricsRetryTick++ },
                         positionMs = engineState.positionMs,
                         effectiveOffsetMs = effectiveOffsetMs,
                         nudgeMs = nudgeMs,
@@ -1156,7 +1285,7 @@ internal fun SlimIconButton(
     val hovered by interaction.collectIsHoveredAsState()
     TooltipAnchor(tooltip = tooltip, modifier = modifier) {
         Box(
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(AudioBarLayout.ICON_TARGET_DP.dp)
                 .clip(CircleShape)
                 .background(
                     if (hovered) MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1171,7 +1300,10 @@ internal fun SlimIconButton(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(AudioBarLayout.ICON_GLYPH_DP.dp),
+                contentAlignment = Alignment.Center
+            ) {
                 content()
             }
         }
@@ -1188,7 +1320,7 @@ internal fun PlayCircleButton(
 ) {
     TooltipAnchor(tooltip = tooltip) {
         Box(
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(AudioBarLayout.PLAY_BUTTON_DP.dp)
                 .clip(CircleShape)
                 .background(accent)
                 .clickable(role = Role.Button, onClick = onClick),
@@ -1309,6 +1441,7 @@ private fun AudioOverflowMenu(
     onShuffle: (Boolean) -> Unit,
     onRepeat: () -> Unit,
     onEffects: () -> Unit,
+    onQueue: () -> Unit = {},
     onSeekBy: (Long) -> Unit,
     seekStepMs: Long,
     onVolume: (Int) -> Unit
@@ -1333,6 +1466,12 @@ private fun AudioOverflowMenu(
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.player_effects_karaoke)) },
                 onClick = { onDismiss(); onEffects() }
+            )
+        }
+        if (widthDp < 400f) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.player_queue)) },
+                onClick = { onDismiss(); onQueue() }
             )
         }
         DropdownMenuItem(
@@ -1442,6 +1581,8 @@ private fun LyricsPanel(
     onOpenSourcePicker: () -> Unit,
     onOpenRematch: () -> Unit,
     onOpenEditor: () -> Unit,
+    searchingSource: String? = null,
+    onRetrySearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.padding(horizontal = 4.dp)) {
@@ -1454,7 +1595,14 @@ private fun LyricsPanel(
                     CircularProgressIndicator(modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = stringResource(Res.string.player_looking_lyrics),
+                        text = if (searchingSource != null) {
+                            stringResource(
+                                Res.string.player_searching_lyrics_source,
+                                LyricsSourceIds.label(searchingSource)
+                            )
+                        } else {
+                            stringResource(Res.string.player_looking_lyrics)
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1464,12 +1612,18 @@ private fun LyricsPanel(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(8.dp)
                 )
-                document == null || document.lines.isEmpty() -> Text(
-                    text = stringResource(Res.string.player_no_lyrics_yet),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                document == null || document.lines.isEmpty() -> Column(
                     modifier = Modifier.padding(8.dp)
-                )
+                ) {
+                    Text(
+                        text = stringResource(Res.string.player_no_lyrics_yet),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = onRetrySearch) {
+                        Text(stringResource(Res.string.player_search_again))
+                    }
+                }
                 else -> {
                     val listState = rememberLazyListState()
                     var lastUserScrollAt by remember { mutableLongStateOf(0L) }
@@ -1535,6 +1689,11 @@ private fun LyricsPanel(
             TextButton(onClick = onOpenSourcePicker, modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
+                        rawDocument == null && searchingSource != null ->
+                            stringResource(
+                                Res.string.player_searching_lyrics_source,
+                                LyricsSourceIds.label(searchingSource)
+                            )
                         rawDocument == null ->
                             stringResource(Res.string.player_lyrics_searching)
                         else -> stringResource(

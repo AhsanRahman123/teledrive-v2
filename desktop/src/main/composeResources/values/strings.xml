@@ -440,4 +440,9 @@
     <string name="player_looking_lyrics">Looking for lyrics…</string>
     <string name="player_track_instrumental">This track is instrumental.</string>
     <string name="player_no_lyrics_yet">No lyrics found for this song yet. You can sync them yourself in the editor.</string>
+    <string name="player_checking_cover">Checking the file for album art…</string>
+    <string name="player_searching_cover_itunes">Searching iTunes for album art…</string>
+    <string name="player_searching_cover_deezer">Searching Deezer for album art…</string>
+    <string name="player_searching_lyrics_source">Searching %1$s for lyrics…</string>
+    <string name="player_search_again">Search again</string>
 </resources>
