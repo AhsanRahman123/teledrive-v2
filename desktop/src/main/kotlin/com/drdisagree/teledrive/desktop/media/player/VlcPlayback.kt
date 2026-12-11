@@ -12,13 +12,24 @@ import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
  */
 object VlcPlayback {
 
-    val factory: MediaPlayerFactory? by lazy {
+    private val cachedFactory: MediaPlayerFactory? by lazy {
         runCatching { createFactory() }
             .onFailure { SafeLog.w(TAG, "Inline playback unavailable: ${it.message}") }
             .getOrNull()
     }
 
+    // The kill switch is checked on every access, not only when the
+    // lazy first runs: in a shared test JVM another test may touch
+    // the factory before the switch is set, and a cached native
+    // factory then wedges the headless viewer-open gate
+    // (UncompletedCoroutinesError) depending on test order.
+    val factory: MediaPlayerFactory?
+        get() = if (disabled) null else cachedFactory
+
     val available: Boolean get() = factory != null
+
+    private val disabled: Boolean
+        get() = System.getProperty("teledrive.disableMpv") == "true"
 
     /**
      * A dedicated LibVLC instance carrying a subtitle appearance's
@@ -28,12 +39,14 @@ object VlcPlayback {
      * previous instance (see [PlayerSession]). Null when instance
      * creation fails; the caller keeps the current player untouched.
      */
-    fun createAppearanceFactory(appearanceArguments: List<String>): MediaPlayerFactory? =
-        runCatching { createFactory(LIBVLC_ARGS + appearanceArguments) }
+    fun createAppearanceFactory(appearanceArguments: List<String>): MediaPlayerFactory? {
+        if (disabled) return null
+        return runCatching { createFactory(LIBVLC_ARGS + appearanceArguments) }
             .onFailure {
                 SafeLog.w(TAG, "Appearance instance unavailable: ${it.message}")
             }
             .getOrNull()
+    }
 
     private fun createFactory(): MediaPlayerFactory = createFactory(LIBVLC_ARGS)
 

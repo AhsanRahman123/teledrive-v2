@@ -17,15 +17,22 @@ import java.io.File
  */
 object MpvPlayback {
 
-    private val lib: LibMpv? by lazy {
+    private val cachedLib: LibMpv? by lazy {
         runCatching { createLib() }
             .onFailure { SafeLog.w(TAG, "libmpv unavailable: ${it.message}") }
             .getOrNull()
     }
 
-    val available: Boolean get() = lib != null
+    // Kill switch checked on every access, not only at lazy init:
+    // a shared test JVM may load the native lib before the switch
+    // is set, after which it must still report unavailable (see
+    // VlcPlayback).
+    private val disabled: Boolean
+        get() = System.getProperty("teledrive.disableMpv") == "true"
 
-    internal fun library(): LibMpv? = lib
+    val available: Boolean get() = !disabled && cachedLib != null
+
+    internal fun library(): LibMpv? = if (disabled) null else cachedLib
 
     private fun createLib(): LibMpv? {
         // Diagnostics / headless-CI kill switch: native load can wedge
