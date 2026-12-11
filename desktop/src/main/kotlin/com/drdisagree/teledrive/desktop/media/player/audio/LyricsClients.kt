@@ -50,6 +50,35 @@ interface LyricsClient {
     suspend fun search(query: String): List<LyricsSearchHit> = emptyList()
     suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? =
         hit.payload?.let { LyricsParser.parse(it, sourceId) }
+
+    /**
+     * The search-source fetch path: hits are ranked by title, artist
+     * and duration ([LyricsMatch.rankHits] drops implausible ones),
+     * each candidate's lyrics are validated against the song, and
+     * the first that truly matches wins. The hit's identity is
+     * stamped onto the document so validation — and the cache —
+     * remember whose lyrics these claim to be.
+     */
+    suspend fun fetchBestMatch(
+        meta: TrackMetadata,
+        hits: List<LyricsSearchHit>
+    ): LyricsDocument? {
+        for (hit in LyricsMatch.rankHits(meta, hits)) {
+            val document = runCatching { fetchHit(hit) }.getOrNull() ?: continue
+            val stamped = document.copy(
+                title = document.title.ifBlank { hit.title },
+                artist = document.artist.ifBlank { hit.artist },
+                album = document.album.ifBlank { hit.album },
+                declaredLengthMs = if (document.declaredLengthMs > 0) {
+                    document.declaredLengthMs
+                } else {
+                    hit.durationMs
+                }
+            )
+            if (LyricsMatch.validate(meta, stamped).accepted) return stamped
+        }
+        return null
+    }
 }
 
 class UnavailableLyricsClient(override val sourceId: String) : LyricsClient {
@@ -322,10 +351,8 @@ class NeteaseClient : LyricsClient {
 
     private val headers = mapOf("Referer" to "https://music.163.com")
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
-        val hit = searchSongs(meta.searchQuery, meta.durationMs).firstOrNull() ?: return null
-        return fetchHit(hit)
-    }
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
+        fetchBestMatch(meta, searchSongs(meta.searchQuery, meta.durationMs))
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query, 0L)
 
@@ -416,10 +443,8 @@ class QqClient : LyricsClient {
 
     private val headers = mapOf("Referer" to "https://y.qq.com")
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
-        val hit = searchSongs(meta.searchQuery).firstOrNull() ?: return null
-        return fetchHit(hit)
-    }
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
+        fetchBestMatch(meta, searchSongs(meta.searchQuery))
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchSongs(query)
 
@@ -483,10 +508,8 @@ class KugouClient : LyricsClient {
 
     override val sourceId: String = LyricsSourceIds.KUGOU
 
-    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? {
-        val hit = searchCandidates(meta.searchQuery, meta.durationMs).firstOrNull() ?: return null
-        return fetchHit(hit)
-    }
+    override suspend fun fetch(meta: TrackMetadata): LyricsDocument? =
+        fetchBestMatch(meta, searchCandidates(meta.searchQuery, meta.durationMs))
 
     override suspend fun search(query: String): List<LyricsSearchHit> = searchCandidates(query, 0L)
 
@@ -533,7 +556,7 @@ class KugouClient : LyricsClient {
 
 // ---------------------------------------------------------------- Service
 
-enum class LyricsSourceStatus { FOUND, NOT_FOUND, UNAVAILABLE, DISABLED }
+enum class LyricsSourceStatus { FOUND, NOT_FOUND, UNAVAILABLE, DISABLED, REJECTED }
 
 data class LyricsResolution(
     val document: LyricsDocument?,
@@ -571,14 +594,38 @@ class LyricsService(
                 client == null || !client.available ->
                     statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
                 else -> {
-                    val document = store.loadCached(fileId, sourceId)
-                        ?: runCatching { client.fetch(meta) }.getOrNull()
-                            ?.also { store.saveCached(fileId, it) }
+                    // A cached document that fails validation is a
+                    // wrong match from an older build: evict it and
+                    // re-match instead of serving it forever (#18).
+                    // The user's own per-song source pick is exempt —
+                    // their choice outranks the validator.
+                    val userPicked = store.sourceOverride(fileId) == sourceId
+                    var rejected = false
+                    var document = store.loadCached(fileId, sourceId)
+                    if (document != null && !userPicked &&
+                        !LyricsMatch.validate(meta, document).accepted
+                    ) {
+                        store.evictCached(fileId, sourceId)
+                        document = null
+                        rejected = true
+                    }
+                    if (document == null) {
+                        val fetched = runCatching { client.fetch(meta) }.getOrNull()
+                        document = when {
+                            fetched == null -> null
+                            userPicked || LyricsMatch.validate(meta, fetched).accepted ->
+                                fetched.also { store.saveCached(fileId, it) }
+                            else -> {
+                                rejected = true
+                                null
+                            }
+                        }
+                    }
                     perSource[sourceId] = document
-                    statuses[sourceId] = if (document != null) {
-                        LyricsSourceStatus.FOUND
-                    } else {
-                        LyricsSourceStatus.NOT_FOUND
+                    statuses[sourceId] = when {
+                        document != null -> LyricsSourceStatus.FOUND
+                        rejected -> LyricsSourceStatus.REJECTED
+                        else -> LyricsSourceStatus.NOT_FOUND
                     }
                 }
             }

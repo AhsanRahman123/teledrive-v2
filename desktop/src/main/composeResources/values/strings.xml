@@ -391,6 +391,14 @@
     <string name="player_source_automatic_detail">Synced beats plain; word-by-word preferred</string>
     <string name="player_source_not_in_build">Not in this build</string>
     <string name="player_source_disabled">Switched off</string>
+    <string name="player_source_rejected">Wrong song — skipped</string>
+    <string name="player_lyrics_from">Lyrics from %1$s · %2$s</string>
+    <string name="player_looking_cover">Looking for album art…</string>
+    <string name="player_no_cover">No album art found for this song</string>
+    <string name="player_auto_hide_controls">Auto-hide controls</string>
+    <string name="player_show_controls">Show controls</string>
+    <string name="player_more_controls">More controls</string>
+    <string name="player_speed">Speed</string>
     <string name="player_open_player">Open the player</string>
     <string name="player_stop_playback">Stop playback</string>
     <string name="player_close_player">Close the player</string>

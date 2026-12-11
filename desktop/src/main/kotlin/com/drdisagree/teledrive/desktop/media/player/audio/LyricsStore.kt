@@ -43,6 +43,11 @@ class LyricsStore(root: File) {
         read(File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.lrc"))
             ?.let { LyricsParser.parse(it, sourceId) }
 
+    /** Drops a cached document — a wrong match must not stay cached. */
+    fun evictCached(fileId: String, sourceId: String) {
+        runCatching { File(cacheDir, "${safe(fileId)}__${safe(sourceId)}.lrc").delete() }
+    }
+
     fun saveCached(fileId: String, document: LyricsDocument) {
         write(
             File(cacheDir, "${safe(fileId)}__${safe(document.sourceId)}.lrc"),
