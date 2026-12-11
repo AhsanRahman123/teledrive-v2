@@ -952,9 +952,22 @@ private fun PreviewPane(
     // source — listing first, entry bytes on open, never the whole
     // file just to look inside.
     val remoteArchiveFormat = ArchiveFormats.detectName(effectiveFile.name)
+    val effectiveDocumentKind =
+        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name)
+    val isRemoteComic = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        (effectiveDocumentKind == DocumentKind.CBZ ||
+            effectiveDocumentKind == DocumentKind.CBR ||
+            effectiveDocumentKind == DocumentKind.CBT ||
+            effectiveDocumentKind == DocumentKind.CB7)
+    val isRemoteApk = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        MimeTypes.isApk(effectiveFile.mimeType, effectiveFile.name)
     val isRemoteZip = entryFile == null && effectiveArchivePath == null &&
         effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
-        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
+        effectiveDocumentKind == null &&
         (remoteArchiveFormat != null || MimeTypes.isArchive(effectiveFile.mimeType))
     val filePartDao = koinInject<FilePartDao>()
     val telegramClientForArchive = koinInject<TelegramClient>()
@@ -963,14 +976,51 @@ private fun PreviewPane(
     var remoteParts by remember(effectiveFile.id) {
         mutableStateOf<List<MediaPart>?>(null)
     }
-    LaunchedEffect(isRemoteZip, effectiveFile.id) {
-        if (!isRemoteZip) return@LaunchedEffect
+    LaunchedEffect(isRemoteZip || isRemoteComic || isRemoteApk, effectiveFile.id) {
+        if (!isRemoteZip && !isRemoteComic && !isRemoteApk) return@LaunchedEffect
         remoteParts = runCatching {
             filePartDao.partsOf(effectiveFile.id).mapNotNull { part ->
                 part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
             }
         }.getOrDefault(emptyList())
     }
+    // One ranged source factory for archive / comic / APK browsing.
+    val remoteSourceFactory: (() -> MediaByteSource)? =
+        if ((isRemoteZip || isRemoteComic || isRemoteApk) && remoteParts != null) {
+            val parts = remoteParts.orEmpty()
+            val remoteFileId = effectiveFile.remoteFileId.orEmpty()
+            val encrypted = effectiveFile.isEncrypted
+            val sizeBytes = effectiveFile.sizeBytes
+            val factory: () -> MediaByteSource = {
+                when {
+                    parts.isNotEmpty() -> PartedMediaByteSource(
+                        telegramClient = telegramClientForArchive,
+                        streamCrypto = streamCryptoForArchive,
+                        parts = parts,
+                        encrypted = encrypted,
+                        contentKey = if (encrypted) {
+                            wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                        } else {
+                            null
+                        }
+                    )
+                    encrypted -> PartedMediaByteSource(
+                        telegramClient = telegramClientForArchive,
+                        streamCrypto = streamCryptoForArchive,
+                        parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
+                        encrypted = true,
+                        contentKey = wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                    )
+                    else -> TelegramMediaByteSource(
+                        telegramClientForArchive,
+                        remoteFileId
+                    )
+                }
+            }
+            factory
+        } else {
+            null
+        }
     val showArchiveBrowser = (effectiveArchivePath != null &&
         (effectiveContent is PreviewContent.Archive ||
             effectiveContent is PreviewContent.Unsupported)) ||
@@ -996,11 +1046,7 @@ private fun PreviewPane(
                 queue = extractionQueue,
                 scope = paneScope
             )
-            isRemoteZip && remoteParts != null -> {
-                val parts = remoteParts.orEmpty()
-                val remoteFileId = effectiveFile.remoteFileId.orEmpty()
-                val encrypted = effectiveFile.isEncrypted
-                val sizeBytes = effectiveFile.sizeBytes
+            isRemoteZip && remoteSourceFactory != null -> {
                 ArchiveBrowserState(
                     archivePath = effectiveFile.name,
                     tempRoot = tempRoot,
@@ -1016,32 +1062,7 @@ private fun PreviewPane(
                         else -> com.drdisagree.teledrive.desktop.archive.ArchiveFormat.ZIP
                     },
                     remoteSizeBytes = effectiveFile.sizeBytes,
-                    remoteSourceFactory = {
-                        when {
-                            parts.isNotEmpty() -> PartedMediaByteSource(
-                                telegramClient = telegramClientForArchive,
-                                streamCrypto = streamCryptoForArchive,
-                                parts = parts,
-                                encrypted = encrypted,
-                                contentKey = if (encrypted) {
-                                    wrappedKeysForArchive.get(CryptoKeys.CONTENT)
-                                } else {
-                                    null
-                                }
-                            )
-                            encrypted -> PartedMediaByteSource(
-                                telegramClient = telegramClientForArchive,
-                                streamCrypto = streamCryptoForArchive,
-                                parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
-                                encrypted = true,
-                                contentKey = wrappedKeysForArchive.get(CryptoKeys.CONTENT)
-                            )
-                            else -> TelegramMediaByteSource(
-                                telegramClientForArchive,
-                                remoteFileId
-                            )
-                        }
-                    }
+                    remoteSourceFactory = remoteSourceFactory
                 )
             }
             else -> null
@@ -1678,10 +1699,34 @@ private fun PreviewPane(
                 fallbackName = effectiveFile.name
             )
 
-            is PreviewContent.RequiresDownload -> DownloadState(
-                sizeBytes = current.sizeBytes,
-                onDownload = { viewModel.download(file) }
-            )
+            is PreviewContent.RequiresDownload -> when {
+                isRemoteApk && remoteSourceFactory != null ->
+                    com.drdisagree.teledrive.desktop.documents.ApkRemotePreview(
+                        file = effectiveFile,
+                        sourceFactory = remoteSourceFactory,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                isRemoteComic && remoteSourceFactory != null -> ComicViewer(
+                    file = effectiveFile,
+                    path = "",
+                    modifier = Modifier.fillMaxSize(),
+                    remoteSourceFactory = remoteSourceFactory,
+                    remoteFormat = when (effectiveDocumentKind) {
+                        DocumentKind.CBR ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.RAR
+                        DocumentKind.CBT ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.TAR
+                        DocumentKind.CB7 ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.SEVEN_ZIP
+                        else ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.ZIP
+                    }
+                )
+                else -> DownloadState(
+                    sizeBytes = current.sizeBytes,
+                    onDownload = { viewModel.download(file) }
+                )
+            }
 
             is PreviewContent.Unsupported -> EmptyState(
                 icon = Icons.Outlined.Description,

@@ -18,7 +18,7 @@ import net.sf.sevenzipjbinding.SevenZipException
  * phone does: the header/index ranges first, an entry's own ranges when
  * it is opened, never the whole file just to list it.
  *
- * Every read is served from a 1 MiB chunk cache, so the engines' many
+ * Every read is served from a 256 KiB chunk cache, so the engines' many
  * small header reads collapse into a handful of ranged fetches.
  * [onBytesFetched] reports the true count of bytes pulled over the
  * wire so far (cache hits do not count) — the honest progress number
@@ -93,7 +93,7 @@ class RangedByteSource(
     }
 
     private companion object {
-        const val CHUNK_BYTES = 1024 * 1024
+        const val CHUNK_BYTES = 256 * 1024
     }
 }
 

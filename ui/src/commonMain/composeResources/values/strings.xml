@@ -570,6 +570,9 @@
     <string name="preview_apk_version">Version %1$s</string>
     <string name="preview_apk_min_sdk">Needs Android API %1$d or newer</string>
     <string name="preview_apk_target_sdk">Built for Android API %1$d</string>
+    <string name="preview_apk_size">Size: %1$s</string>
+    <string name="preview_apk_permissions">Permissions (%1$d)</string>
+    <string name="preview_apk_no_permissions">No permissions declared</string>
     <string name="preview_archive_failed">Could not open archive</string>
     <string name="preview_archive_format_title">%1$s archive</string>
     <string name="preview_archive_packed_summary">%1$s packed from %2$s</string>

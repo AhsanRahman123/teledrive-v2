@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
@@ -21,13 +23,19 @@ import com.drdisagree.teledrive.resources.preview_apk_min_sdk
 import com.drdisagree.teledrive.resources.preview_apk_package
 import com.drdisagree.teledrive.resources.preview_apk_target_sdk
 import com.drdisagree.teledrive.resources.preview_apk_version
+import com.drdisagree.teledrive.resources.preview_apk_size
+import com.drdisagree.teledrive.resources.preview_apk_permissions
+import com.drdisagree.teledrive.resources.preview_apk_no_permissions
+import com.drdisagree.teledrive.presentation.common.Formatters
 import org.jetbrains.compose.resources.stringResource
 
 /** APK preview: the app's own icon over the facts its manifest declares. */
 @Composable
 fun ApkPreview(content: PreviewContent.Apk, fallbackName: String, modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.fillMaxSize().padding(32.dp),
+        modifier = modifier.fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -81,6 +89,38 @@ fun ApkPreview(content: PreviewContent.Apk, fallbackName: String, modifier: Modi
                 text = stringResource(Res.string.preview_apk_target_sdk, targetSdk),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (content.sizeBytes > 0) {
+            Text(
+                text = stringResource(
+                    Res.string.preview_apk_size,
+                    Formatters.bytes(content.sizeBytes)
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        // Permissions summary: the count, then the declared names in
+        // short form — never a blank where the manifest had facts.
+        Text(
+            text = if (content.permissions.isEmpty()) {
+                stringResource(Res.string.preview_apk_no_permissions)
+            } else {
+                stringResource(
+                    Res.string.preview_apk_permissions,
+                    content.permissions.size
+                )
+            },
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        content.permissions.forEach { permission ->
+            Text(
+                text = permission.removePrefix("android.permission."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
         }
     }

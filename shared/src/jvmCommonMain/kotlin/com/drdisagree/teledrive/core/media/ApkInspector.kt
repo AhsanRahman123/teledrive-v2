@@ -28,7 +28,9 @@ data class ApkInfo(
     val adaptiveForegroundPath: String? = null,
     val adaptiveBackgroundPath: String? = null,
     /** Adaptive background as ARGB when it is a plain colour. */
-    val adaptiveBackgroundColor: Int? = null
+    val adaptiveBackgroundColor: Int? = null,
+    /** Declared uses-permission names, in manifest order. */
+    val permissions: List<String> = emptyList()
 ) {
     val hasAdaptiveIcon: Boolean
         get() = adaptiveForegroundPath != null &&
@@ -40,42 +42,59 @@ object ApkInspector {
     fun inspect(file: File): ApkInfo? = runCatching {
         if (!file.isFile) return null
         ZipFile(file).use { zip ->
-            val manifestBytes = zip.getEntry("AndroidManifest.xml")
-                ?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
-                ?: return null
-            val manifest = BinaryXml.parse(manifestBytes) ?: return null
-            val resources = zip.getEntry("resources.arsc")
-                ?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
-                ?.let { ResourceTable.parse(it) }
-
-            var info = ApkInfo(
-                packageName = manifest.attr("manifest", "package")?.stringValue,
-                versionName = manifest.attr("manifest", "versionName")?.let { attr ->
-                    attr.stringValue ?: attr.reference?.let { resources?.resolveString(it) }
-                },
-                versionCode = manifest.attr("manifest", "versionCode")?.intValue?.toLong(),
-                minSdk = manifest.attr("uses-sdk", "minSdkVersion")?.intValue,
-                targetSdk = manifest.attr("uses-sdk", "targetSdkVersion")?.intValue
-            )
-            val application = manifest.element("application")
-            val labelAttr = application?.attr("label")
-            info = info.copy(
-                label = labelAttr?.stringValue
-                    ?: labelAttr?.reference?.let { resources?.resolveString(it) }
-            )
-
-            // android:icon, falling back to android:roundIcon.
-            val iconRef = application?.attr("icon")?.reference
-                ?: application?.attr("roundIcon")?.reference
-            if (iconRef != null && resources != null) {
-                info = resolveIcon(zip, resources, iconRef, info)
+            inspectEntries { name ->
+                zip.getEntry(name)?.let { entry ->
+                    zip.getInputStream(entry).use { stream -> stream.readBytes() }
+                }
             }
-            info
         }
     }.getOrNull()
 
+    /**
+     * The same inspection over an entry-bytes provider — the ranged
+     * online path, where only AndroidManifest.xml, resources.arsc and
+     * the icon entries are fetched from a several-hundred-MB APK,
+     * never the whole file.
+     */
+    fun inspectEntries(entryBytes: (String) -> ByteArray?): ApkInfo? = runCatching {
+        val manifestBytes = entryBytes("AndroidManifest.xml") ?: return null
+        val manifest = BinaryXml.parse(manifestBytes) ?: return null
+        val resources = entryBytes("resources.arsc")?.let { ResourceTable.parse(it) }
+
+        var info = ApkInfo(
+            packageName = manifest.attr("manifest", "package")?.stringValue,
+            versionName = manifest.attr("manifest", "versionName")?.let { attr ->
+                attr.stringValue ?: attr.reference?.let { resources?.resolveString(it) }
+            },
+            versionCode = manifest.attr("manifest", "versionCode")?.intValue?.toLong(),
+            minSdk = manifest.attr("uses-sdk", "minSdkVersion")?.intValue,
+            targetSdk = manifest.attr("uses-sdk", "targetSdkVersion")?.intValue,
+            permissions = manifest.elements
+                .filter {
+                    it.name == "uses-permission" ||
+                        it.name == "uses-permission-sdk-23"
+                }
+                .mapNotNull { it.attr("name")?.stringValue }
+                .distinct()
+        )
+        val application = manifest.element("application")
+        val labelAttr = application?.attr("label")
+        info = info.copy(
+            label = labelAttr?.stringValue
+                ?: labelAttr?.reference?.let { resources?.resolveString(it) }
+        )
+
+        // android:icon, falling back to android:roundIcon.
+        val iconRef = application?.attr("icon")?.reference
+            ?: application?.attr("roundIcon")?.reference
+        if (iconRef != null && resources != null) {
+            info = resolveIcon(entryBytes, resources, iconRef, info)
+        }
+        info
+    }.getOrNull()
+
     private fun resolveIcon(
-        zip: ZipFile,
+        entryBytes: (String) -> ByteArray?,
         resources: ResourceTable,
         iconRef: Int,
         info: ApkInfo
@@ -87,7 +106,7 @@ object ApkInspector {
             .filter { it.stringValue?.endsWith(".xml", ignoreCase = true) == true }
             .maxByOrNull { it.density }
         if (adaptive?.stringValue != null) {
-            val layers = parseAdaptiveIcon(zip, resources, adaptive.stringValue)
+            val layers = parseAdaptiveIcon(entryBytes, resources, adaptive.stringValue)
             if (layers != null) return info.copy(
                 adaptiveForegroundPath = layers.first,
                 adaptiveBackgroundPath = layers.second,
@@ -106,13 +125,11 @@ object ApkInspector {
 
     /** Returns (foreground path, background path, background colour). */
     private fun parseAdaptiveIcon(
-        zip: ZipFile,
+        entryBytes: (String) -> ByteArray?,
         resources: ResourceTable,
         entryPath: String
     ): Triple<String?, String?, Int?>? {
-        val bytes = zip.getEntry(entryPath)
-            ?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
-            ?: return null
+        val bytes = entryBytes(entryPath) ?: return null
         val xml = BinaryXml.parse(bytes) ?: return null
         fun layer(elementName: String): Pair<String?, Int?> {
             val attr = xml.element(elementName)?.attr("drawable") ?: return null to null

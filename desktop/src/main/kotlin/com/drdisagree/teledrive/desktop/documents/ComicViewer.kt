@@ -50,6 +50,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
+import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
+import com.drdisagree.teledrive.desktop.archive.RemoteArchiveReader
+import com.drdisagree.teledrive.core.media.MediaByteSource
+import androidx.compose.runtime.mutableLongStateOf
 import com.drdisagree.teledrive.desktop.documents.books.ComicPages
 import com.drdisagree.teledrive.desktop.resources.comic_next_page
 import com.drdisagree.teledrive.desktop.resources.comic_no_pages
@@ -90,7 +94,10 @@ import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 fun ComicViewer(
     file: DriveFile,
     path: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Online comic: list over ranged reads, fetch pages on demand. */
+    remoteSourceFactory: (() -> MediaByteSource)? = null,
+    remoteFormat: ArchiveFormat? = null
 ) {
     val storagePaths = koinInject<AppStoragePaths>()
     val tempDir = remember(file.id) {
@@ -100,6 +107,10 @@ fun ComicViewer(
         )
     }
     var pages by remember(file.id) { mutableStateOf<List<File>?>(null) }
+    var pageEntries by remember(file.id) { mutableStateOf<List<String>>(emptyList()) }
+    var remoteReader by remember(file.id) { mutableStateOf<RemoteArchiveReader?>(null) }
+    var fetchedBytes by remember(file.id) { mutableLongStateOf(0L) }
+    var extractedTick by remember(file.id) { mutableIntStateOf(0) }
     var failed by remember(file.id) { mutableStateOf(false) }
     var displayIndex by remember(file.id) { mutableIntStateOf(0) }
     var rtl by remember(file.id) { mutableStateOf(false) }
@@ -108,6 +119,39 @@ fun ComicViewer(
     var viewportHeightPx by remember { mutableStateOf(0f) }
 
     LaunchedEffect(file.id, path) {
+        if (remoteSourceFactory != null && remoteFormat != null) {
+            // Online: the listing comes from ranged header/index
+            // reads; page files are placeholders extracted on demand
+            // below — the whole comic is never downloaded to read it.
+            val listed = withContext(Dispatchers.IO) {
+                runCatching {
+                    tempDir.deleteRecursively()
+                    tempDir.mkdirs()
+                    val reader = RemoteArchiveReader.open(
+                        source = remoteSourceFactory(),
+                        format = remoteFormat,
+                        onBytesFetched = { fetchedBytes = it }
+                    )
+                    val names = ComicPages.sortedEntries(
+                        reader.entries.filter { !it.isDirectory }.map { it.path }
+                    )
+                    reader to names
+                }.getOrNull()
+            }
+            if (listed == null) {
+                failed = true
+            } else {
+                remoteReader = listed.first
+                pageEntries = listed.second
+                pages = listed.second.mapIndexed { index, name ->
+                    File(
+                        tempDir,
+                        "%05d-%s".format(index, name.substringAfterLast('/'))
+                    )
+                }
+            }
+            return@LaunchedEffect
+        }
         val extracted = withContext(Dispatchers.IO) {
             runCatching {
                 tempDir.deleteRecursively()
@@ -138,12 +182,27 @@ fun ComicViewer(
         }
     }
     DisposableEffect(file.id) {
-        onDispose { runCatching { tempDir.deleteRecursively() } }
+        onDispose {
+            runCatching { remoteReader?.close() }
+            runCatching { tempDir.deleteRecursively() }
+        }
     }
 
     val pageFiles = pages
     if (pageFiles == null && !failed) {
-        Box(modifier = modifier.fillMaxSize()) { LoadingState() }
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LoadingState()
+                if (remoteSourceFactory != null) {
+                    Text(
+                        text = "Listing ${file.name} online — " +
+                            "${com.drdisagree.teledrive.presentation.common.Formatters.bytes(fetchedBytes)} fetched so far",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
         return
     }
     if (failed || pageFiles.isNullOrEmpty()) {
@@ -159,9 +218,24 @@ fun ComicViewer(
     val safeDisplay = displayIndex.coerceIn(0, count - 1)
     val actualIndex = if (rtl) count - 1 - safeDisplay else safeDisplay
     val pageFile = pageFiles[actualIndex]
+    LaunchedEffect(actualIndex, pageEntries, remoteReader) {
+        val reader = remoteReader ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            for (index in (actualIndex - 1)..(actualIndex + 1)) {
+                val entry = pageEntries.getOrNull(index) ?: continue
+                val target = pageFiles.getOrNull(index) ?: continue
+                if (!target.isFile || target.length() == 0L) {
+                    runCatching { reader.extract(entry, target) }
+                }
+            }
+        }
+        extractedTick++
+    }
     var dims by remember(pageFile.absolutePath) { mutableStateOf<Pair<Int, Int>?>(null) }
-    LaunchedEffect(pageFile.absolutePath) {
-        dims = withContext(Dispatchers.IO) { ImageSizeReader.read(pageFile) }
+    LaunchedEffect(pageFile.absolutePath, extractedTick) {
+        dims = withContext(Dispatchers.IO) {
+            if (pageFile.isFile) ImageSizeReader.read(pageFile) else null
+        }
     }
     LaunchedEffect(actualIndex) { transform.reset() }
 

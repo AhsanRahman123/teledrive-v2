@@ -61,6 +61,19 @@ internal fun isAutoFetchable(
     val archive = isArchiveFile(mimeType, fileName) &&
         MimeTypes.documentKindOf(mimeType, fileName) == null
     if (archive && policy.deferArchivesToSurface) return false
+    // Comics (CBZ/CBR/CBT/CB7 are archives in disguise) and APKs (a
+    // zip whose manifest/icon sit in a few entries) also belong to
+    // the surface's ranged reader: fetching a 314 MB APK whole just
+    // to show its icon is the failure this policy exists to prevent.
+    if (policy.deferArchivesToSurface) {
+        val kind = MimeTypes.documentKindOf(mimeType, fileName)
+        if (kind == com.drdisagree.teledrive.core.files.DocumentKind.CBZ ||
+            kind == com.drdisagree.teledrive.core.files.DocumentKind.CBR ||
+            kind == com.drdisagree.teledrive.core.files.DocumentKind.CBT ||
+            kind == com.drdisagree.teledrive.core.files.DocumentKind.CB7
+        ) return false
+        if (MimeTypes.isApk(mimeType, fileName)) return false
+    }
     if (!policy.openDirectly && sizeBytes > policy.autoFetchLimitBytes) return false
     return MimeTypes.isImage(mimeType) ||
             MimeTypes.isText(mimeType) ||
