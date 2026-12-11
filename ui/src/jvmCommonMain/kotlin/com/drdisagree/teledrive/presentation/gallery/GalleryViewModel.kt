@@ -404,11 +404,13 @@ class GalleryViewModel(
         sort,
         selectionCapabilities,
         settingsRepository.preferences
-            .map { it.galleryGridSize to it.albumGridSize }
+            .map { galleryView(it).gridSize to it.albumGridSize }
             .distinctUntilChanged(),
         combine(
             albums,
-            settingsRepository.preferences.map { it.galleryViewMode }.distinctUntilChanged()
+            settingsRepository.preferences
+                .map { galleryView(it).viewMode }
+                .distinctUntilChanged()
         ) { albumList, mode -> albumList to mode }
     ) { (currentTab, currentFilters), (field, direction), selectionState, sizes, extras ->
         val (selected, capabilities) = selectionState
@@ -485,9 +487,42 @@ class GalleryViewModel(
 
     fun setViewMode(mode: ViewMode) {
         viewModelScope.launch {
-            settingsRepository.update { it.copy(galleryViewMode = mode) }
+            settingsRepository.update { prefs ->
+                prefs.copy(galleryViewMode = mode).withGalleryView { it.copy(viewMode = mode) }
+            }
         }
     }
+
+    /**
+     * Gallery layout through the one mechanism (field test #5): its
+     * own remembered entry, seeded once from the legacy gallery
+     * prefs so an existing setup does not jump.
+     */
+    private fun galleryView(
+        prefs: com.drdisagree.teledrive.domain.model.UserPreferences
+    ): com.drdisagree.teledrive.domain.model.FolderViewState =
+        com.drdisagree.teledrive.domain.model.FolderViewMemory.entryKey(
+            prefs.folderViewMemory,
+            com.drdisagree.teledrive.domain.model.FolderViewMemory.GALLERY_KEY
+        ) ?: com.drdisagree.teledrive.domain.model.FolderViewState(
+            viewMode = prefs.galleryViewMode,
+            gridSize = prefs.galleryGridSize,
+            sortField = prefs.gallerySortField,
+            sortDirection = prefs.gallerySortDirection
+        )
+
+    private fun com.drdisagree.teledrive.domain.model.UserPreferences.withGalleryView(
+        transform: (
+            com.drdisagree.teledrive.domain.model.FolderViewState
+        ) -> com.drdisagree.teledrive.domain.model.FolderViewState
+    ): com.drdisagree.teledrive.domain.model.UserPreferences = copy(
+        folderViewMemory = com.drdisagree.teledrive.domain.model.FolderViewMemory
+            .withEntryKey(
+                folderViewMemory,
+                com.drdisagree.teledrive.domain.model.FolderViewMemory.GALLERY_KEY,
+                transform(galleryView(this))
+            )
+    )
 
     fun createAlbum(name: String) {
         if (name.isBlank()) return
@@ -518,8 +553,12 @@ class GalleryViewModel(
     private fun applyZoom(transform: (GridZoomLevel) -> GridZoomLevel) {
         viewModelScope.launch {
             settingsRepository.update { prefs ->
-                val next = transform(GridZoomLevel(prefs.galleryViewMode, prefs.galleryGridSize))
+                val current = galleryView(prefs)
+                val next = transform(GridZoomLevel(current.viewMode, current.gridSize))
                 prefs.copy(galleryViewMode = next.viewMode, galleryGridSize = next.gridSize)
+                    .withGalleryView {
+                        it.copy(viewMode = next.viewMode, gridSize = next.gridSize)
+                    }
             }
         }
     }

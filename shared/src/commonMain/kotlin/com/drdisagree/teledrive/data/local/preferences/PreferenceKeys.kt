@@ -69,6 +69,9 @@ object PreferenceKeys {
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
     val TRANSFER_NOTIFICATIONS = booleanPreferencesKey("transfer_notifications")
     val SHOW_TRANSFER_WIDGET = booleanPreferencesKey("show_transfer_widget")
+    val TRANSFER_WIDGET_STYLE = stringPreferencesKey("transfer_widget_style")
+    val TRANSFER_WIDGET_COLOR = intPreferencesKey("transfer_widget_color")
+    val TRANSFER_WIDGET_POSITION = stringPreferencesKey("transfer_widget_position")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
     val UPLOAD_CONCURRENCY = intPreferencesKey("upload_concurrency")

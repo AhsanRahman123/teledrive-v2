@@ -191,6 +191,24 @@ import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
+import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
+import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
+import com.drdisagree.teledrive.presentation.components.PaneAction
+import com.drdisagree.teledrive.presentation.components.PaneBar
+import com.drdisagree.teledrive.presentation.components.sortPaneAction
+import com.drdisagree.teledrive.presentation.components.PublishShellStatus
+import com.drdisagree.teledrive.presentation.components.ShellStatus
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.TableRows
+import com.drdisagree.teledrive.resources.common_refresh
+import com.drdisagree.teledrive.resources.files_view_details
+import com.drdisagree.teledrive.resources.files_view_grid
+import com.drdisagree.teledrive.resources.files_view_list
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
@@ -370,7 +388,8 @@ fun GalleryScreen(
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
     var showCreateAlbum by remember { mutableStateOf(false) }
-    var showSelectionOverflow by remember { mutableStateOf(false) }
+    val contextMenuAnchor = rememberContextMenuAnchor()
+    var selectionMenuActions by remember { mutableStateOf<List<MenuAction>>(emptyList()) }
     var showMovePicker by remember { mutableStateOf(false) }
     var showCopyPicker by remember { mutableStateOf(false) }
     var confirmDeleteLocal by remember { mutableStateOf(false) }
@@ -388,7 +407,11 @@ fun GalleryScreen(
     val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
     LaunchedEffect(Unit) {
         viewModel.shareRequests.collect { request ->
-            fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
+            if (request.text != null) {
+                clipboardManager.setText(AnnotatedString(request.text))
+            } else {
+                fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
+            }
         }
     }
 
@@ -541,18 +564,154 @@ fun GalleryScreen(
         },
         topBar = {
             if (selectionMode) {
-                TopAppBar(
-                    colors = liftedTopAppBarColors(lifted),
-                    title = {
-                        Text(
-                            text = stringResource(
-                                Res.string.common_selection_count,
-                                state.selection.size
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                val storage = buildList {
+                    if (state.capabilities.canDownload) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_download),
+                                icon = Icons.Filled.Download
+                            ) { viewModel.downloadSelected() }
                         )
-                    },
+                    }
+                    if (state.capabilities.canUpload) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_upload),
+                                icon = Icons.Filled.Upload
+                            ) { viewModel.uploadSelected() }
+                        )
+                    }
+                    if (state.capabilities.canFreeUpSpace) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_free_space),
+                                icon = Icons.Filled.CleaningServices
+                            ) { confirmDeleteLocal = true }
+                        )
+                    }
+                }
+                val organize = buildList {
+                    add(
+                        MenuAction(
+                            label = stringResource(
+                                if (state.allSelectedFavorite) {
+                                    Res.string.preview_remove_favorites
+                                } else {
+                                    Res.string.common_add_favorites
+                                }
+                            ),
+                            icon = if (state.allSelectedFavorite) {
+                                Icons.Filled.Star
+                            } else {
+                                Icons.Filled.StarOutline
+                            }
+                        ) { viewModel.favoriteSelected(!state.allSelectedFavorite) }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(
+                                if (state.allSelectedAvailableOffline) {
+                                    Res.string.common_remove_from_offline
+                                } else {
+                                    Res.string.common_make_available_offline
+                                }
+                            ),
+                            icon = Icons.Filled.OfflinePin
+                        ) { viewModel.setSelectedAvailableOffline(!state.allSelectedAvailableOffline) }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_hide),
+                            icon = Icons.Filled.VisibilityOff
+                        ) { viewModel.hideSelected(true) }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_archive),
+                            icon = Icons.Filled.Archive
+                        ) { viewModel.archiveSelected(true) }
+                    )
+                }
+                val actions = buildList {
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.common_share),
+                            icon = Icons.Filled.Share
+                        ) { viewModel.shareSelected() }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_copy),
+                            icon = Icons.Filled.ContentCopy
+                        ) { showCopyPicker = true }
+                    )
+                    if (state.selection.size == 1) {
+                        add(
+                            MenuAction(
+                                label = stringResource(
+                                    Res.string.files_copy_link
+                                ),
+                                icon = Icons.Filled.Link
+                            ) {
+                                scope.launch {
+                                    val link = viewModel.linkForSelection()
+                                    if (link != null) {
+                                        clipboardManager.setText(
+                                            AnnotatedString(link)
+                                        )
+                                    }
+                                    viewModel.notifyLinkCopied(link != null)
+                                }
+                            }
+                        )
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.info_details),
+                                icon = Icons.Outlined.Info
+                            ) { viewModel.showInfoForSelection() }
+                        )
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_rename),
+                                icon = Icons.Filled.DriveFileRenameOutline
+                            ) { viewModel.requestRenameSelected() }
+                        )
+                    }
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_move_to),
+                            icon = Icons.AutoMirrored.Filled.DriveFileMove
+                        ) { showMovePicker = true }
+                    )
+                    if (storage.isNotEmpty()) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_storage_actions),
+                                icon = Icons.Filled.Storage,
+                                children = storage
+                            )
+                        )
+                    }
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.common_organize),
+                            icon = Icons.Filled.Tune,
+                            children = organize
+                        )
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.common_move_trash),
+                            icon = Icons.Filled.DeleteOutline
+                        ) { confirmTrash = true }
+                    )
+                }
+                SideEffect { selectionMenuActions = actions }
+                PaneBar(
+                    title = stringResource(
+                        Res.string.common_selection_count,
+                        state.selection.size
+                    ),
                     navigationIcon = {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_clear_selection),
@@ -560,216 +719,54 @@ fun GalleryScreen(
                         ) {
                             Icon(
                                 Icons.Filled.Close,
-                                contentDescription = stringResource(Res.string.common_clear_selection)
+                                contentDescription = stringResource(
+                                    Res.string.common_clear_selection
+                                )
                             )
                         }
                     },
-                    actions = {
-                        TooltipIconButton(
-                            tooltip = stringResource(
-                                if (allSelected) {
-                                    Res.string.common_deselect_all
-                                } else {
-                                    Res.string.common_select_all
-                                }
-                            ),
-                            onClick = {
-                                if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (allSelected) {
+                    actions = buildList {
+                        add(
+                            PaneAction(
+                                label = stringResource(
+                                    if (allSelected) {
+                                        Res.string.common_deselect_all
+                                    } else {
+                                        Res.string.common_select_all
+                                    }
+                                ),
+                                icon = if (allSelected) {
                                     Icons.Filled.Deselect
                                 } else {
                                     Icons.Filled.SelectAll
-                                },
-                                contentDescription = if (allSelected) {
-                                    stringResource(Res.string.common_deselect_all)
+                                }
+                            ) {
+                                if (allSelected) {
+                                    viewModel.clearSelection()
                                 } else {
-                                    stringResource(Res.string.common_select_all)
+                                    viewModel.selectAll()
                                 }
-                            )
-                        }
+                            }
+                        )
                         if (state.selection.isNotEmpty()) {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.common_move_trash),
-                                onClick = { confirmTrash = true }
-                            ) {
-                                Icon(
-                                    Icons.Filled.DeleteOutline,
-                                    contentDescription = stringResource(Res.string.common_move_trash)
-                                )
-                            }
-                        }
-                        Box {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.common_actions),
-                                onClick = { showSelectionOverflow = true }
-                            ) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(Res.string.common_actions)
-                                )
-                            }
-                            val storage = buildList {
-                                if (state.capabilities.canDownload) {
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.common_download),
-                                            icon = Icons.Filled.Download
-                                        ) { viewModel.downloadSelected() }
-                                    )
-                                }
-                                if (state.capabilities.canUpload) {
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.common_upload),
-                                            icon = Icons.Filled.Upload
-                                        ) { viewModel.uploadSelected() }
-                                    )
-                                }
-                                if (state.capabilities.canFreeUpSpace) {
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.common_free_space),
-                                            icon = Icons.Filled.CleaningServices
-                                        ) { confirmDeleteLocal = true }
-                                    )
-                                }
-                            }
-                            val organize = buildList {
-                                add(
-                                    MenuAction(
-                                        label = stringResource(
-                                            if (state.allSelectedFavorite) {
-                                                Res.string.preview_remove_favorites
-                                            } else {
-                                                Res.string.common_add_favorites
-                                            }
-                                        ),
-                                        icon = if (state.allSelectedFavorite) {
-                                            Icons.Filled.Star
-                                        } else {
-                                            Icons.Filled.StarOutline
-                                        }
-                                    ) { viewModel.favoriteSelected(!state.allSelectedFavorite) }
-                                )
-                                add(
-                                    MenuAction(
-                                        label = stringResource(
-                                            if (state.allSelectedAvailableOffline) {
-                                                Res.string.common_remove_from_offline
-                                            } else {
-                                                Res.string.common_make_available_offline
-                                            }
-                                        ),
-                                        icon = Icons.Filled.OfflinePin
-                                    ) { viewModel.setSelectedAvailableOffline(!state.allSelectedAvailableOffline) }
-                                )
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.files_hide),
-                                        icon = Icons.Filled.VisibilityOff
-                                    ) { viewModel.hideSelected(true) }
-                                )
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.files_archive),
-                                        icon = Icons.Filled.Archive
-                                    ) { viewModel.archiveSelected(true) }
-                                )
-                            }
-                            val actions = buildList {
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.common_share),
-                                        icon = Icons.Filled.Share
-                                    ) { viewModel.shareSelected() }
-                                )
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.files_copy),
-                                        icon = Icons.Filled.ContentCopy
-                                    ) { showCopyPicker = true }
-                                )
-                                if (state.selection.size == 1) {
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(
-                                                Res.string.files_copy_link
-                                            ),
-                                            icon = Icons.Filled.Link
-                                        ) {
-                                            scope.launch {
-                                                val link = viewModel.linkForSelection()
-                                                if (link != null) {
-                                                    clipboardManager.setText(
-                                                        AnnotatedString(link)
-                                                    )
-                                                }
-                                                viewModel.notifyLinkCopied(link != null)
-                                            }
-                                        }
-                                    )
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.info_details),
-                                            icon = Icons.Outlined.Info
-                                        ) { viewModel.showInfoForSelection() }
-                                    )
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.common_rename),
-                                            icon = Icons.Filled.DriveFileRenameOutline
-                                        ) { viewModel.requestRenameSelected() }
-                                    )
-                                }
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.files_move_to),
-                                        icon = Icons.AutoMirrored.Filled.DriveFileMove
-                                    ) { showMovePicker = true }
-                                )
-                                if (storage.isNotEmpty()) {
-                                    add(
-                                        MenuAction(
-                                            label = stringResource(Res.string.common_storage_actions),
-                                            icon = Icons.Filled.Storage,
-                                            children = storage
-                                        )
-                                    )
-                                }
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.common_organize),
-                                        icon = Icons.Filled.Tune,
-                                        children = organize
-                                    )
-                                )
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.common_move_trash),
-                                        icon = Icons.Filled.DeleteOutline
-                                    ) { confirmTrash = true }
-                                )
-                            }
-                            ActionMenu(
-                                expanded = showSelectionOverflow,
-                                onDismissRequest = { showSelectionOverflow = false },
-                                actions = actions
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.common_move_trash),
+                                    icon = Icons.Filled.DeleteOutline
+                                ) { confirmTrash = true }
                             )
                         }
-                    }
+                    },
+                    extraOverflow = actions
                 )
             } else {
-                TopAppBar(
-                    colors = liftedTopAppBarColors(lifted),
-                    title = { Text(state.albumTitle ?: stringResource(Res.string.gallery_title)) },
-                    navigationIcon = {
-                        onBack?.let {
+                PaneBar(
+                    title = state.albumTitle ?: stringResource(Res.string.gallery_title),
+                    navigationIcon = onBack?.let { back ->
+                        {
                             TooltipIconButton(
                                 tooltip = stringResource(Res.string.common_back),
-                                onClick = it
+                                onClick = back
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.ArrowBack,
@@ -778,114 +775,88 @@ fun GalleryScreen(
                             }
                         }
                     },
-                    actions = {
+                    actions = buildList {
                         if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.gallery_new_album),
-                                onClick = { showCreateAlbum = true }
-                            ) {
-                                Icon(
-                                    Icons.Filled.CreateNewFolder,
-                                    contentDescription = stringResource(Res.string.gallery_new_album)
-                                )
-                            }
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.gallery_new_album),
+                                    icon = Icons.Filled.CreateNewFolder
+                                ) { showCreateAlbum = true }
+                            )
                         } else {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.common_select),
-                                onClick = viewModel::startSelectionMode
-                            ) {
-                                Icon(
-                                    Icons.Filled.CheckBoxOutlineBlank,
-                                    contentDescription = stringResource(Res.string.common_select)
-                                )
-                            }
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource(
-                                if (state.viewMode == ViewMode.GRID) {
-                                    Res.string.gallery_view_list
-                                } else {
-                                    Res.string.gallery_view_grid
-                                }
-                            ),
-                            onClick = {
-                                viewModel.setViewMode(
-                                    if (state.viewMode == ViewMode.GRID) {
-                                        ViewMode.LIST
-                                    } else {
-                                        ViewMode.GRID
-                                    }
-                                )
-                            }
-                        ) {
-                            Icon(
-                                imageVector = if (state.viewMode == ViewMode.GRID) {
-                                    Icons.Filled.ViewList
-                                } else {
-                                    Icons.Filled.GridView
-                                },
-                                contentDescription = stringResource(
-                                    if (state.viewMode == ViewMode.GRID) {
-                                        Res.string.gallery_view_list
-                                    } else {
-                                        Res.string.gallery_view_grid
-                                    }
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.common_select),
+                                    icon = Icons.Filled.CheckBoxOutlineBlank,
+                                    onClick = viewModel::startSelectionMode
                                 )
                             )
                         }
+                        add(
+                            PaneAction(
+                                label = stringResource(Res.string.files_view_grid),
+                                icon = Icons.Filled.GridView,
+                                selected = state.viewMode == ViewMode.GRID
+                            ) { viewModel.setViewMode(ViewMode.GRID) }
+                        )
+                        add(
+                            PaneAction(
+                                label = stringResource(Res.string.files_view_list),
+                                icon = Icons.Filled.ViewList,
+                                selected = state.viewMode == ViewMode.LIST
+                            ) { viewModel.setViewMode(ViewMode.LIST) }
+                        )
+                        add(
+                            PaneAction(
+                                label = stringResource(Res.string.files_view_details),
+                                icon = Icons.Filled.TableRows,
+                                selected = state.viewMode == ViewMode.DETAILS
+                            ) { viewModel.setViewMode(ViewMode.DETAILS) }
+                        )
                         if (state.viewMode == ViewMode.GRID && !LocalAndroidLayout.current) {
-                            TooltipIconButton(
-                                tooltip = "Increase gallery thumbnail size",
-                                onClick = {
-                                    if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+                            add(
+                                PaneAction(
+                                    label = "Increase gallery thumbnail size",
+                                    icon = Icons.Filled.ZoomIn
+                                ) {
+                                    if (state.tab == GalleryTab.ALBUMS &&
+                                        !state.isAlbumView
+                                    ) {
                                         viewModel.zoomAlbumsIn()
                                     } else {
                                         viewModel.zoomIn()
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    Icons.Filled.ZoomIn,
-                                    contentDescription = "Increase gallery thumbnail size"
-                                )
-                            }
-                            TooltipIconButton(
-                                tooltip = "Decrease gallery thumbnail size",
-                                onClick = {
-                                    if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
+                            )
+                            add(
+                                PaneAction(
+                                    label = "Decrease gallery thumbnail size",
+                                    icon = Icons.Filled.ZoomOut
+                                ) {
+                                    if (state.tab == GalleryTab.ALBUMS &&
+                                        !state.isAlbumView
+                                    ) {
                                         viewModel.zoomAlbumsOut()
                                     } else {
                                         viewModel.zoomOut()
                                     }
                                 }
-                            ) {
-                                Icon(
-                                    Icons.Filled.ZoomOut,
-                                    contentDescription = "Decrease gallery thumbnail size"
-                                )
-                            }
-                        }
-                        var showSortMenu by remember { mutableStateOf(false) }
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.files_sort),
-                            onClick = { showSortMenu = true }
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = stringResource(Res.string.files_sort)
                             )
                         }
-                        SortMenu(
-                            expanded = showSortMenu,
-                            current = state.sortField,
-                            direction = state.sortDirection,
-                            onDismiss = { showSortMenu = false },
-                            onSelect = { field, direction ->
-                                showSortMenu = false
-                                viewModel.setSort(field, direction)
-                            }
+                        add(
+                            sortPaneAction(
+                                current = state.sortField,
+                                direction = state.sortDirection,
+                                onSelect = viewModel::setSort
+                            )
                         )
-                        RefreshAction(refreshing = refreshing, onRefresh = viewModel::refresh)
+                        add(
+                            PaneAction(
+                                label = stringResource(Res.string.common_refresh),
+                                icon = Icons.Filled.Refresh,
+                                onClick = viewModel::refresh
+                            )
+                        )
                     }
                 )
             }
@@ -1040,58 +1011,62 @@ fun GalleryScreen(
             }
 
             if (!selectionMode && advancedFiltersExpanded && state.tab != GalleryTab.ALBUMS) {
-                Column(
+                // One slim row (field test #29: this was ~140dp of
+                // chrome). Small fields, no helper paragraph; the
+                // placeholders say the format.
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = state.filters.extensionQuery,
-                            onValueChange = { viewModel.setAdvancedFilters(extension = it) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Extension") },
-                            placeholder = { Text("jpg") }
-                        )
-                        OutlinedTextField(
-                            value = state.filters.minSizeMb,
-                            onValueChange = { viewModel.setAdvancedFilters(minSizeMb = it) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Min size (MB)") }
-                        )
-                        OutlinedTextField(
-                            value = state.filters.maxSizeMb,
-                            onValueChange = { viewModel.setAdvancedFilters(maxSizeMb = it) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Max size (MB)") }
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = state.filters.modifiedAfterDate,
-                            onValueChange = { viewModel.setAdvancedFilters(modifiedAfterDate = it) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Modified from") },
-                            placeholder = { Text("YYYY-MM-DD") }
-                        )
-                        OutlinedTextField(
-                            value = state.filters.modifiedBeforeDate,
-                            onValueChange = { viewModel.setAdvancedFilters(modifiedBeforeDate = it) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("Modified to") },
-                            placeholder = { Text("YYYY-MM-DD") }
-                        )
-                    }
-                    Text(
-                        "Use a file extension, size range in MB, and dates in YYYY-MM-DD format.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    OutlinedTextField(
+                        value = state.filters.extensionQuery,
+                        onValueChange = { viewModel.setAdvancedFilters(extension = it) },
+                        modifier = Modifier.width(110.dp).height(44.dp),
+                        singleLine = true,
+                        label = { Text("Extension") },
+                        placeholder = { Text("jpg") },
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = state.filters.minSizeMb,
+                        onValueChange = { viewModel.setAdvancedFilters(minSizeMb = it) },
+                        modifier = Modifier.width(110.dp).height(44.dp),
+                        singleLine = true,
+                        label = { Text("Min MB") },
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = state.filters.maxSizeMb,
+                        onValueChange = { viewModel.setAdvancedFilters(maxSizeMb = it) },
+                        modifier = Modifier.width(110.dp).height(44.dp),
+                        singleLine = true,
+                        label = { Text("Max MB") },
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = state.filters.modifiedAfterDate,
+                        onValueChange = {
+                            viewModel.setAdvancedFilters(modifiedAfterDate = it)
+                        },
+                        modifier = Modifier.width(150.dp).height(44.dp),
+                        singleLine = true,
+                        label = { Text("From") },
+                        placeholder = { Text("YYYY-MM-DD") },
+                        textStyle = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = state.filters.modifiedBeforeDate,
+                        onValueChange = {
+                            viewModel.setAdvancedFilters(modifiedBeforeDate = it)
+                        },
+                        modifier = Modifier.width(150.dp).height(44.dp),
+                        singleLine = true,
+                        label = { Text("To") },
+                        placeholder = { Text("YYYY-MM-DD") },
+                        textStyle = MaterialTheme.typography.bodySmall
                     )
                 }
             }
@@ -1240,7 +1215,7 @@ fun GalleryScreen(
                         description = stringResource(Res.string.gallery_photos_videos_appear_here)
                     )
 
-                    state.viewMode == ViewMode.LIST -> DesktopVerticalScrollContainer(
+                    state.viewMode != ViewMode.GRID -> DesktopVerticalScrollContainer(
                         state = mediaListState,
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1258,6 +1233,7 @@ fun GalleryScreen(
                                 onZoomIn = viewModel::zoomIn,
                                 onZoomOut = viewModel::zoomOut
                             )
+                            .middleMouseAutoscroll(mediaListState)
                             .then(listDragSelect),
                         contentPadding = PaddingValues(
                             start = 8.dp,
@@ -1278,8 +1254,55 @@ fun GalleryScreen(
 
                                 is GalleryListItem.Media -> {
                                     val file = item.file
+                                    if (state.viewMode == ViewMode.DETAILS) {
+                                        com.drdisagree.teledrive.presentation.components
+                                            .FileDetailsItem(
+                                                file = file,
+                                                generateThumbnail =
+                                                    !state.filters.missingThumbnailOnly,
+                                                selected = file.id in state.selection,
+                                                selectionMode = selectionMode,
+                                                onClick = {
+                                                    if (selectionMode) {
+                                                        viewModel.toggleSelection(file.id)
+                                                    } else {
+                                                        onOpenFile(file.id, previewSequence)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    viewModel.toggleSelection(file.id)
+                                                },
+                                                onToggleSelection = {
+                                                    viewModel.toggleSelection(file.id)
+                                                },
+                                                modifier = Modifier
+                                                    .keyboardCollectionItem(
+                                                        listKeyboard, index
+                                                    )
+                                                    .animateItem()
+                                                    .selectionClick(
+                                                        onToggle = {
+                                                            selectionAnchor.toggle(
+                                                                index, toggleAt
+                                                            )
+                                                        },
+                                                        onRange = {
+                                                            selectionAnchor.range(
+                                                                index, toggleAt, selectRange
+                                                            )
+                                                        }
+                                                    )
+                                                    .onDesktopContextClickAt { offset ->
+                                                        viewModel.selectForContext(file.id)
+                                                        contextMenuAnchor.openAt(offset)
+                                                    }
+                                            )
+                                        return@items
+                                    }
                                     FileListItem(
                                         file = file,
+                                        generateThumbnail =
+                                            !state.filters.missingThumbnailOnly,
                                         selected = file.id in state.selection,
                                         selectionMode = selectionMode,
                                         location = rememberFolderLocation(
@@ -1310,9 +1333,9 @@ fun GalleryScreen(
                                                     )
                                                 }
                                             )
-                                            .onDesktopContextClick {
+                                            .onDesktopContextClickAt { offset ->
                                                 viewModel.selectForContext(file.id)
-                                                showSelectionOverflow = true
+                                                contextMenuAnchor.openAt(offset)
                                             }
                                     )
                                 }
@@ -1342,6 +1365,7 @@ fun GalleryScreen(
                                 onZoomIn = viewModel::zoomIn,
                                 onZoomOut = viewModel::zoomOut
                             )
+                            .middleMouseAutoscroll(mediaGridState)
                             .then(gridDragSelect),
                         contentPadding = PaddingValues(
                             start = 12.dp,
@@ -1373,6 +1397,8 @@ fun GalleryScreen(
                                     val file = item.file
                                     FileGridItem(
                                         file = file,
+                                        generateThumbnail =
+                                            !state.filters.missingThumbnailOnly,
                                         selected = file.id in state.selection,
                                         selectionMode = state.selectionMode,
                                         compact = true,
@@ -1404,9 +1430,9 @@ fun GalleryScreen(
                                                     )
                                                 }
                                             )
-                                            .onDesktopContextClick {
+                                            .onDesktopContextClickAt { offset ->
                                                 viewModel.selectForContext(file.id)
-                                                showSelectionOverflow = true
+                                                contextMenuAnchor.openAt(offset)
                                             }
                                     )
                                 }
@@ -1418,6 +1444,23 @@ fun GalleryScreen(
                     }
                 }
             }
+            CursorAnchoredActionMenu(
+                anchor = contextMenuAnchor,
+                actions = selectionMenuActions
+            )
+            PublishShellStatus(
+                owner = "gallery",
+                status = ShellStatus(
+                    itemCount = media.itemCount,
+                    selectedCount = state.selection.size,
+                    selectedBytes = state.capabilities.selectedBytes,
+                    note = if (state.filters.missingThumbnailOnly) {
+                        "No thumbnail"
+                    } else {
+                        null
+                    }
+                )
+            )
         }
     }
     }

@@ -1419,4 +1419,29 @@
     <string name="settings_tools_sort_failed_first">Failed first</string>
     <string name="settings_tools_sort_most_missing">Most missing</string>
     <string name="settings_tools_sort_most_generated">Most generated</string>
+
+    <!-- Shell / Arke layout (2.1.0) -->
+    <string name="shell_places">Places</string>
+    <string name="shell_drives">Drives</string>
+    <string name="shell_categories">Categories</string>
+    <string name="shell_collections">Collections</string>
+    <string name="shell_pictures">Pictures</string>
+    <string name="shell_music">Music</string>
+    <string name="shell_downloads">Downloads</string>
+    <string name="shell_collapse_sidebar">Collapse sidebar</string>
+    <string name="shell_expand_sidebar">Expand sidebar</string>
+    <string name="shell_close_all_tabs">Close all tabs</string>
+    <string name="shell_status_items">%1$d items</string>
+    <string name="shell_status_selected">%1$d selected · %2$s</string>
+    <string name="shell_drag_copy">Copy</string>
+    <string name="shell_drag_move">Move</string>
+    <string name="shell_default_view">Default view</string>
+    <string name="shell_default_view_subtitle">Grid, list or details everywhere a place has no layout of its own</string>
+    <string name="settings_transfer_widget_style">Transfer widget style</string>
+    <string name="settings_transfer_widget_strip">Bottom strip</string>
+    <string name="settings_transfer_widget_bubble">Draggable bubble</string>
+    <string name="settings_transfer_widget_colour">Transfer widget colour</string>
+    <string name="settings_transfer_widget_colour_theme">Follow app theme</string>
+    <string name="collection_subtype_all">All</string>
+    <string name="files_share_link_copied">Link copied — paste it anywhere to share</string>
 </resources>

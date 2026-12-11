@@ -75,6 +75,17 @@ import com.drdisagree.teledrive.presentation.components.SelectionCheckbox
 import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
+import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
+import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
+import com.drdisagree.teledrive.presentation.components.MenuAction
+import com.drdisagree.teledrive.presentation.components.PaneAction
+import com.drdisagree.teledrive.presentation.components.PaneBar
+import com.drdisagree.teledrive.presentation.components.sortPaneAction
+import com.drdisagree.teledrive.presentation.components.PublishShellStatus
+import com.drdisagree.teledrive.presentation.components.ShellStatus
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
+import androidx.compose.runtime.SideEffect
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
@@ -134,7 +145,8 @@ fun TrashScreen(
     var showRestoreToPicker by remember { mutableStateOf(false) }
 
     var confirmDeleteSelected by remember { mutableStateOf(false) }
-    var showSelectionOverflow by remember { mutableStateOf(false) }
+    val contextMenuAnchor = rememberContextMenuAnchor()
+    var selectionMenuActions by remember { mutableStateOf<List<MenuAction>>(emptyList()) }
 
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
@@ -197,169 +209,121 @@ fun TrashScreen(
         )
         viewModel.endRangeSelection()
     }
-    var showSortMenu by remember { mutableStateOf(false) }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            val selectionActions = listOf(
+                MenuAction(
+                    label = stringResource(Res.string.common_restore),
+                    icon = Icons.Filled.RestoreFromTrash,
+                    onClick = viewModel::restoreSelected
+                ),
+                MenuAction(
+                    label = stringResource(Res.string.trash_restore_to),
+                    icon = Icons.AutoMirrored.Filled.DriveFileMove
+                ) { showRestoreToPicker = true },
+                MenuAction(
+                    label = stringResource(Res.string.common_delete_forever),
+                    icon = Icons.Filled.DeleteForever
+                ) { confirmDeleteSelected = true }
+            )
+            SideEffect { selectionMenuActions = selectionActions }
             if (state.selectionMode) {
-                TopAppBar(
-                    colors = liftedTopAppBarColors(lifted),
-                    title = {
-                        Text(stringResource(Res.string.common_selection_count, state.selection.size))
-                    },
+                PaneBar(
+                    title = stringResource(
+                        Res.string.common_selection_count,
+                        state.selection.size
+                    ),
                     navigationIcon = {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_clear_selection),
-                            onClick = viewModel::clearSelection) {
+                            onClick = viewModel::clearSelection
+                        ) {
                             Icon(
                                 Icons.Filled.Close,
-                                contentDescription = stringResource(Res.string.common_clear_selection)
+                                contentDescription = stringResource(
+                                    Res.string.common_clear_selection
+                                )
                             )
                         }
                     },
-                    actions = {
-                        TooltipIconButton(
-                            tooltip = if (allSelected) { stringResource(Res.string.common_deselect_all) } else { stringResource(Res.string.common_select_all) },
-                            onClick = {
-                                if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
+                    actions = listOf(
+                        PaneAction(
+                            label = stringResource(
+                                if (allSelected) {
+                                    Res.string.common_deselect_all
+                                } else {
+                                    Res.string.common_select_all
+                                }
+                            ),
+                            icon = if (allSelected) {
+                                Icons.Filled.Deselect
+                            } else {
+                                Icons.Filled.SelectAll
                             }
                         ) {
-                            Icon(
-                                imageVector = if (allSelected) {
-                                    Icons.Filled.Deselect
-                                } else {
-                                    Icons.Filled.SelectAll
-                                },
-                                contentDescription = if (allSelected) {
-                                    stringResource(Res.string.common_deselect_all)
-                                } else {
-                                    stringResource(Res.string.common_select_all)
-                                }
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_restore),
-                            onClick = viewModel::restoreSelected) {
-                            Icon(
-                                Icons.Filled.RestoreFromTrash,
-                                contentDescription = stringResource(Res.string.common_restore)
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.trash_restore_to),
-                            onClick = { showRestoreToPicker = true }) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.DriveFileMove,
-                                contentDescription = stringResource(Res.string.trash_restore_to)
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_delete_forever),
-                            onClick = { confirmDeleteSelected = true }) {
-                            Icon(
-                                Icons.Filled.DeleteForever,
-                                contentDescription = stringResource(Res.string.common_delete_forever)
-                            )
-                        }
-                        // Cosmetic parity (item 52): the same actions in
-                        // an overflow menu, as the old app had them.
-                        Box {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.common_actions),
-                                onClick = { showSelectionOverflow = true }) {
-                                Icon(
-                                    Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(Res.string.common_actions)
-                                )
+                            if (allSelected) {
+                                viewModel.clearSelection()
+                            } else {
+                                viewModel.selectAll()
                             }
-                            DropdownMenu(
-                                expanded = showSelectionOverflow,
-                                onDismissRequest = { showSelectionOverflow = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(Res.string.common_restore)) },
-                                    onClick = {
-                                        showSelectionOverflow = false
-                                        viewModel.restoreSelected()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(Res.string.trash_restore_to)) },
-                                    onClick = {
-                                        showSelectionOverflow = false
-                                        showRestoreToPicker = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(stringResource(Res.string.common_delete_forever))
-                                    },
-                                    onClick = {
-                                        showSelectionOverflow = false
-                                        confirmDeleteSelected = true
-                                    }
-                                )
-                            }
-                        }
-                    }
+                        },
+                        PaneAction(
+                            label = stringResource(Res.string.common_restore),
+                            icon = Icons.Filled.RestoreFromTrash,
+                            onClick = viewModel::restoreSelected
+                        ),
+                        PaneAction(
+                            label = stringResource(Res.string.trash_restore_to),
+                            icon = Icons.AutoMirrored.Filled.DriveFileMove
+                        ) { showRestoreToPicker = true },
+                        PaneAction(
+                            label = stringResource(Res.string.common_delete_forever),
+                            icon = Icons.Filled.DeleteForever
+                        ) { confirmDeleteSelected = true }
+                    ),
+                    extraOverflow = selectionActions
                 )
             } else {
-                TopAppBar(
-                    colors = liftedTopAppBarColors(lifted),
-                    title = { Text(stringResource(Res.string.trash)) },
+                PaneBar(
+                    title = stringResource(Res.string.trash),
                     navigationIcon = {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_back),
-                            onClick = onBack) {
+                            onClick = onBack
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = stringResource(Res.string.common_back)
                             )
                         }
                     },
-                    actions = {
+                    actions = buildList {
                         if (state.items.isNotEmpty()) {
-                            Box {
-                                TooltipIconButton(
-                                    tooltip = stringResource( Res.string.files_sort ),
-                                    onClick = { showSortMenu = true }) {
-                                    Icon(
-                                        Icons.Filled.Sort,
-                                        contentDescription = stringResource(
-                                            Res.string.files_sort
-                                        )
-                                    )
-                                }
-                                SortMenu(
-                                    expanded = showSortMenu,
+                            add(
+                                sortPaneAction(
                                     current = state.sortField,
                                     direction = state.sortDirection,
-                                    onDismiss = { showSortMenu = false },
-                                    onSelect = { field, direction ->
-                                        showSortMenu = false
-                                        viewModel.setSort(field, direction)
-                                    }
+                                    onSelect = viewModel::setSort
                                 )
-                            }
-                        }
-                        if (state.items.isNotEmpty()) {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.trash_restore_all_action),
-                                onClick = { confirmRestoreAll = true }) {
-                                Icon(
-                                    Icons.Filled.RestoreFromTrash,
-                                    contentDescription = stringResource(Res.string.trash_restore_all_action)
-                                )
-                            }
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.trash_empty_trash_action),
-                                onClick = { confirmEmpty = true }) {
-                                Icon(
-                                    Icons.Filled.DeleteForever,
-                                    contentDescription = stringResource(Res.string.trash_empty_trash_action)
-                                )
-                            }
+                            )
+                            add(
+                                PaneAction(
+                                    label = stringResource(
+                                        Res.string.trash_restore_all_action
+                                    ),
+                                    icon = Icons.Filled.RestoreFromTrash
+                                ) { confirmRestoreAll = true }
+                            )
+                            add(
+                                PaneAction(
+                                    label = stringResource(
+                                        Res.string.trash_empty_trash_action
+                                    ),
+                                    icon = Icons.Filled.DeleteForever
+                                ) { confirmEmpty = true }
+                            )
                         }
                     }
                 )
@@ -419,6 +383,7 @@ fun TrashScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .keyboardCollection(keyboard, state.rows.size, shortcuts)
+                    .middleMouseAutoscroll(listState)
                     .then(dragSelect),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
             ) {
@@ -438,10 +403,10 @@ fun TrashScreen(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
-                        .onDesktopContextClick {
+                        .onDesktopContextClickAt { offset ->
                             if (row.selectable) {
                                 viewModel.selectForContext(item.id)
-                                showSelectionOverflow = true
+                                contextMenuAnchor.openAt(offset)
                             }
                         }
                         .fillMaxWidth()
@@ -611,6 +576,17 @@ fun TrashScreen(
         )
     }
 
+    CursorAnchoredActionMenu(
+        anchor = contextMenuAnchor,
+        actions = selectionMenuActions
+    )
+    PublishShellStatus(
+        owner = "trash",
+        status = ShellStatus(
+            itemCount = state.items.size,
+            selectedCount = state.selection.size
+        )
+    )
     if (confirmEmpty) {
         ConfirmDialog(
             title = stringResource(Res.string.trash_empty_trash_title),

@@ -11,7 +11,7 @@ class ItemDragStateTest {
     private fun payload(dropped: MutableList<String?>): DragPayload = DragPayload(
         label = "file.txt",
         count = 1,
-        onDropFolder = { dropped += it },
+        onDropFolder = { target, _ -> dropped += target },
         onDropTrash = { dropped += "trash" }
     )
 
@@ -21,7 +21,7 @@ class ItemDragStateTest {
         val dropped = mutableListOf<String?>()
         state.register(
             ItemDropTarget("tab-1", Rect(0f, 0f, 100f, 40f)) {
-                it.onDropFolder("folder-9")
+                it.onDropFolder("folder-9", DragOperation.MOVE)
             }
         )
         state.begin(payload(dropped), Offset(50f, 20f))
@@ -37,7 +37,7 @@ class ItemDragStateTest {
         val dropped = mutableListOf<String?>()
         state.register(
             ItemDropTarget("tab-1", Rect(0f, 0f, 100f, 40f)) {
-                it.onDropFolder("folder-9")
+                it.onDropFolder("folder-9", DragOperation.MOVE)
             }
         )
         state.begin(payload(dropped), Offset(500f, 500f))
@@ -52,7 +52,7 @@ class ItemDragStateTest {
         val dropped = mutableListOf<String?>()
         state.register(
             ItemDropTarget("rail-files", Rect(0f, 0f, 80f, 80f)) {
-                it.onDropFolder(null)
+                it.onDropFolder(null, DragOperation.MOVE)
             }
         )
         state.register(

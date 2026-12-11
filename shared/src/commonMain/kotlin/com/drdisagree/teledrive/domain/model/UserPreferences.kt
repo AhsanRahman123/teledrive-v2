@@ -72,6 +72,12 @@ data class UserPreferences(
     val transferNotifications: Boolean = true,
     /** The floating transfer strip over the desktop shell. */
     val showTransferWidget: Boolean = true,
+    /** Strip or draggable bubble (old-app carry-over, restored). */
+    val transferWidgetStyle: TransferWidgetStyle = TransferWidgetStyle.STRIP,
+    /** Widget colour preset index; 0 follows the app theme. */
+    val transferWidgetColor: Int = 0,
+    /** Bubble position as "xFraction,yFraction" of the window; empty = default corner. */
+    val transferWidgetPosition: String = "",
 
     /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,

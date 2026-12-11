@@ -35,7 +35,13 @@ fun FileThumbnail(
     file: DriveFile,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    contentDescription: String? = file.name
+    contentDescription: String? = file.name,
+    /**
+     * False while Gallery's "No thumbnail" filter is on: loading
+     * would generate and save a thumbnail, defeating the filter
+     * being viewed (field test #28). The placeholder shows instead.
+     */
+    generateThumbnail: Boolean = true
 ) {
     // Text can carry one too: a note holding a link previews as that link.
     val supportsThumbnail = file.category == FileCategory.IMAGE ||
@@ -52,7 +58,7 @@ fun FileThumbnail(
         val badgeSize = (shortestSide * BADGE_RATIO).coerceIn(18.dp, 44.dp)
         val showDuration = shortestSide >= DURATION_MIN_SIDE
 
-        if (supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
+        if (generateThumbnail && supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
             AsyncImage(
                 model = ThumbnailModel(file.id),
                 contentDescription = contentDescription,

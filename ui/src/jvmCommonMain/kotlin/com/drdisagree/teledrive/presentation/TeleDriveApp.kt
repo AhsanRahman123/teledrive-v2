@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,8 +43,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
@@ -151,7 +150,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.mutableLongStateOf
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.presentation.tabs.ShellRouteKeys
-import com.drdisagree.teledrive.presentation.transfers.TransferStrip
 import com.drdisagree.teledrive.presentation.tabs.ShellSession
 import com.drdisagree.teledrive.presentation.tabs.ShellSessionCodec
 import com.drdisagree.teledrive.presentation.tabs.ShellTab
@@ -160,6 +158,13 @@ import com.drdisagree.teledrive.resources.about_update_title
 import com.drdisagree.teledrive.resources.keyboard_command_close_tab
 import com.drdisagree.teledrive.resources.shell_new_tab
 import com.drdisagree.teledrive.resources.shell_split_view
+import com.drdisagree.teledrive.resources.shell_close_all_tabs
+import com.drdisagree.teledrive.resources.common_actions
+import com.drdisagree.teledrive.resources.shell_drag_copy
+import com.drdisagree.teledrive.resources.shell_drag_move
+import com.drdisagree.teledrive.resources.shell_status_items
+import com.drdisagree.teledrive.resources.shell_status_selected
+import com.drdisagree.teledrive.domain.repository.ChannelRepository
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 @Composable
@@ -315,63 +320,60 @@ internal fun RailShell(
     onActivateTab: (ShellTab) -> Unit,
     onCloseTab: (ShellTab) -> Unit,
     onNewTab: () -> Unit,
-    onToggleSplit: () -> Unit
+    onToggleSplit: () -> Unit,
+    channels: List<com.drdisagree.teledrive.domain.model.DriveChannel> = emptyList(),
+    onOpenChannel: (com.drdisagree.teledrive.domain.model.DriveChannel) -> Unit = {},
+    onCloseAllTabs: () -> Unit = {},
+    paneRoute: Route? = null
 ) {
-    // Drag a file/folder onto a tab to move it there (audit item 54).
-    // The state lives in the shell: sources are the file lists, targets
-    // are the tab chips and the rail's Files/Trash destinations.
+    // Drag a file/folder onto a tab, folder, pane or sidebar place
+    // (audit item 54, field test #21). The state lives in the shell:
+    // sources are the file lists, targets are everywhere a drop
+    // means something. Plain drag moves, Ctrl+drag copies.
     val itemDragState = remember { ItemDragState() }
-    CompositionLocalProvider(LocalItemDragState provides itemDragState) {
+    val shellStatusState = remember {
+        com.drdisagree.teledrive.presentation.components.ShellStatusState()
+    }
+    var sidebarExpanded by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(true)
+    }
+    val currentRoute = shellRouteOf(backStackEntry)
+    CompositionLocalProvider(
+        LocalItemDragState provides itemDragState,
+        com.drdisagree.teledrive.presentation.components.LocalShellStatusState
+            provides shellStatusState
+    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Narrow window: the sidebar becomes an icon column on its
+        // own, so panes keep a readable title (field test #16).
+        val effectiveExpanded = sidebarExpanded && maxWidth >= 760.dp
     Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // The rail's width is fixed by the shell, never by its content:
-        // a fillMaxWidth divider inside a wrap-content rail measured by
-        // the row once expanded the rail to the full window width,
-        // pushing every destination off-screen (the first delivered v2
-        // build's blank screens).
-        NavigationRail(
-            modifier = Modifier.width(104.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        ) {
-            // All ten destinations must stay reachable in short windows
-            // (the desktop minimum height is 600dp), so the rail scrolls.
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                TopLevelDestination.entries.forEach { destination ->
-                    val selected = destination.matches(backStackEntry)
-                    NavigationRailItem(
-                        selected = selected,
-                        modifier = when (destination) {
-                            // Drop targets: Files takes the items to the
-                            // root folder, Trash trashes them.
-                            TopLevelDestination.FILES -> Modifier.itemDropTarget(
-                                itemDragState, "rail-files"
-                            ) { payload -> payload.onDropFolder(null) }
-
-                            TopLevelDestination.TRASH -> Modifier.itemDropTarget(
-                                itemDragState, "rail-trash"
-                            ) { payload -> payload.onDropTrash() }
-
-                            else -> Modifier
-                        },
-                        onClick = { if (!selected) navigateTopLevel(navController, destination) },
-                        icon = {
-                            Icon(
-                                if (selected) destination.selectedIcon else destination.icon,
-                                contentDescription = stringResource(destination.labelRes)
-                            )
-                        },
-                        label = { Text(stringResource(destination.labelRes)) }
-                    )
+        // The sidebar's width is fixed by the shell, never by its
+        // content: a fillMaxWidth divider inside a wrap-content rail
+        // once expanded it to the full window width, pushing every
+        // destination off-screen (the first delivered v2 build).
+        ShellSidebar(
+            expanded = effectiveExpanded,
+            currentRoute = currentRoute,
+            channels = channels,
+            itemDragState = itemDragState,
+            onNavigate = { route ->
+                navController.navigateOnce(route) {
+                    popUpTo(Route.Home) { inclusive = route == Route.Home }
+                    launchSingleTop = true
                 }
-            }
-        }
+            },
+            onOpenChannel = onOpenChannel,
+            onToggleExpanded = { sidebarExpanded = !sidebarExpanded }
+        )
         // weight, not fillMaxSize: inside a Row, fillMaxSize measures
         // at the full row width and shifts the content past the right
-        // edge by the rail's width.
+        // edge by the sidebar's width.
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             if (tabsReady && shellTabs.isNotEmpty()) {
                 ShellTabStrip(
@@ -382,43 +384,75 @@ internal fun RailShell(
                     onActivate = onActivateTab,
                     onClose = onCloseTab,
                     onNew = onNewTab,
-                    onToggleSplit = onToggleSplit
+                    onToggleSplit = onToggleSplit,
+                    onCloseAll = onCloseAllTabs
                 )
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                AppNavHost(
-                    navController = navController,
-                    startDestination = startDestination,
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // Each pane is a drop target for its own current
+                // folder, so dragging between split panes copies or
+                // moves into the folder on show there (#21). Folder
+                // rows inside register smaller targets and win hover.
+                val mainFolderId = (currentRoute as? Route.Files)?.folderId
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .consumeWindowInsets(
-                            WindowInsets.systemBars.only(WindowInsetsSides.Start)
-                        ),
-                    verticalTabMotion = true
-                )
-                if (splitOpen) {
-                    // Split view (Part 2): a second, independent
-                    // navigation stack beside the main one — its own
-                    // Files view models, its own place — so two
-                    // folders can be worked side by side (drag and
-                    // drop between panes rides the shared drag
-                    // payload, as between windows).
-                    VerticalDivider()
+                        .itemDropTarget(itemDragState, "pane-main") { payload ->
+                            payload.onDropFolder(mainFolderId, itemDragState.operation)
+                        }
+                ) {
                     AppNavHost(
-                        navController = paneController,
-                        startDestination = Route.Files(),
+                        navController = navController,
+                        startDestination = startDestination,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .consumeWindowInsets(
+                                WindowInsets.systemBars.only(WindowInsetsSides.Start)
+                            ),
+                        verticalTabMotion = true
+                    )
+                }
+                if (splitOpen) {
+                    // Split view: a second, independent navigation
+                    // stack beside the main one — its own Files view
+                    // models, its own place — so two folders can be
+                    // worked side by side, with drag copy/move
+                    // between the panes.
+                    VerticalDivider()
+                    val paneFolderId = (paneRoute as? Route.Files)?.folderId
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                    )
+                            .itemDropTarget(itemDragState, "pane-split") { payload ->
+                                payload.onDropFolder(paneFolderId, itemDragState.operation)
+                            }
+                    ) {
+                        AppNavHost(
+                            navController = paneController,
+                            startDestination = Route.Files(),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
+            ShellStatusBar(shellStatusState)
         }
     }
-    // The drag ghost follows the pointer above everything.
+    // The drag ghost follows the pointer above everything, naming
+    // the operation the drop will perform.
     itemDragState.payload?.let { payload ->
         val density = LocalDensity.current
+        val operationLabel = stringResource(
+            if (itemDragState.operation ==
+                com.drdisagree.teledrive.presentation.components.DragOperation.COPY
+            ) {
+                Res.string.shell_drag_copy
+            } else {
+                Res.string.shell_drag_move
+            }
+        )
         Surface(
             shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.primaryContainer,
@@ -430,20 +464,96 @@ internal fun RailShell(
         ) {
             Text(
                 text = if (payload.count > 1) {
-                    "${payload.label} +${payload.count - 1}"
+                    "$operationLabel: ${payload.label} +${payload.count - 1}"
                 } else {
-                    payload.label
+                    "$operationLabel: ${payload.label}"
                 },
                 style = MaterialTheme.typography.labelLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .widthIn(max = 220.dp)
+                    .widthIn(max = 260.dp)
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
     }
     }
+    }
+    }
+}
+
+/** The route a shell entry is showing, for sidebar selection and pane drops. */
+private fun shellRouteOf(entry: NavBackStackEntry?): Route? {
+    val destination = entry?.destination ?: return null
+    return when {
+        destination.hasRoute(Route.Files::class) -> entry.toRoute<Route.Files>()
+        destination.hasRoute(Route.Home::class) -> Route.Home
+        destination.hasRoute(Route.Gallery::class) -> Route.Gallery
+        destination.hasRoute(Route.GalleryAlbum::class) ->
+            entry.toRoute<Route.GalleryAlbum>()
+        destination.hasRoute(Route.Trash::class) -> Route.Trash
+        destination.hasRoute(Route.Channels::class) -> Route.Channels
+        destination.hasRoute(Route.Transfers::class) -> Route.Transfers
+        destination.hasRoute(Route.Settings::class) -> Route.Settings
+        destination.hasRoute(Route.SettingsSection::class) ->
+            entry.toRoute<Route.SettingsSection>()
+        destination.hasRoute(Route.Collection::class) -> entry.toRoute<Route.Collection>()
+        destination.hasRoute(Route.Search::class) -> entry.toRoute<Route.Search>()
+        else -> null
+    }
+}
+
+/**
+ * The status bar under the panes: item count for the place on show
+ * and, while a selection exists, its count and size. Screens
+ * publish through PublishShellStatus; nothing here invents numbers.
+ */
+@Composable
+private fun ShellStatusBar(
+    state: com.drdisagree.teledrive.presentation.components.ShellStatusState
+) {
+    val status = state.current
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (status != null) {
+                Text(
+                    text = stringResource(Res.string.shell_status_items, status.itemCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+                if (status.selectedCount > 0) {
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        text = stringResource(
+                            Res.string.shell_status_selected,
+                            status.selectedCount,
+                            com.drdisagree.teledrive.presentation.common.Formatters
+                                .bytes(status.selectedBytes)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+                status.note?.let { note ->
+                    Spacer(Modifier.width(16.dp))
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -582,6 +692,9 @@ private fun MainScaffold(
     // per-folder view/sort/scroll state rides the per-folder view
     // memory, keyed by the same folder ids.
     val fileRepository = koinInject<FileRepository>()
+    val channelRepository = koinInject<ChannelRepository>()
+    val shellChannels by channelRepository.observeChannels()
+        .collectAsState(emptyList())
     var shellTabs by remember { mutableStateOf<List<ShellTab>>(emptyList()) }
     var activeTabId by remember { mutableStateOf<Long?>(null) }
     var closedTabKeys by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -631,6 +744,22 @@ private fun MainScaffold(
             val next = shellTabs.lastOrNull()
             activeTabId = next?.id
             next?.let { navController.navigateOnce(it.route) { launchSingleTop = true } }
+        }
+    }
+
+    /** Close every tab back to one Home tab (old-app carry-over). */
+    fun closeAllTabs() {
+        if (shellTabs.size <= 1 && shellTabs.firstOrNull()?.route == Route.Home) return
+        shellTabs.forEach { tab ->
+            ShellRouteKeys.key(tab.route)?.let { closedTabKeys = closedTabKeys + it }
+        }
+        val home = ShellTab(nextTabId++, Route.Home)
+        shellTabs = listOf(home)
+        activeTabId = home.id
+        splitOpen = false
+        navController.navigateOnce(Route.Home) {
+            popUpTo(Route.Home) { inclusive = true }
+            launchSingleTop = true
         }
     }
 
@@ -857,7 +986,7 @@ private fun MainScaffold(
             }
         }
     ) {
-    if (useRail && isTopLevel) {
+    if (useRail && (isTopLevel || isShellDestination(backStackEntry))) {
         RailShell(
             navController = navController,
             paneController = paneController,
@@ -871,7 +1000,16 @@ private fun MainScaffold(
             onActivateTab = ::activateTab,
             onCloseTab = ::closeTab,
             onNewTab = ::openNewTab,
-            onToggleSplit = { splitOpen = !splitOpen }
+            onToggleSplit = { splitOpen = !splitOpen },
+            channels = shellChannels,
+            onOpenChannel = { channel ->
+                paletteScope.launch {
+                    channelRepository.switchTo(channel.chatId)
+                    navController.navigateOnce(Route.Files()) { launchSingleTop = true }
+                }
+            },
+            onCloseAllTabs = ::closeAllTabs,
+            paneRoute = paneTabRoute
         )
     } else {
         Box(
@@ -926,11 +1064,17 @@ private fun MainScaffold(
     if (useRail && appPreferences.showTransferWidget &&
         backStackEntry?.destination?.hasRoute(Route.Transfers::class) != true
     ) {
-        TransferStrip(
+        com.drdisagree.teledrive.presentation.transfers.TransferWidget(
+            style = appPreferences.transferWidgetStyle,
+            colorIndex = appPreferences.transferWidgetColor,
+            position = appPreferences.transferWidgetPosition,
+            onPositionChange = { encoded ->
+                paletteScope.launch {
+                    settingsRepository.update { it.copy(transferWidgetPosition = encoded) }
+                }
+            },
             onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 16.dp)
+            modifier = Modifier.fillMaxSize()
         )
     }
         if (showPalette) {
@@ -1096,6 +1240,25 @@ private fun TopLevelDestination.matches(entry: NavBackStackEntry?): Boolean {
     }
 }
 
+/**
+ * Places that keep the sidebar even though they are not rail
+ * destinations: category collections, albums, search, channels and
+ * settings sections are part of the shell, not modal screens.
+ * Preview and the note editor stay full-window.
+ */
+private fun isShellDestination(entry: NavBackStackEntry?): Boolean {
+    val destination = entry?.destination ?: return false
+    return destination.hasRoute(Route.Collection::class) ||
+        destination.hasRoute(Route.GalleryAlbum::class) ||
+        destination.hasRoute(Route.Search::class) ||
+        destination.hasRoute(Route.Channels::class) ||
+        destination.hasRoute(Route.SettingsSection::class) ||
+        destination.hasRoute(Route.DuplicateManager::class) ||
+        destination.hasRoute(Route.EmptyItems::class) ||
+        destination.hasRoute(Route.Exclusions::class) ||
+        destination.hasRoute(Route.Proxy::class)
+}
+
 private fun navigateTopLevel(
     navController: NavHostController,
     destination: TopLevelDestination
@@ -1129,7 +1292,8 @@ internal fun ShellTabStrip(
     onActivate: (ShellTab) -> Unit,
     onClose: (ShellTab) -> Unit,
     onNew: () -> Unit,
-    onToggleSplit: () -> Unit
+    onToggleSplit: () -> Unit,
+    onCloseAll: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -1169,7 +1333,12 @@ internal fun ShellTabStrip(
                             if (isDropTarget) {
                                 Modifier.itemDropTarget(
                                     itemDragState, "tab-${tab.id}"
-                                ) { payload -> payload.onDropFolder(tabFolderId) }
+                                ) { payload ->
+                                    payload.onDropFolder(
+                                        tabFolderId,
+                                        itemDragState.operation
+                                    )
+                                }
                             } else {
                                 Modifier
                             }
@@ -1221,6 +1390,30 @@ internal fun ShellTabStrip(
             tooltip = stringResource(Res.string.shell_new_tab),
             onClick = onNew) {
             Icon(Icons.Filled.Add, contentDescription = stringResource(Res.string.shell_new_tab))
+        }
+        if (tabs.size > 1) {
+            var tabMenuExpanded by remember { mutableStateOf(false) }
+            Box {
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.common_actions),
+                    onClick = { tabMenuExpanded = true }
+                ) {
+                    Icon(
+                        androidx.compose.material.icons.Icons.Filled.MoreVert,
+                        contentDescription = stringResource(Res.string.common_actions)
+                    )
+                }
+                com.drdisagree.teledrive.presentation.components.ActionMenu(
+                    expanded = tabMenuExpanded,
+                    onDismissRequest = { tabMenuExpanded = false },
+                    actions = listOf(
+                        com.drdisagree.teledrive.presentation.components.MenuAction(
+                            label = stringResource(Res.string.shell_close_all_tabs),
+                            icon = androidx.compose.material.icons.Icons.Filled.Close
+                        ) { onCloseAll() }
+                    )
+                )
+            }
         }
         TextButton(onClick = onToggleSplit) {
             Text(

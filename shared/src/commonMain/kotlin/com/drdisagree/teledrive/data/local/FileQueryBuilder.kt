@@ -74,6 +74,13 @@ object FileQueryBuilder {
             where.append(" AND name LIKE ? ESCAPE '\\'")
             args.add("%.${escapeLike(it)}")
         }
+        val extensions = spec.extensions.filter { it.isNotBlank() }
+        if (extensions.isNotEmpty()) {
+            where.append(
+                " AND (" + extensions.joinToString(" OR ") { "name LIKE ? ESCAPE '\\'" } + ")"
+            )
+            extensions.forEach { args.add("%.${escapeLike(it)}") }
+        }
         spec.minSizeBytes?.let {
             where.append(" AND sizeBytes >= ?")
             args.add(it)

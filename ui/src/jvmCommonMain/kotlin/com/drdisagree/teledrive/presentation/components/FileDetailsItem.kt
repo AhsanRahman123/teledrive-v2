@@ -42,7 +42,8 @@ fun FileDetailsItem(
     onLongClick: () -> Unit,
     onToggleSelection: () -> Unit,
     modifier: Modifier = Modifier,
-    prominentSelectionCheckbox: Boolean = false
+    prominentSelectionCheckbox: Boolean = false,
+    generateThumbnail: Boolean = true
 ) {
     val compact = LocalCompactLayout.current
     val details = buildList {
@@ -81,6 +82,7 @@ fun FileDetailsItem(
         }
         FileThumbnail(
             file = file,
+            generateThumbnail = generateThumbnail,
             contentDescription = null,
             modifier = Modifier
                 .size(if (compact) 34.dp else 68.dp)

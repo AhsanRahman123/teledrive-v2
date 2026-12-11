@@ -86,6 +86,7 @@ import com.drdisagree.teledrive.resources.files_kept_offline_copies
 import com.drdisagree.teledrive.resources.files_removed_local_copies
 import com.drdisagree.teledrive.resources.files_root_name
 import com.drdisagree.teledrive.resources.files_share_needs_local
+import com.drdisagree.teledrive.resources.files_share_link_copied
 import com.drdisagree.teledrive.resources.files_sync_result
 import com.drdisagree.teledrive.resources.message_moved_count
 import com.drdisagree.teledrive.resources.message_moved_to_trash_count
@@ -1337,8 +1338,13 @@ class FilesViewModel(
     }
 
     fun copySelected(targetFolderId: String?) {
-        val ids = selection.value.toList()
-        val folderIds = folderSelection.value.toList()
+        copyItems(selection.value.toList(), folderSelection.value.toList(), targetFolderId)
+    }
+
+    /** Copy these items (the Ctrl+drag drop lands here). */
+    fun copyItems(ids: List<String>, folderIds: List<String>, targetFolderId: String?) {
+        if (ids.isEmpty() && folderIds.isEmpty()) return
+        if (targetFolderId != null && targetFolderId in folderIds) return
         clearSelection()
         beginTransfer(ids, folderIds, targetFolderId, moving = false) { choices ->
             executeCopy(ids, folderIds, targetFolderId, choices)
@@ -1711,7 +1717,19 @@ class FilesViewModel(
             val files = fileRepository.getFiles(ids)
             val paths = files.mapNotNull { it.localPath }
             if (paths.isEmpty()) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                // Nothing on this PC to hand over: share the Telegram
+                // link(s) instead of refusing (real share, #77).
+                val links = files.mapNotNull { file ->
+                    TelegramMessageLink.of(file.chatId, file.messageId)
+                }
+                if (links.isNotEmpty()) {
+                    _shareRequests.tryEmit(
+                        ShareRequest(paths = emptyList(), mimeType = "text/plain", text = links.joinToString("\n"))
+                    )
+                    _messages.tryEmit(UiText.Resource(Res.string.files_share_link_copied))
+                } else {
+                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                }
                 return@launch
             }
             val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"

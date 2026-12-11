@@ -61,6 +61,15 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
+import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
+import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
+import com.drdisagree.teledrive.presentation.components.PaneAction
+import com.drdisagree.teledrive.presentation.components.PaneBar
+import com.drdisagree.teledrive.presentation.components.PublishShellStatus
+import com.drdisagree.teledrive.presentation.components.ShellStatus
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
+import androidx.compose.runtime.SideEffect
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
@@ -85,6 +94,7 @@ import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear
+import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
@@ -126,7 +136,12 @@ fun SearchScreen(
 
     val listState = rememberLazyListState()
     val lifted by rememberToolbarLift(listState)
-    var showSelectionMenu by remember { mutableStateOf(false) }
+    val contextMenuAnchor = rememberContextMenuAnchor()
+    var selectionMenuActions by remember {
+        mutableStateOf<List<com.drdisagree.teledrive.presentation.components.MenuAction>>(
+            emptyList()
+        )
+    }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSearchMenu by remember { mutableStateOf(false) }
     var confirmTrash by remember { mutableStateOf(false) }
@@ -236,12 +251,10 @@ fun SearchScreen(
             if (state.selectionMode) {
                 SearchSelectionBar(
                     state = state,
-                    lifted = lifted,
-                    menuExpanded = showSelectionMenu,
-                    onMenuExpandedChange = { showSelectionMenu = it },
                     viewModel = viewModel,
                     onOpenFolder = onOpenFolder,
-                    onTrash = { confirmTrash = true }
+                    onTrash = { confirmTrash = true },
+                    onActions = { selectionMenuActions = it }
                 )
             } else {
                 TopAppBar(
@@ -509,6 +522,7 @@ fun SearchScreen(
                             fileStart + state.results.size,
                             shortcuts
                         )
+                        .middleMouseAutoscroll(listState)
                         .then(dragSelect),
                     contentPadding = PaddingValues(
                         start = 12.dp,
@@ -584,29 +598,38 @@ fun SearchScreen(
                                         )
                                     }
                                 )
-                                .onDesktopContextClick {
+                                .onDesktopContextClickAt { offset ->
                                     viewModel.selectForContext(file.id)
-                                    showSelectionMenu = true
+                                    contextMenuAnchor.openAt(offset)
                                 }
                         )
                     }
                 }
                 }
             }
+            CursorAnchoredActionMenu(
+                anchor = contextMenuAnchor,
+                actions = selectionMenuActions
+            )
+            PublishShellStatus(
+                owner = "search",
+                status = ShellStatus(
+                    itemCount = state.folders.size + state.results.size,
+                    selectedCount = state.selection.size,
+                    selectedBytes = state.capabilities.selectedBytes
+                )
+            )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchSelectionBar(
     state: SearchUiState,
-    lifted: Boolean,
-    menuExpanded: Boolean,
-    onMenuExpandedChange: (Boolean) -> Unit,
     viewModel: SearchViewModel,
     onOpenFolder: (String, String?) -> Unit,
-    onTrash: () -> Unit
+    onTrash: () -> Unit,
+    onActions: (List<MenuAction>) -> Unit
 ) {
     val selectedFile = state.selectedFiles.singleOrNull()
     val folderId = selectedFile?.folderId
@@ -655,45 +678,31 @@ private fun SearchSelectionBar(
             ) { onTrash() }
         )
     }
-
-    TopAppBar(
-        colors = liftedTopAppBarColors(lifted),
-        title = { Text(state.selection.size.toString()) },
+    SideEffect { onActions(actions) }
+    PaneBar(
+        title = stringResource(
+            Res.string.common_selection_count,
+            state.selection.size
+        ),
         navigationIcon = {
             TooltipIconButton(
                 tooltip = stringResource(Res.string.common_clear),
-                onClick = viewModel::clearSelection) {
+                onClick = viewModel::clearSelection
+            ) {
                 Icon(
                     Icons.Filled.Close,
                     contentDescription = stringResource(Res.string.common_clear)
                 )
             }
         },
-        actions = {
-            TooltipIconButton(
-                tooltip = stringResource(Res.string.common_select_all),
-                onClick = viewModel::selectAll) {
-                Icon(
-                    Icons.Filled.SelectAll,
-                    contentDescription = stringResource(Res.string.common_select_all)
-                )
-            }
-            Box {
-                TooltipIconButton(
-                    tooltip = stringResource(Res.string.common_actions),
-                    onClick = { onMenuExpandedChange(true) }) {
-                    Icon(
-                        Icons.Filled.MoreVert,
-                        contentDescription = stringResource(Res.string.common_actions)
-                    )
-                }
-                ActionMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { onMenuExpandedChange(false) },
-                    actions = actions
-                )
-            }
-        }
+        actions = listOf(
+            PaneAction(
+                label = stringResource(Res.string.common_select_all),
+                icon = Icons.Filled.SelectAll,
+                onClick = viewModel::selectAll
+            )
+        ),
+        extraOverflow = actions
     )
 }
 

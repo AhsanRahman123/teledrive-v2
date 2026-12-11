@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -55,7 +56,7 @@ class CollectionViewModel(
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
@@ -105,17 +106,97 @@ class CollectionViewModel(
 
     private var rangeBase: Pair<Set<String>, Set<String>>? = null
 
+    // One layout mechanism (field test #5): this section's own
+    // remembered view/sort, else the global default from Settings.
+    private val memoryKey =
+        com.drdisagree.teledrive.domain.model.FolderViewMemory.collectionKey(type.name)
+
+    val viewState: StateFlow<com.drdisagree.teledrive.domain.model.FolderViewState> =
+        settingsRepository.preferences
+            .map { prefs ->
+                com.drdisagree.teledrive.domain.model.FolderViewMemory
+                    .resolveKey(prefs.folderViewMemory, memoryKey, prefs)
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                com.drdisagree.teledrive.domain.model.FolderViewState(
+                    viewMode = com.drdisagree.teledrive.domain.model.ViewMode.GRID,
+                    gridSize = 3,
+                    sortField = FileSortField.DATE_ADDED,
+                    sortDirection = SortDirection.DESCENDING
+                )
+            )
+
+    fun setViewMode(mode: com.drdisagree.teledrive.domain.model.ViewMode) {
+        viewModelScope.launch {
+            settingsRepository.update { prefs ->
+                val current = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                    .resolveKey(prefs.folderViewMemory, memoryKey, prefs)
+                prefs.copy(
+                    folderViewMemory = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                        .withEntryKey(
+                            prefs.folderViewMemory,
+                            memoryKey,
+                            current.copy(viewMode = mode)
+                        )
+                )
+            }
+        }
+    }
+
     private val _sort = MutableStateFlow(
         FileSortField.DATE_ADDED to SortDirection.DESCENDING
     )
     val sort: StateFlow<Pair<FileSortField, SortDirection>> = _sort.asStateFlow()
 
-    fun setSort(field: FileSortField, direction: SortDirection) {
-        _sort.value = field to direction
+    init {
+        // Seed sort from this section's memory / the global default.
+        viewModelScope.launch {
+            val prefs = settingsRepository.preferences.first()
+            val remembered = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                .entryKey(prefs.folderViewMemory, memoryKey)
+            if (remembered != null) {
+                _sort.value = remembered.sortField to remembered.sortDirection
+            }
+        }
     }
 
-    private fun specFor(sort: Pair<FileSortField, SortDirection>) = FileQuerySpec(
+    fun setSort(field: FileSortField, direction: SortDirection) {
+        _sort.value = field to direction
+        viewModelScope.launch {
+            settingsRepository.update { prefs ->
+                val current = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                    .resolveKey(prefs.folderViewMemory, memoryKey, prefs)
+                prefs.copy(
+                    folderViewMemory = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                        .withEntryKey(
+                            prefs.folderViewMemory,
+                            memoryKey,
+                            current.copy(sortField = field, sortDirection = direction)
+                        )
+                )
+            }
+        }
+    }
+
+    /** Subtype filter inside a category section (field test #20); null = all. */
+    private val _subtype = MutableStateFlow<
+        com.drdisagree.teledrive.domain.model.SubtypeFilter?
+    >(null)
+    val subtype: StateFlow<com.drdisagree.teledrive.domain.model.SubtypeFilter?> =
+        _subtype.asStateFlow()
+
+    fun setSubtype(filter: com.drdisagree.teledrive.domain.model.SubtypeFilter?) {
+        _subtype.value = if (_subtype.value?.id == filter?.id) null else filter
+    }
+
+    private fun specFor(
+        sort: Pair<FileSortField, SortDirection>,
+        subtype: com.drdisagree.teledrive.domain.model.SubtypeFilter? = _subtype.value
+    ) = FileQuerySpec(
         categories = listOfNotNull(type.category),
+        extensions = subtype?.extensions.orEmpty(),
         favoritesOnly = type == CollectionType.FAVORITES,
         availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
         hiddenOnly = type == CollectionType.HIDDEN,
@@ -151,8 +232,12 @@ class CollectionViewModel(
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val files: Flow<PagingData<DriveFile>> = _sort
-        .flatMapLatest { sort -> fileRepository.pagedFiles(specFor(sort)) }
+    val files: Flow<PagingData<DriveFile>> = combine(_sort, _subtype) { sort, subtype ->
+        sort to subtype
+    }
+        .flatMapLatest { (sort, subtype) ->
+            fileRepository.pagedFiles(specFor(sort, subtype))
+        }
         .cachedIn(viewModelScope)
 
     /** Files on their way down, keyed by id; a null progress means not started yet. */
@@ -328,6 +413,55 @@ class CollectionViewModel(
         clipboard.cut(items)
         _messages.tryEmit(UiText.Resource(Res.string.files_cut_count, total))
         return true
+    }
+
+    /** Drag drop onto a pane/tab/folder: move or copy these items there. */
+    fun dropItems(
+        fileIds: List<String>,
+        folderIds: List<String>,
+        targetFolderId: String?,
+        copy: Boolean
+    ) {
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        if (targetFolderId != null && targetFolderId in folderIds) return
+        clearSelection()
+        viewModelScope.launch {
+            if (copy) {
+                if (fileIds.isNotEmpty()) fileRepository.copyFiles(fileIds, targetFolderId)
+                folderIds.forEach { copyFolderTree(it, targetFolderId) }
+            } else {
+                if (fileIds.isNotEmpty()) fileRepository.moveFiles(fileIds, targetFolderId)
+                folderIds.forEach { fileRepository.moveFolder(it, targetFolderId) }
+            }
+        }
+    }
+
+    fun trashItems(fileIds: List<String>, folderIds: List<String>) {
+        clearSelection()
+        trashHistory.recordTrashed(fileIds, folderIds)
+        viewModelScope.launch {
+            if (fileIds.isNotEmpty()) trashRepository.moveFilesToTrash(fileIds)
+            folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+        }
+    }
+
+    private suspend fun copyFolderTree(sourceId: String, targetParentId: String?) {
+        val source = fileRepository.getFolder(sourceId) ?: return
+        if (targetParentId == sourceId) return
+        val created = when (
+            val result = fileRepository.createFolder(targetParentId, source.name)
+        ) {
+            is com.drdisagree.teledrive.core.common.AppResult.Success -> result.value
+            is com.drdisagree.teledrive.core.common.AppResult.Failure -> return
+        }
+        val childFileIds = fileRepository.fileIds(
+            FileQuerySpec(folderId = sourceId, filterByFolder = true, showHidden = true, showArchived = true)
+        )
+        if (childFileIds.isNotEmpty()) fileRepository.copyFiles(childFileIds, created.id)
+        val children = fileRepository.observeFolders(
+            parentId = sourceId, showHidden = true, showArchived = true
+        ).first()
+        children.forEach { copyFolderTree(it.id, created.id) }
     }
 
     fun trashSelected() {

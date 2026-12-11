@@ -10,7 +10,9 @@ data class SelectionCapabilities(
     val anyNotAvailableOffline: Boolean = false,
     val anyUnfavorited: Boolean = false,
     val canEditNote: Boolean = false,
-    val soleLocalPath: String? = null
+    val soleLocalPath: String? = null,
+    /** Sum of selected file sizes, for the status bar. */
+    val selectedBytes: Long = 0L
 ) {
     companion object {
         fun of(files: List<DriveFile>): SelectionCapabilities = SelectionCapabilities(
@@ -20,7 +22,8 @@ data class SelectionCapabilities(
             anyNotAvailableOffline = files.any { !it.isAvailableOffline },
             anyUnfavorited = files.any { !it.isFavorite },
             canEditNote = files.singleOrNull()?.let { MimeTypes.isText(it.mimeType) } == true,
-            soleLocalPath = files.singleOrNull()?.localPath
+            soleLocalPath = files.singleOrNull()?.localPath,
+            selectedBytes = files.sumOf { it.sizeBytes }
         )
     }
 }

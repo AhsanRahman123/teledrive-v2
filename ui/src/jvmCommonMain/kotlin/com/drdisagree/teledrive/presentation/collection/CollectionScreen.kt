@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -78,6 +79,30 @@ import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
+import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
+import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
+import com.drdisagree.teledrive.presentation.components.MenuAction
+import com.drdisagree.teledrive.presentation.components.PaneAction
+import com.drdisagree.teledrive.presentation.components.PaneBar
+import com.drdisagree.teledrive.presentation.components.sortPaneAction
+import com.drdisagree.teledrive.presentation.components.PublishShellStatus
+import com.drdisagree.teledrive.presentation.components.ShellStatus
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
+import com.drdisagree.teledrive.presentation.components.FileDetailsItem
+import com.drdisagree.teledrive.presentation.components.LocalItemDragState
+import com.drdisagree.teledrive.presentation.components.DragPayload
+import com.drdisagree.teledrive.presentation.components.DragOperation
+import com.drdisagree.teledrive.presentation.components.itemDragSource
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.TableRows
+import com.drdisagree.teledrive.resources.collection_subtype_all
+import com.drdisagree.teledrive.resources.files_view_details
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
@@ -141,7 +166,8 @@ fun CollectionScreen(
     val missingCount by viewModel.missingCount.collectAsStateWithLifecycle()
     val offline = viewModel.type == CollectionType.AVAILABLE_OFFLINE
     var confirmTrash by remember { mutableStateOf(false) }
-    var showSelectionOverflow by remember { mutableStateOf(false) }
+    val contextMenuAnchor = rememberContextMenuAnchor()
+    var selectionMenuActions by remember { mutableStateOf<List<MenuAction>>(emptyList()) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
@@ -185,8 +211,12 @@ fun CollectionScreen(
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    var gridView by rememberSaveable { mutableStateOf(false) }
-    var showSortMenu by remember { mutableStateOf(false) }
+    val viewState by viewModel.viewState.collectAsStateWithLifecycle()
+    val gridView = viewState.viewMode ==
+        com.drdisagree.teledrive.domain.model.ViewMode.GRID
+    val detailsView = viewState.viewMode ==
+        com.drdisagree.teledrive.domain.model.ViewMode.DETAILS
+    val subtype by viewModel.subtype.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
     val previewSequence by viewModel.previewSequence.collectAsStateWithLifecycle()
     val lifted by rememberToolbarLift(listState)
@@ -194,250 +224,229 @@ fun CollectionScreen(
     Scaffold(
         snackbarHost = { BottomBarSnackbarHost(hostState = snackbarHostState) },
         topBar = {
-            TopAppBar(
-                colors = liftedTopAppBarColors(lifted),
-                title = {
-                    Text(
-                        text = if (selectionMode) {
-                            stringResource(Res.string.common_selection_count, selectionCount)
-                        } else {
-                            stringResource(viewModel.type.titleRes)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    TooltipIconButton(
-                        tooltip = if (selectionMode) stringResource(Res.string.common_clear_selection) else stringResource( Res.string.common_back ),
-                        onClick = { if (selectionMode) viewModel.clearSelection() else onBack() }
-                    ) {
-                        Icon(
-                            imageVector = if (selectionMode) {
-                                Icons.Filled.Close
-                            } else {
-                                Icons.AutoMirrored.Filled.ArrowBack
-                            },
-                            contentDescription = if (selectionMode) stringResource(Res.string.common_clear_selection) else stringResource(
-                                Res.string.common_back
-                            )
+            Column {
+                val selectionActions = buildList {
+                    if (selection.size == 1 && folderSelection.isEmpty()) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.files_copy_link),
+                                icon = Icons.Filled.Link
+                            ) {
+                                scope.launch {
+                                    val link = viewModel.linkForSelection()
+                                    if (link != null) {
+                                        clipboardManager.setText(AnnotatedString(link))
+                                    }
+                                    viewModel.notifyLinkCopied(link != null)
+                                }
+                            }
                         )
                     }
-                },
-                actions = {
-                    if (!selectionMode) {
-                        TooltipIconButton(
-                            tooltip = stringResource( Res.string.app_search_files ),
-                            onClick = onOpenSearch) {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = stringResource(
-                                    Res.string.app_search_files
-                                )
-                            )
-                        }
-                        Box {
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.files_sort),
-                                onClick = { showSortMenu = true }) {
-                                Icon(
-                                    Icons.Filled.Sort,
-                                    contentDescription = stringResource(Res.string.files_sort)
-                                )
-                            }
-                            SortMenu(
-                                expanded = showSortMenu,
-                                current = sort.first,
-                                direction = sort.second,
-                                onDismiss = { showSortMenu = false },
-                                onSelect = { field, direction ->
-                                    showSortMenu = false
-                                    viewModel.setSort(field, direction)
-                                }
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource( if (gridView) Res.string.files_view_list else Res.string.files_view_grid ),
-                            onClick = { gridView = !gridView }) {
-                            Icon(
-                                imageVector = if (gridView) {
-                                    Icons.Filled.ViewList
-                                } else {
-                                    Icons.Filled.GridView
-                                },
-                                contentDescription = stringResource(
-                                    if (gridView) Res.string.files_view_list
-                                    else Res.string.files_view_grid
-                                )
-                            )
-                        }
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.common_download),
+                            icon = Icons.Filled.Download
+                        ) { viewModel.downloadSelected() }
+                    )
+                    if (viewModel.type.category == null) {
+                        add(
+                            MenuAction(
+                                label = stringResource(
+                                    Res.string.collection_remove_from,
+                                    stringResource(viewModel.type.titleRes)
+                                ),
+                                icon = Icons.Filled.RemoveCircleOutline
+                            ) { viewModel.removeFromCollection() }
+                        )
                     }
-                    AnimatedVisibility(
-                        visible = !selectionMode && missingCount > 0,
-                        enter = fadeIn() + scaleIn(),
-                        exit = fadeOut() + scaleOut()
-                    ) {
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.common_move_trash),
+                            icon = Icons.Filled.Delete
+                        ) { confirmTrash = true }
+                    )
+                }
+                SideEffect { selectionMenuActions = selectionActions }
+                PaneBar(
+                    title = if (selectionMode) {
+                        stringResource(Res.string.common_selection_count, selectionCount)
+                    } else {
+                        stringResource(viewModel.type.titleRes)
+                    },
+                    navigationIcon = {
                         TooltipIconButton(
-                            tooltip = stringResource( Res.string.collection_offline_download_missing ),
-                            onClick = viewModel::downloadMissing) {
-                            Icon(
-                                Icons.Filled.CloudDownload,
-                                contentDescription = stringResource(
-                                    Res.string.collection_offline_download_missing
-                                )
-                            )
-                        }
-                    }
-                    if (!selectionMode) {
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_select),
-                            onClick = viewModel::startSelectionMode) {
-                            Icon(
-                                Icons.Filled.CheckBoxOutlineBlank,
-                                contentDescription = stringResource(Res.string.common_select)
-                            )
-                        }
-                    }
-                    if (selectionMode) {
-                        TooltipIconButton(
-                            tooltip = if (allSelected) { stringResource(Res.string.common_deselect_all) } else { stringResource(Res.string.common_select_all) },
+                            tooltip = if (selectionMode) {
+                                stringResource(Res.string.common_clear_selection)
+                            } else {
+                                stringResource(Res.string.common_back)
+                            },
                             onClick = {
-                                if (allSelected) viewModel.clearSelection() else viewModel.selectAll()
+                                if (selectionMode) viewModel.clearSelection() else onBack()
                             }
                         ) {
                             Icon(
-                                imageVector = if (allSelected) {
-                                    Icons.Filled.Deselect
+                                imageVector = if (selectionMode) {
+                                    Icons.Filled.Close
                                 } else {
-                                    Icons.Filled.SelectAll
+                                    Icons.AutoMirrored.Filled.ArrowBack
                                 },
-                                contentDescription = if (allSelected) {
-                                    stringResource(Res.string.common_deselect_all)
+                                contentDescription = if (selectionMode) {
+                                    stringResource(Res.string.common_clear_selection)
                                 } else {
-                                    stringResource(Res.string.common_select_all)
+                                    stringResource(Res.string.common_back)
                                 }
                             )
                         }
-                        if (selectionCount > 0) {
-                            if (viewModel.type.category == null) TooltipIconButton(
-                                                                     tooltip = stringResource( Res.string.collection_remove_from, stringResource(viewModel.type.titleRes) ),
-                                onClick = viewModel::removeFromCollection
-                            ) {
-                                Icon(
-                                    Icons.Filled.RemoveCircleOutline,
-                                    contentDescription = stringResource(
-                                        Res.string.collection_remove_from,
-                                        stringResource(viewModel.type.titleRes)
+                    },
+                    actions = buildList {
+                        if (!selectionMode) {
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.app_search_files),
+                                    icon = Icons.Filled.Search,
+                                    onClick = onOpenSearch
+                                )
+                            )
+                            add(
+                                sortPaneAction(
+                                    current = sort.first,
+                                    direction = sort.second,
+                                    onSelect = viewModel::setSort
+                                )
+                            )
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.files_view_grid),
+                                    icon = Icons.Filled.GridView,
+                                    selected = gridView
+                                ) {
+                                    viewModel.setViewMode(
+                                        com.drdisagree.teledrive.domain.model.ViewMode.GRID
+                                    )
+                                }
+                            )
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.files_view_list),
+                                    icon = Icons.Filled.ViewList,
+                                    selected = !gridView && !detailsView
+                                ) {
+                                    viewModel.setViewMode(
+                                        com.drdisagree.teledrive.domain.model.ViewMode.LIST
+                                    )
+                                }
+                            )
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.files_view_details),
+                                    icon = Icons.Filled.TableRows,
+                                    selected = detailsView
+                                ) {
+                                    viewModel.setViewMode(
+                                        com.drdisagree.teledrive.domain.model.ViewMode.DETAILS
+                                    )
+                                }
+                            )
+                            if (missingCount > 0) {
+                                add(
+                                    PaneAction(
+                                        label = stringResource(
+                                            Res.string.collection_offline_download_missing
+                                        ),
+                                        icon = Icons.Filled.CloudDownload,
+                                        onClick = viewModel::downloadMissing
                                     )
                                 )
                             }
-                            TooltipIconButton(
-                                tooltip = stringResource(Res.string.common_move_trash),
-                                onClick = { confirmTrash = true }) {
-                                Icon(
-                                    Icons.Filled.Delete,
-                                    contentDescription = stringResource(Res.string.common_move_trash)
+                            add(
+                                PaneAction(
+                                    label = stringResource(Res.string.common_select),
+                                    icon = Icons.Filled.CheckBoxOutlineBlank,
+                                    onClick = viewModel::startSelectionMode
+                                )
+                            )
+                        } else {
+                            add(
+                                PaneAction(
+                                    label = stringResource(
+                                        if (allSelected) {
+                                            Res.string.common_deselect_all
+                                        } else {
+                                            Res.string.common_select_all
+                                        }
+                                    ),
+                                    icon = if (allSelected) {
+                                        Icons.Filled.Deselect
+                                    } else {
+                                        Icons.Filled.SelectAll
+                                    }
+                                ) {
+                                    if (allSelected) {
+                                        viewModel.clearSelection()
+                                    } else {
+                                        viewModel.selectAll()
+                                    }
+                                }
+                            )
+                            if (selectionCount > 0 &&
+                                viewModel.type.category == null
+                            ) {
+                                add(
+                                    PaneAction(
+                                        label = stringResource(
+                                            Res.string.collection_remove_from,
+                                            stringResource(viewModel.type.titleRes)
+                                        ),
+                                        icon = Icons.Filled.RemoveCircleOutline,
+                                        onClick = viewModel::removeFromCollection
+                                    )
+                                )
+                            }
+                            if (selectionCount > 0) {
+                                add(
+                                    PaneAction(
+                                        label = stringResource(Res.string.common_move_trash),
+                                        icon = Icons.Filled.Delete
+                                    ) { confirmTrash = true }
                                 )
                             }
                         }
-                        if (selectionCount > 0) {
-                            Box {
-                                TooltipIconButton(
-                                    tooltip = stringResource( Res.string.common_actions ),
-                                    onClick = { showSelectionOverflow = true }) {
-                                    Icon(
-                                        Icons.Filled.MoreVert,
-                                        contentDescription = stringResource(
-                                            Res.string.common_actions
-                                        )
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = showSelectionOverflow,
-                                    onDismissRequest = { showSelectionOverflow = false }
-                                ) {
-                                    if (selection.size == 1 && folderSelection.isEmpty()) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    stringResource(
-                                                        Res.string.files_copy_link
-                                                    )
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Filled.Link,
-                                                    contentDescription = null
-                                                )
-                                            },
-                                            onClick = {
-                                                showSelectionOverflow = false
-                                                scope.launch {
-                                                    val link =
-                                                        viewModel.linkForSelection()
-                                                    if (link != null) {
-                                                        clipboardManager.setText(
-                                                            AnnotatedString(link)
-                                                        )
-                                                    }
-                                                    viewModel.notifyLinkCopied(
-                                                        link != null
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(stringResource(Res.string.common_download))
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Download, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            showSelectionOverflow = false
-                                            viewModel.downloadSelected()
-                                        }
-                                    )
-                                    if (viewModel.type.category == null) DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    Res.string.collection_remove_from,
-                                                    stringResource(viewModel.type.titleRes)
-                                                )
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                Icons.Filled.RemoveCircleOutline,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        onClick = {
-                                            showSelectionOverflow = false
-                                            viewModel.removeFromCollection()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(stringResource(Res.string.common_move_trash))
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Filled.Delete, contentDescription = null)
-                                        },
-                                        onClick = {
-                                            showSelectionOverflow = false
-                                            confirmTrash = true
-                                        }
-                                    )
-                                }
-                            }
+                    },
+                    extraOverflow = if (selectionMode && selectionCount > 0) {
+                        selectionActions
+                    } else {
+                        emptyList()
+                    }
+                )
+                // Subtype filters inside category sections (#20):
+                // PDF/HTML in Documents, APK in Other files, ZIP in
+                // Archives. One slim chip row, tap again to clear.
+                val subtypeFilters = viewModel.type.category?.let { category ->
+                    com.drdisagree.teledrive.domain.model.SubtypeFilters.forCategory(category)
+                }.orEmpty()
+                if (subtypeFilters.isNotEmpty() && !selectionMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = subtype == null,
+                            onClick = { viewModel.setSubtype(null) },
+                            label = { Text(stringResource(Res.string.collection_subtype_all)) }
+                        )
+                        subtypeFilters.forEach { filter ->
+                            FilterChip(
+                                selected = subtype?.id == filter.id,
+                                onClick = { viewModel.setSubtype(filter) },
+                                label = { Text(filter.label) }
+                            )
                         }
                     }
                 }
-            )
+            }
         }
     ) { padding ->
         if (files.isInitialLoad) {
@@ -452,7 +461,7 @@ fun CollectionScreen(
             )
             return@Scaffold
         }
-        if (files.itemCount == 0 && folders.isEmpty()) {
+        if (files.itemCount == 0 && folders.isEmpty() && subtype == null) {
             EmptyState(
                 icon = viewModel.type.icon,
                 title = stringResource(
@@ -464,6 +473,9 @@ fun CollectionScreen(
             )
             return@Scaffold
         }
+        // A subtype filter narrows to files of that kind; folders
+        // would only be noise while it is on.
+        val visibleFolders = if (subtype == null) folders else emptyList()
         val dragSelect = rememberDragSelect(
             listState = listState,
             onStart = viewModel::startRangeSelection,
@@ -471,10 +483,10 @@ fun CollectionScreen(
                 val folderIds = mutableListOf<String>()
                 val fileIds = mutableListOf<String>()
                 for (index in range) {
-                    if (index < folders.size) {
-                        folderIds += folders[index].id
+                    if (index < visibleFolders.size) {
+                        folderIds += visibleFolders[index].id
                     } else {
-                        val fileIndex = index - folders.size
+                        val fileIndex = index - visibleFolders.size
                         if (fileIndex < files.itemCount) {
                             files.peek(fileIndex)?.let { fileIds += it.id }
                         }
@@ -485,7 +497,7 @@ fun CollectionScreen(
             onEnd = viewModel::endRangeSelection
         )
         val keyboard = rememberKeyboardCollection(listState)
-        val gridKeyboard = rememberKeyboardCollection(gridState, GRID_COLUMNS)
+        val gridKeyboard = rememberKeyboardCollection(gridState, viewState.gridSize.coerceIn(2, 8))
         val gridDragSelect = rememberDragSelect(
             gridState = gridState,
             onStart = viewModel::startRangeSelection,
@@ -493,10 +505,10 @@ fun CollectionScreen(
                 val folderIds = mutableListOf<String>()
                 val fileIds = mutableListOf<String>()
                 for (index in range) {
-                    if (index < folders.size) {
-                        folderIds += folders[index].id
+                    if (index < visibleFolders.size) {
+                        folderIds += visibleFolders[index].id
                     } else {
-                        val fileIndex = index - folders.size
+                        val fileIndex = index - visibleFolders.size
                         if (fileIndex < files.itemCount) {
                             files.peek(fileIndex)?.let { fileIds += it.id }
                         }
@@ -507,10 +519,10 @@ fun CollectionScreen(
             onEnd = viewModel::endRangeSelection
         )
         val toggleAt: (Int) -> Unit = { index ->
-            if (index < folders.size) {
-                viewModel.toggleFolderSelection(folders[index].id)
+            if (index < visibleFolders.size) {
+                viewModel.toggleFolderSelection(visibleFolders[index].id)
             } else {
-                files.peek(index - folders.size)?.let { viewModel.toggleSelection(it.id) }
+                files.peek(index - visibleFolders.size)?.let { viewModel.toggleSelection(it.id) }
             }
         }
         val selectionAnchor = rememberSelectionAnchor()
@@ -519,10 +531,10 @@ fun CollectionScreen(
             val folderIds = mutableListOf<String>()
             val fileIds = mutableListOf<String>()
             for (index in range) {
-                if (index < folders.size) {
-                    folderIds += folders[index].id
+                if (index < visibleFolders.size) {
+                    folderIds += visibleFolders[index].id
                 } else {
-                    val fileIndex = index - folders.size
+                    val fileIndex = index - visibleFolders.size
                     if (fileIndex < files.itemCount) {
                         files.peek(fileIndex)?.let { fileIds += it.id }
                     }
@@ -533,8 +545,8 @@ fun CollectionScreen(
         }
         val previewAt = rememberDirectLookPreview(
             fileAt = { index ->
-                if (index < folders.size) null
-                else files.peek(index - folders.size)
+                if (index < visibleFolders.size) null
+                else files.peek(index - visibleFolders.size)
             },
             sortField = sort.first,
             sortDirection = sort.second,
@@ -557,10 +569,10 @@ fun CollectionScreen(
                 viewModel.copyToClipboardSelected()
             },
             onRename = { index ->
-                if (index < folders.size) {
-                    viewModel.requestRenameFolder(folders[index])
+                if (index < visibleFolders.size) {
+                    viewModel.requestRenameFolder(visibleFolders[index])
                 } else {
-                    files.peek(index - folders.size)?.let(viewModel::requestRenameFile)
+                    files.peek(index - visibleFolders.size)?.let(viewModel::requestRenameFile)
                 }
             },
             onCut = { index ->
@@ -572,6 +584,39 @@ fun CollectionScreen(
             onBack = onBack,
             onClear = if (selectionMode) viewModel::clearSelection else null
         )
+        val itemDragState = LocalItemDragState.current
+        fun Modifier.dragFromCollection(
+            fileId: String?,
+            folderId: String?,
+            name: String
+        ): Modifier {
+            val state = itemDragState ?: return this
+            val fileIds = if (fileId != null && fileId in selection) {
+                selection.toList()
+            } else {
+                listOfNotNull(fileId)
+            }
+            val folderIds = if (folderId != null && folderId in folderSelection) {
+                folderSelection.toList()
+            } else {
+                listOfNotNull(folderId)
+            }
+            return itemDragSource(
+                state,
+                DragPayload(
+                    fileIds = fileIds,
+                    folderIds = folderIds,
+                    label = name,
+                    onDropFolder = { target, operation ->
+                        viewModel.dropItems(
+                            fileIds, folderIds, target,
+                            copy = operation == DragOperation.COPY
+                        )
+                    },
+                    onDropTrash = { viewModel.trashItems(fileIds, folderIds) }
+                )
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -598,15 +643,16 @@ fun CollectionScreen(
             ) {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(GRID_COLUMNS),
+                columns = GridCells.Fixed(viewState.gridSize.coerceIn(2, 8)),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = padding.calculateTopPadding())
                     .keyboardCollection(
                         gridKeyboard,
-                        folders.size + files.itemCount,
+                        visibleFolders.size + files.itemCount,
                         shortcuts
                     )
+                    .middleMouseAutoscroll(gridState)
                     .then(gridDragSelect),
                 contentPadding = PaddingValues(
                     start = 12.dp,
@@ -618,10 +664,10 @@ fun CollectionScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(
-                    count = folders.size,
+                    count = visibleFolders.size,
                     key = { "folder-${folders[it].id}" }
                 ) { index ->
-                    val folder = folders[index]
+                    val folder = visibleFolders[index]
                     FolderGridItem(
                         folder = folder,
                         selected = folder.id in folderSelection,
@@ -641,10 +687,11 @@ fun CollectionScreen(
                                     selectionAnchor.range(index, toggleAt, selectRange)
                                 }
                             )
-                            .onDesktopContextClick {
+                            .onDesktopContextClickAt { offset ->
                                 viewModel.selectFolderForContext(folder.id)
-                                showSelectionOverflow = true
+                                contextMenuAnchor.openAt(offset)
                             }
+                            .dragFromCollection(null, folder.id, folder.name)
                     )
                 }
                 items(
@@ -664,26 +711,39 @@ fun CollectionScreen(
                         },
                         onLongClick = { viewModel.toggleSelection(file.id) },
                         modifier = Modifier
-                            .keyboardCollectionItem(gridKeyboard, folders.size + index)
+                            .keyboardCollectionItem(gridKeyboard, visibleFolders.size + index)
                             .animateItem()
                             .selectionClick(
                                 onToggle = {
-                                    selectionAnchor.toggle(folders.size + index, toggleAt)
+                                    selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
                                 },
                                 onRange = {
                                     selectionAnchor.range(
-                                        folders.size + index, toggleAt, selectRange
+                                        visibleFolders.size + index, toggleAt, selectRange
                                     )
                                 }
                             )
-                            .onDesktopContextClick {
+                            .onDesktopContextClickAt { offset ->
                                 viewModel.selectFileForContext(file.id)
-                                showSelectionOverflow = true
+                                contextMenuAnchor.openAt(offset)
                             }
+                            .dragFromCollection(file.id, null, file.name)
                     )
                 }
             }
             }
+            CursorAnchoredActionMenu(
+                anchor = contextMenuAnchor,
+                actions = selectionMenuActions
+            )
+            PublishShellStatus(
+                owner = "collection-${viewModel.type.name}",
+                status = ShellStatus(
+                    itemCount = visibleFolders.size + files.itemCount,
+                    selectedCount = selectionCount,
+                    note = subtype?.label
+                )
+            )
             return@Scaffold
         }
         LazyColumn(
@@ -691,7 +751,8 @@ fun CollectionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
-                .keyboardCollection(keyboard, folders.size + files.itemCount, shortcuts)
+                .keyboardCollection(keyboard, visibleFolders.size + files.itemCount, shortcuts)
+                .middleMouseAutoscroll(listState)
                 .then(dragSelect),
             contentPadding = PaddingValues(
                 start = 8.dp,
@@ -700,7 +761,7 @@ fun CollectionScreen(
                 bottom = 8.dp + padding.calculateBottomPadding()
             )
         ) {
-            itemsIndexed(folders, key = { _, it -> "folder-${it.id}" }) { index, folder ->
+            itemsIndexed(visibleFolders, key = { _, it -> "folder-${it.id}" }) { index, folder ->
                 FolderRow(
                     folder = folder,
                     displayName = if (viewModel.type == CollectionType.FAVORITES) {
@@ -725,7 +786,8 @@ fun CollectionScreen(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
                         )
-                        .onDesktopContextClick { viewModel.selectFolderForContext(folder.id); showSelectionOverflow = true }
+                        .onDesktopContextClickAt { offset -> viewModel.selectFolderForContext(folder.id); contextMenuAnchor.openAt(offset) }
+                        .dragFromCollection(null, folder.id, folder.name)
                 )
             }
             items(
@@ -733,6 +795,38 @@ fun CollectionScreen(
                 key = files.itemKey { it.id }
             ) { index ->
                 val file = files[index] ?: return@items
+                if (detailsView) {
+                    FileDetailsItem(
+                        file = file,
+                        selected = file.id in selection,
+                        selectionMode = selectionMode,
+                        onClick = {
+                            if (selectionMode) viewModel.toggleSelection(file.id)
+                            else onOpenFile(file.id, previewSequence)
+                        },
+                        onLongClick = { viewModel.toggleSelection(file.id) },
+                        onToggleSelection = { viewModel.toggleSelection(file.id) },
+                        modifier = Modifier
+                            .keyboardCollectionItem(keyboard, visibleFolders.size + index)
+                            .animateItem()
+                            .selectionClick(
+                                onToggle = {
+                                    selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
+                                },
+                                onRange = {
+                                    selectionAnchor.range(
+                                        visibleFolders.size + index, toggleAt, selectRange
+                                    )
+                                }
+                            )
+                            .onDesktopContextClickAt { offset ->
+                                viewModel.selectFileForContext(file.id)
+                                contextMenuAnchor.openAt(offset)
+                            }
+                            .dragFromCollection(file.id, null, file.name)
+                    )
+                    return@items
+                }
                 FileListItem(
                     file = file,
                     selected = file.id in selection,
@@ -758,19 +852,20 @@ fun CollectionScreen(
                         null
                     },
                     modifier = Modifier
-                        .keyboardCollectionItem(keyboard, folders.size + index)
+                        .keyboardCollectionItem(keyboard, visibleFolders.size + index)
                         .animateItem()
                         .selectionClick(
                             onToggle = {
-                                selectionAnchor.toggle(folders.size + index, toggleAt)
+                                selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
                             },
                             onRange = {
                                 selectionAnchor.range(
-                                    folders.size + index, toggleAt, selectRange
+                                    visibleFolders.size + index, toggleAt, selectRange
                                 )
                             }
                         )
-                        .onDesktopContextClick { viewModel.selectFileForContext(file.id); showSelectionOverflow = true }
+                        .onDesktopContextClickAt { offset -> viewModel.selectFileForContext(file.id); contextMenuAnchor.openAt(offset) }
+                        .dragFromCollection(file.id, null, file.name)
                 )
             }
         }
@@ -782,8 +877,19 @@ fun CollectionScreen(
             state = listState,
             modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )
+        CursorAnchoredActionMenu(
+            anchor = contextMenuAnchor,
+            actions = selectionMenuActions
+        )
+        PublishShellStatus(
+            owner = "collection-${viewModel.type.name}",
+            status = ShellStatus(
+                itemCount = visibleFolders.size + files.itemCount,
+                selectedCount = selectionCount,
+                note = subtype?.label
+            )
+        )
         }
     }
 }
 
-private const val GRID_COLUMNS = 3

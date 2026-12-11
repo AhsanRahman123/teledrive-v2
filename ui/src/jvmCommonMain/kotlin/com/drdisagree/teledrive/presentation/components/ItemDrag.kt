@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
@@ -25,19 +27,28 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.abs
 
 /**
- * Drag a file/folder onto a tab to move it there (audit item 54), with
- * the rail's Files (root) and Trash destinations as drop targets too.
+ * Drag a file/folder onto a tab, a folder, the other split pane, or
+ * a sidebar place (audit item 54, field test #21). Plain drag moves;
+ * Ctrl+drag copies (Explorer semantics); the ghost names the
+ * operation while dragging so the drop never surprises.
  *
  * This is an in-window drag, not OS drag-and-drop: the payload never
- * leaves the app, so it carries the move/trash callbacks of the screen
- * the drag started on. Sources are mouse-only — a touch drag keeps its
- * scroll/drag-select meaning — and the whole mechanism is inert where
- * no [ItemDragState] is provided (Android has no tab strip).
+ * leaves the app, so it carries the copy/move/trash callbacks of the
+ * screen the drag started on. Sources are mouse-only — a touch drag
+ * keeps its scroll/drag-select meaning — and the whole mechanism is
+ * inert where no [ItemDragState] is provided (Android has no tab
+ * strip).
  */
+enum class DragOperation { MOVE, COPY }
+
+/** Explorer modifier semantics: Ctrl copies, everything else moves. */
+fun dragOperationFor(ctrlPressed: Boolean, shiftPressed: Boolean): DragOperation =
+    if (ctrlPressed) DragOperation.COPY else DragOperation.MOVE
+
 class DragPayload(
     val label: String,
     val count: Int,
-    val onDropFolder: (targetFolderId: String?) -> Unit,
+    val onDropFolder: (targetFolderId: String?, operation: DragOperation) -> Unit,
     val onDropTrash: () -> Unit
 )
 
@@ -58,6 +69,14 @@ class ItemDragState {
     var hoverTargetId by mutableStateOf<String?>(null)
         private set
 
+    /** Copy or move, following the modifiers held right now. */
+    var operation by mutableStateOf(DragOperation.MOVE)
+        private set
+
+    fun setOperation(operation: DragOperation) {
+        this.operation = operation
+    }
+
     private val targets = mutableStateMapOf<String, ItemDropTarget>()
 
     fun register(target: ItemDropTarget) {
@@ -73,6 +92,7 @@ class ItemDragState {
     fun begin(payload: DragPayload, pointer: Offset) {
         this.payload = payload
         this.pointer = pointer
+        this.operation = DragOperation.MOVE
         refreshHover()
     }
 
@@ -94,13 +114,19 @@ class ItemDragState {
     fun clear() {
         payload = null
         hoverTargetId = null
+        operation = DragOperation.MOVE
     }
 
     private fun refreshHover() {
         hoverTargetId = if (payload == null) {
             null
         } else {
-            targets.values.firstOrNull { it.bounds.contains(pointer) }?.id
+            // Smallest containing target wins: a folder row inside a
+            // pane must beat the pane's own drop target.
+            targets.values
+                .filter { it.bounds.contains(pointer) }
+                .minByOrNull { it.bounds.width * it.bounds.height }
+                ?.id
         }
     }
 }
@@ -154,6 +180,12 @@ fun Modifier.itemDragSource(
                         }
                         if (dragging) {
                             change.consume()
+                            state.setOperation(
+                                dragOperationFor(
+                                    ctrlPressed = event.keyboardModifiers.isCtrlPressed,
+                                    shiftPressed = event.keyboardModifiers.isShiftPressed
+                                )
+                            )
                             state.move(bounds.topLeft + change.position)
                         }
                     }

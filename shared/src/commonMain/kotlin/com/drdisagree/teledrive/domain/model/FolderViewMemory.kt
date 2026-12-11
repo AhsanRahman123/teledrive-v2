@@ -24,6 +24,12 @@ object FolderViewMemory {
 
     const val ROOT_KEY = "root"
 
+    /** The Gallery place's memory key (never a folder id: folder ids carry no colon). */
+    const val GALLERY_KEY = "gallery:main"
+
+    /** A collection/category section's memory key, e.g. "collection:VIDEOS". */
+    fun collectionKey(typeName: String): String = "collection:$typeName"
+
     fun key(folderId: String?): String = folderId ?: ROOT_KEY
 
     /** The remembered state for [folderId], or null when it has none. */
@@ -38,6 +44,31 @@ object FolderViewMemory {
             sortField = prefs.sortField,
             sortDirection = prefs.sortDirection
         )
+
+    /** The remembered state for an arbitrary place [key], or null. */
+    fun entryKey(encoded: String, key: String): FolderViewState? = decode(encoded)[key]
+
+    /**
+     * The state a place should open with: its own memory, else the
+     * global default. One mechanism for folders, collections and the
+     * Gallery (field test #5): changing the default in Settings holds
+     * everywhere the user has not overridden, and an overridden place
+     * keeps its own layout.
+     */
+    fun resolveKey(encoded: String, key: String, prefs: UserPreferences): FolderViewState =
+        entryKey(encoded, key) ?: FolderViewState(
+            viewMode = prefs.viewMode,
+            gridSize = prefs.gridSize,
+            sortField = prefs.sortField,
+            sortDirection = prefs.sortDirection
+        )
+
+    /** Returns [encoded] with place [key]'s state replaced by [state]. */
+    fun withEntryKey(encoded: String, key: String, state: FolderViewState): String {
+        val map = decode(encoded).toMutableMap()
+        map[key] = state
+        return encode(map)
+    }
 
     /** Returns [encoded] with [folderId]'s state replaced by [state]. */
     fun withEntry(encoded: String, folderId: String?, state: FolderViewState): String {

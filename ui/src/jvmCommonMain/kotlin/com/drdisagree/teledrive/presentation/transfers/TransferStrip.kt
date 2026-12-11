@@ -6,6 +6,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +45,7 @@ import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.bubble_active_count
 import com.drdisagree.teledrive.resources.bubble_cancel_all
@@ -101,19 +105,10 @@ fun transferStripSummary(
     )
 }
 
-/**
- * The floating transfer strip over the desktop shell (parity item
- * 22, minimal form): live count and running progress, queue waiting,
- * pause/resume/cancel-all, hide for the session, click through to
- * Transfers. The old app's draggable bubble and colour presets are
- * not reproduced; the strip follows the app theme and accent.
- */
 @Composable
-fun TransferStrip(
-    onOpenTransfers: () -> Unit,
-    modifier: Modifier = Modifier,
-    transferRepository: TransferRepository = koinInject()
-) {
+private fun rememberTransferSummary(
+    transferRepository: TransferRepository
+): TransferStripSummary {
     val summaryFlow: Flow<TransferStripSummary> = remember(transferRepository) {
         combine(
             transferRepository.observeSection(TransferSection.ACTIVE, STRIP_TASK_LIMIT),
@@ -124,6 +119,40 @@ fun TransferStrip(
     val summary by summaryFlow.collectAsStateWithLifecycle(
         initialValue = TransferStripSummary(0, 0, 0, 0, 0, 0, 0)
     )
+    return summary
+}
+
+/**
+ * Widget colour presets (old-app carry-over): index 0 follows the
+ * app theme, the rest are fixed colours the user picks in Settings.
+ */
+@Composable
+fun transferWidgetColor(colorIndex: Int): androidx.compose.ui.graphics.Color =
+    when (colorIndex) {
+        1 -> androidx.compose.ui.graphics.Color(0xFF2F6FDE)
+        2 -> androidx.compose.ui.graphics.Color(0xFF1E7A46)
+        3 -> androidx.compose.ui.graphics.Color(0xFFD97706)
+        4 -> androidx.compose.ui.graphics.Color(0xFF7C3AED)
+        5 -> androidx.compose.ui.graphics.Color(0xFFC62828)
+        6 -> androidx.compose.ui.graphics.Color(0xFF00838F)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+
+const val TRANSFER_WIDGET_COLOR_COUNT = 7
+
+/**
+ * The floating transfer strip over the desktop shell: live count
+ * and running progress, queue waiting, pause/resume/cancel-all,
+ * hide for the session, click through to Transfers.
+ */
+@Composable
+fun TransferStrip(
+    onOpenTransfers: () -> Unit,
+    modifier: Modifier = Modifier,
+    colorIndex: Int = 0,
+    transferRepository: TransferRepository = koinInject()
+) {
+    val summary = rememberTransferSummary(transferRepository)
     var hiddenForSession by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -135,7 +164,7 @@ fun TransferStrip(
     ) {
         Surface(
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = transferWidgetColor(colorIndex),
             shadowElevation = 6.dp,
             modifier = Modifier.widthIn(min = 280.dp, max = 420.dp)
         ) {
@@ -266,3 +295,178 @@ fun TransferStrip(
 }
 
 private const val STRIP_TASK_LIMIT = 200
+
+/**
+ * The floating transfer widget in the user's chosen shape: bottom
+ * strip, or the old app's draggable bubble (restored — it was
+ * skipped by a code comment, not by Pranto). The bubble remembers
+ * where it was dragged, as fractions of the window so it survives
+ * resizes; click opens Transfers, right-click offers
+ * pause/resume/cancel/hide.
+ */
+@Composable
+fun TransferWidget(
+    style: com.drdisagree.teledrive.domain.model.TransferWidgetStyle,
+    colorIndex: Int,
+    position: String,
+    onPositionChange: (String) -> Unit,
+    onOpenTransfers: () -> Unit,
+    modifier: Modifier = Modifier,
+    transferRepository: TransferRepository = koinInject()
+) {
+    when (style) {
+        com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP -> {
+            androidx.compose.foundation.layout.Box(modifier = modifier) {
+                TransferStrip(
+                    onOpenTransfers = onOpenTransfers,
+                    colorIndex = colorIndex,
+                    transferRepository = transferRepository,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 16.dp)
+                )
+            }
+        }
+
+        com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE -> {
+            TransferBubble(
+                colorIndex = colorIndex,
+                position = position,
+                onPositionChange = onPositionChange,
+                onOpenTransfers = onOpenTransfers,
+                modifier = modifier,
+                transferRepository = transferRepository
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransferBubble(
+    colorIndex: Int,
+    position: String,
+    onPositionChange: (String) -> Unit,
+    onOpenTransfers: () -> Unit,
+    modifier: Modifier = Modifier,
+    transferRepository: TransferRepository = koinInject()
+) {
+    val summary = rememberTransferSummary(transferRepository)
+    var hiddenForSession by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val anchor = com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor()
+
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+        if (!summary.visible || hiddenForSession) return@BoxWithConstraints
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val bubbleSize = 64.dp
+        val maxX = (maxWidth - bubbleSize).coerceAtLeast(0.dp)
+        val maxY = (maxHeight - bubbleSize).coerceAtLeast(0.dp)
+        val saved = position.split(',').mapNotNull { it.toFloatOrNull() }
+        var offsetX by remember(position, maxWidth) {
+            mutableStateOf(
+                if (saved.size == 2) maxX * saved[0].coerceIn(0f, 1f) else maxX - 16.dp
+            )
+        }
+        var offsetY by remember(position, maxHeight) {
+            mutableStateOf(
+                if (saved.size == 2) maxY * saved[1].coerceIn(0f, 1f) else maxY - 16.dp
+            )
+        }
+        var dragged by remember { mutableStateOf(false) }
+
+        Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = transferWidgetColor(colorIndex),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .offset(x = offsetX, y = offsetY)
+                .size(bubbleSize)
+                .onDesktopContextClickAt { anchor.openAt(it) }
+                .pointerInput(Unit) {
+                    detectDragGestures(
+                    onDragStart = { dragged = false },
+                    onDragEnd = {
+                        if (dragged && maxX > 0.dp && maxY > 0.dp) {
+                            onPositionChange(
+                                "${(offsetX / maxX).coerceIn(0f, 1f)}," +
+                                    "${(offsetY / maxY).coerceIn(0f, 1f)}"
+                            )
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        if (kotlin.math.abs(dragAmount.x) + kotlin.math.abs(dragAmount.y) > 2f) {
+                            dragged = true
+                        }
+                        offsetX = (offsetX + with(density) { dragAmount.x.toDp() })
+                            .coerceIn(0.dp, maxX)
+                        offsetY = (offsetY + with(density) { dragAmount.y.toDp() })
+                            .coerceIn(0.dp, maxY)
+                    }
+                    )
+                }
+                .clickable(role = Role.Button) {
+                    if (!dragged) onOpenTransfers()
+                    dragged = false
+                }
+        ) {
+            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                if (summary.runningCount > 0 && summary.totalBytes > 0) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        progress = { summary.progress },
+                        modifier = Modifier.size(56.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        if (summary.downloadingCount > 0) {
+                            Icons.Filled.ArrowDownward
+                        } else {
+                            Icons.Filled.ArrowUpward
+                        },
+                        contentDescription = stringResource(Res.string.bubble_show_transfers),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = (summary.activeCount + summary.pausedCount).toString(),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+        com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu(
+            anchor = anchor,
+            actions = buildList {
+                if (summary.activeCount > 0) {
+                    add(
+                        com.drdisagree.teledrive.presentation.components.MenuAction(
+                            label = stringResource(Res.string.bubble_pause_all),
+                            icon = Icons.Filled.Pause
+                        ) { scope.launch { transferRepository.pauseAll() } }
+                    )
+                }
+                if (summary.pausedCount > 0) {
+                    add(
+                        com.drdisagree.teledrive.presentation.components.MenuAction(
+                            label = stringResource(Res.string.bubble_resume_all),
+                            icon = Icons.Filled.PlayArrow
+                        ) { scope.launch { transferRepository.resumeAll() } }
+                    )
+                }
+                add(
+                    com.drdisagree.teledrive.presentation.components.MenuAction(
+                        label = stringResource(Res.string.bubble_cancel_all),
+                        icon = Icons.Filled.Close
+                    ) { scope.launch { transferRepository.cancelAll() } }
+                )
+                add(
+                    com.drdisagree.teledrive.presentation.components.MenuAction(
+                        label = stringResource(Res.string.bubble_hide),
+                        icon = Icons.Filled.KeyboardArrowDown
+                    ) { hiddenForSession = true }
+                )
+            }
+        )
+    }
+}

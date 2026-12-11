@@ -2,6 +2,17 @@ package com.drdisagree.teledrive.presentation.settings
 
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
+import com.drdisagree.teledrive.resources.settings_transfer_widget_colour_theme
+import com.drdisagree.teledrive.resources.settings_transfer_widget_colour
+import com.drdisagree.teledrive.resources.settings_transfer_widget_bubble
+import com.drdisagree.teledrive.resources.settings_transfer_widget_strip
+import com.drdisagree.teledrive.resources.settings_transfer_widget_style
+import com.drdisagree.teledrive.resources.files_view_details
+import com.drdisagree.teledrive.resources.files_view_list
+import com.drdisagree.teledrive.resources.files_view_grid
+import com.drdisagree.teledrive.resources.shell_default_view_subtitle
+import com.drdisagree.teledrive.resources.shell_default_view
+import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -1569,15 +1580,46 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
             )
         }
         add {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.settings_grid_view),
-                checked = prefs.viewMode == ViewMode.GRID,
-                onChange = { value ->
-                    viewModel.update {
-                        it.copy(viewMode = if (value) ViewMode.GRID else ViewMode.LIST)
-                    }
+            // The global default layout (field test #5): every
+            // folder/section without its own remembered view follows
+            // this; changing it holds everywhere not overridden.
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    text = stringResource(Res.string.shell_default_view),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = stringResource(Res.string.shell_default_view_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = prefs.viewMode == ViewMode.GRID,
+                        onClick = {
+                            viewModel.update { it.copy(viewMode = ViewMode.GRID) }
+                        },
+                        label = { Text(stringResource(Res.string.files_view_grid)) }
+                    )
+                    FilterChip(
+                        selected = prefs.viewMode == ViewMode.LIST,
+                        onClick = {
+                            viewModel.update { it.copy(viewMode = ViewMode.LIST) }
+                        },
+                        label = { Text(stringResource(Res.string.files_view_list)) }
+                    )
+                    FilterChip(
+                        selected = prefs.viewMode == ViewMode.DETAILS,
+                        onClick = {
+                            viewModel.update { it.copy(viewMode = ViewMode.DETAILS) }
+                        },
+                        label = { Text(stringResource(Res.string.files_view_details)) }
+                    )
                 }
-            )
+            }
         }
         add(visible = prefs.viewMode == ViewMode.GRID) {
             SettingsSliderRow(
@@ -2514,6 +2556,97 @@ private fun AdvancedSection(
                     viewModel.update { it.copy(showTransferWidget = value) }
                 }
             )
+        }
+        add(visible = prefs.showTransferWidget) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    text = stringResource(Res.string.settings_transfer_widget_style),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = prefs.transferWidgetStyle ==
+                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP,
+                        onClick = {
+                            viewModel.update {
+                                it.copy(
+                                    transferWidgetStyle = com.drdisagree.teledrive
+                                        .domain.model.TransferWidgetStyle.STRIP
+                                )
+                            }
+                        },
+                        label = {
+                            Text(stringResource(Res.string.settings_transfer_widget_strip))
+                        }
+                    )
+                    FilterChip(
+                        selected = prefs.transferWidgetStyle ==
+                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE,
+                        onClick = {
+                            viewModel.update {
+                                it.copy(
+                                    transferWidgetStyle = com.drdisagree.teledrive
+                                        .domain.model.TransferWidgetStyle.BUBBLE
+                                )
+                            }
+                        },
+                        label = {
+                            Text(stringResource(Res.string.settings_transfer_widget_bubble))
+                        }
+                    )
+                }
+                Text(
+                    text = stringResource(Res.string.settings_transfer_widget_colour),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (index in 0 until
+                        com.drdisagree.teledrive.presentation.transfers
+                            .TRANSFER_WIDGET_COLOR_COUNT) {
+                        val swatch = com.drdisagree.teledrive.presentation.transfers
+                            .transferWidgetColor(index)
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .then(
+                                    if (prefs.transferWidgetColor == index) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable {
+                                    viewModel.update {
+                                        it.copy(transferWidgetColor = index)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (index == 0) {
+                                Text(
+                                    text = stringResource(
+                                        Res.string.settings_transfer_widget_colour_theme
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         add {
             SettingsSliderRow(
