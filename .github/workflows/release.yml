@@ -96,6 +96,11 @@ jobs:
       - name: Package installer
         run: ./gradlew :desktop:packageMsi
 
+      # No installer ships from a runtime that has not rendered a
+      # scripted HTML page (2.1.0/2.1.1 both shipped that way).
+      - name: Verify HTML engine in packaged runtime
+        run: ./gradlew :desktop:verifyHtmlEngineRuntime
+
       - uses: actions/upload-artifact@v7
         with:
           name: windows-release
@@ -121,6 +126,12 @@ jobs:
 
       - name: Package .deb
         run: ./gradlew :desktop:packageDebUser
+
+      - name: Verify HTML engine in packaged runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libxtst6
+          xvfb-run -a ./gradlew :desktop:verifyHtmlEngineRuntime
 
       - uses: actions/upload-artifact@v7
         with:
@@ -189,6 +200,9 @@ jobs:
 
       - name: Package .dmg
         run: ./gradlew :desktop:packageDmg
+
+      - name: Verify HTML engine in packaged runtime
+        run: ./gradlew :desktop:verifyHtmlEngineRuntime
 
       - uses: actions/upload-artifact@v7
         with:

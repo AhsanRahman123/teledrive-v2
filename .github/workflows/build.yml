@@ -79,6 +79,11 @@ jobs:
           # ORT native segfaults the shared test JVM (see
           # OnnxMdxModelTest), so the Linux job leaves this unset.
           TELEDRIVE_ONNX_TEST: "1"
+          # This runner has a desktop session, so the HTML engine
+          # fixture must really render — an engine that cannot start
+          # fails here instead of skipping (HTML failed three rounds
+          # behind green CI).
+          TELEDRIVE_HTML_ENGINE_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       # Room writes the exported schema JSONs into the source tree
@@ -111,6 +116,14 @@ jobs:
       - name: Package installer
         run: ./gradlew :desktop:packageMsi -PciBuild
 
+      # The gate that would have caught 2.1.0 and 2.1.1: run the
+      # HTML engine from the packaged runtime image (its own java,
+      # its own jars) and assert a scripted page renders. Tests run
+      # on a full JDK and cannot see a missing jar/JDK module in the
+      # jlink image; this can.
+      - name: Verify HTML engine in packaged runtime
+        run: ./gradlew :desktop:verifyHtmlEngineRuntime -PciBuild
+
       - uses: actions/upload-artifact@v7
         with:
           name: TeleDrive-windows
@@ -140,6 +153,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ./desktop/build/deb/*.deb
+
+      # Same packaged-runtime HTML gate as Windows; Linux needs a
+      # virtual display (and libXtst for AWT) for the engine.
+      - name: Verify HTML engine in packaged runtime
+        run: |
+          sudo apt-get install -y xvfb libxtst6
+          xvfb-run -a ./gradlew :desktop:verifyHtmlEngineRuntime
 
       - uses: actions/upload-artifact@v7
         with:
@@ -215,6 +235,9 @@ jobs:
 
       - name: Package .dmg
         run: ./gradlew :desktop:packageDmg
+
+      - name: Verify HTML engine in packaged runtime
+        run: ./gradlew :desktop:verifyHtmlEngineRuntime
 
       - uses: actions/upload-artifact@v7
         with:

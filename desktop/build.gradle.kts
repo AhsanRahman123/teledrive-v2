@@ -1,4 +1,7 @@
+import java.lang.module.ModuleDescriptor
+import java.lang.module.ModuleFinder
 import java.net.URI
+import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
@@ -669,6 +672,57 @@ val debMaintainerValue = providers.gradleProperty("debMaintainer")
 
 val ciBuild = providers.gradleProperty("ciBuild").isPresent
 
+// HTML engine JDK-module closure (2.1.1 field test, problem 12 — the
+// third HTML failure). The JavaFX jars were finally bundled, but the
+// jlink runtime image only contains the JDK modules named below, and
+// JavaFX needs JDK modules that no JavaFX jar carries:
+//   jdk.unsupported.desktop  jdk.swing.interop.SwingInterOpUtils —
+//                            JFXPanel.setScene dies without it with
+//                            NoClassDefFoundError
+//                            jdk/swing/interop/SwingInterOpUtils,
+//                            exactly the error on Pranto's PC.
+//   jdk.jsobject             netscape.javascript.JSObject, the
+//                            WebEngine script bridge.
+//   jdk.xml.dom              org.w3c.dom.html.*, WebEngine.getDocument.
+//   java.net.http            WebKit's http(s) subresource loading.
+//   java.desktop / java.datatransfer / java.prefs / java.xml /
+//   jdk.unsupported / jdk.jfr (static in javafx.base)
+//                            the rest of the six JavaFX module
+//                            descriptors' requires graph, named
+//                            explicitly instead of relying on some
+//                            other module pulling them in transitively
+//                            (jdk.accessibility happened to pull in
+//                            java.desktop; nothing pulled in the four
+//                            modules above).
+// Tests and compile run on a full JDK where every module exists, so
+// only the packaged runtime exposed this. verifyHtmlEnginePackaging
+// re-derives this closure from the actual JavaFX jars' module
+// descriptors and fails packaging if any of it drops out of
+// packagedJdkModules; verifyHtmlEngineRuntime then runs the real
+// engine from the packaged runtime image in CI.
+val htmlEngineJdkModules = listOf(
+    "java.desktop",
+    "java.datatransfer",
+    "java.prefs",
+    "java.xml",
+    "java.net.http",
+    "java.logging",
+    "jdk.jsobject",
+    "jdk.xml.dom",
+    "jdk.unsupported",
+    "jdk.unsupported.desktop",
+    "jdk.jfr"
+)
+
+val packagedJdkModules = htmlEngineJdkModules + listOf(
+    "java.instrument",
+    "jdk.accessibility",
+    "java.naming",
+    "java.sql",
+    "jdk.crypto.ec",
+    "jdk.httpserver"
+)
+
 compose.desktop {
     application {
         mainClass = "com.drdisagree.teledrive.desktop.MainKt"
@@ -688,15 +742,14 @@ compose.desktop {
                 .let { parts -> (parts + List(3) { "0" }).take(3) }
                 .joinToString(".")
             description = "Private cloud storage on your own Telegram channel"
-            modules(
-                "java.instrument",
-                "jdk.accessibility",
-                "java.naming",
-                "java.sql",
-                "jdk.crypto.ec",
-                "jdk.httpserver",
-                "jdk.unsupported"
-            )
+            // Every JDK module the packaged runtime must carry,
+            // including the whole HTML-engine closure above. jlink
+            // adds each module's own requires transitively, but a
+            // module nothing requires (jdk.unsupported.desktop,
+            // jdk.jsobject, jdk.xml.dom, java.net.http) is absent
+            // unless named here — that absence is what killed HTML
+            // in 2.1.1 while full-JDK tests stayed green.
+            modules(*packagedJdkModules.toTypedArray())
             vendor = "DrDisagree"
             licenseFile.set(rootProject.file("LICENSE"))
 
@@ -885,23 +938,42 @@ tasks.withType<Test>().configureEach {
     systemProperty("teledrive.disableMpv", "true")
 }
 
-// Packaging gate for the HTML engine (2.1.0 field test, problem 2): the
-// installer shipped without a real javafx-controls jar and the engine
-// died on his PC with NoClassDefFoundError javafx/scene/control/Control,
-// while compile/tests passed. This task inspects the exact runtime
-// classpath Compose copies into the app image and fails unless every
-// JavaFX module in javafx.web's graph is present as the classified jar
-// for this OS AND that jar really contains its key class (the
-// unclassified OpenJFX stubs are empty, so a name check alone would
-// pass on the broken configuration). Wired into createDistributable so
-// no MSI/DEB/DMG/AppImage can be packaged without the engine again.
+// Packaging gate for the HTML engine, layer 1 of 2 (static closure).
+// HTML has now failed three rounds, each time a different missing
+// piece of the same closure, each time green in CI:
+//   2.1.0  javafx-controls/media were empty unclassified stubs; the
+//          engine died with NoClassDefFoundError
+//          javafx/scene/control/Control.
+//   2.1.1  the jars were bundled, but the jlink runtime image lacked
+//          the JDK modules JavaFX requires; JFXPanel.setScene died
+//          with NoClassDefFoundError
+//          jdk/swing/interop/SwingInterOpUtils (jdk.unsupported.desktop).
+// Compile and unit tests run on a full JDK with every module present,
+// so they cannot see either failure. This task therefore inspects the
+// exact runtime classpath Compose copies into the app image AND the
+// exact JDK-module list handed to jlink:
+//   - every JavaFX module in javafx.web's graph is present as the
+//     classified jar for this OS and really contains its key class
+//     (the unclassified OpenJFX stubs are empty, so a name check
+//     alone would pass on the 2.1.0 configuration);
+//   - the JDK-module closure is re-derived from those jars' own
+//     module descriptors (plus each JDK module's transitive
+//     requires), so a JavaFX upgrade that adds a requirement fails
+//     here instead of on Pranto's PC, and every module in the
+//     closure is named in packagedJdkModules.
+// Wired into createDistributable so no MSI/DEB/DMG/AppImage can be
+// packaged without the whole engine again. Layer 2,
+// verifyHtmlEngineRuntime below, runs the engine for real from the
+// packaged runtime image; CI runs it on every OS job.
 val verifyHtmlEnginePackaging = tasks.register("verifyHtmlEnginePackaging") {
-    description = "Fails packaging if any classified JavaFX module jar is missing or empty"
+    description = "Fails packaging if any JavaFX jar or JDK module in the HTML engine closure is missing"
     group = "verification"
     val runtimeClasspath = configurations.named("runtimeClasspath")
     inputs.files(runtimeClasspath)
+    inputs.property("packagedJdkModules", packagedJdkModules.joinToString(","))
     val classifier = javafxClassifier
     val version = libs.versions.javafx.get()
+    val declaredModules = packagedJdkModules
     doLast {
         val required = mapOf(
             "javafx-base" to "javafx/beans/Observable.class",
@@ -933,9 +1005,178 @@ val verifyHtmlEnginePackaging = tasks.register("verifyHtmlEnginePackaging") {
                 }
             }
         }
+        // Layer 1b: the JDK-module closure, derived from the jars
+        // themselves — never a hand-copied list that can drift from
+        // the JavaFX version actually bundled.
+        val closure = sortedSetOf<String>()
+        val queue = ArrayDeque<String>()
+        required.keys.forEach { module ->
+            val jar = jars.firstOrNull { it.name == "$module-$version-$classifier.jar" }
+                ?: return@forEach
+            ZipFile(jar).use { zip ->
+                val moduleInfo = zip.getEntry("module-info.class")
+                if (moduleInfo == null) {
+                    problems += "${jar.name} has no module-info.class; " +
+                        "its JDK requirements cannot be verified"
+                } else {
+                    val descriptor = zip.getInputStream(moduleInfo).use { input ->
+                        ModuleDescriptor.read(input)
+                    }
+                    descriptor.requires().forEach { requirement ->
+                        if (!requirement.name().startsWith("javafx.")) {
+                            queue.add(requirement.name())
+                        }
+                    }
+                }
+            }
+        }
+        val systemModules = ModuleFinder.ofSystem()
+        while (queue.isNotEmpty()) {
+            val name = queue.removeFirst()
+            if (!closure.add(name)) continue
+            val reference = systemModules.find(name)
+            if (reference.isEmpty) {
+                problems += "JavaFX requires JDK module $name, which this " +
+                    "JDK does not have; the packaged runtime cannot carry it"
+            } else {
+                reference.get().descriptor().requires().forEach { requirement ->
+                    queue.add(requirement.name())
+                }
+            }
+        }
+        // java.base is in every jlink image by definition; everything
+        // else in the closure must be named for jlink explicitly,
+        // because a module nothing else requires is otherwise absent
+        // from the packaged runtime (the 2.1.1 failure).
+        (closure - declaredModules.toSet() - "java.base").forEach { missing ->
+            problems += "JDK module $missing is required by the JavaFX " +
+                "engine closure but is not in packagedJdkModules, so " +
+                "the packaged runtime would not contain it"
+        }
+        // The named classes behind the field failures, so the error
+        // says which piece of the engine would die, not just a module.
+        mapOf(
+            "jdk.swing.interop.SwingInterOpUtils" to "jdk.unsupported.desktop",
+            "netscape.javascript.JSObject" to "jdk.jsobject",
+            "org.w3c.dom.html.HTMLDocument" to "jdk.xml.dom",
+            "java.net.http.HttpClient" to "java.net.http"
+        ).forEach { (className, module) ->
+            if (module !in declaredModules) {
+                problems += "$className (module $module) would be missing " +
+                    "from the packaged runtime"
+            }
+        }
         check(problems.isEmpty()) {
             "HTML engine packaging is broken; the packaged app would fail to " +
                 "start JavaFX on the user's PC:\n" + problems.joinToString("\n")
+        }
+        logger.lifecycle(
+            "HTML engine closure verified: ${required.size} JavaFX jars, " +
+                "JDK modules ${closure.joinToString(", ")}"
+        )
+    }
+}
+
+// Packaging gate for the HTML engine, layer 2 of 2 (real render from
+// the packaged runtime). Builds the distributable, then runs
+// HtmlEngineSelfTest with the app image's own java binary and the app
+// image's own jars — the exact runtime and classpath Pranto's PC
+// gets, not the full JDK the tests run on. The self-test builds a
+// JFXPanel (the Swing-interop path that died in 2.1.1), loads a
+// scripted, styled page in WebView, and asserts the script mutated
+// the counter, the style computed, and the JSObject/DOM bridges
+// answer. A missing jar, a missing JDK module, or a dead engine all
+// fail this task with the stage named in the output.
+//
+// Needs a display: the Windows and macOS CI jobs have a desktop
+// session; the Linux CI job runs it under xvfb-run. It is therefore
+// not wired into createDistributable (packaging on a headless box
+// must still work — layer 1 above guards that path), but every CI
+// packaging job runs it explicitly after packaging, so no installer
+// is published from a runtime that has not rendered a page.
+val verifyHtmlEngineRuntime = tasks.register("verifyHtmlEngineRuntime") {
+    description = "Runs the HTML engine from the packaged runtime image and asserts a scripted page renders"
+    group = "verification"
+    dependsOn("createDistributable")
+    notCompatibleWithConfigurationCache("locates the packaged runtime layout and runs it")
+    val appImageName = v2AppImageDirName
+    val buildDirPath = layout.buildDirectory.get().asFile.absolutePath
+    val classifier = javafxClassifier
+    val version = libs.versions.javafx.get()
+    val engineModules = htmlEngineJdkModules
+    doLast {
+        val appParent = File(buildDirPath, "compose/binaries/main/app")
+        val appRoot = listOf(
+            File(appParent, appImageName),
+            File(appParent, "$appImageName.app")
+        ).firstOrNull { it.isDirectory }
+            ?: error(
+                "Packaged app image not found under $appParent " +
+                    "(looked for $appImageName and $appImageName.app)"
+            )
+        val javaBin = listOf(
+            "runtime/bin/java.exe",
+            "runtime/bin/java",
+            "lib/runtime/bin/java",
+            "Contents/runtime/Contents/Home/bin/java",
+            "runtime/Contents/Home/bin/java"
+        ).map { File(appRoot, it) }.firstOrNull { it.isFile }
+            ?: error("Packaged runtime java binary not found under $appRoot")
+        val jarsDir = listOf("app", "lib/app", "Contents/app")
+            .map { File(appRoot, it) }
+            .firstOrNull { dir ->
+                dir.isDirectory &&
+                    dir.listFiles().orEmpty().any { it.extension == "jar" }
+            }
+            ?: error("Packaged app jars not found under $appRoot")
+        val packagedJars = jarsDir.listFiles().orEmpty().map { it.name }
+        listOf("base", "graphics", "controls", "media", "web", "swing").forEach { module ->
+            val expected = "javafx-$module-$version-$classifier.jar"
+            check(expected in packagedJars) {
+                "$expected is not in the packaged app image ($jarsDir); " +
+                    "found JavaFX jars: ${packagedJars.filter { it.startsWith("javafx-") }}"
+            }
+        }
+
+        fun runPackaged(vararg args: String): Pair<Int, String> {
+            val outputFile = File.createTempFile("html-engine-gate", ".log")
+            try {
+                val process = ProcessBuilder(listOf(javaBin.absolutePath) + args)
+                    .redirectErrorStream(true)
+                    .redirectOutput(outputFile)
+                    .start()
+                if (!process.waitFor(120, TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    error(
+                        "Packaged HTML engine did not finish in 120s. " +
+                            "Output:\n${outputFile.readText()}"
+                    )
+                }
+                return process.exitValue() to outputFile.readText()
+            } finally {
+                outputFile.delete()
+            }
+        }
+
+        val (listExit, moduleList) = runPackaged("--list-modules")
+        check(listExit == 0) { "Packaged runtime --list-modules failed:\n$moduleList" }
+        val listedModules = moduleList.lineSequence()
+            .map { it.substringBefore('@').trim() }
+            .toSet()
+        val missingModules = engineModules.filter { it !in listedModules }
+        check(missingModules.isEmpty()) {
+            "Packaged runtime is missing HTML engine JDK modules " +
+                "$missingModules. Runtime modules:\n$moduleList"
+        }
+
+        val (exit, output) = runPackaged(
+            "-cp", jarsDir.absolutePath + File.separator + "*",
+            "com.drdisagree.teledrive.desktop.documents.HtmlEngineSelfTest"
+        )
+        logger.lifecycle(output.trim())
+        check(exit == 0 && "HTML_ENGINE_OK" in output && "count=3" in output) {
+            "HTML engine did not render a scripted page from the " +
+                "packaged runtime (exit $exit). Output:\n$output"
         }
     }
 }
