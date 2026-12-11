@@ -1,9 +1,6 @@
 package com.drdisagree.teledrive.presentation.preview
 
 import com.drdisagree.teledrive.core.media.ThumbnailStore
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.preview_archive_failed
 import com.drdisagree.teledrive.resources.preview_fetch_failed
@@ -51,8 +48,6 @@ class PreviewContentResolver(
     private val dispatchers: DispatcherProvider
 ) {
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-
     fun resolve(file: DriveFile): Flow<PreviewContent> =
         resolve(file, PreviewFetchPolicy.DEFAULT)
 
@@ -75,6 +70,10 @@ class PreviewContentResolver(
         val parts = if (isMedia) filePartDao.partsOf(file.id) else emptyList()
         val streamMedia = shouldStreamMedia(prefs.streamBeforeDownload, policy)
 
+        // No thumbnail frame grab on open: it was a second consumer
+        // of the same single ranged download, delaying the first
+        // frame and pulling bytes after the viewer left. Tiles get
+        // frames through the thumbnail store when actually shown.
         if (streamMedia && isMedia && parts.isNotEmpty()) {
             val mediaParts = parts.mapNotNull { part ->
                 part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
@@ -82,7 +81,6 @@ class PreviewContentResolver(
             if (mediaParts.size == parts.size &&
                 (!file.isEncrypted || wrappedKeyRepository.exists(CryptoKeys.CONTENT))
             ) {
-                captureVideoFrame(file, mediaParts)
                 emit(
                     PreviewContent.StreamedMedia(
                         remoteFileId = remoteFileId,
@@ -97,10 +95,6 @@ class PreviewContentResolver(
 
         if (streamMedia && isMedia && parts.isEmpty()) {
             if (!file.isEncrypted) {
-                captureVideoFrame(
-                    file,
-                    listOf(MediaPart(remoteFileId, 0, file.sizeBytes))
-                )
                 emit(
                     PreviewContent.StreamedMedia(
                         remoteFileId = remoteFileId,
@@ -112,7 +106,6 @@ class PreviewContentResolver(
 
             if (wrappedKeyRepository.exists(CryptoKeys.CONTENT)) {
                 val single = listOf(MediaPart(remoteFileId, 0, file.sizeBytes))
-                captureVideoFrame(file, single)
                 emit(
                     PreviewContent.StreamedMedia(
                         remoteFileId = remoteFileId,
@@ -150,18 +143,6 @@ class PreviewContentResolver(
         }
         .flowOn(dispatchers.io)
 
-    private fun captureVideoFrame(file: DriveFile, parts: List<MediaPart>) {
-        // Any streamed video, encrypted or not: a document-uploaded movie
-        // has no Telegram thumbnail, so the frame grab is its only tile.
-        if (file.category != FileCategory.VIDEO &&
-            !MimeTypes.isVideo(file.mimeType, file.name)
-        ) return
-        scope.launch {
-            runCatching {
-                thumbnailStore.storeFromStream(file.id, parts, encrypted = file.isEncrypted)
-            }
-        }
-    }
 
     private fun fromLocal(file: DriveFile, path: String, policy: PreviewFetchPolicy): PreviewContent {
         // Documents route before archives: a .cbz is a zip on disk but a

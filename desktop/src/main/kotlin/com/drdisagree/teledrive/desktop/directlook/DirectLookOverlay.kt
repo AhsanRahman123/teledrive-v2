@@ -692,7 +692,7 @@ private fun DirectLookPane(
                 zoomFactor = zoomFactor
             )
 
-            is PreviewContent.LocalMedia -> if (VlcPlayback.available || MpvPlayback.available) {
+            is PreviewContent.LocalMedia -> if (true) { // native load happens off-thread in the player wrapper
                 TrackLanguagePlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
@@ -726,7 +726,7 @@ private fun DirectLookPane(
                 )
             }
 
-            is PreviewContent.StreamedMedia -> if (VlcPlayback.available || MpvPlayback.available) {
+            is PreviewContent.StreamedMedia -> if (true) { // native load happens off-thread in the player wrapper
                 TrackLanguageStreamPlayer(
                     file = effectiveFile,
                     content = current,

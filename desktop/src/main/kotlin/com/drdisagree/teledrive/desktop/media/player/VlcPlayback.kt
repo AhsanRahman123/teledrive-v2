@@ -20,7 +20,24 @@ object VlcPlayback {
 
     val available: Boolean get() = factory != null
 
-    private fun createFactory(): MediaPlayerFactory {
+    /**
+     * A dedicated LibVLC instance carrying a subtitle appearance's
+     * factory arguments (old app PC-19, restored). Appearance is
+     * instance configuration, so an appearance swap builds one of
+     * these, proves a player from it live, and only then retires the
+     * previous instance (see [PlayerSession]). Null when instance
+     * creation fails; the caller keeps the current player untouched.
+     */
+    fun createAppearanceFactory(appearanceArguments: List<String>): MediaPlayerFactory? =
+        runCatching { createFactory(LIBVLC_ARGS + appearanceArguments) }
+            .onFailure {
+                SafeLog.w(TAG, "Appearance instance unavailable: ${it.message}")
+            }
+            .getOrNull()
+
+    private fun createFactory(): MediaPlayerFactory = createFactory(LIBVLC_ARGS)
+
+    private fun createFactory(arguments: List<String>): MediaPlayerFactory {
         // Same headless-CI kill switch as libmpv (see MpvPlayback).
         check(System.getProperty("teledrive.disableMpv") != "true") {
             "native playback disabled by teledrive.disableMpv"
@@ -30,9 +47,9 @@ object VlcPlayback {
             bundle.plugins?.let { setPluginPath(it) }
             NativeLibrary.addSearchPath("libvlc", bundle.libraries.absolutePath)
             NativeLibrary.addSearchPath("libvlccore", bundle.libraries.absolutePath)
-            MediaPlayerFactory(null as NativeDiscovery?, LIBVLC_ARGS)
+            MediaPlayerFactory(null as NativeDiscovery?, arguments)
         } else {
-            MediaPlayerFactory(NativeDiscovery(), LIBVLC_ARGS)
+            MediaPlayerFactory(NativeDiscovery(), arguments)
         }
     }
 

@@ -1,0 +1,261 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.presentation.common.Formatters
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import uk.co.caprica.vlcj.factory.MediaPlayerFactory
+import uk.co.caprica.vlcj.player.base.MediaPlayer
+
+internal data class BackgroundVideoState(
+    val title: String = "",
+    val playing: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
+/**
+ * The parked native player behind the Background playback setting —
+ * the old app's mechanism, with the 2.1.1 mini bar kept on top so
+ * the parked video stays visible and controllable (play/pause,
+ * seek, stop: two-way doors, never a hidden stream).
+ *
+ * When the user leaves a preview with the setting on and media
+ * playing, the restored player hands its VLC player here instead of
+ * releasing it, so playback continues with no preview on screen.
+ * Replacement semantics: creating the next preview player stops and
+ * releases the parked one first. At most one player is ever parked,
+ * and stopping it releases the decode pipeline — data never flows
+ * for a video nobody can see or stop.
+ */
+internal object BackgroundPlayback {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val _state = MutableStateFlow<BackgroundVideoState?>(null)
+    val state: StateFlow<BackgroundVideoState?> = _state.asStateFlow()
+
+    private var parkedPlayer: MediaPlayer? = null
+    private var parkedFactory: MediaPlayerFactory? = null
+    private var parkedMediaId: String = ""
+    private var pollJob: Job? = null
+    private var unregisterMediaKeys: (() -> Unit)? = null
+
+    @Synchronized
+    fun park(
+        player: MediaPlayer,
+        factory: MediaPlayerFactory?,
+        title: String,
+        mediaId: String
+    ) {
+        stopParkedLocked()
+        parkedPlayer = player
+        parkedFactory = factory
+        parkedMediaId = mediaId
+        _state.value = BackgroundVideoState(title = title, playing = true)
+        unregisterMediaKeys = MediaKeyHub.register(
+            this,
+            MediaKeyHub.Handlers(
+                onPlayPause = { togglePlay() },
+                onStop = { stopParked() }
+            )
+        )
+        pollJob = scope.launch {
+            while (isActive) {
+                val current = synchronized(this@BackgroundPlayback) { parkedPlayer }
+                    ?: break
+                val snapshot = runCatching {
+                    BackgroundVideoState(
+                        title = title,
+                        playing = current.status().isPlaying,
+                        positionMs = current.status().time().coerceAtLeast(0L),
+                        durationMs = current.status().length().coerceAtLeast(0L)
+                    )
+                }.getOrNull()
+                if (snapshot != null) {
+                    _state.value = snapshot
+                    if (snapshot.positionMs > 0L) {
+                        VideoResumeStore.savePosition(
+                            mediaId,
+                            snapshot.positionMs,
+                            snapshot.durationMs
+                        )
+                    }
+                    if (snapshot.durationMs > 0L &&
+                        snapshot.positionMs >= snapshot.durationMs - 1_000L &&
+                        !snapshot.playing
+                    ) {
+                        stopParked()
+                        break
+                    }
+                }
+                delay(500L)
+            }
+        }
+    }
+
+    fun togglePlay() {
+        val player = synchronized(this) { parkedPlayer } ?: return
+        runCatching {
+            player.submit {
+                runCatching {
+                    if (player.status().isPlaying) {
+                        player.controls().pause()
+                    } else {
+                        player.controls().play()
+                    }
+                }
+            }
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = synchronized(this) { parkedPlayer } ?: return
+        runCatching {
+            player.submit { runCatching { player.controls().setTime(positionMs) } }
+        }
+    }
+
+    /** True while [factory] belongs to the parked player and must not be released yet. */
+    @Synchronized
+    fun ownsFactory(factory: MediaPlayerFactory?): Boolean =
+        factory != null && parkedFactory === factory
+
+    /** True while [player] is the parked one (its preview teardown must not release it). */
+    @Synchronized
+    fun isParked(player: MediaPlayer): Boolean = parkedPlayer === player
+
+    @Synchronized
+    fun stopParked() = stopParkedLocked()
+
+    private fun stopParkedLocked() {
+        val player = parkedPlayer ?: run {
+            _state.value = null
+            return
+        }
+        val factory = parkedFactory
+        val mediaId = parkedMediaId
+        val last = _state.value
+        parkedPlayer = null
+        parkedFactory = null
+        parkedMediaId = ""
+        pollJob?.cancel()
+        pollJob = null
+        unregisterMediaKeys?.invoke()
+        unregisterMediaKeys = null
+        _state.value = null
+        if (last != null && last.positionMs > 0L && mediaId.isNotBlank()) {
+            VideoResumeStore.savePosition(mediaId, last.positionMs, last.durationMs, force = true)
+        }
+        // Same serialized teardown the preview itself uses. The parked
+        // player's factory goes through VlcFactoryLifecycle like any
+        // other: released once this teardown has released the player,
+        // never on a timer.
+        runCatching {
+            player.submit {
+                runCatching { player.controls().stop() }
+                runCatching { player.release() }
+                if (factory != null) {
+                    VlcFactoryLifecycle.onPlayerReleased(factory, player)
+                }
+            }
+        }
+        if (factory != null) {
+            VlcFactoryLifecycle.retire(factory)
+        }
+    }
+}
+
+/** The shell's mini bar for a video playing in the background. */
+@Composable
+fun MiniVideoPlayer(modifier: Modifier = Modifier) {
+    val background by BackgroundPlayback.state.collectAsState()
+    val parked = background ?: return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.Movie,
+                contentDescription = "Background video",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = parked.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${Formatters.duration(parked.positionMs)} / " +
+                    Formatters.duration(parked.durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            IconButton(onClick = { BackgroundPlayback.togglePlay() }) {
+                Icon(
+                    imageVector = if (parked.playing) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
+                    contentDescription = "Play or pause background video"
+                )
+            }
+            IconButton(onClick = { BackgroundPlayback.stopParked() }) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Stop background video"
+                )
+            }
+        }
+        if (parked.durationMs > 0L) {
+            Slider(
+                value = parked.positionMs.toFloat(),
+                onValueChange = { value ->
+                    BackgroundPlayback.seekTo(value.toLong())
+                },
+                valueRange = 0f..parked.durationMs.toFloat()
+            )
+        }
+    }
+}
