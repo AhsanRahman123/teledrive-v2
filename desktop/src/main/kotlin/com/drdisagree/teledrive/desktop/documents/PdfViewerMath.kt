@@ -118,4 +118,48 @@ object PdfViewerMath {
         val (bx, by) = point(rect.right, rect.bottom)
         return dragRect(ax, ay, bx, by)
     }
+
+    /**
+     * Fit scale for one page of a spread: [pagesAcross] pages share
+     * the viewport width (minus the inter-page gaps), so facing/book
+     * view shows the whole spread instead of each page at full
+     * viewport width running off both edges (2.1.1 field test).
+     * HEIGHT/ACTUAL/CUSTOM are per-page and ignore the sharing.
+     */
+    fun spreadFitScale(
+        fitMode: PdfFitMode,
+        pageW: Float,
+        pageH: Float,
+        viewW: Float,
+        viewH: Float,
+        dpiScale: Float,
+        pagesAcross: Int,
+        gapPx: Float = 16f
+    ): Float {
+        val across = pagesAcross.coerceAtLeast(1)
+        val sharedW = if (across > 1) {
+            ((viewW - gapPx * (across - 1)) / across).coerceAtLeast(1f)
+        } else {
+            viewW
+        }
+        return PdfGeometry.fitScale(fitMode, pageW, pageH, sharedW, viewH, dpiScale)
+    }
+
+    /** One rotate step: clockwise = right, counter-clockwise = left. */
+    fun rotateQuarter(current: Int, clockwise: Boolean): Int =
+        ((current + if (clockwise) 1 else 3) % 4 + 4) % 4
+
+    /**
+     * Pan <-> slider mapping for the paged-mode pan sliders. Pan is
+     * the content offset (positive = pushed right, viewing the left
+     * edge); the slider reads like a scrollbar thumb position
+     * (0 = left/top edge in view, 1 = right/bottom edge).
+     */
+    fun panToSliderFraction(pan: Float, maxPan: Float): Float =
+        if (maxPan <= 0f) 0.5f
+        else ((maxPan - pan.coerceIn(-maxPan, maxPan)) / (2f * maxPan))
+
+    fun sliderFractionToPan(fraction: Float, maxPan: Float): Float =
+        if (maxPan <= 0f) 0f
+        else maxPan - fraction.coerceIn(0f, 1f) * 2f * maxPan
 }

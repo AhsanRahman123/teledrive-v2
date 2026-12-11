@@ -18,7 +18,7 @@ import com.drdisagree.teledrive.desktop.archive.PasswordRequiredException
 import com.drdisagree.teledrive.desktop.archive.RemoteArchiveReader
 import com.drdisagree.teledrive.desktop.archive.remoteListingStage
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.runtime.mutableStateMapOf
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
@@ -26,6 +26,8 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Where the browser is in its open lifecycle (spec §9.1 failure honesty). */
@@ -46,6 +48,17 @@ sealed interface ArchiveLoadState {
     data class NeedsPassword(val wrongPassword: Boolean) : ArchiveLoadState
     data class Failed(val message: String, val unsupported: Boolean) : ArchiveLoadState
 }
+
+/**
+ * Honest fetched percent: only when the fetched count is within the
+ * archive's own size. Re-reads can push the wire count past the
+ * total; then there is no percent to show — the UI says how much
+ * was fetched so far instead of the banned "12.0 MB fetched of
+ * 4.3 MB · 100%" (2.1.1 field test).
+ */
+internal fun archiveFetchPercent(fetchedBytes: Long, totalBytes: Long): Int? =
+    if (totalBytes <= 0L || fetchedBytes > totalBytes) null
+    else (fetchedBytes.coerceAtLeast(0L) * 100L / totalBytes).toInt()
 
 /** How archive entries are ordered inside a folder (and in search results). */
 enum class ArchiveSort { NAME, SIZE, DATE, TYPE }
@@ -97,6 +110,19 @@ internal fun archivePackedSummary(entries: List<ArchiveEntryInfo>): ArchivePacke
         null
     }
     return ArchivePackedSummary(packed, unpacked, saved)
+}
+
+/** Item count + unpacked bytes under a folder row (mobile parity). */
+internal data class ArchiveFolderSummary(val itemCount: Int, val sizeBytes: Long)
+
+internal fun archiveFolderSummary(
+    folderPath: String,
+    entries: List<ArchiveEntryInfo>
+): ArchiveFolderSummary {
+    val under = entries.filter {
+        !it.isDirectory && it.path.startsWith(folderPath + "/")
+    }
+    return ArchiveFolderSummary(under.size, under.sumOf { it.sizeBytes.coerceAtLeast(0L) })
 }
 
 /** Entry paths a row stands for: itself, or every entry under a folder row. */
@@ -231,13 +257,23 @@ class ArchiveBrowserState(
     private var afterPassword: (() -> Unit)? = null
     private var started = false
 
+    /**
+     * Archive readers are not thread-safe (one operation at a time):
+     * entry opens, remote extraction and thumbnail generation all
+     * serialise here instead of corrupting each other.
+     */
+    private val readerMutex = Mutex()
+
     fun start() {
-        if (started) return
+        if (started && loadState !is ArchiveLoadState.Failed) return
         started = true
         load()
     }
 
-    fun retry() = load()
+    fun retry() {
+        started = true
+        load()
+    }
 
     fun submitInitialPassword(candidate: String) {
         password = candidate
@@ -546,6 +582,7 @@ class ArchiveBrowserState(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    readerMutex.withLock {
                     val root = destination.canonicalFile
                     for (entry in wanted) {
                         val dest = File(destination, entry.path)
@@ -553,6 +590,7 @@ class ArchiveBrowserState(
                             "Entry path escapes the destination"
                         }
                         active.extract(entry.path, dest)
+                    }
                     }
                 }
             }
@@ -601,17 +639,43 @@ class ArchiveBrowserState(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val dest = File(tempRoot, entry.path)
-                    val root = tempRoot.canonicalFile
-                    require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
-                        "Entry path escapes the preview area"
+                    readerMutex.withLock {
+                        val dest = File(tempRoot, entry.path)
+                        val root = tempRoot.canonicalFile
+                        require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
+                            "Entry path escapes the preview area"
+                        }
+                        // Extract to a .part sibling and rename only
+                        // when complete and size-verified: a partial
+                        // or stale copy is never handed to a viewer
+                        // (the blank entry-PDF page).
+                        val part = File(dest.parentFile, dest.name + ".part")
+                        part.parentFile?.mkdirs()
+                        part.delete()
+                        try {
+                            if (activeRemote != null) {
+                                activeRemote.extract(entry.path, part)
+                            } else {
+                                activeReader!!.extract(entry.path, part)
+                            }
+                            check(
+                                part.isFile &&
+                                    (entry.sizeBytes < 0L ||
+                                        part.length() == entry.sizeBytes)
+                            ) {
+                                "Entry did not unpack completely " +
+                                    "(${part.length()} of ${entry.sizeBytes} bytes)"
+                            }
+                            dest.delete()
+                            check(part.renameTo(dest)) {
+                                "Entry could not be prepared for viewing"
+                            }
+                        } catch (failure: Exception) {
+                            part.delete()
+                            throw failure
+                        }
+                        dest
                     }
-                    if (activeRemote != null) {
-                        activeRemote.extract(entry.path, dest)
-                    } else {
-                        activeReader!!.extract(entry.path, dest)
-                    }
-                    dest
                 }
             }
             openingEntry = null
@@ -685,7 +749,14 @@ class ArchiveBrowserState(
         if (!thumbnailsInFlight.add(entry.path)) return null
         scope.launch {
             val bitmap = withContext(Dispatchers.IO) {
-                runCatching { loadEntryThumbnail(entry) }.getOrNull()
+                runCatching {
+                    readerMutex.withLock { loadEntryThumbnail(entry) }
+                }.getOrNull()
+            }
+            // Capped: a 111-image archive must not keep every decoded
+            // thumbnail in memory for the life of the browser.
+            if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE) {
+                thumbnailCache.keys.firstOrNull()?.let { thumbnailCache.remove(it) }
             }
             thumbnailCache[entry.path] = bitmap
             thumbnailsInFlight.remove(entry.path)
@@ -709,26 +780,36 @@ class ArchiveBrowserState(
                 else -> return null
             }
         }
-        val source = javax.imageio.ImageIO.read(cached) ?: return null
+        // Skia decode, not ImageIO: ImageIO has no WebP reader, so
+        // WebP entries silently never thumbnailed. Skia covers
+        // JPEG/PNG/GIF/WebP/BMP the way the image viewer does.
+        val encoded = cached.readBytes()
+        val image = org.jetbrains.skia.Image.makeFromEncoded(encoded)
+            ?: return null
         val maxSide = 320
         val scale = minOf(
             1f,
-            maxSide.toFloat() / maxOf(source.width, source.height).coerceAtLeast(1)
+            maxSide.toFloat() / maxOf(image.width, image.height).coerceAtLeast(1)
         )
-        val width = (source.width * scale).toInt().coerceAtLeast(1)
-        val height = (source.height * scale).toInt().coerceAtLeast(1)
-        val scaled = java.awt.image.BufferedImage(
-            width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB
-        )
-        scaled.createGraphics().apply {
-            setRenderingHint(
-                java.awt.RenderingHints.KEY_INTERPOLATION,
-                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR
+        val width = (image.width * scale).toInt().coerceAtLeast(1)
+        val height = (image.height * scale).toInt().coerceAtLeast(1)
+        val bitmap = org.jetbrains.skia.Bitmap()
+        bitmap.allocPixels(
+            org.jetbrains.skia.ImageInfo(
+                width, height,
+                org.jetbrains.skia.ColorType.BGRA_8888,
+                org.jetbrains.skia.ColorAlphaType.PREMUL
             )
-            drawImage(source, 0, 0, width, height, null)
-            dispose()
-        }
-        return scaled.toComposeImageBitmap()
+        )
+        val canvas = org.jetbrains.skia.Canvas(bitmap)
+        canvas.drawImageRect(
+            image,
+            org.jetbrains.skia.Rect.makeWH(
+                image.width.toFloat(), image.height.toFloat()
+            ),
+            org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat())
+        )
+        return bitmap.asComposeImageBitmap()
     }
 
     fun dispose() {
@@ -736,6 +817,14 @@ class ArchiveBrowserState(
         reader = null
         val heldRemote = remoteReader
         remoteReader = null
+        // Re-entry must reload: a disposed browser that keeps its
+        // Ready listing with a closed reader is the stuck-archive
+        // trap (Esc out, back in, nothing opens).
+        started = false
+        if (loadState !is ArchiveLoadState.Failed) {
+            loadState = ArchiveLoadState.Loading
+        }
+        thumbnailCache.clear()
         scope.launch(Dispatchers.IO) {
             runCatching { held?.close() }
             runCatching { heldRemote?.close() }
@@ -771,7 +860,8 @@ internal fun <T> archiveSiblingAt(siblings: List<T>, index: Int, delta: Int): T?
 }
 
 private val ARCHIVE_IMAGE_EXTENSIONS = setOf(
-    "jpg", "jpeg", "png", "gif", "webp", "bmp"
+    "jpg", "jpeg", "png", "gif", "webp", "bmp",
+    "avif", "jfif", "pjpeg", "pjp", "tif", "tiff", "heic", "heif", "jxl"
 )
 
 /** Image entries small enough to thumbnail without a huge fetch. */
@@ -781,6 +871,7 @@ internal fun isArchiveImageEntry(entry: ArchiveEntryInfo): Boolean =
         entry.sizeBytes in 1..MAX_THUMBNAIL_ENTRY_BYTES
 
 private const val MAX_THUMBNAIL_ENTRY_BYTES = 32L * 1024 * 1024
+private const val MAX_THUMBNAIL_CACHE = 96
 
 /** Failures of a finished extraction job, flattened for display. */
 fun ArchiveExtractionQueue.failuresOf(jobId: Long): List<ArchiveEntryFailure> =

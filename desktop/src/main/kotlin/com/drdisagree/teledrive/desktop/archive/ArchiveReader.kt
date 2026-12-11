@@ -64,6 +64,28 @@ object ArchiveEngine {
     ): ArchiveReader {
         if (!file.isFile) throw CorruptArchiveException("The archive file is missing")
         val format = ArchiveFormats.detect(file) ?: ArchiveFormats.sniff(file)
+        return try {
+            openAs(format, file, password, guard)
+        } catch (failure: CorruptArchiveException) {
+            // Mislabelled container (a zip wearing .cbr, a rar wearing
+            // .cbz — field-test B11's comic): retry once by content.
+            // Password failures are not corruption and never retry.
+            val sniffed = ArchiveFormats.sniff(file)
+            if (sniffed == null || sniffed == format) throw failure
+            openAs(sniffed, file, password, guard)
+        } catch (failure: UnsupportedArchiveException) {
+            val sniffed = ArchiveFormats.sniff(file)
+            if (sniffed == null || sniffed == format) throw failure
+            openAs(sniffed, file, password, guard)
+        }
+    }
+
+    private fun openAs(
+        format: ArchiveFormat?,
+        file: File,
+        password: String?,
+        guard: ArchiveGuard
+    ): ArchiveReader {
         return when (format) {
             null -> throw UnsupportedArchiveException("Not an archive this app can open")
             ArchiveFormat.ZIP -> openZip(file, password, guard)

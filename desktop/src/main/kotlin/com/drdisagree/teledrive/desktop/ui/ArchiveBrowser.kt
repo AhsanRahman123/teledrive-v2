@@ -54,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardActions
@@ -171,7 +172,17 @@ internal fun ArchiveBrowserPane(
         )
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    val browserFocus = remember { FocusRequester() }
+    LaunchedEffect(state.loadState is ArchiveLoadState.Ready) {
+        if (state.loadState is ArchiveLoadState.Ready) {
+            runCatching { browserFocus.requestFocus() }
+        }
+    }
+    Column(
+        modifier = modifier.fillMaxSize()
+            .focusRequester(browserFocus)
+            .focusable()
+    ) {
         when (val load = state.loadState) {
             ArchiveLoadState.Loading -> LoadingState()
 
@@ -193,18 +204,17 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.padding(bottom = 16.dp)
                     )
                 }
-                if (load.totalBytes > 0) {
+                val fetchPercent = archiveFetchPercent(
+                    load.transferredBytes, load.totalBytes
+                )
+                if (fetchPercent != null) {
                     LinearProgressIndicator(
-                        progress = {
-                            (load.transferredBytes.toFloat() / load.totalBytes)
-                                .coerceIn(0f, 1f)
-                        },
+                        progress = { fetchPercent / 100f },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                         text = "${Formatters.bytes(load.transferredBytes)} fetched of " +
-                            "${Formatters.bytes(load.totalBytes)} · " +
-                            "${(load.transferredBytes.coerceAtMost(load.totalBytes) * 100 / load.totalBytes)}%",
+                            "${Formatters.bytes(load.totalBytes)} · $fetchPercent%",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp)
@@ -212,7 +222,13 @@ internal fun ArchiveBrowserPane(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
-                        text = "${Formatters.bytes(load.transferredBytes)} fetched so far",
+                        text = if (load.totalBytes > 0) {
+                            "${Formatters.bytes(load.transferredBytes)} fetched so far " +
+                                "(archive is ${Formatters.bytes(load.totalBytes)}; " +
+                                "some parts are read more than once)"
+                        } else {
+                            "${Formatters.bytes(load.transferredBytes)} fetched so far"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp)
@@ -319,15 +335,23 @@ internal fun ArchiveBrowserPane(
                 // rows with folders expanded, and picks outside the
                 // current view survive an invert.
                 val visibleRows = state.rows()
+                // Always visible, one slim row: Select all / Invert
+                // must be discoverable before anything is selected
+                // (two-way doors), without eating reading space.
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = stringResource(
-                            UiRes.string.common_selection_count, state.selection.size
-                        ),
+                        text = if (state.selection.isEmpty()) {
+                            ""
+                        } else {
+                            stringResource(
+                                UiRes.string.common_selection_count,
+                                state.selection.size
+                            )
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -371,8 +395,8 @@ private fun ArchiveHeader(
     onDownloadSelected: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -489,8 +513,9 @@ private fun ArchiveHeader(
             ArchiveSortMenu(state)
             ArchiveLayoutToggle(state)
         }
-        // Breadcrumb: root + one chip per folder segment.
-        Row(
+        // Breadcrumb: root + one chip per folder segment, only
+        // inside a folder — at the root it is dead header space.
+        if (state.crumbs().isNotEmpty()) Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -579,7 +604,8 @@ private fun ArchiveFolderRow(
     name: String,
     onClick: () -> Unit,
     selected: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    summary: ArchiveFolderSummary? = null
 ) {
     Row(
         modifier = modifier.fillMaxWidth()
@@ -600,19 +626,29 @@ private fun ArchiveFolderRow(
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (summary != null) {
+                Text(
+                    text = "${summary.itemCount} items · " +
+                        Formatters.bytes(summary.sizeBytes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun ArchiveEntryRow(
     entry: ArchiveEntryInfo,
+    thumbnail: androidx.compose.ui.graphics.ImageBitmap? = null,
     showFullPath: Boolean = false,
     selected: Boolean,
     onToggleSelection: () -> Unit,
@@ -634,12 +670,21 @@ private fun ArchiveEntryRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(40.dp)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(
                 text = if (showFullPath) entry.path else entry.path.substringAfterLast('/'),
@@ -910,12 +955,17 @@ private fun ArchiveRowsBody(
                                 name = row.name,
                                 onClick = { state.openFolder(row.path) },
                                 selected = state.isRowSelected(row),
-                                modifier = rowMod
+                                modifier = rowMod,
+                                summary = (state.loadState as?
+                                    ArchiveLoadState.Ready)?.let {
+                                    archiveFolderSummary(row.path, it.entries)
+                                }
                             )
 
                             is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
                                 ArchiveDetailsRow(
                                     entry = row.info,
+                                    thumbnail = state.thumbnailFor(row.info),
                                     selected = row.info.path in state.selection,
                                     onToggleSelection = {
                                         state.toggleSelection(row.info.path)
@@ -926,6 +976,7 @@ private fun ArchiveRowsBody(
                             } else {
                                 ArchiveEntryRow(
                                     entry = row.info,
+                                    thumbnail = state.thumbnailFor(row.info),
                                     showFullPath = state.query.isNotBlank(),
                                     selected = row.info.path in state.selection,
                                     onToggleSelection = {
@@ -1048,7 +1099,7 @@ private fun ArchiveDetailsHeader() {
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Spacer(Modifier.size(48.dp))
+        Spacer(Modifier.size(84.dp))
         Text(
             text = stringResource(DesktopRes.string.archive_details_name),
             style = MaterialTheme.typography.labelMedium,
@@ -1080,6 +1131,7 @@ private fun ArchiveDetailsHeader() {
 @Composable
 private fun ArchiveDetailsRow(
     entry: ArchiveEntryInfo,
+    thumbnail: androidx.compose.ui.graphics.ImageBitmap? = null,
     selected: Boolean,
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
@@ -1099,6 +1151,21 @@ private fun ArchiveDetailsRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(36.dp)
+            )
+        } else {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Text(
             text = entry.path.substringAfterLast('/'),
             style = MaterialTheme.typography.bodyMedium,

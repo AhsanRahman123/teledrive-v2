@@ -9,7 +9,12 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.ScrollbarAdapter
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +101,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -180,6 +186,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -223,6 +230,7 @@ private val INVERT_FILTER = ColorFilter.colorMatrix(
  * a catalogue file with its current injections, so the annotated-copy
  * upload lives only in the full viewer — which is one Esc / open-full away.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PdfViewer(
     file: DriveFile,
@@ -260,6 +268,7 @@ fun PdfViewer(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PdfViewerContent(
     file: DriveFile,
@@ -299,7 +308,13 @@ private fun PdfViewerContent(
         mutableIntStateOf(((initialState.rotationQuarter % 4) + 4) % 4)
     }
     var continuous by remember(file.id) { mutableStateOf(initialState.continuous) }
-    var spreadMode by remember(file.id) { mutableStateOf(PdfSpreadMode.SINGLE) }
+    var spreadMode by remember(file.id) {
+        mutableStateOf(
+            runCatching { PdfSpreadMode.valueOf(initialState.spreadMode) }
+                .getOrDefault(PdfSpreadMode.SINGLE)
+        )
+    }
+    var chromeVisible by remember(file.id) { mutableStateOf(true) }
     var invertColours by remember(file.id) { mutableStateOf(initialState.invertColours) }
     var showAnnotations by remember(file.id) { mutableStateOf(true) }
     var favorites by remember(file.id) { mutableStateOf(initialState.favorites) }
@@ -342,6 +357,12 @@ private fun PdfViewerContent(
 
     val pageCount = document?.pageCount ?: 0
     val documentKey = "${file.id}|v$annotationVersion"
+    val spreads = remember(pageCount, spreadMode) {
+        PdfViewerMath.spreads(pageCount, spreadMode)
+    }
+    val spreadIndex = if (spreads.isEmpty()) 0 else {
+        PdfViewerMath.spreadIndexForPage(spreads, currentPage).coerceAtLeast(0)
+    }
 
     // ---- geometry helpers (composition-time, snapshot reads) ----
 
@@ -356,9 +377,17 @@ private fun PdfViewerContent(
 
     fun scaleForPage(page: Int): Float {
         val size = rotatedSize(page)
-        val fit = PdfGeometry.fitScale(
+        // Facing/book: both pages share the viewport width, so the
+        // spread fits instead of each page running off both edges.
+        val pagesAcross = if (continuous) {
+            1
+        } else {
+            spreads.firstOrNull { page in it }?.size ?: 1
+        }
+        val fit = PdfViewerMath.spreadFitScale(
             fitMode, size.width, size.height,
-            viewport.width.toFloat(), viewport.height.toFloat(), dpiScale
+            viewport.width.toFloat(), viewport.height.toFloat(), dpiScale,
+            pagesAcross = pagesAcross
         )
         return (fit * zoom).coerceAtLeast(0.01f)
     }
@@ -402,7 +431,15 @@ private fun PdfViewerContent(
             val extracted = withContext(Dispatchers.Default) {
                 doc.textPage(page, rotation, scale)
             }
-            if (extracted != null) textPages[key] = extracted
+            if (extracted != null) {
+                textPages[key] = extracted
+                // Capped (memory rule): keep the newest layers only.
+                while (textPages.size > 24) {
+                    val eldest = textPages.keys.firstOrNull { it != key }
+                        ?: break
+                    textPages.remove(eldest)
+                }
+            }
         }
     }
 
@@ -422,6 +459,7 @@ private fun PdfViewerContent(
             zoom = zoom,
             rotationQuarter = rotationQuarter,
             continuous = continuous,
+            spreadMode = spreadMode.name,
             fitMode = fitMode.name,
             invertColours = invertColours,
             favorites = favorites,
@@ -431,7 +469,8 @@ private fun PdfViewerContent(
     LaunchedEffect(file.id) {
         snapshotFlow {
             listOf<Any?>(
-                currentPage, zoom, rotationQuarter, continuous, fitMode.name,
+                currentPage, zoom, rotationQuarter, continuous, spreadMode.name,
+                fitMode.name,
                 invertColours, favorites, annotations
             )
         }.collectLatest {
@@ -493,13 +532,30 @@ private fun PdfViewerContent(
         if (autoscrollAnchor == null) return@LaunchedEffect
         while (autoscrollAnchor != null) {
             val anchor = autoscrollAnchor ?: break
+            val dx = autoscrollPos.x - anchor.x
             val dy = autoscrollPos.y - anchor.y
-            if (kotlin.math.abs(dy) > 12f) {
-                val step = (dy - 12f * kotlin.math.sign(dy)) * 0.35f
-                if (continuous) {
-                    listState.scrollBy(step)
+            fun axisStep(delta: Float): Float =
+                if (kotlin.math.abs(delta) > 12f) {
+                    (delta - 12f * kotlin.math.sign(delta)) * 0.35f
                 } else {
-                    panY -= step
+                    0f
+                }
+            val stepX = axisStep(dx)
+            val stepY = axisStep(dy)
+            if (stepX != 0f || stepY != 0f) {
+                if (continuous) {
+                    listState.scrollBy(stepY)
+                    horizontalScrollState.scrollBy(stepX)
+                } else {
+                    val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+                    val displays = spread.map { displayFor(it) }
+                    val spreadWidth = displays.sumOf { it.second } +
+                        (spread.size - 1).coerceAtLeast(0) * 16
+                    val spreadHeight = displays.maxOfOrNull { it.third } ?: 0
+                    val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
+                    val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
+                    panX = (panX - stepX).coerceIn(-maxPanX, maxPanX)
+                    panY = (panY - stepY).coerceIn(-maxPanY, maxPanY)
                 }
             }
             delay(16)
@@ -512,13 +568,6 @@ private fun PdfViewerContent(
     }
 
     // ---- navigation / zoom actions ----
-
-    val spreads = remember(pageCount, spreadMode) {
-        PdfViewerMath.spreads(pageCount, spreadMode)
-    }
-    val spreadIndex = if (spreads.isEmpty()) 0 else {
-        PdfViewerMath.spreadIndexForPage(spreads, currentPage).coerceAtLeast(0)
-    }
 
     fun goToPage(page: Int) {
         if (pageCount <= 0) return
@@ -765,6 +814,7 @@ private fun PdfViewerContent(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.isCtrlPressed && event.key == Key.F) {
+                    chromeVisible = true
                     findOpen = true
                     return@onPreviewKeyEvent true
                 }
@@ -859,6 +909,11 @@ private fun PdfViewerContent(
                         true
                     }
 
+                    Key.H -> {
+                        chromeVisible = !chromeVisible
+                        true
+                    }
+
                     Key.A -> {
                         if (selectionRange != null) annotateSelection(underline = false)
                         selectionRange != null
@@ -883,6 +938,9 @@ private fun PdfViewerContent(
             }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Slim chrome, hideable for reading space (H or the
+            // hide button; a small floating button brings it back).
+            if (chromeVisible) {
             if (folderDocuments.size > 1) {
                 Row(
                     modifier = Modifier
@@ -999,7 +1057,19 @@ private fun PdfViewerContent(
                 Box {
                     var layoutMenuOpen by remember { mutableStateOf(false) }
                     TextButton(onClick = { layoutMenuOpen = true }) {
-                        Text(stringResource(DesktopRes.string.pdf_layout))
+                        Text(
+                            stringResource(
+                                when {
+                                    continuous ->
+                                        DesktopRes.string.pdf_layout_continuous
+                                    spreadMode == PdfSpreadMode.FACING ->
+                                        DesktopRes.string.pdf_layout_facing
+                                    spreadMode == PdfSpreadMode.BOOK ->
+                                        DesktopRes.string.pdf_layout_book
+                                    else -> DesktopRes.string.pdf_layout_single
+                                }
+                            )
+                        )
                         Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                     }
                     DropdownMenu(
@@ -1112,7 +1182,7 @@ private fun PdfViewerContent(
                 }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.image_rotate_left),
-                    onClick = { rotationQuarter = (rotationQuarter + 3) % 4 }) {
+                    onClick = { rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = false) }) {
                     Icon(
                         Icons.Filled.RotateLeft,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_left)
@@ -1120,7 +1190,7 @@ private fun PdfViewerContent(
                 }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.image_rotate_right),
-                    onClick = { rotationQuarter = (rotationQuarter + 1) % 4 }) {
+                    onClick = { rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = true) }) {
                     Icon(
                         Icons.Filled.RotateRight,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_right)
@@ -1159,6 +1229,14 @@ private fun PdfViewerContent(
                     Icon(
                         Icons.Filled.Search,
                         contentDescription = stringResource(DesktopRes.string.pdf_find)
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = "Hide controls (H)",
+                    onClick = { chromeVisible = false }) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowUp,
+                        contentDescription = "Hide controls"
                     )
                 }
                 if (showSaveAnnotatedCopy && annotations.isNotEmpty()) {
@@ -1263,43 +1341,11 @@ private fun PdfViewerContent(
                 }
             }
 
-            // ---- selection action row ----
-            if (selectionRange != null || rectSelection != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (selectionRange != null) {
-                        TextButton(onClick = { copySelection() }) {
-                            Text(stringResource(DesktopRes.string.pdf_copy))
-                        }
-                    }
-                    if (rectSelection != null) {
-                        TextButton(onClick = { copyRectAsImage() }) {
-                            Text("Copy area as image")
-                        }
-                    }
-                    TextButton(onClick = { annotateSelection(underline = false) }) {
-                        Text(stringResource(DesktopRes.string.pdf_highlight))
-                    }
-                    TextButton(onClick = { annotateSelection(underline = true) }) {
-                        Text(stringResource(DesktopRes.string.pdf_underline))
-                    }
-                    TooltipIconButton(
-                        tooltip = stringResource( DesktopRes.string.pdf_clear_selection ),
-                        onClick = { selectionRange = null; rectSelection = null }) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = stringResource(
-                                DesktopRes.string.pdf_clear_selection
-                            )
-                        )
-                    }
-                }
-            }
+            } // chromeVisible
+
+            // Selection actions live in the right-click menu on the
+            // page (Copy / Highlight / Underline), not in a top bar
+            // eating reading space.
 
             // A scanned page cannot be searched or selected; say so plainly
             // instead of letting selection silently do nothing.
@@ -1366,6 +1412,12 @@ private fun PdfViewerContent(
                                             1f / 1.1f
                                         }
                                         currentZoomStep.value(factor, change.position)
+                                    } else if (event.keyboardModifiers.isShiftPressed) {
+                                        val dx = -change.scrollDelta.y * 60f
+                                        if (dx != 0f) {
+                                            currentPanBy.value(dx, 0f)
+                                            change.consume()
+                                        }
                                     } else if (!currentContinuous.value) {
                                         // Paged mode: the wheel pans the
                                         // oversized page.
@@ -1430,13 +1482,13 @@ private fun PdfViewerContent(
 
                         document == null || pageCount == 0 -> LoadingState()
                         continuous -> {
-                            val displays = (0 until pageCount).map { displayFor(it) }
-                            val widest = displays.maxOfOrNull { it.second } ?: 0
+                            val widest = (0 until pageCount)
+                                .maxOfOrNull { displayFor(it).second } ?: 0
                             val contentWidthPx = max(viewport.width, widest)
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .horizontalScroll(rememberScrollState())
+                                    .horizontalScroll(horizontalScrollState)
                             ) {
                                 LazyColumn(
                                     state = listState,
@@ -1449,7 +1501,7 @@ private fun PdfViewerContent(
                                         .PaddingValues(vertical = 12.dp)
                                 ) {
                                     items(pageCount, key = { it }) { page ->
-                                        val (scale, pixelW, pixelH) = displays[page]
+                                        val (scale, pixelW, pixelH) = displayFor(page)
                                         PdfPage(
                                             document = document!!,
                                             cache = cache,
@@ -1498,7 +1550,20 @@ private fun PdfViewerContent(
                                             },
                                             onPanDelta = { dx, dy ->
                                                 currentPanBy.value(dx, dy)
-                                            }
+                                            },
+                                            hasSelection = selectionRange != null,
+                                            onCopySelection = { copySelection() },
+                                            onHighlightSelection = {
+                                                annotateSelection(underline = false)
+                                            },
+                                            onUnderlineSelection = {
+                                                annotateSelection(underline = true)
+                                            },
+                                            onClearSelection = {
+                                                selectionRange = null
+                                                rectSelection = null
+                                            },
+                                            onCopyRect = { copyRectAsImage() }
                                         )
                                     }
                                 }
@@ -1582,11 +1647,107 @@ private fun PdfViewerContent(
                                             },
                                             onPanDelta = { dx, dy ->
                                                 currentPanBy.value(dx, dy)
-                                            }
+                                            },
+                                            hasSelection = selectionRange != null,
+                                            onCopySelection = { copySelection() },
+                                            onHighlightSelection = {
+                                                annotateSelection(underline = false)
+                                            },
+                                            onUnderlineSelection = {
+                                                annotateSelection(underline = true)
+                                            },
+                                            onClearSelection = {
+                                                selectionRange = null
+                                                rectSelection = null
+                                            },
+                                            onCopyRect = { copyRectAsImage() }
                                         )
                                     }
                                 }
                             }
+                        }
+                    }
+                    // Scrollbars / pan sliders: every part of a
+                    // zoomed page is reachable and visibly so.
+                    if (document != null && continuous) {
+                        VerticalScrollbar(
+                            adapter = rememberScrollbarAdapter(listState),
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                        )
+                        HorizontalScrollbar(
+                            adapter = rememberScrollbarAdapter(
+                                horizontalScrollState
+                            ),
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                        )
+                    } else if (document != null) {
+                        val spread = spreads.getOrNull(spreadIndex)
+                            ?: emptyList()
+                        val displays = spread.map { displayFor(it) }
+                        val spreadWidth = displays.sumOf { it.second } +
+                            (spread.size - 1).coerceAtLeast(0) * 16
+                        val spreadHeight =
+                            displays.maxOfOrNull { it.third } ?: 0
+                        val maxPanX =
+                            max(0f, (spreadWidth - viewport.width) / 2f)
+                        val maxPanY =
+                            max(0f, (spreadHeight - viewport.height) / 2f)
+                        if (maxPanX > 0f) {
+                            HorizontalScrollbar(
+                                adapter = PanScrollbarAdapter(
+                                    maxPan = maxPanX,
+                                    pan = panX,
+                                    onPan = { panX = it }
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                            )
+                        }
+                        if (maxPanY > 0f) {
+                            VerticalScrollbar(
+                                adapter = PanScrollbarAdapter(
+                                    maxPan = maxPanY,
+                                    pan = panY,
+                                    onPan = { panY = it }
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                    // Middle-mouse autoscroll pressed-state indicator:
+                    // anchor ring + direction line to the pointer.
+                    autoscrollAnchor?.let { anchor ->
+                        val indicatorColor =
+                            MaterialTheme.colorScheme.primary
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                color = indicatorColor,
+                                radius = 14f,
+                                center = anchor,
+                                style = androidx.compose.ui.graphics
+                                    .drawscope.Stroke(width = 2.5f)
+                            )
+                            drawCircle(
+                                color = indicatorColor,
+                                radius = 3f,
+                                center = anchor
+                            )
+                            drawLine(
+                                color = indicatorColor,
+                                start = anchor,
+                                end = autoscrollPos,
+                                strokeWidth = 2f
+                            )
+                            drawCircle(
+                                color = indicatorColor,
+                                radius = 5f,
+                                center = autoscrollPos
+                            )
                         }
                     }
                 }
@@ -1827,6 +1988,18 @@ private fun PdfViewerContent(
                 }
             )
         }
+        if (!chromeVisible) {
+            TooltipIconButton(
+                tooltip = "Show controls (H)",
+                onClick = { chromeVisible = true },
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+            ) {
+                Icon(
+                    Icons.Filled.Visibility,
+                    contentDescription = "Show controls"
+                )
+            }
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
@@ -1880,6 +2053,12 @@ private fun PdfPage(
     rectSelection: PdfRectF? = null,
     onRectSelectionChange: (PdfRectF?) -> Unit = {},
     onPanDelta: (Float, Float) -> Unit = { _, _ -> },
+    hasSelection: Boolean = false,
+    onCopySelection: () -> Unit = {},
+    onHighlightSelection: () -> Unit = {},
+    onUnderlineSelection: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onCopyRect: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val densityObj = LocalDensity.current
@@ -1891,6 +2070,9 @@ private fun PdfPage(
     val currentOnSelection by rememberUpdatedState(onSelectionChange)
     val currentOnRect by rememberUpdatedState(onRectSelectionChange)
     val currentOnPan by rememberUpdatedState(onPanDelta)
+    var menuAt by remember(pageIndex) { mutableStateOf<Offset?>(null) }
+    val currentHasSelection by rememberUpdatedState(hasSelection)
+    val currentRectSelection by rememberUpdatedState(rectSelection)
 
     Box(
         modifier = modifier
@@ -1925,6 +2107,9 @@ private fun PdfPage(
                         when (event.type) {
                             PointerEventType.Press -> {
                                 if (event.buttons.isSecondaryPressed) {
+                                    // Right-drag pans; a right-click
+                                    // without drag opens the menu on
+                                    // release (decided there).
                                     panning = true
                                     pressPos = change.position
                                     lastMovePos = change.position
@@ -1950,8 +2135,17 @@ private fun PdfPage(
                                     anchorIndex = null
                                     anchorWord = null
                                 } else if (page != null && page.chars.isNotEmpty()) {
-                                    val index = page.charIndexAt(
-                                        change.position.x, change.position.y
+                                    // Anchor only near real glyphs: a
+                                    // margin press pans instead of
+                                    // anchoring far away and selecting
+                                    // everything on a small drag.
+                                    val lineHeight = page.chars
+                                        .firstOrNull {
+                                            it.bounds.height > 0f
+                                        }?.bounds?.height ?: 12f
+                                    val index = page.charIndexAtNear(
+                                        change.position.x, change.position.y,
+                                        maxDistance = lineHeight * 1.5f
                                     )
                                     anchorIndex = index
                                     anchorWord = if (isDouble && index != null) {
@@ -1959,16 +2153,31 @@ private fun PdfPage(
                                     } else {
                                         null
                                     }
-                                    if (isDouble) {
+                                    if (isDouble && anchorWord != null) {
                                         currentOnSelection(anchorWord)
+                                    } else if (!isDouble) {
+                                        // Plain press clears the old
+                                        // selection immediately: a click
+                                        // never leaves "everything"
+                                        // selected behind it.
+                                        currentOnSelection(null)
+                                        currentOnRect(null)
+                                        if (index == null) {
+                                            panning = true
+                                            lastMovePos = change.position
+                                        }
                                     }
+                                } else {
+                                    // No text layer: left-drag pans.
+                                    panning = true
+                                    lastMovePos = change.position
                                 }
                                 change.consume()
                             }
                             PointerEventType.Move -> {
                                 val start = pressPos ?: continue
                                 if (!change.pressed) continue
-                                if ((change.position - start).getDistance() > 3f) {
+                                if ((change.position - start).getDistance() > 6f) {
                                     dragged = true
                                 }
                                 if (panning) {
@@ -2010,7 +2219,18 @@ private fun PdfPage(
                                 change.consume()
                             }
                             PointerEventType.Release -> {
-                                if (!panning && !dragged && !wordMode && rectStart == null) {
+                                if (panning && !dragged &&
+                                    pressPos != null &&
+                                    (currentHasSelection ||
+                                        currentRectSelection != null)
+                                ) {
+                                    // Right-click (no drag) with a
+                                    // selection: Copy / Highlight /
+                                    // Underline menu at the pointer.
+                                    menuAt = change.position
+                                } else if (!panning && !dragged &&
+                                    !wordMode && rectStart == null
+                                ) {
                                     currentOnSelection(null)
                                     currentOnRect(null)
                                 }
@@ -2096,6 +2316,78 @@ private fun PdfPage(
                 }
             }
         }
+        menuAt?.let { at ->
+            Box(
+                modifier = Modifier.offset {
+                    IntOffset(at.x.roundToInt(), at.y.roundToInt())
+                }
+            ) {
+                DropdownMenu(
+                    expanded = true,
+                    onDismissRequest = { menuAt = null }
+                ) {
+                    if (hasSelection) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(stringResource(DesktopRes.string.pdf_copy))
+                            },
+                            onClick = {
+                                menuAt = null
+                                onCopySelection()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        DesktopRes.string.pdf_highlight
+                                    )
+                                )
+                            },
+                            onClick = {
+                                menuAt = null
+                                onHighlightSelection()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(
+                                        DesktopRes.string.pdf_underline
+                                    )
+                                )
+                            },
+                            onClick = {
+                                menuAt = null
+                                onUnderlineSelection()
+                            }
+                        )
+                    }
+                    if (rectSelection != null) {
+                        DropdownMenuItem(
+                            text = { Text("Copy area as image") },
+                            onClick = {
+                                menuAt = null
+                                onCopyRect()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    DesktopRes.string.pdf_clear_selection
+                                )
+                            )
+                        },
+                        onClick = {
+                            menuAt = null
+                            onClearSelection()
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2176,7 +2468,11 @@ private fun PdfPageTile(
             if (result != null) {
                 cache.put(cacheKey, result)
                 rendered = result
-            } else {
+            } else if (isActive) {
+                // A cancelled render (zoom/scroll churn) is not a
+                // failure; only a render that ran and produced
+                // nothing shows the retry state — never a silent
+                // white tile (the blank entry-PDF page).
                 failed = true
             }
         } finally {
@@ -2205,7 +2501,7 @@ private fun PdfPageTile(
                 modifier = Modifier.fillMaxSize(),
                 colorFilter = if (invertColours) INVERT_FILTER else null
             )
-            failed && wholePage -> Column(
+            failed -> Column(
                 modifier = Modifier.fillMaxSize().padding(16.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -2250,4 +2546,25 @@ private fun rangeForDrag(
         end.x, end.y, pixelWidth.toFloat(), pixelHeight.toFloat()
     )
     return textPage.charsInRect(PdfViewerMath.dragRect(sx, sy, ex, ey))
+}
+
+/**
+ * Scrollbar over paged-mode pan: offset 0 = left/top edge in view
+ * (pan = +maxPan), max offset = right/bottom edge (pan = -maxPan).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private class PanScrollbarAdapter(
+    private val maxPan: Float,
+    private val pan: Float,
+    private val onPan: (Float) -> Unit
+) : ScrollbarAdapter {
+    override val scrollOffset: Float
+        get() = (maxPan - pan.coerceIn(-maxPan, maxPan)).coerceAtLeast(0f)
+
+    override fun maxScrollOffset(containerSize: Int): Float =
+        (2f * maxPan).coerceAtLeast(0f)
+
+    override suspend fun scrollTo(containerSize: Int, scrollOffset: Float) {
+        onPan((maxPan - scrollOffset).coerceIn(-maxPan, maxPan))
+    }
 }

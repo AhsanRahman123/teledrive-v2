@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
+import com.drdisagree.teledrive.desktop.archive.ArchiveReader
 import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
 import com.drdisagree.teledrive.desktop.archive.RemoteArchiveReader
 import com.drdisagree.teledrive.core.media.MediaByteSource
@@ -109,6 +111,11 @@ fun ComicViewer(
     var pages by remember(file.id) { mutableStateOf<List<File>?>(null) }
     var pageEntries by remember(file.id) { mutableStateOf<List<String>>(emptyList()) }
     var remoteReader by remember(file.id) { mutableStateOf<RemoteArchiveReader?>(null) }
+    var localReader by remember(file.id) { mutableStateOf<ArchiveReader?>(null) }
+    var errorMessage by remember(file.id) { mutableStateOf<String?>(null) }
+    var loadStage by remember(file.id) { mutableStateOf("") }
+    var reloadTick by remember(file.id) { mutableIntStateOf(0) }
+    var pageError by remember(file.id) { mutableStateOf<String?>(null) }
     var fetchedBytes by remember(file.id) { mutableLongStateOf(0L) }
     var extractedTick by remember(file.id) { mutableIntStateOf(0) }
     var failed by remember(file.id) { mutableStateOf(false) }
@@ -118,72 +125,87 @@ fun ComicViewer(
     var viewportWidthPx by remember { mutableStateOf(0f) }
     var viewportHeightPx by remember { mutableStateOf(0f) }
 
-    LaunchedEffect(file.id, path) {
-        if (remoteSourceFactory != null && remoteFormat != null) {
-            // Online: the listing comes from ranged header/index
-            // reads; page files are placeholders extracted on demand
-            // below — the whole comic is never downloaded to read it.
-            val listed = withContext(Dispatchers.IO) {
-                runCatching {
-                    tempDir.deleteRecursively()
-                    tempDir.mkdirs()
-                    val reader = RemoteArchiveReader.open(
+    LaunchedEffect(file.id, path, reloadTick) {
+        pages = null
+        errorMessage = null
+        failed = false
+        loadStage = if (remoteSourceFactory != null) {
+            "Listing ${file.name} online"
+        } else {
+            "Opening ${file.name}"
+        }
+        // One path for local and online comics (wholeness): list the
+        // entries, take named image pages, sniff extensionless
+        // candidates by magic bytes, and extract pages on demand
+        // (current +/- 1) instead of unpacking the whole chapter.
+        // A listing failure is reported as itself — never as the
+        // misleading "no readable pages" (field-test B11).
+        val listed = withContext(Dispatchers.IO) {
+            runCatching {
+                runCatching { remoteReader?.close() }
+                runCatching { localReader?.close() }
+                remoteReader = null
+                localReader = null
+                tempDir.deleteRecursively()
+                tempDir.mkdirs()
+                val reader: ArchiveReader = if (
+                    remoteSourceFactory != null && remoteFormat != null
+                ) {
+                    RemoteArchiveReader.open(
                         source = remoteSourceFactory(),
                         format = remoteFormat,
                         onBytesFetched = { fetchedBytes = it }
-                    )
-                    val names = ComicPages.sortedEntries(
-                        reader.entries.filter { !it.isDirectory }.map { it.path }
-                    )
-                    reader to names
-                }.getOrNull()
+                    ).also { remoteReader = it }
+                } else {
+                    ArchiveEngine.open(File(path), null)
+                        .also { localReader = it }
+                }
+                val names = reader.entries
+                    .filter { !it.isDirectory && it.sizeBytes != 0L }
+                    .map { it.path }
+                val named = ComicPages.sortedEntries(names)
+                val candidates = ComicPages.sortedCandidates(names)
+                val sniffed = mutableListOf<String>()
+                candidates.forEachIndexed { index, name ->
+                    loadStage = "Checking possible page ${index + 1} " +
+                        "of ${candidates.size} in ${file.name}"
+                    val probe = File(tempDir, "probe-$index")
+                    val isImage = runCatching {
+                        reader.extract(name, probe)
+                        val head = ByteArray(16)
+                        val read = probe.inputStream().use { it.read(head) }
+                        read > 0 && ComicPages.hasImageMagic(head.copyOf(read))
+                    }.getOrDefault(false)
+                    probe.delete()
+                    if (isImage) sniffed += name
+                }
+                ComicPages.mergeSorted(named + sniffed)
             }
-            if (listed == null) {
-                failed = true
-            } else {
-                remoteReader = listed.first
-                pageEntries = listed.second
-                pages = listed.second.mapIndexed { index, name ->
+        }
+        listed.fold(
+            onSuccess = { names ->
+                pageEntries = names
+                pages = names.mapIndexed { index, name ->
                     File(
                         tempDir,
-                        "%05d-%s".format(index, name.substringAfterLast('/'))
+                        "%05d-%s".format(
+                            index,
+                            name.replace('\\', '/').substringAfterLast('/')
+                        )
                     )
                 }
+            },
+            onFailure = { failure ->
+                failed = true
+                errorMessage = failure.message
+                    ?: "This comic could not be opened"
             }
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                tempDir.deleteRecursively()
-                tempDir.mkdirs()
-                val out = mutableListOf<File>()
-                ArchiveEngine.open(File(path), null).use { reader ->
-                    val names = reader.entries
-                        .filter { !it.isDirectory }
-                        .map { it.path }
-                    for ((index, name) in ComicPages.sortedEntries(names).withIndex()) {
-                        // Index-prefixed: two folders may hold a page
-                        // with the same leaf name.
-                        val target = File(
-                            tempDir,
-                            "%05d-%s".format(index, name.substringAfterLast('/'))
-                        )
-                        reader.extract(name, target)
-                        out += target
-                    }
-                }
-                out
-            }.getOrNull()
-        }
-        if (extracted == null) {
-            failed = true
-        } else {
-            pages = extracted
-        }
+        )
     }
     DisposableEffect(file.id) {
         onDispose {
             runCatching { remoteReader?.close() }
+            runCatching { localReader?.close() }
             runCatching { tempDir.deleteRecursively() }
         }
     }
@@ -193,10 +215,13 @@ fun ComicViewer(
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 LoadingState()
-                if (remoteSourceFactory != null) {
+                if (loadStage.isNotEmpty()) {
                     Text(
-                        text = "Listing ${file.name} online — " +
-                            "${com.drdisagree.teledrive.presentation.common.Formatters.bytes(fetchedBytes)} fetched so far",
+                        text = loadStage + if (remoteSourceFactory != null) {
+                            " — ${com.drdisagree.teledrive.presentation.common.Formatters.bytes(fetchedBytes)} fetched so far"
+                        } else {
+                            ""
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -205,10 +230,25 @@ fun ComicViewer(
         }
         return
     }
-    if (failed || pageFiles.isNullOrEmpty()) {
+    if (failed) {
+        EmptyState(
+            icon = Icons.Outlined.Description,
+            title = "This comic could not be opened",
+            description = errorMessage,
+            actionLabel = "Try again",
+            onAction = { reloadTick++ },
+            modifier = modifier.fillMaxSize()
+        )
+        return
+    }
+    if (pageFiles.isNullOrEmpty()) {
         EmptyState(
             icon = Icons.Outlined.Description,
             title = stringResource(DesktopRes.string.comic_no_pages),
+            description = "No image pages were found inside ${file.name}, " +
+                "including extensionless entries checked by content.",
+            actionLabel = "Try again",
+            onAction = { reloadTick++ },
             modifier = modifier.fillMaxSize()
         )
         return
@@ -218,17 +258,28 @@ fun ComicViewer(
     val safeDisplay = displayIndex.coerceIn(0, count - 1)
     val actualIndex = if (rtl) count - 1 - safeDisplay else safeDisplay
     val pageFile = pageFiles[actualIndex]
-    LaunchedEffect(actualIndex, pageEntries, remoteReader) {
-        val reader = remoteReader ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) {
+    LaunchedEffect(actualIndex, pageEntries, remoteReader, localReader) {
+        val reader: ArchiveReader = remoteReader ?: localReader
+            ?: return@LaunchedEffect
+        val failure = withContext(Dispatchers.IO) {
+            var currentFailure: String? = null
             for (index in (actualIndex - 1)..(actualIndex + 1)) {
                 val entry = pageEntries.getOrNull(index) ?: continue
                 val target = pageFiles.getOrNull(index) ?: continue
                 if (!target.isFile || target.length() == 0L) {
-                    runCatching { reader.extract(entry, target) }
+                    val result = runCatching { reader.extract(entry, target) }
+                    if (index == actualIndex &&
+                        (result.isFailure || !target.isFile ||
+                            target.length() == 0L)
+                    ) {
+                        currentFailure = result.exceptionOrNull()?.message
+                            ?: "This page could not be unpacked"
+                    }
                 }
             }
+            currentFailure
         }
+        pageError = failure
         extractedTick++
     }
     var dims by remember(pageFile.absolutePath) { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -252,7 +303,7 @@ fun ComicViewer(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -316,6 +367,17 @@ fun ComicViewer(
             }
         }
 
+        if (count > 1) {
+            Slider(
+                value = safeDisplay.toFloat(),
+                onValueChange = { displayIndex = it.toInt().coerceIn(0, count - 1) },
+                valueRange = 0f..(count - 1).toFloat(),
+                steps = (count - 2).coerceAtLeast(0),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+            )
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -345,6 +407,16 @@ fun ComicViewer(
                             true
                         }
 
+                        Key.MoveHome -> {
+                            displayIndex = 0
+                            true
+                        }
+
+                        Key.MoveEnd -> {
+                            displayIndex = count - 1
+                            true
+                        }
+
                         else -> false
                     }
                 },
@@ -355,7 +427,22 @@ fun ComicViewer(
             viewportWidthPx = viewportWidth
             viewportHeightPx = viewportHeight
             val size = dims
-            if (size == null) {
+            if (size == null && pageError != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Page ${safeDisplay + 1} could not be opened",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = pageError.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = { reloadTick++ }) {
+                        Text("Try again")
+                    }
+                }
+            } else if (size == null) {
                 AsyncImage(
                     model = pageFile,
                     contentDescription = file.name,

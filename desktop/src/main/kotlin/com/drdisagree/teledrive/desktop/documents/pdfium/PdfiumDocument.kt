@@ -87,7 +87,13 @@ class PdfiumDocument private constructor(
 
     private data class TextKey(val index: Int, val rotationQuarter: Int, val scaleBits: Int)
 
-    private val textCache = HashMap<TextKey, PdfTextPage>()
+    // Capped LRU (memory rule): a find scan over a 496-page book must
+    // not keep every page's text layer for the life of the viewer.
+    private val textCache = object : LinkedHashMap<TextKey, PdfTextPage>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<TextKey, PdfTextPage>?
+        ): Boolean = size > MAX_TEXT_CACHE_ENTRIES
+    }
 
     private fun <T> onNative(block: () -> T): T? {
         if (closed.get()) return null
@@ -242,11 +248,12 @@ class PdfiumDocument private constructor(
                     }
                     rawChars += PdfChar(index = i, ch = ch, bounds = bounds, line = 0)
                 }
-                val withLines = assignLines(rawChars)
+                val withLines = assignLines(rawChars, vertical = swapped)
                 return PdfTextPage(
                     pageIndex = index,
                     text = buildString(count) { withLines.forEach { append(it.ch) } },
-                    chars = withLines
+                    chars = withLines,
+                    verticalLines = swapped
                 )
             } finally {
                 lib.FPDFText_ClosePage(textPage)
@@ -297,7 +304,7 @@ class PdfiumDocument private constructor(
      * Line numbers by grouping: a char starts a new line when its vertical
      * centre sits clearly below the previous char's (display space, y down).
      */
-    private fun assignLines(chars: List<PdfChar>): List<PdfChar> {
+    private fun assignLines(chars: List<PdfChar>, vertical: Boolean = false): List<PdfChar> {
         if (chars.isEmpty()) return chars
         val result = ArrayList<PdfChar>(chars.size)
         var line = 0
@@ -312,8 +319,19 @@ class PdfiumDocument private constructor(
             }
             val prev = previous
             if (prev != null) {
-                val tolerance = max(2f, 0.6f * max(char.bounds.height, prev.bounds.height))
-                if (abs(char.bounds.centerY - prev.bounds.centerY) > tolerance) line++
+                // Quarter-turned page: lines are columns, so a new
+                // line starts when the x centre jumps, not y.
+                val tolerance = if (vertical) {
+                    max(2f, 0.6f * max(char.bounds.width, prev.bounds.width))
+                } else {
+                    max(2f, 0.6f * max(char.bounds.height, prev.bounds.height))
+                }
+                val jump = if (vertical) {
+                    abs(char.bounds.centerX - prev.bounds.centerX)
+                } else {
+                    abs(char.bounds.centerY - prev.bounds.centerY)
+                }
+                if (jump > tolerance) line++
             }
             result += char.copy(line = line)
             previous = char
@@ -466,6 +484,7 @@ class PdfiumDocument private constructor(
 
     companion object {
         private const val WHITE: Long = 0xFFFFFFFFL
+        private const val MAX_TEXT_CACHE_ENTRIES = 32
 
         /** Null when PDFium is unavailable or the file cannot be loaded. Never throws. */
         fun open(path: String): PdfiumDocument? {

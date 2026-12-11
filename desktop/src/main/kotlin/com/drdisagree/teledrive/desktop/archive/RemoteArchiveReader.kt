@@ -94,9 +94,45 @@ class RemoteArchiveReader private constructor(
             guard: ArchiveGuard = ArchiveGuard.withDefaultDeadline(),
             onBytesFetched: (Long) -> Unit = {}
         ): RemoteArchiveReader {
+            return try {
+                openOnce(source, format, password, guard, onBytesFetched)
+            } catch (failure: Exception) {
+                if (failure is PasswordRequiredException ||
+                    failure is WrongPasswordException ||
+                    format == ArchiveFormat.SPLIT
+                ) {
+                    runCatching { source.close() }
+                    throw failure
+                }
+                // Mislabelled container (zip wearing .cbr, rar wearing
+                // .cbz): sniff the head over the same ranged source
+                // and retry once by content.
+                val sniffed = runCatching {
+                    val head = runBlocking { source.read(0, 512) }
+                    ArchiveFormats.sniffBytes(head)
+                }.getOrNull()
+                if (sniffed == null || sniffed == format) {
+                    runCatching { source.close() }
+                    throw failure
+                }
+                try {
+                    openOnce(source, sniffed, password, guard, onBytesFetched)
+                } catch (retryFailure: Exception) {
+                    runCatching { source.close() }
+                    throw retryFailure
+                }
+            }
+        }
+
+        private fun openOnce(
+            source: MediaByteSource,
+            format: ArchiveFormat,
+            password: String?,
+            guard: ArchiveGuard,
+            onBytesFetched: (Long) -> Unit
+        ): RemoteArchiveReader {
             guard.check()
             if (format == ArchiveFormat.SPLIT) {
-                runCatching { source.close() }
                 throw UnsupportedArchiveException(
                     "This is one part of a split archive. The other parts " +
                         "(.002, .003, ...) are separate files, so it cannot be " +
@@ -121,20 +157,17 @@ class RemoteArchiveReader private constructor(
                     override fun close() = source.close()
                 }
                 val zip = RemoteZipReader(counting)
-                try {
-                    val entries = runBlocking { zip.list() }
-                    return RemoteArchiveReader(null, null, zip, format, entries)
-                } catch (failure: Exception) {
-                    runCatching { zip.close() }
-                    throw failure
-                }
+                // On failure the source stays open: the caller may
+                // sniff and retry with the real format.
+                val entries = runBlocking { zip.list() }
+                return RemoteArchiveReader(null, null, zip, format, entries)
             }
             val ranged = RangedByteSource(source, onBytesFetched)
             try {
                 val reader = openRanged(ranged, format, password, guard)
                 return RemoteArchiveReader(ranged, reader, null, format, reader.entries)
             } catch (failure: Exception) {
-                runCatching { ranged.close() }
+                runCatching { ranged.close(closeSource = false) }
                 throw failure
             }
         }

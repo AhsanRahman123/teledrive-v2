@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
@@ -60,6 +62,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -78,7 +81,17 @@ import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.desktop.archive.ArchiveEntryInfo
 import com.drdisagree.teledrive.desktop.archive.ArchiveExtractionQueue
+import com.drdisagree.teledrive.core.crypto.CryptoKeys
+import com.drdisagree.teledrive.core.media.MediaByteSource
+import com.drdisagree.teledrive.core.media.MediaPart
+import com.drdisagree.teledrive.core.media.PartedMediaByteSource
+import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
+import com.drdisagree.teledrive.data.local.dao.FilePartDao
+import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
 import com.drdisagree.teledrive.desktop.archive.ArchiveFormats
+import com.drdisagree.teledrive.desktop.documents.ApkRemotePreview
+import com.drdisagree.teledrive.desktop.ui.ArchiveEscapeAction
+import com.drdisagree.teledrive.desktop.ui.archiveEscapeAction
 import com.drdisagree.teledrive.desktop.ui.ArchiveBrowserPane
 import com.drdisagree.teledrive.desktop.ui.ArchiveBrowserState
 import com.drdisagree.teledrive.desktop.ui.ArchiveEntryBackChip
@@ -158,7 +171,10 @@ private val DIRECT_LOOK_POLICY = PreviewFetchPolicy(
     autoFetchLimitBytes = Long.MAX_VALUE,
     streamMediaWithoutPreference = true,
     autoFetchArchives = true,
-    openDirectly = true
+    openDirectly = true,
+    // Same ranged archive/comic/APK browsing as the full preview:
+    // a Space preview must not download a whole archive to list it.
+    deferArchivesToSurface = true
 )
 
 /** Owns the open DirectLook request for the desktop shell. */
@@ -257,8 +273,22 @@ private fun DirectLookOverlay(
             .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.72f))
             .focusRequester(focusRequester)
             .focusable()
+            .onKeyEvent { event ->
+                // Esc bubbles: PDF find/selection and the archive
+                // one-level handler consume it first; only an
+                // unconsumed Esc closes the overlay.
+                if (event.type == KeyEventType.KeyDown &&
+                    event.key == Key.Escape
+                ) {
+                    onClose()
+                    true
+                } else {
+                    false
+                }
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (event.key == Key.Escape) return@onPreviewKeyEvent false
                 when (val action = DirectLookKeys.decide(event.toDirectLookEvent())) {
                     DirectLookAction.CLOSE -> {
                         onClose()
@@ -510,34 +540,148 @@ private fun DirectLookPane(
                 MimeTypes.isArchive(effectiveFile.mimeType))
         if (isArchive) candidate else null
     }
-    val showArchiveBrowser = effectiveArchivePath != null &&
+    val remoteArchiveFormat = ArchiveFormats.detectName(effectiveFile.name)
+    val effectiveDocumentKind =
+        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name)
+    val isRemoteComic = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        (effectiveDocumentKind == DocumentKind.CBZ ||
+            effectiveDocumentKind == DocumentKind.CBR ||
+            effectiveDocumentKind == DocumentKind.CBT ||
+            effectiveDocumentKind == DocumentKind.CB7)
+    val isRemoteApk = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        MimeTypes.isApk(effectiveFile.mimeType, effectiveFile.name)
+    val isRemoteZip = entryFile == null && effectiveArchivePath == null &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        effectiveDocumentKind == null &&
+        (remoteArchiveFormat != null || MimeTypes.isArchive(effectiveFile.mimeType))
+    val filePartDao = koinInject<FilePartDao>()
+    var remoteParts by remember(effectiveFile.id) {
+        mutableStateOf<List<MediaPart>?>(null)
+    }
+    LaunchedEffect(isRemoteZip || isRemoteComic || isRemoteApk, effectiveFile.id) {
+        if (!isRemoteZip && !isRemoteComic && !isRemoteApk) return@LaunchedEffect
+        remoteParts = runCatching {
+            filePartDao.partsOf(effectiveFile.id).mapNotNull { part ->
+                part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
+            }
+        }.getOrDefault(emptyList())
+    }
+    val remoteSourceFactory: (() -> MediaByteSource)? =
+        if ((isRemoteZip || isRemoteComic || isRemoteApk) && remoteParts != null) {
+            val parts = remoteParts.orEmpty()
+            val remoteFileId = effectiveFile.remoteFileId.orEmpty()
+            val encrypted = effectiveFile.isEncrypted
+            val sizeBytes = effectiveFile.sizeBytes
+            val factory: () -> MediaByteSource = {
+                when {
+                    parts.isNotEmpty() -> PartedMediaByteSource(
+                        telegramClient = audioTelegramClient,
+                        streamCrypto = audioStreamCrypto,
+                        parts = parts,
+                        encrypted = encrypted,
+                        contentKey = if (encrypted) {
+                            audioWrappedKeys.get(CryptoKeys.CONTENT)
+                        } else {
+                            null
+                        }
+                    )
+                    encrypted -> PartedMediaByteSource(
+                        telegramClient = audioTelegramClient,
+                        streamCrypto = audioStreamCrypto,
+                        parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
+                        encrypted = true,
+                        contentKey = audioWrappedKeys.get(CryptoKeys.CONTENT)
+                    )
+                    else -> TelegramMediaByteSource(
+                        audioTelegramClient,
+                        remoteFileId
+                    )
+                }
+            }
+            factory
+        } else {
+            null
+        }
+    val showArchiveBrowser = (effectiveArchivePath != null &&
         (effectiveContent is PreviewContent.Archive ||
-            effectiveContent is PreviewContent.Unsupported)
-    val archiveState = remember(effectiveArchivePath) {
-        effectiveArchivePath?.let { path ->
-            ArchiveBrowserState(
-                archivePath = path,
-                tempRoot = File(
-                    storagePaths.cacheDir,
-                    "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
-                ),
-                queue = extractionQueue,
-                scope = scope
+            effectiveContent is PreviewContent.Unsupported)) ||
+        (isRemoteZip && remoteParts != null &&
+            (effectiveContent is PreviewContent.RequiresDownload ||
+                effectiveContent is PreviewContent.Unsupported))
+    // Archive states cached per archive (nested archives included),
+    // so Back returns to the same listing/folder/search/selection.
+    val archiveStates = remember(file.id) {
+        mutableMapOf<String, ArchiveBrowserState>()
+    }
+    val archiveState = remember(
+        effectiveFile.id, effectiveArchivePath, isRemoteZip, remoteParts
+    ) {
+        archiveStates[effectiveFile.id] ?: run {
+            val tempRoot = File(
+                storagePaths.cacheDir,
+                "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
             )
+            when {
+                effectiveArchivePath != null -> ArchiveBrowserState(
+                    archivePath = effectiveArchivePath,
+                    tempRoot = tempRoot,
+                    queue = extractionQueue,
+                    scope = scope
+                )
+                isRemoteZip && remoteSourceFactory != null ->
+                    ArchiveBrowserState(
+                        archivePath = effectiveFile.name,
+                        tempRoot = tempRoot,
+                        queue = extractionQueue,
+                        scope = scope,
+                        remoteFormat = remoteArchiveFormat
+                            ?: when (effectiveFile.mimeType) {
+                                "application/x-7z-compressed" ->
+                                    ArchiveFormat.SEVEN_ZIP
+                                "application/vnd.rar",
+                                "application/x-rar-compressed" ->
+                                    ArchiveFormat.RAR
+                                "application/x-tar" -> ArchiveFormat.TAR
+                                else -> ArchiveFormat.ZIP
+                            },
+                        remoteSizeBytes = effectiveFile.sizeBytes,
+                        remoteSourceFactory = remoteSourceFactory
+                    )
+                else -> null
+            }
+        }.also { created ->
+            if (created != null) archiveStates[effectiveFile.id] = created
         }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
         if (showArchiveBrowser) archiveState?.start()
     }
-    DisposableEffect(archiveState) {
-        val held = archiveState
-        onDispose { held?.dispose() }
+    DisposableEffect(file.id) {
+        val held = archiveStates
+        onDispose {
+            held.values.forEach { it.dispose() }
+            held.clear()
+        }
+    }
+    var entryOwner by remember(file.id) {
+        mutableStateOf<ArchiveBrowserState?>(null)
     }
 
-    fun pushEntry(entry: ArchiveEntryInfo, extracted: File) {
+    fun pushEntry(
+        entry: ArchiveEntryInfo,
+        extracted: File,
+        replaceTop: Boolean = false
+    ) {
+        if (!replaceTop) {
+            entryOwner = archiveStates[effectiveFile.id] ?: archiveState
+        }
         val entryName = entry.path.substringAfterLast('/')
         val mime = MimeTypes.fromFileName(entryName)
-        entryStack = entryStack + DriveFile(
+        val frame = DriveFile(
             id = "archive-entry:${file.id}:${entry.path}",
             folderId = null,
             name = entryName,
@@ -563,6 +707,19 @@ private fun DirectLookPane(
             modifiedAt = entry.modifiedAtMillis ?: 0,
             addedAt = 0
         )
+        entryStack = if (replaceTop && entryStack.isNotEmpty()) {
+            entryStack.dropLast(1) + frame
+        } else {
+            entryStack + frame
+        }
+    }
+
+    fun switchEntry(target: ArchiveEntryInfo?) {
+        val owner = entryOwner ?: return
+        if (target == null || target.path == owner.openedEntryPath) return
+        owner.openEntry(target) { extracted ->
+            pushEntry(target, extracted, replaceTop = true)
+        }
     }
 
 
@@ -610,7 +767,43 @@ private fun DirectLookPane(
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize().onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown ||
+                event.key != Key.Escape
+            ) {
+                false
+            } else {
+                when (archiveEscapeAction(
+                    entryOpen = entryFile != null,
+                    query = if (showArchiveBrowser) {
+                        archiveState?.query.orEmpty()
+                    } else {
+                        ""
+                    },
+                    currentFolder = if (showArchiveBrowser) {
+                        archiveState?.currentFolder.orEmpty()
+                    } else {
+                        ""
+                    }
+                )) {
+                    ArchiveEscapeAction.CLOSE_ENTRY -> {
+                        entryStack = entryStack.dropLast(1)
+                        true
+                    }
+                    ArchiveEscapeAction.CLEAR_SEARCH -> {
+                        archiveState?.updateQuery("")
+                        true
+                    }
+                    ArchiveEscapeAction.UP_FOLDER -> {
+                        archiveState?.goUpFolder()
+                        true
+                    }
+                    ArchiveEscapeAction.EXIT_ARCHIVE -> false
+                }
+            }
+        }
+    ) {
         if (entryFile != null) {
             // Viewing an entry from inside an archive: the way back sits
             // in its own row above the viewer, never over it (the full
@@ -622,6 +815,66 @@ private fun DirectLookPane(
                     archiveName = file.name,
                     onBack = { entryStack = entryStack.dropLast(1) }
                 )
+                val owner = entryOwner
+                val siblingCount = owner?.openedSiblings?.size ?: 0
+                val siblingIndex = owner?.openedSiblingIndex() ?: -1
+                if (owner != null && siblingCount > 1) {
+                    TooltipIconButton(
+                        tooltip = "First entry",
+                        onClick = { switchEntry(owner.firstSiblingEntry()) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "First entry"
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = "Previous entry",
+                        onClick = { switchEntry(owner.siblingEntry(-1)) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "Previous entry"
+                        )
+                    }
+                    Text(
+                        text = "${siblingIndex + 1} / $siblingCount",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TooltipIconButton(
+                        tooltip = "Next entry",
+                        onClick = { switchEntry(owner.siblingEntry(1)) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Next entry"
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = "Last entry",
+                        onClick = { switchEntry(owner.lastSiblingEntry()) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Last entry"
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
             }
         }
         Box(
@@ -645,7 +898,14 @@ private fun DirectLookPane(
                     state = archiveState,
                     queue = extractionQueue,
                     onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    onExitArchive = {
+                        if (entryStack.isNotEmpty()) {
+                            entryStack = entryStack.dropLast(1)
+                        } else {
+                            onClose()
+                        }
+                    }
                 )
             } else when (val current = effectiveContent) {
             is PreviewContent.Loading -> LoadingState()
@@ -885,10 +1145,30 @@ private fun DirectLookPane(
                 fallbackName = effectiveFile.name
             )
 
-            is PreviewContent.RequiresDownload -> DownloadState(
-                sizeBytes = current.sizeBytes,
-                onDownload = onDownload
-            )
+            is PreviewContent.RequiresDownload -> when {
+                isRemoteApk && remoteSourceFactory != null ->
+                    ApkRemotePreview(
+                        file = effectiveFile,
+                        sourceFactory = remoteSourceFactory,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                isRemoteComic && remoteSourceFactory != null -> ComicViewer(
+                    file = effectiveFile,
+                    path = "",
+                    modifier = Modifier.fillMaxSize(),
+                    remoteSourceFactory = remoteSourceFactory,
+                    remoteFormat = when (effectiveDocumentKind) {
+                        DocumentKind.CBR -> ArchiveFormat.RAR
+                        DocumentKind.CBT -> ArchiveFormat.TAR
+                        DocumentKind.CB7 -> ArchiveFormat.SEVEN_ZIP
+                        else -> ArchiveFormat.ZIP
+                    }
+                )
+                else -> DownloadState(
+                    sizeBytes = current.sizeBytes,
+                    onDownload = onDownload
+                )
+            }
 
             is PreviewContent.Unsupported -> EmptyState(
                 icon = Icons.Outlined.Description,

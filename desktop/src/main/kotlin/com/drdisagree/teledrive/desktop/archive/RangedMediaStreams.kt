@@ -1,6 +1,5 @@
 package com.drdisagree.teledrive.desktop.archive
 
-import com.drdisagree.teledrive.core.media.BufferedMediaByteSource
 import com.drdisagree.teledrive.core.media.MediaByteSource
 import java.io.IOException
 import java.io.InputStream
@@ -18,8 +17,9 @@ import net.sf.sevenzipjbinding.SevenZipException
  * phone does: the header/index ranges first, an entry's own ranges when
  * it is opened, never the whole file just to list it.
  *
- * Every read is served from a 256 KiB chunk cache, so the engines' many
- * small header reads collapse into a handful of ranged fetches.
+ * Every read is served from an aligned 256 KiB chunk LRU cache, so the
+ * engines' many small header reads collapse into a handful of ranged
+ * fetches and header/index ping-pong never refetches.
  * [onBytesFetched] reports the true count of bytes pulled over the
  * wire so far (cache hits do not count) — the honest progress number
  * the browser shows while listing.
@@ -29,7 +29,7 @@ import net.sf.sevenzipjbinding.SevenZipException
  * own reads already block until their range is buffered.
  */
 class RangedByteSource(
-    source: MediaByteSource,
+    private val source: MediaByteSource,
     private val onBytesFetched: (Long) -> Unit = {}
 ) : AutoCloseable {
 
@@ -37,28 +37,48 @@ class RangedByteSource(
     var bytesFetched: Long = 0L
         private set
 
-    private val counting = object : MediaByteSource {
-        override suspend fun size(): Long = source.size()
-        override suspend fun read(position: Long, count: Int): ByteArray {
-            val chunk = source.read(position, count)
-            if (chunk.isNotEmpty()) {
-                bytesFetched += chunk.size
-                onBytesFetched(bytesFetched)
-            }
-            return chunk
-        }
-        override fun close() = source.close()
+    /**
+     * Aligned-chunk LRU cache. The old single-chunk buffer made the
+     * engines' header/index ping-pong refetch 256 KiB on every jump,
+     * so the fetched counter ran past the archive's own size
+     * ("12.0 MB fetched of 4.3 MB", 2.1.1 field test). With aligned
+     * chunks kept, a range is fetched once while it stays cached and
+     * the counter stays truthful. Capped: 48 chunks = 12 MiB.
+     */
+    private val chunks = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Long, ByteArray>?
+        ): Boolean = size > MAX_CACHED_CHUNKS
     }
-
-    private val buffered = BufferedMediaByteSource(counting, CHUNK_BYTES)
 
     private var cachedSize: Long = -1L
 
     fun size(): Long {
         if (cachedSize < 0L) {
-            cachedSize = runBlocking { buffered.size() }
+            cachedSize = runBlocking { source.size() }
         }
         return cachedSize
+    }
+
+    private fun chunkAt(chunkIndex: Long): ByteArray {
+        chunks[chunkIndex]?.let { return it }
+        val start = chunkIndex * CHUNK_BYTES
+        val wanted = minOf(CHUNK_BYTES.toLong(), size() - start).toInt()
+        if (wanted <= 0) return ByteArray(0)
+        val fetched = try {
+            runBlocking { source.read(start, wanted) }
+        } catch (failure: Exception) {
+            throw IOException(
+                "Could not fetch bytes at $start from the online archive",
+                failure
+            )
+        }
+        if (fetched.isNotEmpty()) {
+            bytesFetched += fetched.size
+            onBytesFetched(bytesFetched)
+            chunks[chunkIndex] = fetched
+        }
+        return fetched
     }
 
     /**
@@ -72,28 +92,29 @@ class RangedByteSource(
         val wanted = minOf(length.toLong(), total - position).toInt()
         var read = 0
         while (read < wanted) {
-            val chunk = try {
-                runBlocking { buffered.read(position + read, wanted - read) }
-            } catch (failure: Exception) {
-                throw IOException(
-                    "Could not fetch bytes at $position from the online archive",
-                    failure
-                )
-            }
+            val at = position + read
+            val chunk = chunkAt(at / CHUNK_BYTES)
             if (chunk.isEmpty()) break
-            val take = minOf(chunk.size, wanted - read)
-            System.arraycopy(chunk, 0, target, offset + read, take)
+            val within = (at % CHUNK_BYTES).toInt()
+            if (within >= chunk.size) break
+            val take = minOf(chunk.size - within, wanted - read)
+            System.arraycopy(chunk, within, target, offset + read, take)
             read += take
         }
         return read
     }
 
-    override fun close() {
-        runCatching { buffered.close() }
+    /** Drops the cache; closes the source unless [closeSource] is false. */
+    fun close(closeSource: Boolean) {
+        chunks.clear()
+        if (closeSource) runCatching { source.close() }
     }
+
+    override fun close() = close(closeSource = true)
 
     private companion object {
         const val CHUNK_BYTES = 256 * 1024
+        const val MAX_CACHED_CHUNKS = 48
     }
 }
 

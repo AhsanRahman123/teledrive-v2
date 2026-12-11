@@ -187,4 +187,53 @@ class PdfViewerMathTest {
         assertEquals(base, PdfViewerMath.displayRectToPagePoints(rect, 2f, 5, pageW, pageH))
         assertEquals(base, PdfViewerMath.displayRectToPagePoints(rect, 2f, -3, pageW, pageH))
     }
+
+    // ---- 2.1.2: spread fit, rotation, pan sliders ----
+
+    @Test
+    fun facingFitSharesTheViewportWidthBetweenBothPages() {
+        // Two 612pt pages in a 1224px viewport: each page gets half,
+        // so the spread fits instead of running off both edges.
+        val scale = PdfViewerMath.spreadFitScale(
+            PdfFitMode.WIDTH, pageW, pageH, viewW = 1224f, viewH = 900f,
+            dpiScale = 1f, pagesAcross = 2, gapPx = 16f
+        )
+        assertEquals((1224f - 16f) / 2f / pageW, scale, 0.001f)
+        val single = PdfViewerMath.spreadFitScale(
+            PdfFitMode.WIDTH, pageW, pageH, 1224f, 900f, 1f, pagesAcross = 1
+        )
+        assertEquals(1224f / pageW, single, 0.001f)
+    }
+
+    @Test
+    fun spreadPageFitRespectsHeightToo() {
+        val scale = PdfViewerMath.spreadFitScale(
+            PdfFitMode.PAGE, pageW, pageH, viewW = 4000f, viewH = 792f,
+            dpiScale = 1f, pagesAcross = 2, gapPx = 16f
+        )
+        assertEquals(1f, scale, 0.001f)
+    }
+
+    @Test
+    fun rotateLeftAndRightAreExactInverses() {
+        assertEquals(1, PdfViewerMath.rotateQuarter(0, clockwise = true))
+        assertEquals(3, PdfViewerMath.rotateQuarter(0, clockwise = false))
+        for (q in 0..3) {
+            assertEquals(q, PdfViewerMath.rotateQuarter(
+                PdfViewerMath.rotateQuarter(q, true), false))
+            assertEquals((q + 2) % 4, PdfViewerMath.rotateQuarter(
+                PdfViewerMath.rotateQuarter(q, true), true))
+        }
+    }
+
+    @Test
+    fun panSliderFractionRoundTripsAndClamps() {
+        // pan +max = content pushed right = slider at 0 (viewing left edge).
+        assertEquals(0f, PdfViewerMath.panToSliderFraction(100f, 100f), 0.001f)
+        assertEquals(1f, PdfViewerMath.panToSliderFraction(-100f, 100f), 0.001f)
+        assertEquals(0.5f, PdfViewerMath.panToSliderFraction(0f, 100f), 0.001f)
+        assertEquals(50f, PdfViewerMath.sliderFractionToPan(0.25f, 100f), 0.001f)
+        assertEquals(-100f, PdfViewerMath.sliderFractionToPan(2f, 100f), 0.001f)
+        assertEquals(0f, PdfViewerMath.sliderFractionToPan(0.5f, 0f), 0.001f)
+    }
 }
