@@ -3,7 +3,7 @@
 appVersion = "1.6.0"
 # Desktop-only package version for Pranto Drive v2. Split from appVersion so
 # the v2 desktop line versions independently of the shared app version.
-desktopVersion = "2.1.0"
+desktopVersion = "2.1.1"
 #noinspection UnusedVersionCatalogEntry
 appVersionCode = "11"
 agp = "9.4.1"
