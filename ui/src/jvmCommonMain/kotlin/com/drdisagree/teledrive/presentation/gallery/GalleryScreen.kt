@@ -40,6 +40,8 @@ import com.drdisagree.teledrive.resources.files_archive
 import com.drdisagree.teledrive.resources.files_hide
 import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.preview_remove_favorites
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.SnackbarHostState
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
@@ -286,7 +288,8 @@ private fun GalleryTabSelector(
         // (#24: clicked counts were hidden by the small header).
         if (itemCount != null) {
             Text(
-                text = itemCount.toString(),
+                // A16: a bare "187" said nothing — label what it counts.
+                text = itemCount.toString() + " items",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -777,6 +780,13 @@ fun GalleryScreen(
                         if (state.selection.isNotEmpty()) {
                             add(
                                 PaneAction(
+                                    label = "Generate thumbnails",
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    onClick = viewModel::generateThumbnails
+                                )
+                            )
+                            add(
+                                PaneAction(
                                     label = stringResource(Res.string.common_move_trash),
                                     icon = Icons.Filled.DeleteOutline
                                 ) { confirmTrash = true }
@@ -880,6 +890,13 @@ fun GalleryScreen(
                                 current = state.sortField,
                                 direction = state.sortDirection,
                                 onSelect = viewModel::setSort
+                            )
+                        )
+                        add(
+                            PaneAction(
+                                label = "Generate thumbnails",
+                                icon = Icons.Outlined.PhotoLibrary,
+                                onClick = viewModel::generateThumbnails
                             )
                         )
                         add(
@@ -1042,6 +1059,31 @@ fun GalleryScreen(
                 }
             }
 
+            if (!selectionMode && state.filters.missingThumbnailOnly &&
+                state.tab != GalleryTab.ALBUMS
+            ) {
+                // A16: these tiles are placeholders, not thumbnails —
+                // say so, and put generation right here.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "These have no thumbnail yet — the grey tiles " +
+                            "are placeholders, not pictures.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = viewModel::generateThumbnails) {
+                        Text("Generate thumbnails")
+                    }
+                }
+            }
+
             if (!selectionMode && advancedFiltersExpanded && state.tab != GalleryTab.ALBUMS) {
                 // One slim row (field test #29: this was ~140dp of
                 // chrome). Small fields, no helper paragraph; the
@@ -1056,7 +1098,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.extensionQuery,
                         onValueChange = { viewModel.setAdvancedFilters(extension = it) },
-                        modifier = Modifier.width(110.dp).height(52.dp),
+                        modifier = Modifier.width(110.dp).height(56.dp),
                         singleLine = true,
                         label = { Text("Extension") },
                         placeholder = { Text("jpg") },
@@ -1065,7 +1107,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.minSizeMb,
                         onValueChange = { viewModel.setAdvancedFilters(minSizeMb = it) },
-                        modifier = Modifier.width(110.dp).height(52.dp),
+                        modifier = Modifier.width(110.dp).height(56.dp),
                         singleLine = true,
                         label = { Text("Min MB") },
                         textStyle = MaterialTheme.typography.bodySmall
@@ -1073,7 +1115,7 @@ fun GalleryScreen(
                     OutlinedTextField(
                         value = state.filters.maxSizeMb,
                         onValueChange = { viewModel.setAdvancedFilters(maxSizeMb = it) },
-                        modifier = Modifier.width(110.dp).height(52.dp),
+                        modifier = Modifier.width(110.dp).height(56.dp),
                         singleLine = true,
                         label = { Text("Max MB") },
                         textStyle = MaterialTheme.typography.bodySmall
@@ -1083,7 +1125,7 @@ fun GalleryScreen(
                         onValueChange = {
                             viewModel.setAdvancedFilters(modifiedAfterDate = it)
                         },
-                        modifier = Modifier.width(150.dp).height(52.dp),
+                        modifier = Modifier.width(150.dp).height(56.dp),
                         singleLine = true,
                         label = { Text("From") },
                         placeholder = { Text("YYYY-MM-DD") },
@@ -1094,7 +1136,7 @@ fun GalleryScreen(
                         onValueChange = {
                             viewModel.setAdvancedFilters(modifiedBeforeDate = it)
                         },
-                        modifier = Modifier.width(150.dp).height(52.dp),
+                        modifier = Modifier.width(150.dp).height(56.dp),
                         singleLine = true,
                         label = { Text("To") },
                         placeholder = { Text("YYYY-MM-DD") },

@@ -91,12 +91,13 @@ class StorageExplorerRepositoryImpl(
                     sizeBytes = size,
                     fileCount = files,
                     directoryCount = dirs,
-                    canDeleteContents = isDeletableRoot(root),
-                    protectionReason = if (isDeletableRoot(root)) {
+                    canDeleteContents = canDeleteContentsOf(root),
+                    protectionReason = if (canDeleteContentsOf(root)) {
                         null
                     } else {
                         protectionReason(spec.category)
-                    }
+                    },
+                    lastModifiedAt = root.lastModified()
                 )
             }
             // The app-data root contains the others; totals come from it
@@ -245,6 +246,15 @@ class StorageExplorerRepositoryImpl(
 
     private fun isDeletableRoot(root: File): Boolean =
         cacheRoots().any { it.absolutePath == root.absolutePath }
+
+    /**
+     * A location whose contents may be deleted: a cache root itself,
+     * or a folder inside one (Thumbnail cache lives inside App
+     * cache — its contents were deletable item by item while the
+     * location claimed "Can delete" did not apply to it).
+     */
+    private fun canDeleteContentsOf(root: File): Boolean =
+        isDeletableRoot(root) || isDeletablePath(root)
 
     /** Only strict descendants of a cache root may be deleted by path. */
     private fun isDeletablePath(file: File): Boolean =
