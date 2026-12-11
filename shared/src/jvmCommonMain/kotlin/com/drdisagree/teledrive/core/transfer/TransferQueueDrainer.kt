@@ -157,12 +157,14 @@ class TransferQueueDrainer(
     private suspend fun claimNextQueued(
         includeBackups: Boolean,
         prefs: UserPreferences
-    ): String? = claimLock.withLock<String?> {
+    ): String? = claimLock.withLock {
         // The claim itself is a compare-and-set: a pause pressed between
         // reading the queue and claiming must win, not be overwritten back
         // to RUNNING. A lost claim simply looks for the next row.
         val lost = mutableSetOf<String>()
-        while (true) {
+        var result: String? = null
+        var searching = true
+        while (searching) {
             val runningUploads = executing.values.count { !it.isIncoming }
             val runningDownloads = executing.values.count { it.isIncoming }
             val next = nextClaimable(
@@ -170,7 +172,7 @@ class TransferQueueDrainer(
                 skip = executing.keys + lost,
                 includeUploads = runningUploads < uploadLimitOf(prefs),
                 includeDownloads = runningDownloads < downloadLimitOf(prefs)
-            ) ?: return@withLock null
+            ) ?: break
             val claimed = transferDao.transitionState(
                 next.id,
                 listOf(TransferState.QUEUED),
@@ -179,10 +181,13 @@ class TransferQueueDrainer(
             )
             if (claimed == 1) {
                 executing[next.id] = next.type
-                return@withLock next.id
+                result = next.id
+                searching = false
+            } else {
+                lost += next.id
             }
-            lost += next.id
         }
+        result
     }
 
     private suspend fun othersBusy(): Boolean = claimLock.withLock { executing.isNotEmpty() }
