@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.desktop.ui.image
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,7 +67,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -79,8 +82,8 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.runtime.mutableLongStateOf
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.awt.Cursor
 import java.awt.Point
 import java.awt.Toolkit
@@ -128,6 +131,7 @@ import com.drdisagree.teledrive.desktop.resources.image_zoom_in
 import com.drdisagree.teledrive.desktop.resources.image_zoom_out
 import com.drdisagree.teledrive.desktop.resources.image_zoom_percent
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
+import com.drdisagree.teledrive.desktop.ui.ViewerControlsState
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.EmptyState
@@ -169,43 +173,59 @@ fun ImageViewer(
     onControlsVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // Controls discipline (old app + ImageGlass): H and left-click
-    // toggle, auto-hide after idle (cursor too), both toggles persist.
+    // Controls discipline (field-test problem 12): one shared
+    // state machine — auto-hide off keeps controls up, H/click
+    // hides and stays hidden through mouse moves, mouse move
+    // revives only an auto-hide. Both toggles persist; only a
+    // manual hide is remembered as a preference.
     val viewerPrefs = remember {
         Preferences.userNodeForPackage(ImageTransformState::class.java)
     }
-    var autoHideControls by remember {
-        mutableStateOf(viewerPrefs.getBoolean("image_auto_hide_controls", true))
+    var controlsState by remember {
+        mutableStateOf(
+            ViewerControlsState.restored(
+                autoHide = viewerPrefs.getBoolean("image_auto_hide_controls", true),
+                showControlsPreference =
+                    viewerPrefs.getBoolean("image_show_controls", true),
+                nowMs = System.currentTimeMillis()
+            )
+        )
     }
-    var controlsVisible by remember {
-        mutableStateOf(viewerPrefs.getBoolean("image_show_controls", true))
+    val controlsVisible = controlsState.visible
+    fun applyControls(next: ViewerControlsState, persistPreference: Boolean = false) {
+        controlsState = next
+        if (persistPreference) {
+            viewerPrefs.putBoolean(
+                "image_show_controls", next.showControlsPreference
+            )
+        }
     }
-    var lastPointerMoveMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    fun setControlsVisible(visible: Boolean, persist: Boolean = true) {
-        controlsVisible = visible
-        if (persist) viewerPrefs.putBoolean("image_show_controls", visible)
-        onControlsVisibilityChange(visible)
+    fun toggleControlsManual() {
+        applyControls(
+            controlsState.onToggleManual(System.currentTimeMillis()),
+            persistPreference = true
+        )
     }
     fun pokeControls() {
         val now = System.currentTimeMillis()
         // Throttle: state writes on every mouse-move would recompose
-        // the whole viewer; 250 ms granularity is plenty for a 3 s timer.
-        if (!controlsVisible) {
-            lastPointerMoveMs = now
-            setControlsVisible(true, persist = false)
-        } else if (now - lastPointerMoveMs > 250) {
-            lastPointerMoveMs = now
+        // the whole viewer; 250 ms granularity is plenty for a 3 s
+        // timer. A manual hide ignores the move entirely — the
+        // state machine returns itself unchanged.
+        if (controlsState.mode == ViewerControlsState.Mode.AUTO_HIDDEN ||
+            now - controlsState.lastInteractionMs > 250
+        ) {
+            applyControls(controlsState.onPointerMove(now))
         }
     }
-    LaunchedEffect(autoHideControls, controlsVisible, lastPointerMoveMs) {
-        if (!autoHideControls || !controlsVisible) return@LaunchedEffect
-        delay(CONTROLS_AUTO_HIDE_MS)
-        if (System.currentTimeMillis() - lastPointerMoveMs >= CONTROLS_AUTO_HIDE_MS) {
-            setControlsVisible(false, persist = false)
-        }
+    LaunchedEffect(controlsState) {
+        val now = System.currentTimeMillis()
+        val deadline = controlsState.nextHideDeadlineMs(now)
+            ?: return@LaunchedEffect
+        delay((deadline - now).coerceAtLeast(0L))
+        applyControls(controlsState.onIdleCheck(System.currentTimeMillis()))
     }
-    LaunchedEffect(file.id) {
-        lastPointerMoveMs = System.currentTimeMillis()
+    LaunchedEffect(controlsVisible) {
         onControlsVisibilityChange(controlsVisible)
     }
     val transform = remember(file.id) { ImageTransformState() }
@@ -230,6 +250,44 @@ fun ImageViewer(
     LaunchedEffect(model) {
         if (dims == null) {
             dims = withContext(Dispatchers.IO) { ImageSizeReader.read(model) }
+        }
+    }
+
+    // Animated GIFs (field-test problem 13): the still-image path
+    // decodes one sub-rectangle frame — static, small, off-centre.
+    // A GIF instead plays through GifFrameSource, each frame
+    // composited onto the logical canvas and swapped inside the
+    // same transform box, so it opens centred at fit and keeps
+    // animating while zoomed, like the phone. Decode failure
+    // falls back to the still path below.
+    val isGif = remember(file.id, model) {
+        GifFrameSource.looksLikeGif(file.mimeType, file.name, model)
+    }
+    var gifBitmap by remember(file.id) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(file.id, model, isGif) {
+        if (!isGif) return@LaunchedEffect
+        withContext(Dispatchers.Default) {
+            val source = GifFrameSource.forModel(model)
+                ?: return@withContext
+            try {
+                while (isActive) {
+                    var frame = source.nextFrame()
+                    if (frame == null) {
+                        if (source.knownFrameCount <= 1) break
+                        source.reset()
+                        frame = source.nextFrame() ?: break
+                    }
+                    if (source.canvasWidth > 0 && source.canvasHeight > 0) {
+                        // The logical canvas is the true size; any
+                        // recorded size that disagrees is a thumbnail's.
+                        dims = source.canvasWidth to source.canvasHeight
+                    }
+                    gifBitmap = frame.image.toComposeImageBitmap()
+                    delay(frame.delayMs)
+                }
+            } finally {
+                source.close()
+            }
         }
     }
     LaunchedEffect(file.id, infoOpen) {
@@ -362,23 +420,27 @@ fun ImageViewer(
                             transform.flipHorizontal()
                         } else {
                             // Old app: H hides/shows the controls.
-                            setControlsVisible(!controlsVisible)
-                            lastPointerMoveMs = System.currentTimeMillis()
+                            // A manual hide holds through mouse
+                            // moves until H or a click shows them.
+                            toggleControlsManual()
                         }
                         true
                     }
 
-                    Key.F11 -> {
-                        fullscreen?.toggle()
-                        fullscreen != null
-                    }
-
+                    // F11 is owned by the window host (Main) alone:
+                    // handling it here too risks a double toggle
+                    // that lands back where it started.
                     Key.Escape -> {
-                        if (fullscreen?.isFullscreen() == true) {
-                            fullscreen.toggle()
-                            true
-                        } else {
-                            false
+                        when {
+                            infoOpen -> {
+                                infoOpen = false
+                                true
+                            }
+                            fullscreen?.isFullscreen() == true -> {
+                                fullscreen.toggle()
+                                true
+                            }
+                            else -> false
                         }
                     }
 
@@ -415,17 +477,44 @@ fun ImageViewer(
                     .build()
             }
             if (size == null) {
-                // No trustworthy dimensions yet: plain fit, exactly the old
-                // behaviour, until the header probe lands.
-                AsyncImage(
-                    model = request,
-                    contentDescription = file.name,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
-                    onState = { state ->
-                        if (state is AsyncImagePainter.State.Error) undecodable = true
+                // No trustworthy dimensions yet: plain centred fit
+                // until the header probe lands. Click still toggles
+                // the controls here — hide/show must not depend on
+                // whether dimensions arrived.
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .pointerInput(file.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    slideshow.onUserInteraction()
+                                    toggleControlsManual()
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bitmap = gifBitmap
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = file.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        AsyncImage(
+                            model = request,
+                            contentDescription = file.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            onState = { state ->
+                                if (state is AsyncImagePainter.State.Error) {
+                                    undecodable = true
+                                }
+                            }
+                        )
                     }
-                )
+                }
             } else {
                 val (imageWidth, imageHeight) = size
                 val fit = transform.fitScale(viewportWidth, viewportHeight, imageWidth, imageHeight)
@@ -466,13 +555,12 @@ fun ImageViewer(
                             detectTapGestures(
                                 onTap = {
                                     slideshow.onUserInteraction()
-                                    // Left-click toggles controls (old app).
-                                    setControlsVisible(!controlsVisible)
-                                    lastPointerMoveMs = System.currentTimeMillis()
+                                    // Left-click toggles controls (old
+                                    // app), manual-hide rules apply.
+                                    toggleControlsManual()
                                 },
                                 onDoubleTap = { offset ->
                                     slideshow.onUserInteraction()
-                                    pokeControls()
                                     val percent = transform.zoomPercent(
                                         viewportWidth, viewportHeight,
                                         imageWidth, imageHeight
@@ -511,24 +599,39 @@ fun ImageViewer(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        AsyncImage(
-                            model = request,
-                            contentDescription = file.name,
-                            modifier = Modifier
-                                .requiredSize(
-                                    with(density) { (imageWidth * fit).toDp() },
-                                    with(density) { (imageHeight * fit).toDp() }
-                                )
-                                .graphicsLayer {
-                                    rotationZ = transform.rotationDegrees
-                                    scaleX = if (transform.flippedHorizontally) -1f else 1f
-                                    scaleY = if (transform.flippedVertically) -1f else 1f
-                                },
-                            contentScale = ContentScale.Fit,
-                            onState = { state ->
-                                if (state is AsyncImagePainter.State.Error) undecodable = true
+                        val imageModifier = Modifier
+                            .requiredSize(
+                                with(density) { (imageWidth * fit).toDp() },
+                                with(density) { (imageHeight * fit).toDp() }
+                            )
+                            .graphicsLayer {
+                                rotationZ = transform.rotationDegrees
+                                scaleX = if (transform.flippedHorizontally) -1f else 1f
+                                scaleY = if (transform.flippedVertically) -1f else 1f
                             }
-                        )
+                        val bitmap = gifBitmap
+                        if (bitmap != null) {
+                            // Animated GIF frame, swapped in place:
+                            // zoom/pan/rotate keep animating.
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = file.name,
+                                modifier = imageModifier,
+                                contentScale = ContentScale.Fit
+                            )
+                        } else {
+                            AsyncImage(
+                                model = request,
+                                contentDescription = file.name,
+                                modifier = imageModifier,
+                                contentScale = ContentScale.Fit,
+                                onState = { state ->
+                                    if (state is AsyncImagePainter.State.Error) {
+                                        undecodable = true
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -548,15 +651,18 @@ fun ImageViewer(
                 dims = dims,
                 slideshow = slideshow,
                 infoOpen = infoOpen,
-                autoHideControls = autoHideControls,
+                autoHideControls = controlsState.autoHide,
                 onToggleAutoHide = {
-                    autoHideControls = !autoHideControls
-                    viewerPrefs.putBoolean(
-                        "image_auto_hide_controls", autoHideControls
+                    val next = controlsState.onSetAutoHide(
+                        enabled = !controlsState.autoHide,
+                        nowMs = System.currentTimeMillis()
                     )
-                    if (!autoHideControls) pokeControls()
+                    viewerPrefs.putBoolean(
+                        "image_auto_hide_controls", next.autoHide
+                    )
+                    applyControls(next)
                 },
-                onToggleControls = { setControlsVisible(!controlsVisible) },
+                onToggleControls = { toggleControlsManual() },
                 onToggleInfo = { infoOpen = !infoOpen },
                 onRefocus = { focusRequester.requestFocus() }
             )
@@ -1097,7 +1203,6 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 private const val DECODE_BOUND = 2048
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
-private const val CONTROLS_AUTO_HIDE_MS = 3_000L
 private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(
     BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "blank"
 )
