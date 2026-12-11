@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,6 +98,16 @@ import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.preview_share_chooser_title
+import com.drdisagree.teledrive.resources.preview_remove_favorites
+import com.drdisagree.teledrive.resources.files_add_to_shelf
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Share
 import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_move_trash
@@ -150,6 +161,18 @@ fun SearchScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val renameTarget by viewModel.renameTarget.collectAsStateWithLifecycle()
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    val clipboardManager = LocalClipboardManager.current
+    val fileSharer = LocalFileSharer.current
+    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
+    LaunchedEffect(Unit) {
+        viewModel.shareRequests.collect { request ->
+            if (request.text != null) {
+                clipboardManager.setText(AnnotatedString(request.text))
+            } else {
+                fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
+            }
+        }
+    }
 
     if (confirmTrash) {
         ConfirmDialog(
@@ -659,19 +682,39 @@ private fun SearchSelectionBar(
                 }
             )
         }
-        if (state.capabilities.canDownload) {
-            add(
-                MenuAction(
-                    label = stringResource(Res.string.common_download),
-                    icon = Icons.Filled.Download
-                ) { viewModel.downloadSelected() }
-            )
-        }
         add(
             MenuAction(
-                label = stringResource(Res.string.common_add_favorites),
-                icon = Icons.Filled.StarOutline
-            ) { viewModel.favoriteSelected() }
+                label = stringResource(Res.string.common_share),
+                icon = Icons.Filled.Share
+            ) { viewModel.shareSelected() }
+        )
+        add(
+            MenuAction(
+                label = stringResource(Res.string.common_download),
+                icon = Icons.Filled.Download
+            ) { viewModel.downloadSelected() }
+        )
+        add(
+            MenuAction(
+                label = stringResource(
+                    if (state.allSelectedFavorite) {
+                        Res.string.preview_remove_favorites
+                    } else {
+                        Res.string.common_add_favorites
+                    }
+                ),
+                icon = if (state.allSelectedFavorite) {
+                    Icons.Filled.Star
+                } else {
+                    Icons.Filled.StarOutline
+                }
+            ) { viewModel.favoriteSelected(!state.allSelectedFavorite) }
+        )
+        add(
+            MenuAction(
+                label = stringResource(Res.string.files_add_to_shelf),
+                icon = Icons.Filled.BookmarkAdd
+            ) { viewModel.shelfSelected() }
         )
         add(
             MenuAction(

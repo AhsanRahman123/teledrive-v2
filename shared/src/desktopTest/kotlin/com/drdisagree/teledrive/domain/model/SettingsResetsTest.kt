@@ -40,6 +40,23 @@ class SettingsResetsTest {
     }
 
     @Test
+    fun advancedResetBringsTransferWidgetBackVisibly() {
+        // Field test B9: after reset the widget was nowhere. Reset
+        // restores on/off, style, colour and parked position.
+        val prefs = UserPreferences(
+            showTransferWidget = false,
+            transferWidgetStyle = TransferWidgetStyle.BUBBLE,
+            transferWidgetColor = 3,
+            transferWidgetPosition = "0.0,1.0"
+        )
+        val reset = SettingsResets.resetPage(prefs, ResettableSettingsPage.ADVANCED)
+        assertTrue(reset.showTransferWidget)
+        assertEquals(TransferWidgetStyle.STRIP, reset.transferWidgetStyle)
+        assertEquals(0, reset.transferWidgetColor)
+        assertEquals("", reset.transferWidgetPosition)
+    }
+
+    @Test
     fun fullResetPreservesIdentitySecurityAndBackupState() {
         val prefs = UserPreferences(
             theme = AppTheme.DARK,

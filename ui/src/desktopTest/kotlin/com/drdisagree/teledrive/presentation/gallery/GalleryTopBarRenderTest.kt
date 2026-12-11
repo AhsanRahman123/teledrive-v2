@@ -12,6 +12,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.lifecycle.SavedStateHandle
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.FakeFileRepository
+import com.drdisagree.teledrive.presentation.FakeShelfRepository
 import com.drdisagree.teledrive.presentation.FakeSettingsRepository
 import com.drdisagree.teledrive.presentation.FakeSyncRepository
 import com.drdisagree.teledrive.presentation.FakeTransferRepository
@@ -58,7 +59,8 @@ class GalleryTopBarRenderTest {
             syncRepository = FakeSyncRepository(),
             makeAvailableOffline = MakeAvailableOfflineUseCase(files, transfers),
             clipboard = FileClipboard(),
-            dropImporter = DropImporter(FakeFileImporter(), files, transfers)
+            dropImporter = DropImporter(FakeFileImporter(), files, transfers),
+            shelfRepository = FakeShelfRepository()
         )
         setContent {
             MaterialTheme {

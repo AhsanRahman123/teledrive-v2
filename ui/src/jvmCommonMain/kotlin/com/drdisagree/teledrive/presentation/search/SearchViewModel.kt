@@ -26,6 +26,18 @@ import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.files.TrashUndoHistory
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.files_copied_count
+import kotlinx.coroutines.flow.asSharedFlow
+import com.drdisagree.teledrive.resources.files_queued_for_download
+import com.drdisagree.teledrive.resources.files_share_needs_local
+import com.drdisagree.teledrive.resources.files_share_partial
+import com.drdisagree.teledrive.resources.files_share_links_copied
+import com.drdisagree.teledrive.resources.files_share_copied_count
+import com.drdisagree.teledrive.resources.shelf_removed
+import com.drdisagree.teledrive.resources.files_shelf_added
+import com.drdisagree.teledrive.resources.files_favorite_removed
+import com.drdisagree.teledrive.resources.files_favorite_added
+import com.drdisagree.teledrive.presentation.files.planShare
+import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.resources.files_cut_count
 import com.drdisagree.teledrive.presentation.navigation.Route
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +80,8 @@ class SearchViewModel(
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
-    private val clipboard: FileClipboard
+    private val clipboard: FileClipboard,
+    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository
 ) : ViewModel() {
 
     private val route: Route.Search = savedStateHandle.toRoute()
@@ -248,13 +261,93 @@ class SearchViewModel(
     fun downloadSelected() {
         val ids = selection.value.toList()
         clearSelection()
-        viewModelScope.launch { ids.forEach { transferRepository.enqueueDownload(it) } }
+        viewModelScope.launch {
+            var queued = 0
+            ids.forEach {
+                if (transferRepository.enqueueDownload(it)
+                    is com.drdisagree.teledrive.core.common.AppResult.Success
+                ) queued++
+            }
+            if (queued > 0) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_queued_for_download, queued)
+                )
+            }
+        }
     }
 
-    fun favoriteSelected() {
+    fun favoriteSelected(favorite: Boolean = true) {
         val ids = selection.value.toList()
+        if (ids.isEmpty()) return
         clearSelection()
-        viewModelScope.launch { fileRepository.setFilesFavorite(ids, true) }
+        viewModelScope.launch {
+            fileRepository.setFilesFavorite(ids, favorite)
+            _messages.tryEmit(
+                UiText.Resource(
+                    if (favorite) Res.string.files_favorite_added
+                    else Res.string.files_favorite_removed,
+                    ids.size
+                )
+            )
+        }
+    }
+
+    private val _shareRequests = MutableSharedFlow<ShareRequest>(extraBufferCapacity = 2)
+    val shareRequests = _shareRequests.asSharedFlow()
+
+    fun shareSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val plan = planShare(fileRepository.getFiles(ids))
+            when {
+                plan.isEmpty ->
+                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                plan.localPaths.isNotEmpty() -> {
+                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_copied_count, plan.localPaths.size
+                        )
+                    )
+                }
+                else -> {
+                    _shareRequests.tryEmit(
+                        ShareRequest(
+                            paths = emptyList(), mimeType = "text/plain",
+                            text = plan.links.joinToString("\n")
+                        )
+                    )
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_links_copied, plan.links.size
+                        )
+                    )
+                }
+            }
+            val partial = plan.leftOutNames.size +
+                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
+            if (partial > 0 && !plan.isEmpty) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_share_partial, partial))
+            }
+        }
+    }
+
+    fun shelfSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val onShelf = shelfRepository.fileIds().toSet()
+            if (ids.all { it in onShelf }) {
+                shelfRepository.remove(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.shelf_removed))
+            } else {
+                shelfRepository.add(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+            }
+        }
     }
 
     fun setSelectedAvailableOffline(available: Boolean) {

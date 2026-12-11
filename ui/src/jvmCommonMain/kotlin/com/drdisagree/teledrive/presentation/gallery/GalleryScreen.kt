@@ -62,6 +62,8 @@ import com.drdisagree.teledrive.resources.collection_offline_title
 import com.drdisagree.teledrive.resources.common_free_space
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.files_add_to_shelf
+import androidx.compose.material.icons.filled.BookmarkAdd
 import com.drdisagree.teledrive.resources.files_copy
 import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_here
@@ -656,6 +658,12 @@ fun GalleryScreen(
                             label = stringResource(Res.string.common_share),
                             icon = Icons.Filled.Share
                         ) { viewModel.shareSelected() }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_add_to_shelf),
+                            icon = Icons.Filled.BookmarkAdd
+                        ) { viewModel.shelfSelected() }
                     )
                     add(
                         MenuAction(

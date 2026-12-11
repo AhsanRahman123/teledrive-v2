@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -79,6 +80,8 @@ import com.drdisagree.teledrive.resources.shell_expand_sidebar
 import com.drdisagree.teledrive.resources.shell_music
 import com.drdisagree.teledrive.resources.shell_pictures
 import com.drdisagree.teledrive.resources.shell_places
+import com.drdisagree.teledrive.resources.shell_shelf
+import com.drdisagree.teledrive.resources.shell_shelf_subtitle
 import com.drdisagree.teledrive.resources.trash
 import com.drdisagree.teledrive.resources.transfers
 import org.jetbrains.compose.resources.stringResource
@@ -90,6 +93,15 @@ import org.jetbrains.compose.resources.stringResource
  * collections. Collapses to an icon column (button, or automatically
  * in a narrow window) so the pane never squeezes its title.
  */
+/**
+ * True while a window material (Mica/Acrylic) is chosen: shell
+ * chrome (sidebar, tab strip, status bar) goes frosted/translucent
+ * so the choice is visible immediately, not only on the title bar
+ * (field test A21: Acrylic "still, it's the same").
+ */
+val LocalShellMaterialActive =
+    androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 internal fun ShellSidebar(
     expanded: Boolean,
@@ -98,12 +110,19 @@ internal fun ShellSidebar(
     itemDragState: ItemDragState,
     onNavigate: (Route) -> Unit,
     onOpenChannel: (DriveChannel) -> Unit,
+    shelfCount: Int = 0,
+    onOpenShelf: () -> Unit = {},
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val materialActive = LocalShellMaterialActive.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (materialActive) {
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         modifier = modifier
             .width(if (expanded) 232.dp else 64.dp)
             .fillMaxHeight()
@@ -144,6 +163,20 @@ internal fun ShellSidebar(
                         selected = currentRoute.isCollection(CollectionType.FAVORITES),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.FAVORITES.name)) }
+                    // The Shelf is a place in the sidebar (A17):
+                    // always reachable, count shown, empty or not.
+                    PlaceRow(
+                        label = stringResource(Res.string.shell_shelf),
+                        subtitle = if (expanded && shelfCount > 0) {
+                            stringResource(Res.string.shell_shelf_subtitle, shelfCount)
+                        } else {
+                            null
+                        },
+                        icon = Icons.Filled.BookmarkAdd,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFD97706),
+                        selected = false,
+                        expanded = expanded
+                    ) { onOpenShelf() }
                     PlaceRow(
                         label = stringResource(Res.string.nav_gallery),
                         icon = Icons.Filled.Photo,

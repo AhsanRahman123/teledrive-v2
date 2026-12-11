@@ -15,6 +15,8 @@ object ContextMenuConfig {
 
     // The Files selection menu's top-level entry ids, in built-in order.
     const val SHARE = "share"
+    const val DOWNLOAD = "download"
+    const val FAVORITE = "favorite"
     const val RENAME = "rename"
     const val BATCH_RENAME = "batch_rename"
     const val PLAYLIST = "playlist"
@@ -29,9 +31,13 @@ object ContextMenuConfig {
     const val DETAILS = "details"
     const val TRASH = "trash"
 
+    // Sane built-in order (field test A19): the everyday actions
+    // first — Share, Download, Favorite, Shelf — not buried in
+    // Storage/Organize submenus.
     val ENTRY_IDS: List<String> = listOf(
-        SHARE, RENAME, BATCH_RENAME, PLAYLIST, COMPRESS, SHELF, COPY_PATH, COPY_LINK,
-        COPY, STORAGE, ORGANIZE, EDIT_NOTE, DETAILS, TRASH
+        SHARE, DOWNLOAD, FAVORITE, SHELF, COPY_LINK, COPY, COMPRESS, RENAME,
+        BATCH_RENAME, PLAYLIST, COPY_PATH, STORAGE, ORGANIZE, EDIT_NOTE,
+        DETAILS, TRASH
     )
 
     data class State(

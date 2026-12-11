@@ -52,9 +52,15 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.bubble_active_count
 import com.drdisagree.teledrive.resources.bubble_cancel_all
 import com.drdisagree.teledrive.resources.bubble_hide
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.LaunchedEffect
+import com.drdisagree.teledrive.resources.bubble_stalled
+import com.drdisagree.teledrive.resources.bubble_retrying
+import com.drdisagree.teledrive.resources.bubble_idle
 import com.drdisagree.teledrive.resources.bubble_pause_all
 import com.drdisagree.teledrive.resources.bubble_queue_waiting
 import com.drdisagree.teledrive.resources.bubble_resume_all
+import com.drdisagree.teledrive.resources.bubble_show
 import com.drdisagree.teledrive.resources.bubble_show_transfers
 import com.drdisagree.teledrive.resources.bubble_transferred_of
 import kotlinx.coroutines.flow.Flow
@@ -71,7 +77,10 @@ data class TransferStripSummary(
     val uploadingCount: Int,
     val downloadingCount: Int,
     val transferredBytes: Long,
-    val totalBytes: Long
+    val totalBytes: Long,
+    val speedBytesPerSecond: Long = 0,
+    val retryingCount: Int = 0,
+    val stalledCount: Int = 0
 ) {
     val visible: Boolean get() = activeCount > 0 || pausedCount > 0
     val queuedCount: Int get() = (activeCount - runningCount).coerceAtLeast(0)
@@ -93,9 +102,11 @@ data class TransferStripSummary(
 fun transferStripSummary(
     activeTasks: List<TransferTask>,
     activeCount: Int,
-    pausedCount: Int
+    pausedCount: Int,
+    nowMs: Long = System.currentTimeMillis()
 ): TransferStripSummary {
     val running = activeTasks.filter { it.state == TransferState.RUNNING }
+    val fresh = running.filter { nowMs - it.updatedAt <= STRIP_STALE_MS }
     return TransferStripSummary(
         activeCount = activeCount,
         pausedCount = pausedCount,
@@ -103,9 +114,20 @@ fun transferStripSummary(
         uploadingCount = running.count { !it.type.isIncoming },
         downloadingCount = running.count { it.type.isIncoming },
         transferredBytes = running.sumOf { it.transferredBytes },
-        totalBytes = running.sumOf { it.sizeBytes }
+        totalBytes = running.sumOf { it.sizeBytes },
+        // Only fresh speeds count; a stalled task's last speed is
+        // not live information.
+        speedBytesPerSecond = fresh.sumOf { it.speedBytesPerSecond },
+        retryingCount = running.count {
+            it.stage == com.drdisagree.teledrive.domain.model.TransferStage.RETRYING
+        },
+        stalledCount = running.count {
+            it.stage == null && nowMs - it.updatedAt > STRIP_STALE_MS
+        }
     )
 }
+
+private const val STRIP_STALE_MS = 15_000L
 
 @Composable
 private fun rememberTransferSummary(
@@ -170,12 +192,50 @@ fun TransferStrip(
     val summary = rememberTransferSummary(transferRepository)
     var hiddenForSession by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    // New work un-hides the strip: hiding it for one download must
+    // not swallow the next queued download into a toast only
+    // (field test B10). The show-back tab below covers the rest.
+    var lastActiveTotal by remember { mutableStateOf(0) }
+    LaunchedEffect(summary.activeCount, summary.pausedCount) {
+        val total = summary.activeCount + summary.pausedCount
+        if (total > lastActiveTotal) hiddenForSession = false
+        lastActiveTotal = total
+    }
 
+    Box(modifier = modifier) {
+    if (summary.visible && hiddenForSession) {
+        // Two-way door: hide leaves a show-back tab in place,
+        // not a trip to Settings (field test A20).
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = transferWidgetColor(colorIndex),
+            contentColor = transferWidgetContentColor(colorIndex),
+            shadowElevation = 6.dp,
+            modifier = Modifier.clickable(role = Role.Button) {
+                hiddenForSession = false
+            }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.SwapVert,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(Res.string.bubble_show),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
     AnimatedVisibility(
         visible = summary.visible && !hiddenForSession,
         enter = slideInVertically { it / 2 } + fadeIn(),
-        exit = slideOutVertically { it / 2 } + fadeOut(),
-        modifier = modifier
+        exit = slideOutVertically { it / 2 } + fadeOut()
     ) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -198,7 +258,7 @@ fun TransferStrip(
                                     Icons.Filled.ArrowDownward,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = transferWidgetContentColor(colorIndex)
                                 )
                                 Text(
                                     text = summary.downloadingCount.toString(),
@@ -211,7 +271,7 @@ fun TransferStrip(
                                     Icons.Filled.ArrowUpward,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = transferWidgetContentColor(colorIndex)
                                 )
                                 Text(
                                     text = summary.uploadingCount.toString(),
@@ -245,8 +305,33 @@ fun TransferStrip(
                                 else -> stringResource(Res.string.bubble_show_transfers)
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = transferWidgetContentColor(colorIndex).copy(alpha = 0.8f)
                         )
+                        if (summary.speedBytesPerSecond > 0) {
+                            Text(
+                                text = Formatters.speed(summary.speedBytesPerSecond),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = transferWidgetContentColor(colorIndex)
+                                    .copy(alpha = 0.8f)
+                            )
+                        }
+                        if (summary.retryingCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    Res.string.bubble_retrying, summary.retryingCount
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = transferWidgetContentColor(colorIndex)
+                                    .copy(alpha = 0.8f)
+                            )
+                        } else if (summary.stalledCount > 0) {
+                            Text(
+                                text = stringResource(Res.string.bubble_stalled),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = transferWidgetContentColor(colorIndex)
+                                    .copy(alpha = 0.8f)
+                            )
+                        }
                         if (summary.queuedCount > 0 && summary.runningCount > 0) {
                             Text(
                                 text = stringResource(
@@ -254,7 +339,8 @@ fun TransferStrip(
                                     summary.queuedCount
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = transferWidgetContentColor(colorIndex)
+                                    .copy(alpha = 0.8f)
                             )
                         }
                     }
@@ -307,6 +393,7 @@ fun TransferStrip(
                 }
             }
         }
+    }
     }
 }
 
@@ -377,21 +464,69 @@ private fun TransferBubble(
         // active, so selecting it in Settings showed nothing and
         // looked broken (field test problem 9). Hide-for-session
         // from its own menu still hides it.
-        if (hiddenForSession) return@BoxWithConstraints
+        // Hide leaves a show-back tab (two-way), and new work
+        // un-hides on its own.
+        var lastActiveTotal by remember { mutableStateOf(0) }
+        LaunchedEffect(summary.activeCount, summary.pausedCount) {
+            val total = summary.activeCount + summary.pausedCount
+            if (total > lastActiveTotal) hiddenForSession = false
+            lastActiveTotal = total
+        }
+        if (hiddenForSession) {
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = transferWidgetColor(colorIndex),
+                contentColor = transferWidgetContentColor(colorIndex),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp)
+                    .clickable(role = Role.Button) { hiddenForSession = false }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Filled.SwapVert,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(Res.string.bubble_show),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+            return@BoxWithConstraints
+        }
         val idle = !summary.visible
         val density = androidx.compose.ui.platform.LocalDensity.current
-        val bubbleSize = 64.dp
-        val maxX = (maxWidth - bubbleSize).coerceAtLeast(0.dp)
-        val maxY = (maxHeight - bubbleSize).coerceAtLeast(0.dp)
+        val bubbleSize = 72.dp
+        // Always fully on-screen with a margin (field test B9: it
+        // parked half-clipped in the corner). Saved fractions map
+        // onto the margined range, never the raw window edge.
+        val margin = 12.dp
+        val maxX = (maxWidth - bubbleSize - margin).coerceAtLeast(margin)
+        val maxY = (maxHeight - bubbleSize - margin).coerceAtLeast(margin)
         val saved = position.split(',').mapNotNull { it.toFloatOrNull() }
         var offsetX by remember(position, maxWidth) {
             mutableStateOf(
-                if (saved.size == 2) maxX * saved[0].coerceIn(0f, 1f) else maxX - 16.dp
+                if (saved.size == 2) {
+                    margin + (maxX - margin) * saved[0].coerceIn(0f, 1f)
+                } else {
+                    maxX
+                }
             )
         }
         var offsetY by remember(position, maxHeight) {
             mutableStateOf(
-                if (saved.size == 2) maxY * saved[1].coerceIn(0f, 1f) else maxY - 16.dp
+                if (saved.size == 2) {
+                    margin + (maxY - margin) * saved[1].coerceIn(0f, 1f)
+                } else {
+                    maxY
+                }
             )
         }
         var dragged by remember { mutableStateOf(false) }
@@ -412,12 +547,19 @@ private fun TransferBubble(
                     detectDragGestures(
                     onDragStart = { dragged = false },
                     onDragEnd = {
-                        if (dragged && maxX > 0.dp && maxY > 0.dp) {
+                        if (!dragged) {
+                            // A tap, handled here so the drag
+                            // detector and a clickable never fight.
+                            onOpenTransfers()
+                        } else if (maxX > margin && maxY > margin) {
                             onPositionChange(
-                                "${(offsetX / maxX).coerceIn(0f, 1f)}," +
-                                    "${(offsetY / maxY).coerceIn(0f, 1f)}"
+                                "${((offsetX - margin) / (maxX - margin))
+                                    .coerceIn(0f, 1f)}," +
+                                    "${((offsetY - margin) / (maxY - margin))
+                                        .coerceIn(0f, 1f)}"
                             )
                         }
+                        dragged = false
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
@@ -425,15 +567,11 @@ private fun TransferBubble(
                             dragged = true
                         }
                         offsetX = (offsetX + with(density) { dragAmount.x.toDp() })
-                            .coerceIn(0.dp, maxX)
+                            .coerceIn(margin, maxX)
                         offsetY = (offsetY + with(density) { dragAmount.y.toDp() })
-                            .coerceIn(0.dp, maxY)
+                            .coerceIn(margin, maxY)
                     }
                     )
-                }
-                .clickable(role = Role.Button) {
-                    if (!dragged) onOpenTransfers()
-                    dragged = false
                 }
         ) {
             androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
@@ -454,9 +592,21 @@ private fun TransferBubble(
                         contentDescription = stringResource(Res.string.bubble_show_transfers),
                         modifier = Modifier.size(20.dp)
                     )
-                    if (!idle) {
+                    if (idle) {
                         Text(
-                            text = (summary.activeCount + summary.pausedCount).toString(),
+                            text = stringResource(Res.string.bubble_idle),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            text = if (summary.runningCount > 0 &&
+                                summary.totalBytes > 0
+                            ) {
+                                "${summary.percent}%"
+                            } else {
+                                (summary.activeCount + summary.pausedCount).toString()
+                            },
                             style = MaterialTheme.typography.labelLarge
                         )
                     }

@@ -33,4 +33,8 @@ interface TransferErrorMessages {
     fun destinationFull(neededBytes: Long): String
 
     fun cacheFull(neededBytes: Long): String
+
+    /** Why a transfer is waiting, and when it tries again on its own. */
+    fun retrying(reason: String, attempt: Int, maxRetries: Int, seconds: Long): String =
+        "$reason — retry $attempt of $maxRetries in $seconds s"
 }

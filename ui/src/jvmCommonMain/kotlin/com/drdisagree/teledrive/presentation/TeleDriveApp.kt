@@ -162,6 +162,10 @@ import com.drdisagree.teledrive.resources.about_update_title
 import com.drdisagree.teledrive.resources.keyboard_command_close_tab
 import com.drdisagree.teledrive.resources.shell_new_tab
 import com.drdisagree.teledrive.resources.shell_split_view
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import com.drdisagree.teledrive.resources.shell_close_split
 import com.drdisagree.teledrive.resources.shell_close_all_tabs
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.shell_drag_copy
@@ -330,7 +334,10 @@ internal fun RailShell(
     onCloseAllTabs: () -> Unit = {},
     paneRoute: Route? = null,
     lastFilesFolderId: String? = null,
-    hasLastFilesPlace: Boolean = false
+    hasLastFilesPlace: Boolean = false,
+    shelfCount: Int = 0,
+    onOpenShelf: () -> Unit = {},
+    materialActive: Boolean = false
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -343,8 +350,12 @@ internal fun RailShell(
     var sidebarExpanded by androidx.compose.runtime.saveable.rememberSaveable {
         mutableStateOf(true)
     }
+    var splitFraction by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableFloatStateOf(0.5f)
+    }
     val currentRoute = shellRouteOf(backStackEntry)
     CompositionLocalProvider(
+        LocalShellMaterialActive provides materialActive,
         LocalItemDragState provides itemDragState,
         com.drdisagree.teledrive.presentation.components.LocalShellStatusState
             provides shellStatusState
@@ -384,6 +395,8 @@ internal fun RailShell(
                 }
             },
             onOpenChannel = onOpenChannel,
+            shelfCount = shelfCount,
+            onOpenShelf = onOpenShelf,
             onToggleExpanded = { sidebarExpanded = !sidebarExpanded }
         )
         // weight, not fillMaxSize: inside a Row, fillMaxSize measures
@@ -403,7 +416,11 @@ internal fun RailShell(
                     onCloseAll = onCloseAllTabs
                 )
             }
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            var splitRowWidthPx by remember { mutableFloatStateOf(0f) }
+            Row(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .onGloballyPositioned { splitRowWidthPx = it.size.width.toFloat() }
+            ) {
                 // Each pane is a drop target for its own current
                 // folder, so dragging between split panes copies or
                 // moves into the folder on show there (#21). Folder
@@ -411,7 +428,7 @@ internal fun RailShell(
                 val mainFolderId = (currentRoute as? Route.Files)?.folderId
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(if (splitOpen) splitFraction else 1f)
                         .fillMaxHeight()
                         .itemDropTarget(itemDragState, "pane-main") { payload ->
                             payload.onDropFolder(mainFolderId, itemDragState.operation)
@@ -434,21 +451,80 @@ internal fun RailShell(
                     // models, its own place — so two folders can be
                     // worked side by side, with drag copy/move
                     // between the panes.
-                    VerticalDivider()
-                    val paneFolderId = (paneRoute as? Route.Files)?.folderId
+                    // Draggable divider: panes resize both ways,
+                    // clamped so neither can vanish by accident.
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(10.dp)
                             .fillMaxHeight()
-                            .itemDropTarget(itemDragState, "pane-split") { payload ->
-                                payload.onDropFolder(paneFolderId, itemDragState.operation)
-                            }
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val totalPx = splitRowWidthPx
+                                    if (totalPx > 0f) {
+                                        splitFraction = (splitFraction +
+                                            dragAmount / totalPx).coerceIn(0.25f, 0.75f)
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        AppNavHost(
-                            navController = paneController,
-                            startDestination = Route.Files(),
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        VerticalDivider()
+                    }
+                    val paneFolderId = (paneRoute as? Route.Files)?.folderId
+                    Column(
+                        modifier = Modifier
+                            .weight(1f - splitFraction)
+                            .fillMaxHeight()
+                    ) {
+                        // The pane can disappear like mobile (A22):
+                        // a close button on the pane itself, not
+                        // only the tab-strip toggle.
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.shell_split_view),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            com.drdisagree.teledrive.presentation.components
+                                .TooltipIconButton(
+                                    tooltip = stringResource(
+                                        Res.string.shell_close_split
+                                    ),
+                                    onClick = onToggleSplit,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = stringResource(
+                                            Res.string.shell_close_split
+                                        ),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .itemDropTarget(itemDragState, "pane-split") { payload ->
+                                    payload.onDropFolder(
+                                        paneFolderId, itemDragState.operation
+                                    )
+                                }
+                        ) {
+                            AppNavHost(
+                                navController = paneController,
+                                startDestination = Route.Files(),
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
                 }
             }
@@ -528,7 +604,13 @@ private fun ShellStatusBar(
     state: com.drdisagree.teledrive.presentation.components.ShellStatusState
 ) {
     val status = state.current
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(
+        color = if (LocalShellMaterialActive.current) {
+            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -686,6 +768,9 @@ private fun MainScaffold(
         ShortcutCatalog.effective(appPreferences.shortcutOverrides, customCommands)
     }
     val transferRepository = koinInject<TransferRepository>()
+    val shelfRepository = koinInject<com.drdisagree.teledrive.domain.repository.ShelfRepository>()
+    val shelfFiles by shelfRepository.observeShelf().collectAsState(emptyList())
+    var showShelfPanel by remember { mutableStateOf(false) }
     val publishScheduler = koinInject<PublishScheduler>()
     val paletteScope = rememberCoroutineScope()
     val paletteCommands = buildList {
@@ -1059,7 +1144,11 @@ private fun MainScaffold(
             onCloseAllTabs = ::closeAllTabs,
             paneRoute = paneTabRoute,
             lastFilesFolderId = lastFilesFolderId,
-            hasLastFilesPlace = hasLastFilesPlace
+            hasLastFilesPlace = hasLastFilesPlace,
+            shelfCount = shelfFiles.size,
+            onOpenShelf = { showShelfPanel = true },
+            materialActive = appPreferences.windowMaterial !=
+                com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
         )
     } else {
         Box(
@@ -1127,6 +1216,9 @@ private fun MainScaffold(
             modifier = Modifier.fillMaxSize()
         )
     }
+        if (showShelfPanel) {
+            ShelfPanel(onDismiss = { showShelfPanel = false })
+        }
         if (showPalette) {
             CommandPalette(
                 commands = allPaletteCommands,
@@ -1348,6 +1440,13 @@ internal fun ShellTabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .background(
+                if (LocalShellMaterialActive.current) {
+                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.background
+                }
+            )
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

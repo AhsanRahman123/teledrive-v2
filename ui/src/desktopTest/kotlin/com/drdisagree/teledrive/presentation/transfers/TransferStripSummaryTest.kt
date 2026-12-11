@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.transfers
 
+import com.drdisagree.teledrive.domain.model.TransferStage
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferType
@@ -14,7 +15,10 @@ class TransferStripSummaryTest {
         type: TransferType,
         state: TransferState,
         transferred: Long,
-        size: Long
+        size: Long,
+        speed: Long = 0,
+        updatedAt: Long = 0,
+        stage: TransferStage? = null
     ) = TransferTask(
         id = "$type-$state-$transferred",
         type = type,
@@ -25,9 +29,10 @@ class TransferStripSummaryTest {
         state = state,
         priority = 0,
         errorMessage = null,
-        speedBytesPerSecond = 0,
+        speedBytesPerSecond = speed,
         createdAt = 0,
-        updatedAt = 0,
+        updatedAt = updatedAt,
+        stage = stage,
         completedAt = null
     )
 
@@ -57,6 +62,50 @@ class TransferStripSummaryTest {
         val summary = transferStripSummary(emptyList(), activeCount = 0, pausedCount = 0)
         assertFalse(summary.visible)
         assertEquals(0, summary.percent)
+    }
+
+    @Test
+    fun `stale speed is not shown as live, retrying and stalled are counted`() {
+        val now = 1_000_000L
+        val summary = transferStripSummary(
+            activeTasks = listOf(
+                // Fresh: its speed is live.
+                task(
+                    TransferType.DOWNLOAD, TransferState.RUNNING, 50, 100,
+                    speed = 2_000, updatedAt = now - 1_000
+                ),
+                // Stalled: no update for a minute, no stage explaining it.
+                task(
+                    TransferType.UPLOAD, TransferState.RUNNING, 27, 100,
+                    speed = 9_999, updatedAt = now - 60_000
+                ),
+                // Retrying: waiting out backoff, named as such.
+                task(
+                    TransferType.UPLOAD, TransferState.RUNNING, 10, 100,
+                    speed = 0, updatedAt = now - 60_000,
+                    stage = TransferStage.RETRYING
+                )
+            ),
+            activeCount = 3,
+            pausedCount = 0,
+            nowMs = now
+        )
+        assertEquals(2_000L, summary.speedBytesPerSecond)
+        assertEquals(1, summary.stalledCount)
+        assertEquals(1, summary.retryingCount)
+    }
+
+    @Test
+    fun `queued download alone makes the strip visible`() {
+        val summary = transferStripSummary(
+            activeTasks = listOf(
+                task(TransferType.DOWNLOAD, TransferState.QUEUED, 0, 100)
+            ),
+            activeCount = 1,
+            pausedCount = 0
+        )
+        assertTrue(summary.visible)
+        assertEquals(1, summary.queuedCount)
     }
 
     @Test

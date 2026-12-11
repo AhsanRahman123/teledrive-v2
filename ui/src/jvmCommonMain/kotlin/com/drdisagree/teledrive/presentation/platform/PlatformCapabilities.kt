@@ -51,6 +51,23 @@ interface PlatformCapabilities {
     val supportsMeteredTransferGate: Boolean get() = true
 }
 
+/**
+ * Safe defaults when no provider is in scope. Dialogs and overlays
+ * compose in their own window, outside the provider subtree — the
+ * built-in picker crashed there with "PlatformCapabilities is not
+ * provided" and left a ghost dialog (field test B problem 1).
+ * A missing provider must degrade to conservative capabilities,
+ * never crash a surface the user just opened.
+ */
+object DefaultPlatformCapabilities : PlatformCapabilities {
+    override val supportsAutoBackup: Boolean = false
+    override val requiresPermissions: Boolean = false
+    override val supportsPullToRefresh: Boolean = false
+    override val supportsAppLock: Boolean = false
+    override val supportsScreenCaptureBlocking: Boolean = false
+    override val supportsDynamicColor: Boolean = false
+}
+
 val LocalPlatformCapabilities = staticCompositionLocalOf<PlatformCapabilities> {
-    error("PlatformCapabilities is not provided")
+    DefaultPlatformCapabilities
 }

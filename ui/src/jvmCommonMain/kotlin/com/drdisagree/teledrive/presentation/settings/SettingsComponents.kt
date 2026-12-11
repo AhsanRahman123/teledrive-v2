@@ -118,6 +118,34 @@ fun SettingsClickRow(
     }
 }
 
+/**
+ * A display-only row (e.g. a storage figure). Not clickable, no
+ * button role: a row that looks pressable but does nothing is a
+ * presentation button.
+ */
+@Composable
+fun SettingsInfoRow(
+    title: String,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        trailing?.let {
+            Spacer(Modifier.width(16.dp))
+            it()
+        }
+    }
+}
+
 @Composable
 private fun RowIcon(icon: ImageVector?) {
     icon ?: return

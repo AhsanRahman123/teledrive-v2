@@ -111,6 +111,11 @@ class TransferExecutor(
     }
 
     private suspend fun executeUpload(transfer: TransferEntity): TransferOutcome {
+        // Hashing/staging/resolving can take a while on a big file;
+        // the row must say so instead of looking stalled at 0%.
+        transferDao.setStage(
+            transfer.id, TransferStage.PREPARING, System.currentTimeMillis()
+        )
         val fileId = transfer.fileId
             ?: return TransferOutcome.Failed(messages.noFileReference)
         val entity = fileDao.byId(fileId)
@@ -325,6 +330,9 @@ class TransferExecutor(
 
         return try {
             partUploader.upload(entity, sourceFile, chatId, manifest, encrypt, previewPath)
+                // Part uploads had NO idle guard: a dead connection
+                // wedged the row RUNNING forever (440 MB stall, B2).
+                .failWhenIdle(messages.uploadStalled)
                 .collectWithControl(transfer.id) { event ->
                     currentCoroutineContext().ensureActive()
                     when (event) {
@@ -451,6 +459,9 @@ class TransferExecutor(
     }
 
     private suspend fun executeDownload(transfer: TransferEntity): TransferOutcome {
+        transferDao.setStage(
+            transfer.id, TransferStage.PREPARING, System.currentTimeMillis()
+        )
         val fileId = transfer.fileId
             ?: return TransferOutcome.Failed(messages.noFileReference)
         val entity = fileDao.byId(fileId)
@@ -769,7 +780,7 @@ class TransferExecutor(
     companion object {
         private const val EAGER_HASH_LIMIT = 512L * 1024 * 1024
         private const val SPACE_MARGIN_BYTES = 256L * 1024 * 1024
-        private const val STALL_TIMEOUT_MS = 180_000L
+        private const val STALL_TIMEOUT_MS = 60_000L
         private const val STALL_CODE = 408
         private const val CONTROL_POLL_MS = 400L
     }

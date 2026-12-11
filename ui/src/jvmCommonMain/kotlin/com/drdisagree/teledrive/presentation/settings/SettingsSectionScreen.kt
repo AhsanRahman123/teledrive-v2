@@ -187,6 +187,8 @@ import com.drdisagree.teledrive.resources.settings_reset_action
 import com.drdisagree.teledrive.resources.settings_context_menu_reset
 import com.drdisagree.teledrive.resources.settings_context_menu_explainer
 import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.common_add_favorites
+import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.files_batch_rename
 import com.drdisagree.teledrive.resources.files_open_as_playlist
@@ -324,6 +326,9 @@ import com.drdisagree.teledrive.resources.settings_accent
 import com.drdisagree.teledrive.resources.settings_accent_default
 import com.drdisagree.teledrive.resources.settings_accent_follow_system
 import com.drdisagree.teledrive.resources.settings_accent_follow_system_subtitle
+import com.drdisagree.teledrive.resources.settings_transfer_widget_preview
+import com.drdisagree.teledrive.resources.settings_accent_follow_unread
+import com.drdisagree.teledrive.resources.settings_accent_follow_current
 import com.drdisagree.teledrive.resources.settings_accent_custom
 import com.drdisagree.teledrive.resources.settings_accent_custom_title
 import com.drdisagree.teledrive.resources.settings_accent_hue
@@ -892,10 +897,9 @@ private fun DiagnosticsSection(viewModel: SettingsViewModel) {
     SettingsGroup {
         snapshot?.storage?.forEach { use ->
             add {
-                SettingsClickRow(
+                SettingsInfoRow(
                     title = use.label,
-                    trailing = { Text(Formatters.bytes(use.bytes)) },
-                    onClick = {}
+                    trailing = { Text(Formatters.bytes(use.bytes)) }
                 )
             }
         }
@@ -1750,7 +1754,16 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
         add(visible = capabilities.supportsSystemAccent) {
             SettingsSwitchRow(
                 title = stringResource(Res.string.settings_accent_follow_system),
-                subtitle = stringResource(Res.string.settings_accent_follow_system_subtitle),
+                // Say plainly whether it is working (A21: unclear).
+                subtitle = when {
+                    !prefs.followSystemAccent ->
+                        stringResource(Res.string.settings_accent_follow_system_subtitle)
+                    com.drdisagree.teledrive.presentation.theme
+                        .systemAccentColorArgb() != null ->
+                        stringResource(Res.string.settings_accent_follow_current)
+                    else ->
+                        stringResource(Res.string.settings_accent_follow_unread)
+                },
                 checked = prefs.followSystemAccent,
                 onChange = { value ->
                     // Turning follow on clears any preset/custom pick,
@@ -2629,6 +2642,12 @@ private fun AdvancedSection(
                     )
                 }
                 Text(
+                    text = stringResource(Res.string.settings_transfer_widget_preview),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
                     text = stringResource(Res.string.settings_transfer_widget_colour),
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(top = 10.dp)
@@ -2642,9 +2661,10 @@ private fun AdvancedSection(
                             .TRANSFER_WIDGET_COLOR_COUNT) {
                         val swatch = com.drdisagree.teledrive.presentation.transfers
                             .transferWidgetColor(index)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(swatch)
                                 .then(
@@ -2664,15 +2684,16 @@ private fun AdvancedSection(
                                     }
                                 },
                             contentAlignment = Alignment.Center
-                        ) {
-                            if (index == 0) {
-                                Text(
-                                    text = stringResource(
-                                        Res.string.settings_transfer_widget_colour_theme
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+                        ) {}
+                        if (index == 0) {
+                            Text(
+                                text = stringResource(
+                                    Res.string.settings_transfer_widget_colour_theme
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
                         }
                     }
                 }
@@ -3032,6 +3053,8 @@ private fun InterfaceScaleRow(percent: Int, onChange: (Int) -> Unit) {
 /** Display labels for the context-menu entries, keyed by ContextMenuConfig id. */
 private fun contextMenuLabelRes(id: String) = when (id) {
     ContextMenuConfig.SHARE -> Res.string.common_share
+    ContextMenuConfig.DOWNLOAD -> Res.string.common_download
+    ContextMenuConfig.FAVORITE -> Res.string.common_add_favorites
     ContextMenuConfig.RENAME -> Res.string.common_rename
     ContextMenuConfig.BATCH_RENAME -> Res.string.files_batch_rename
     ContextMenuConfig.PLAYLIST -> Res.string.files_open_as_playlist

@@ -62,6 +62,20 @@ class ContextMenuConfigTest {
     }
 
     @Test
+    fun everydayActionsLeadTheDefaultMenu() {
+        // Field test A19: Download/Favorite were buried in submenus.
+        assertEquals(
+            listOf(
+                ContextMenuConfig.SHARE,
+                ContextMenuConfig.DOWNLOAD,
+                ContextMenuConfig.FAVORITE,
+                ContextMenuConfig.SHELF
+            ),
+            ContextMenuConfig.orderedIds("").take(4)
+        )
+    }
+
+    @Test
     fun clearingEverythingReturnsTheDefault() {
         var encoded = ContextMenuConfig.withHidden("", ContextMenuConfig.COPY, true)
         encoded = ContextMenuConfig.withHidden(encoded, ContextMenuConfig.COPY, false)

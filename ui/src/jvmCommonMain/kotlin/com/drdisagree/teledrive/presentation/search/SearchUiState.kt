@@ -27,5 +27,6 @@ data class SearchUiState(
     val selectedFiles: List<DriveFile> get() = results.filter { it.id in selection }
     val capabilities: SelectionCapabilities get() = SelectionCapabilities.of(selectedFiles)
     val allSelectedAvailableOffline: Boolean get() = selectionMode && !capabilities.anyNotAvailableOffline
+    val allSelectedFavorite: Boolean get() = selectionMode && !capabilities.anyUnfavorited
     val soleFolderId: String? get() = selectedFiles.singleOrNull()?.folderId
 }

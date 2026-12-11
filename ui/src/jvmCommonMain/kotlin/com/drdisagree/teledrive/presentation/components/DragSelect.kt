@@ -108,16 +108,27 @@ fun classifyBandStart(
 
 /**
  * Where a plain drag on an item means "move this" rather than
- * "start a rubber band" (field test 2.1.0 #4: starting a band was
- * nearly impossible because every row drag became a file move and
- * the empty space was too little). The icon/name side of a row and
- * the centre of a grid tile move; the rest of the row/tile — its
- * background, padding and trailing space — starts the band, the
- * way Arke/Explorer let a band start from most of the surface.
- * Ctrl+drag bands from anywhere regardless of zone.
+ * "start a rubber band".
+ *
+ * Arke behaviour (Pranto's recording, 2026-12-12): the band starts
+ * from the LEFT SIDE of the rows — press on the left of a row and
+ * sweep across rows, the count growing live — without hunting for
+ * tiny empty space. So a row's left strip and its trailing space
+ * start the band; the row body (name/details middle) drags the
+ * file. A grid tile's centre moves; its edges band. Ctrl+drag
+ * bands from anywhere regardless of zone, Shift+drag adds.
+ *
+ * This is the shared mechanism every destination uses through
+ * [rememberDragSelect] / [columnRubberBand]: pass itemDragEnabled
+ * and this moveZone, and left-side band + body move-drag both work.
  */
 fun isRowMoveZone(local: Offset, size: Size): Boolean =
-    size.width > 0f && local.x < size.width * 0.45f
+    size.width > 0f &&
+        local.x >= size.width * ROW_BAND_LEFT_FRACTION &&
+        local.x < size.width * 0.72f
+
+/** Left strip of a row that always starts the rubber band. */
+const val ROW_BAND_LEFT_FRACTION = 0.16f
 
 fun isTileMoveZone(local: Offset, size: Size): Boolean =
     size.width > 0f && size.height > 0f &&
@@ -558,9 +569,12 @@ private fun dragSelect(
                         val change = event.changes.fastFirstOrNull { it.id == press.id }
                             ?: break
                         if (!change.pressed) break
+                        // Mouse band starts almost immediately: the
+                        // touch slop made split-pane drag-selection
+                        // feel stuck/not moving (field test A22).
                         if (!dragged &&
                             (change.position - press.position).getDistance() >
-                            viewConfiguration.touchSlop
+                            MOUSE_BAND_SLOP_PX
                         ) {
                             dragged = true
                         }
@@ -693,7 +707,7 @@ fun Modifier.columnRubberBand(
                     if (!change.pressed) break
                     if (!dragged &&
                         (change.position - press.position).getDistance() >
-                        viewConfiguration.touchSlop
+                        MOUSE_BAND_SLOP_PX
                     ) {
                         dragged = true
                     }
@@ -777,3 +791,4 @@ private fun edgeScroll(position: Float, viewport: Int, edgePx: Float, maxScrollP
 private val EDGE_SIZE = 88.dp
 private val SCROLL_PER_FRAME = 16.dp
 private const val EDGE_ZONE_FRACTION = 0.125f
+private const val MOUSE_BAND_SLOP_PX = 6f

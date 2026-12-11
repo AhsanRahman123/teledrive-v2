@@ -107,6 +107,7 @@ import com.drdisagree.teledrive.resources.files_conflict_skip
 import com.drdisagree.teledrive.resources.files_conflict_title
 import com.drdisagree.teledrive.resources.files_undo_action
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.TopAppBar
@@ -250,6 +251,7 @@ import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.common_selection_count_size
 import com.drdisagree.teledrive.resources.common_share
 import com.drdisagree.teledrive.resources.common_storage_actions
 import com.drdisagree.teledrive.resources.common_upload
@@ -634,22 +636,6 @@ fun FilesScreen(
                             add(
                                 MenuAction(
                                     label = stringResource(
-                                        if (state.allSelectedFavorite) {
-                                            Res.string.preview_remove_favorites
-                                        } else {
-                                            Res.string.common_add_favorites
-                                        }
-                                    ),
-                                    icon = if (state.allSelectedFavorite) {
-                                        Icons.Filled.Star
-                                    } else {
-                                        Icons.Filled.StarOutline
-                                    }
-                                ) { viewModel.favoriteSelected(!state.allSelectedFavorite) }
-                            )
-                            add(
-                                MenuAction(
-                                    label = stringResource(
                                         if (state.allSelectedAvailableOffline) {
                                             Res.string.common_remove_from_offline
                                         } else {
@@ -674,14 +660,6 @@ fun FilesScreen(
                         }
 
                         val storage = buildList {
-                            if (state.folderInSelection || state.capabilities.canDownload) {
-                                add(
-                                    MenuAction(
-                                        label = stringResource(Res.string.common_download),
-                                        icon = Icons.Filled.Download
-                                    ) { viewModel.downloadSelected() }
-                                )
-                            }
                             if (filesOnly && state.capabilities.canUpload) {
                                 add(
                                     MenuAction(
@@ -731,6 +709,37 @@ fun FilesScreen(
                                     ) { viewModel.shareSelected() }
                                 )
                             }
+                            // Download in the main menu, not buried in
+                            // Storage (field test A19). Always present
+                            // for a selection; the view model answers
+                            // honestly when there is nothing to fetch.
+                            add(
+                                MenuAction(
+                                    label = stringResource(Res.string.common_download),
+                                    id = ContextMenuConfig.DOWNLOAD,
+                                    icon = Icons.Filled.Download
+                                ) { viewModel.downloadSelected() }
+                            )
+                            // Favorite toggle in the main menu, always
+                            // present, Remove shown when all selected
+                            // are already favorites (A18).
+                            add(
+                                MenuAction(
+                                    label = stringResource(
+                                        if (state.allSelectedFavorite) {
+                                            Res.string.preview_remove_favorites
+                                        } else {
+                                            Res.string.common_add_favorites
+                                        }
+                                    ),
+                                    id = ContextMenuConfig.FAVORITE,
+                                    icon = if (state.allSelectedFavorite) {
+                                        Icons.Filled.Star
+                                    } else {
+                                        Icons.Filled.StarOutline
+                                    }
+                                ) { viewModel.favoriteSelected(!state.allSelectedFavorite) }
+                            )
                             if (state.selectionCount == 1) {
                                 add(
                                     MenuAction(
@@ -877,10 +886,20 @@ fun FilesScreen(
                         ) { it.id }
                         SideEffect { selectionMenuActions = appliedActions }
                         PaneBar(
-                            title = stringResource(
-                                Res.string.common_selection_count,
-                                state.selectionCount + state.folderSelection.size
-                            ),
+                            // Live count + size while banding (Arke).
+                            title = if (state.capabilities.selectedBytes > 0) {
+                                stringResource(
+                                    Res.string.common_selection_count_size,
+                                    state.selectionCount + state.folderSelection.size,
+                                    com.drdisagree.teledrive.presentation.common
+                                        .Formatters.bytes(state.capabilities.selectedBytes)
+                                )
+                            } else {
+                                stringResource(
+                                    Res.string.common_selection_count,
+                                    state.selectionCount + state.folderSelection.size
+                                )
+                            },
                             navigationIcon = {
                                 TooltipIconButton(
                                     tooltip = stringResource(Res.string.common_clear_selection),
@@ -2097,6 +2116,11 @@ private fun ShelfBar(
     onCopy: () -> Unit,
     onClear: () -> Unit
 ) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -2107,7 +2131,7 @@ private fun ShelfBar(
         Icon(
             Icons.Filled.BookmarkAdd,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            tint = MaterialTheme.colorScheme.onSecondaryContainer
         )
         Text(
             text = stringResource(Res.string.files_shelf_count, count),
@@ -2118,6 +2142,7 @@ private fun ShelfBar(
         TextButton(onClick = onMove) { Text(stringResource(Res.string.files_move)) }
         TextButton(onClick = onCopy) { Text(stringResource(Res.string.files_copy)) }
         TextButton(onClick = onClear) { Text(stringResource(Res.string.files_shelf_clear)) }
+    }
     }
 }
 

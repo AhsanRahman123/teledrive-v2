@@ -72,6 +72,20 @@ import com.drdisagree.teledrive.resources.files_import_failed
 import com.drdisagree.teledrive.resources.files_import_preparing
 import com.drdisagree.teledrive.resources.files_paste_nothing
 import com.drdisagree.teledrive.resources.files_shelf_added
+import com.drdisagree.teledrive.resources.shelf_cleared
+import com.drdisagree.teledrive.resources.shelf_removed
+import com.drdisagree.teledrive.resources.files_share_partial
+import com.drdisagree.teledrive.resources.files_share_links_copied
+import com.drdisagree.teledrive.resources.files_share_copied_count
+import com.drdisagree.teledrive.resources.files_compress_failed
+import com.drdisagree.teledrive.resources.files_compress_done
+import com.drdisagree.teledrive.resources.files_compress_working
+import com.drdisagree.teledrive.resources.files_compress_fetch_progress
+import com.drdisagree.teledrive.resources.files_compress_fetching
+import com.drdisagree.teledrive.resources.files_archived_done
+import com.drdisagree.teledrive.resources.files_hidden_done
+import com.drdisagree.teledrive.resources.files_favorite_removed
+import com.drdisagree.teledrive.resources.files_favorite_added
 import com.drdisagree.teledrive.resources.files_import_restored
 import com.drdisagree.teledrive.resources.files_import_uploading
 import com.drdisagree.teledrive.resources.files_import_uploading_copied
@@ -703,32 +717,87 @@ class FilesViewModel(
     }
 
     /**
-     * Compress to zip (§3.4): only files with a local copy can be
-     * zipped; the rest are named in a message, never silently dropped.
-     * The archive itself uploads through the ordinary import path, so
-     * it queues in the operation centre like any other upload.
+     * Compress to zip (field test A19): files without a local copy
+     * are fetched first through the ordinary download queue — the
+     * old behaviour refused outright ("Download them first") and
+     * Download was buried in a submenu. Every stage says what it is
+     * doing: fetching (with ready counts), compressing, done/failed.
+     * The archive uploads through the ordinary import path.
      */
     fun compressSelectedToZip() {
         val ids = selection.value.toList()
         if (ids.isEmpty()) return
         clearSelection()
         importScope.launch {
-            val files = fileRepository.getFiles(ids)
-            val local = files.filter { it.localPath != null && File(it.localPath!!).isFile }
+            var files = fileRepository.getFiles(ids)
+            fun ready(list: List<DriveFile>) =
+                list.filter { it.localPath != null && File(it.localPath!!).isFile }
+            var local = ready(files)
             val missing = files - local.toSet()
+            if (missing.isNotEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_compress_fetching, missing.size)
+                )
+                var queued = 0
+                for (file in missing) {
+                    if (transferRepository.enqueueDownload(file.id, priority = 10)
+                        is AppResult.Success
+                    ) queued++
+                }
+                // Wait for the fetches, announcing each file that
+                // lands. A fetch that ends without a local copy
+                // (failed/cancelled) stops the wait for that file —
+                // one bad file never wedges the compress.
+                var announced = local.size
+                val deadline = System.currentTimeMillis() + COMPRESS_FETCH_TIMEOUT_MS
+                while (System.currentTimeMillis() < deadline) {
+                    files = fileRepository.getFiles(ids)
+                    local = ready(files)
+                    if (local.size > announced) {
+                        announced = local.size
+                        _messages.tryEmit(
+                            UiText.Resource(
+                                Res.string.files_compress_fetch_progress,
+                                local.size, files.size
+                            )
+                        )
+                    }
+                    if (local.size == files.size) break
+                    val stillFetching = (files - local.toSet()).any { file ->
+                        transferRepository.observeActiveForFile(file.id).first() != null
+                    }
+                    if (!stillFetching) break
+                    delay(1_000)
+                }
+                files = fileRepository.getFiles(ids)
+                local = ready(files)
+            }
+            val leftOut = files - local.toSet()
             if (local.isEmpty()) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_compress_none_local))
+                _messages.tryEmit(UiText.Resource(Res.string.files_compress_failed))
+                if (leftOut.isNotEmpty()) {
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_compress_left_out,
+                            leftOut.size,
+                            leftOut.joinToString(", ") { it.name }
+                        )
+                    )
+                }
                 return@launch
             }
-            if (missing.isNotEmpty()) {
+            if (leftOut.isNotEmpty()) {
                 _messages.tryEmit(
                     UiText.Resource(
                         Res.string.files_compress_left_out,
-                        missing.size,
-                        missing.joinToString(", ") { it.name }
+                        leftOut.size,
+                        leftOut.joinToString(", ") { it.name }
                     )
                 )
             }
+            _messages.tryEmit(
+                UiText.Resource(Res.string.files_compress_working, local.size)
+            )
             val archiveName = if (local.size == 1) {
                 "${local.first().name.substringBeforeLast('.', local.first().name)}.zip"
             } else {
@@ -737,10 +806,9 @@ class FilesViewModel(
             val target = File(storagePaths.cacheDir, "compress-${System.currentTimeMillis()}")
                 .apply { mkdirs() }
                 .resolve(archiveName)
-            val failures = ZipCompressor.zip(
-                local.map { File(it.localPath!!) to it.name },
-                target
-            )
+            val failures = withContext(Dispatchers.IO) {
+                ZipCompressor.zip(local.map { File(it.localPath!!) to it.name }, target)
+            }
             if (failures.isNotEmpty()) {
                 _messages.tryEmit(
                     UiText.Resource(
@@ -751,11 +819,15 @@ class FilesViewModel(
                 )
             }
             if (target.isFile && target.length() > 0) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_compress_done, archiveName)
+                )
                 importAndUpload(listOf(target.absolutePath))
+            } else {
+                _messages.tryEmit(UiText.Resource(Res.string.files_compress_failed))
             }
         }
     }
-
 
     /** The t.me message link for the single selected file, or null when it has none. */
     suspend fun linkForSelection(): String? {
@@ -824,18 +896,36 @@ class FilesViewModel(
     val shelfFiles: StateFlow<List<DriveFile>> = shelfRepository.observeShelf()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Two-way door: adding files already all on the shelf removes them. */
     fun addSelectedToShelf() {
         val ids = selection.value.toList()
         if (ids.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            shelfRepository.add(ids)
-            _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+            val onShelf = shelfRepository.fileIds().toSet()
+            if (ids.all { it in onShelf }) {
+                shelfRepository.remove(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.shelf_removed))
+            } else {
+                shelfRepository.add(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+            }
+        }
+    }
+
+    fun removeFromShelf(ids: List<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            shelfRepository.remove(ids)
+            _messages.tryEmit(UiText.Resource(Res.string.shelf_removed))
         }
     }
 
     fun clearShelf() {
-        viewModelScope.launch { shelfRepository.clear() }
+        viewModelScope.launch {
+            shelfRepository.clear()
+            _messages.tryEmit(UiText.Resource(Res.string.shelf_cleared))
+        }
     }
 
     fun moveShelfTo(targetFolderId: String?) {
@@ -973,30 +1063,47 @@ class FilesViewModel(
     fun favoriteSelected(favorite: Boolean) {
         val ids = selection.value.toList()
         val folderIds = folderSelection.value.toList()
+        val total = ids.size + folderIds.size
+        if (total == 0) return
         clearSelection()
         viewModelScope.launch {
             if (ids.isNotEmpty()) fileRepository.setFilesFavorite(ids, favorite)
             folderIds.forEach { fileRepository.setFolderFavorite(it, favorite) }
+            // Every action says what it did (field test A18: adding
+            // a favorite showed nothing at all).
+            _messages.tryEmit(
+                UiText.Resource(
+                    if (favorite) Res.string.files_favorite_added
+                    else Res.string.files_favorite_removed,
+                    total
+                )
+            )
         }
     }
 
     fun hideSelected(hidden: Boolean) {
         val ids = selection.value.toList()
         val folderIds = folderSelection.value.toList()
+        val total = ids.size + folderIds.size
+        if (total == 0) return
         clearSelection()
         viewModelScope.launch {
             if (ids.isNotEmpty()) fileRepository.setFilesHidden(ids, hidden)
             folderIds.forEach { fileRepository.setFolderHidden(it, hidden) }
+            _messages.tryEmit(UiText.Resource(Res.string.files_hidden_done, total))
         }
     }
 
     fun archiveSelected(archived: Boolean) {
         val ids = selection.value.toList()
         val folderIds = folderSelection.value.toList()
+        val total = ids.size + folderIds.size
+        if (total == 0) return
         clearSelection()
         viewModelScope.launch {
             if (ids.isNotEmpty()) fileRepository.setFilesArchived(ids, archived)
             folderIds.forEach { fileRepository.setFolderArchived(it, archived) }
+            _messages.tryEmit(UiText.Resource(Res.string.files_archived_done, total))
         }
     }
 
@@ -1760,27 +1867,43 @@ class FilesViewModel(
         clearSelection()
         viewModelScope.launch {
             val files = fileRepository.getFiles(ids)
-            val paths = files.mapNotNull { it.localPath }
-            if (paths.isEmpty()) {
-                // Nothing on this PC to hand over: share the Telegram
-                // link(s) instead of refusing (real share, #77).
-                val links = files.mapNotNull { file ->
-                    TelegramMessageLink.of(file.chatId, file.messageId)
-                }
-                if (links.isNotEmpty()) {
-                    _shareRequests.tryEmit(
-                        ShareRequest(paths = emptyList(), mimeType = "text/plain", text = links.joinToString("\n"))
-                    )
-                    _messages.tryEmit(UiText.Resource(Res.string.files_share_link_copied))
-                } else {
+            val plan = planShare(files)
+            when {
+                plan.isEmpty ->
                     _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+
+                plan.localPaths.isNotEmpty() -> {
+                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_copied_count, plan.localPaths.size
+                        )
+                    )
+                    // The clipboard holds files OR text, not both:
+                    // files win, link-only files count as partial.
                 }
-                return@launch
+
+                else -> {
+                    _shareRequests.tryEmit(
+                        ShareRequest(
+                            paths = emptyList(),
+                            mimeType = "text/plain",
+                            text = plan.links.joinToString("\n")
+                        )
+                    )
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_links_copied, plan.links.size
+                        )
+                    )
+                }
             }
-            val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
-            _shareRequests.tryEmit(ShareRequest(paths, mimeType))
-            if (paths.size < files.size) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+            val partial = plan.leftOutNames.size +
+                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
+            if (partial > 0 && !plan.isEmpty) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_share_partial, partial)
+                )
             }
         }
     }
@@ -1857,5 +1980,6 @@ class FilesViewModel(
         private const val MAX_BREADCRUMB_DEPTH = 64
         private const val SCROLL_PERSIST_DEBOUNCE_MS = 600L
         private const val MAX_NAMED_IMPORT_FAILURES = 3
+        private const val COMPRESS_FETCH_TIMEOUT_MS = 30 * 60_000L
     }
 }

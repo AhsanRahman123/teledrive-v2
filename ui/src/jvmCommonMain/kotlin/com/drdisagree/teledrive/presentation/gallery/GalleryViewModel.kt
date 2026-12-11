@@ -16,6 +16,16 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_share_partial
+import com.drdisagree.teledrive.resources.files_share_links_copied
+import com.drdisagree.teledrive.resources.files_share_copied_count
+import com.drdisagree.teledrive.resources.shelf_removed
+import com.drdisagree.teledrive.resources.files_shelf_added
+import com.drdisagree.teledrive.resources.files_archived_done
+import com.drdisagree.teledrive.resources.files_hidden_done
+import com.drdisagree.teledrive.resources.files_favorite_removed
+import com.drdisagree.teledrive.resources.files_favorite_added
+import com.drdisagree.teledrive.presentation.files.planShare
 import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.common_drive_root
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
@@ -134,7 +144,8 @@ class GalleryViewModel(
     private val syncRepository: SyncRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter,
+    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
@@ -676,14 +687,53 @@ class GalleryViewModel(
         if (ids.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val files = fileRepository.getFiles(ids)
-            val paths = files.mapNotNull { it.localPath }
-            if (files.size != ids.size || paths.size != files.size) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
-                return@launch
+            val plan = planShare(fileRepository.getFiles(ids))
+            when {
+                plan.isEmpty ->
+                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                plan.localPaths.isNotEmpty() -> {
+                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_copied_count, plan.localPaths.size
+                        )
+                    )
+                }
+                else -> {
+                    _shareRequests.tryEmit(
+                        ShareRequest(
+                            paths = emptyList(), mimeType = "text/plain",
+                            text = plan.links.joinToString("\n")
+                        )
+                    )
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_links_copied, plan.links.size
+                        )
+                    )
+                }
             }
-            val mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
-            _shareRequests.tryEmit(ShareRequest(paths, mimeType))
+            val partial = plan.leftOutNames.size +
+                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
+            if (partial > 0 && !plan.isEmpty) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_share_partial, partial))
+            }
+        }
+    }
+
+    fun shelfSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val onShelf = shelfRepository.fileIds().toSet()
+            if (ids.all { it in onShelf }) {
+                shelfRepository.remove(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.shelf_removed))
+            } else {
+                shelfRepository.add(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+            }
         }
     }
 
@@ -847,7 +897,20 @@ class GalleryViewModel(
         val ids = selection.value.toList()
         clearSelection()
         viewModelScope.launch {
-            ids.forEach { transferRepository.enqueueDownload(it).reportFailure() }
+            var queued = 0
+            ids.forEach {
+                val result = transferRepository.enqueueDownload(it)
+                if (result is com.drdisagree.teledrive.core.common.AppResult.Success) {
+                    queued++
+                } else {
+                    result.reportFailure()
+                }
+            }
+            if (queued > 0) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_queued_for_download, queued)
+                )
+            }
         }
     }
 
@@ -883,8 +946,18 @@ class GalleryViewModel(
 
     fun favoriteSelected(favorite: Boolean) {
         val ids = selection.value.toList()
+        if (ids.isEmpty()) return
         clearSelection()
-        viewModelScope.launch { fileRepository.setFilesFavorite(ids, favorite) }
+        viewModelScope.launch {
+            fileRepository.setFilesFavorite(ids, favorite)
+            _messages.tryEmit(
+                UiText.Resource(
+                    if (favorite) Res.string.files_favorite_added
+                    else Res.string.files_favorite_removed,
+                    ids.size
+                )
+            )
+        }
     }
 
     fun setSelectedAvailableOffline(available: Boolean) {
@@ -901,13 +974,19 @@ class GalleryViewModel(
     fun hideSelected(hidden: Boolean) {
         val ids = selection.value.toList()
         clearSelection()
-        viewModelScope.launch { fileRepository.setFilesHidden(ids, hidden) }
+        viewModelScope.launch {
+            fileRepository.setFilesHidden(ids, hidden)
+            _messages.tryEmit(UiText.Resource(Res.string.files_hidden_done, ids.size))
+        }
     }
 
     fun archiveSelected(archived: Boolean) {
         val ids = selection.value.toList()
         clearSelection()
-        viewModelScope.launch { fileRepository.setFilesArchived(ids, archived) }
+        viewModelScope.launch {
+            fileRepository.setFilesArchived(ids, archived)
+            _messages.tryEmit(UiText.Resource(Res.string.files_archived_done, ids.size))
+        }
     }
 
     companion object {

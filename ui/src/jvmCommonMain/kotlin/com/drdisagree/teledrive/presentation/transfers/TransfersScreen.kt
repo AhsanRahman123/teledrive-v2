@@ -114,6 +114,8 @@ import com.drdisagree.teledrive.resources.common_pause
 import com.drdisagree.teledrive.resources.common_resume
 import com.drdisagree.teledrive.resources.common_retry
 import com.drdisagree.teledrive.resources.transfer_stage_joining
+import com.drdisagree.teledrive.resources.transfer_stage_retrying
+import com.drdisagree.teledrive.resources.transfer_stage_preparing
 import com.drdisagree.teledrive.resources.transfer_stage_sealing
 import com.drdisagree.teledrive.resources.transfer_stage_verifying
 import com.drdisagree.teledrive.resources.transfer_type_backup
@@ -1246,6 +1248,8 @@ private const val SPEED_STALE_AFTER_MS = 5_000L
 @Composable
 private fun stageLabel(stage: TransferStage): String = stringResource(
     when (stage) {
+        TransferStage.PREPARING -> Res.string.transfer_stage_preparing
+        TransferStage.RETRYING -> Res.string.transfer_stage_retrying
         TransferStage.SEALING -> Res.string.transfer_stage_sealing
         TransferStage.JOINING -> Res.string.transfer_stage_joining
         TransferStage.VERIFYING -> Res.string.transfer_stage_verifying
@@ -1268,6 +1272,12 @@ private fun transferStateLabel(transfer: TransferTask, speedClock: Long): String
         when {
             transfer.state == TransferState.QUEUED -> Res.string.transfers_state_queued
             transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.RETRYING ->
+                Res.string.transfer_stage_retrying
+            transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.PREPARING ->
+                Res.string.transfer_stage_preparing
+            transfer.state == TransferState.RUNNING &&
                     transfer.stage == null &&
                     speedClock - transfer.updatedAt > SPEED_STALE_AFTER_MS ->
                 Res.string.transfers_no_recent_progress
@@ -1284,6 +1294,8 @@ private fun transferRate(transfer: TransferTask): String {
     val stage = transfer.stage
     if (stage != null) return stageLabel(stage)
     if (transfer.state != TransferState.RUNNING || transfer.speedBytesPerSecond <= 0) return ""
+    // A stale speed next to "No recent progress" is a lie (honest progress).
+    if (System.currentTimeMillis() - transfer.updatedAt > SPEED_STALE_AFTER_MS) return ""
     val speed = Formatters.speed(transfer.speedBytesPerSecond)
     val eta = transfer.etaSeconds?.let { Formatters.eta(it) } ?: return speed
     return "$speed · $eta"

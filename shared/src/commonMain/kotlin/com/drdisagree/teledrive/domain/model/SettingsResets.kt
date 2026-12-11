@@ -75,6 +75,12 @@ object SettingsResets {
 
             ResettableSettingsPage.ADVANCED -> prefs.copy(
                 showTransferWidget = defaults.showTransferWidget,
+                // Reset must bring the widget back visibly: style,
+                // colour and parked position return to defaults too,
+                // not just the on/off switch (field test B9).
+                transferWidgetStyle = defaults.transferWidgetStyle,
+                transferWidgetColor = defaults.transferWidgetColor,
+                transferWidgetPosition = defaults.transferWidgetPosition,
                 transferConcurrency = defaults.transferConcurrency,
                 uploadConcurrency = defaults.uploadConcurrency,
                 downloadConcurrency = defaults.downloadConcurrency,

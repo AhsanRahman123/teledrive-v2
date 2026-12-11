@@ -26,6 +26,17 @@ import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
 import com.drdisagree.teledrive.resources.files_copied_to_clipboard
+import com.drdisagree.teledrive.resources.files_queued_for_download
+import com.drdisagree.teledrive.resources.files_share_needs_local
+import com.drdisagree.teledrive.resources.files_share_partial
+import com.drdisagree.teledrive.resources.files_share_links_copied
+import com.drdisagree.teledrive.resources.files_share_copied_count
+import com.drdisagree.teledrive.resources.shelf_removed
+import com.drdisagree.teledrive.resources.files_shelf_added
+import com.drdisagree.teledrive.resources.files_favorite_removed
+import com.drdisagree.teledrive.resources.files_favorite_added
+import com.drdisagree.teledrive.presentation.files.planShare
+import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.resources.files_link_copied
 import com.drdisagree.teledrive.resources.files_link_unavailable
 import com.drdisagree.teledrive.presentation.files.TrashUndoHistory
@@ -56,11 +67,15 @@ class CollectionViewModel(
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
+
+    private val _shareRequests = MutableSharedFlow<ShareRequest>(extraBufferCapacity = 2)
+    val shareRequests = _shareRequests.asSharedFlow()
 
     val type: CollectionType = runCatching {
         CollectionType.valueOf(savedStateHandle.toRoute<Route.Collection>().type)
@@ -363,6 +378,11 @@ class CollectionViewModel(
                 CollectionType.FAVORITES -> {
                     if (ids.isNotEmpty()) fileRepository.setFilesFavorite(ids, false)
                     folderIds.forEach { fileRepository.setFolderFavorite(it, false) }
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_favorite_removed, ids.size + folderIds.size
+                        )
+                    )
                 }
 
                 CollectionType.AVAILABLE_OFFLINE ->
@@ -393,7 +413,97 @@ class CollectionViewModel(
         viewModelScope.launch {
             val ids = (fileIds + folderIds.flatMap { fileRepository.fileIdsInTree(it) })
                 .distinct()
-            ids.forEach { transferRepository.enqueueDownload(it) }
+            var queued = 0
+            ids.forEach {
+                if (transferRepository.enqueueDownload(it)
+                    is com.drdisagree.teledrive.core.common.AppResult.Success
+                ) queued++
+            }
+            if (queued > 0) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_queued_for_download, queued)
+                )
+            }
+        }
+    }
+
+    /** Share works here too (two videos in Videos did nothing). */
+    fun shareSelected() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val plan = planShare(fileRepository.getFiles(ids))
+            when {
+                plan.isEmpty ->
+                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+                plan.localPaths.isNotEmpty() -> {
+                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_copied_count, plan.localPaths.size
+                        )
+                    )
+                }
+                else -> {
+                    _shareRequests.tryEmit(
+                        ShareRequest(
+                            paths = emptyList(),
+                            mimeType = "text/plain",
+                            text = plan.links.joinToString("\n")
+                        )
+                    )
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_links_copied, plan.links.size
+                        )
+                    )
+                }
+            }
+            val partial = plan.leftOutNames.size +
+                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
+            if (partial > 0 && !plan.isEmpty) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_share_partial, partial)
+                )
+            }
+        }
+    }
+
+    /** Favorite toggle with feedback, same as Files (A18). */
+    fun favoriteSelected(favorite: Boolean) {
+        val ids = _selection.value.toList()
+        val folderIds = _folderSelection.value.toList()
+        val total = ids.size + folderIds.size
+        if (total == 0) return
+        clearSelection()
+        viewModelScope.launch {
+            if (ids.isNotEmpty()) fileRepository.setFilesFavorite(ids, favorite)
+            folderIds.forEach { fileRepository.setFolderFavorite(it, favorite) }
+            _messages.tryEmit(
+                UiText.Resource(
+                    if (favorite) Res.string.files_favorite_added
+                    else Res.string.files_favorite_removed,
+                    total
+                )
+            )
+        }
+    }
+
+    /** Shelf toggle, same two-way door as Files. */
+    fun shelfSelected() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val onShelf = shelfRepository.fileIds().toSet()
+            if (ids.all { it in onShelf }) {
+                shelfRepository.remove(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.shelf_removed))
+            } else {
+                shelfRepository.add(ids)
+                _messages.tryEmit(UiText.Resource(Res.string.files_shelf_added, ids.size))
+            }
         }
     }
 

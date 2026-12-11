@@ -71,14 +71,26 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     var pendingSinglePick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
     var pendingMultiPick by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
     var pendingFolderPick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
+    // A new pick request while one is open answers the old caller
+    // with Canceled instead of silently replacing its callback
+    // (that caller waited forever and its surface looked dead).
     val inAppFilePicker = remember {
-        FilePicker { onPicked -> pendingSinglePick = onPicked }
+        FilePicker { onPicked ->
+            pendingSinglePick?.invoke(PickResult.Canceled)
+            pendingSinglePick = onPicked
+        }
     }
     val inAppMultiFilePicker = remember {
-        MultiFilePicker { onPicked -> pendingMultiPick = onPicked }
+        MultiFilePicker { onPicked ->
+            pendingMultiPick?.invoke(emptyList())
+            pendingMultiPick = onPicked
+        }
     }
     val inAppFolderPicker = remember {
-        FolderPicker { onPicked -> pendingFolderPick = onPicked }
+        FolderPicker { onPicked ->
+            pendingFolderPick?.invoke(PickResult.Canceled)
+            pendingFolderPick = onPicked
+        }
     }
     val urlOpener = remember {
         UrlOpener { url ->
@@ -196,9 +208,9 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         LocalPlatformScreens provides DesktopPlatformScreens,
         LocalFileRevealer provides fileRevealer,
         LocalFileOpener provides fileOpener,
-        LocalPlatformCapabilities provides capabilities,
-        content = content
-    )
+        LocalPlatformCapabilities provides capabilities
+    ) {
+        content()
 
     pendingSinglePick?.let { onPicked ->
         DesktopUploadPickerDialog(
@@ -252,6 +264,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
                 onPicked(PickResult.Canceled)
             }
         )
+    }
     }
 }
 

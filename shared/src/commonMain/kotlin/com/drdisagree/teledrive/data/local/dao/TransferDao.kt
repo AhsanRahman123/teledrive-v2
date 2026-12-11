@@ -130,11 +130,23 @@ interface TransferDao {
     @Query("UPDATE transfers SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)
 
-    @Query("UPDATE transfers SET stage = :stage, updatedAt = :updatedAt WHERE id = :id")
+    @Query(
+        """UPDATE transfers SET stage = :stage, speedBytesPerSecond = 0,
+           updatedAt = :updatedAt WHERE id = :id"""
+    )
     suspend fun setStage(id: String, stage: TransferStage?, updatedAt: Long)
+
+    /** Retry wait: reason + countdown on the row, only while still running. */
+    @Query(
+        """UPDATE transfers SET stage = 'RETRYING', errorMessage = :error,
+           speedBytesPerSecond = 0, updatedAt = :updatedAt
+           WHERE id = :id AND state = 'RUNNING'"""
+    )
+    suspend fun setRetryWait(id: String, error: String, updatedAt: Long): Int
 
     @Query(
         """UPDATE transfers SET transferredBytes = :transferred, speedBytesPerSecond = :speed,
+           stage = NULL, errorMessage = NULL,
            updatedAt = :updatedAt WHERE id = :id"""
     )
     suspend fun updateProgress(id: String, transferred: Long, speed: Long, updatedAt: Long)
@@ -162,7 +174,8 @@ interface TransferDao {
 
     /** Terminal failure, only while the row is still the running one. */
     @Query(
-        """UPDATE transfers SET state = :state, errorMessage = :error, updatedAt = :updatedAt
+        """UPDATE transfers SET state = :state, errorMessage = :error, stage = NULL,
+           speedBytesPerSecond = 0, updatedAt = :updatedAt
            WHERE id = :id AND state = 'RUNNING'"""
     )
     suspend fun setFailedIfRunning(
@@ -181,13 +194,15 @@ interface TransferDao {
     suspend fun requeueIfSettled(id: String, updatedAt: Long): Int
 
     @Query(
-        """UPDATE transfers SET state = :state, errorMessage = :error, updatedAt = :updatedAt
+        """UPDATE transfers SET state = :state, errorMessage = :error, stage = NULL,
+           speedBytesPerSecond = 0, updatedAt = :updatedAt
            WHERE id = :id"""
     )
     suspend fun setFailed(id: String, state: TransferState, error: String?, updatedAt: Long)
 
     @Query(
         """UPDATE transfers SET state = :completed, transferredBytes = sizeBytes,
+           stage = NULL, errorMessage = NULL, speedBytesPerSecond = 0,
            completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id"""
     )
     suspend fun setCompleted(

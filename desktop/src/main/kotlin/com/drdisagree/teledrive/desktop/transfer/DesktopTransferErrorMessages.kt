@@ -19,6 +19,7 @@ import com.drdisagree.teledrive.desktop.resources.transfer_error_save_failed
 import com.drdisagree.teledrive.desktop.resources.transfer_error_upload_ended
 import com.drdisagree.teledrive.desktop.resources.transfer_error_upload_stalled
 import com.drdisagree.teledrive.desktop.resources.transfer_error_verify_failed
+import com.drdisagree.teledrive.desktop.resources.transfer_error_retrying
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -59,6 +60,15 @@ class DesktopTransferErrorMessages : TransferErrorMessages {
 
     override fun cacheFull(neededBytes: Long): String = runBlocking {
         getString(Res.string.transfer_error_cache_full, Formatters.bytes(neededBytes))
+    }
+
+    override fun retrying(
+        reason: String,
+        attempt: Int,
+        maxRetries: Int,
+        seconds: Long
+    ): String = runBlocking {
+        getString(Res.string.transfer_error_retrying, reason, attempt, maxRetries, seconds)
     }
 
     private fun resource(resource: StringResource) = lazy {

@@ -330,7 +330,10 @@ internal fun DesktopUploadPickerDialog(
     suspend fun loadEntries(dir: File): List<File> = withContext(Dispatchers.IO) {
         dir.listFiles()
             ?.filter { showHidden || (!it.isHidden && !it.name.startsWith(".")) }
-            ?.filter { mode == DesktopPickerMode.FILES || it.isDirectory }
+            // Files stay visible in folder mode too (dimmed, not
+            // pickable): a folder picker that hides every file
+            // gives no sense of where you are (Arke/RustDesk show
+            // both). Upload mode ticks files AND folders together.
             .orEmpty()
     }
 
@@ -761,9 +764,9 @@ internal fun DesktopUploadPickerDialog(
                                 Key.MoveEnd -> { moveFocus(visible.size); true }
                                 Key.Enter, Key.NumPadEnter -> { activateFocused(); true }
                                 Key.Spacebar -> {
-                                    visible.getOrNull(focusedIndex)
-                                        ?.takeIf { it.isFile }
-                                        ?.let { toggle(it) }
+                                    if (mode == DesktopPickerMode.FILES) {
+                                        visible.getOrNull(focusedIndex)?.let { toggle(it) }
+                                    }
                                     true
                                 }
 
@@ -840,8 +843,7 @@ internal fun DesktopUploadPickerDialog(
                                         }
                                         val painted = range.mapNotNull {
                                             visible.getOrNull(it)
-                                        }.filter { it.isFile }
-                                            .map { it.absolutePath }
+                                        }.map { it.absolutePath }
                                         selected = selected + painted
                                     }
                                 }
@@ -883,7 +885,11 @@ internal fun DesktopUploadPickerDialog(
                                         )
                                         .clickable {
                                             focusedIndex = index
-                                            if (file.isDirectory) openDir(file) else toggle(file)
+                                            when {
+                                                file.isDirectory -> openDir(file)
+                                                mode == DesktopPickerMode.FILES -> toggle(file)
+                                                else -> Unit
+                                            }
                                         }
                                         .padding(8.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
@@ -900,7 +906,9 @@ internal fun DesktopUploadPickerDialog(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (file.isFile && mode == DesktopPickerMode.FILES) {
+                                    if (mode == DesktopPickerMode.FILES &&
+                                        (file.isFile || multiSelect)
+                                    ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
                                             onCheckedChange = { toggle(file) }
@@ -932,12 +940,20 @@ internal fun DesktopUploadPickerDialog(
                                         )
                                         .clickable {
                                             focusedIndex = index
-                                            if (file.isDirectory) openDir(file) else toggle(file)
+                                            when {
+                                                file.isDirectory -> openDir(file)
+                                                mode == DesktopPickerMode.FILES -> toggle(file)
+                                                // Folder mode: files are shown
+                                                // for orientation, not pickable.
+                                                else -> Unit
+                                            }
                                         }
                                         .padding(horizontal = 4.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (file.isFile && mode == DesktopPickerMode.FILES) {
+                                    if (mode == DesktopPickerMode.FILES &&
+                                        (file.isFile || multiSelect)
+                                    ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
                                             onCheckedChange = { toggle(file) }
@@ -953,6 +969,13 @@ internal fun DesktopUploadPickerDialog(
                                         Text(
                                             text = file.name,
                                             style = MaterialTheme.typography.bodyMedium,
+                                            color = if (mode == DesktopPickerMode.FOLDER &&
+                                                file.isFile
+                                            ) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

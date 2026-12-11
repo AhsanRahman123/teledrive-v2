@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -136,11 +142,14 @@ class RubberBandLogicTest {
     }
 
     @Test
-    fun `move zone is icon-name side, rest of row and tile edges band`() {
+    fun `left side of row bands, row body moves, trailing space bands`() {
+        // Arke (2026-12-12): band starts from the left side of the
+        // rows; dragging the row body still moves the file.
         val row = Size(1000f, 56f)
-        assertTrue(isRowMoveZone(Offset(40f, 28f), row))
+        assertFalse(isRowMoveZone(Offset(10f, 28f), row))
+        assertFalse(isRowMoveZone(Offset(100f, 28f), row))
         assertTrue(isRowMoveZone(Offset(300f, 28f), row))
-        assertFalse(isRowMoveZone(Offset(600f, 28f), row))
+        assertTrue(isRowMoveZone(Offset(600f, 28f), row))
         assertFalse(isRowMoveZone(Offset(990f, 28f), row))
         val tile = Size(200f, 200f)
         assertTrue(isTileMoveZone(Offset(100f, 60f), tile))
@@ -344,5 +353,82 @@ class RubberBandPointerTest {
         rule.onNodeWithTag("grid").performKeyInput { keyUp(Key.CtrlLeft) }
         rule.waitForIdle()
         assertEquals(emptySet<Int>(), selected)
+    }
+
+    @Test
+    fun `left side start bands across rows, body drag moves instead`() {
+        var selected by mutableStateOf<Set<Int>>(emptySet())
+        var base: Set<Int> = emptySet()
+        var mode = BandSelectMode.REPLACE
+        var moveDrags = 0
+        rule.setContent {
+            val listState = rememberLazyListState()
+            val dragState = remember { ItemDragState() }
+            val band = rememberDragSelect(
+                listState = listState,
+                onStart = {},
+                onRange = {},
+                onEnd = {},
+                selectionMode = selected.isNotEmpty(),
+                itemDragEnabled = true,
+                onBandStart = { m -> mode = m; base = selected },
+                onBandHits = { hits ->
+                    selected = combineBandSelection(
+                        base.map { it.toString() }.toSet(),
+                        hits.map { it.toString() }.toSet(),
+                        mode
+                    ).map { it.toInt() }.toSet()
+                },
+                onBandEnd = {},
+                moveZone = { _, local, size -> isRowMoveZone(local, size) }
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.size(400.dp, 300.dp).testTag("list").then(band)
+            ) {
+                items(6) { index ->
+                    Box(
+                        Modifier.fillMaxWidth().height(50.dp)
+                            .background(if (index in selected) Color.Red else Color.Gray)
+                            .itemDragSource(
+                                state = dragState,
+                                moveZone = { local, size -> isRowMoveZone(local, size) }
+                            ) {
+                                moveDrags++
+                                DragPayload("row$index", 1, { _, _ -> }, {})
+                            }
+                            .clickable {}
+                    )
+                }
+            }
+        }
+        // Press on the LEFT side of row 0 and sweep down across
+        // rows: band selects, count grows, no move-drag starts.
+        rule.onNodeWithTag("list").performMouseInput {
+            moveTo(Offset(20f, 25f))
+            press()
+            moveTo(Offset(200f, 125f))
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(0, 1, 2), selected)
+        assertEquals(0, moveDrags)
+        // Shrink the band: rows fall out again (two-way).
+        rule.onNodeWithTag("list").performMouseInput {
+            moveTo(Offset(200f, 60f))
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(0, 1), selected)
+        rule.onNodeWithTag("list").performMouseInput { release() }
+        rule.waitForIdle()
+        // Drag from the row BODY: move-drag starts, band does not.
+        rule.onNodeWithTag("list").performMouseInput {
+            moveTo(Offset(200f, 25f))
+            press()
+            moveTo(Offset(320f, 90f))
+        }
+        rule.waitForIdle()
+        assertTrue(moveDrags > 0)
+        assertEquals(setOf(0, 1), selected)
+        rule.onNodeWithTag("list").performMouseInput { release() }
     }
 }

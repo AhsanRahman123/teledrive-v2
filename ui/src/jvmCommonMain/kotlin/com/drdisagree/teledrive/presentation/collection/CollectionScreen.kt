@@ -125,6 +125,15 @@ import com.drdisagree.teledrive.resources.collection_remove_from
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.preview_share_chooser_title
+import com.drdisagree.teledrive.resources.files_add_to_shelf
+import com.drdisagree.teledrive.resources.common_add_favorites
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Share
 import com.drdisagree.teledrive.resources.files_copy_link
 import kotlinx.coroutines.launch
 import com.drdisagree.teledrive.resources.common_select
@@ -177,6 +186,17 @@ fun CollectionScreen(
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
+    val fileSharer = LocalFileSharer.current
+    val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
+    LaunchedEffect(Unit) {
+        viewModel.shareRequests.collect { request ->
+            if (request.text != null) {
+                clipboardManager.setText(AnnotatedString(request.text))
+            } else {
+                fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
+            }
+        }
+    }
     // Window-level Ctrl+A (see WindowSelectAllRegistry); this surface
     // has no text field in its main window.
     val selectAllRegistration = RegisterWindowSelectAll(
@@ -247,12 +267,36 @@ fun CollectionScreen(
                             }
                         )
                     }
+                    if (selection.isNotEmpty()) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_share),
+                                icon = Icons.Filled.Share
+                            ) { viewModel.shareSelected() }
+                        )
+                    }
                     add(
                         MenuAction(
                             label = stringResource(Res.string.common_download),
                             icon = Icons.Filled.Download
                         ) { viewModel.downloadSelected() }
                     )
+                    if (viewModel.type != CollectionType.FAVORITES) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.common_add_favorites),
+                                icon = Icons.Filled.Star
+                            ) { viewModel.favoriteSelected(true) }
+                        )
+                    }
+                    if (selection.isNotEmpty()) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.files_add_to_shelf),
+                                icon = Icons.Filled.BookmarkAdd
+                            ) { viewModel.shelfSelected() }
+                        )
+                    }
                     if (viewModel.type.category == null) {
                         add(
                             MenuAction(

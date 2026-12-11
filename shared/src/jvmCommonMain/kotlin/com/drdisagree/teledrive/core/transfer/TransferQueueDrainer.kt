@@ -33,7 +33,8 @@ class TransferQueueDrainer(
     private val settingsRepository: SettingsRepository,
     private val networkMonitor: NetworkMonitor,
     private val powerMonitor: PowerMonitor,
-    private val backupResumeScheduler: BackupResumeScheduler
+    private val backupResumeScheduler: BackupResumeScheduler,
+    private val messages: TransferErrorMessages? = null
 ) {
 
     private val claimLock = Mutex()
@@ -265,7 +266,26 @@ class TransferQueueDrainer(
                     }
                     val backoffSeconds = outcome.retryAfterSeconds
                         ?: (BASE_BACKOFF_SECONDS shl (attempt - 1)).coerceAtMost(MAX_BACKOFF_SECONDS)
-                    delay((backoffSeconds * 1000L).milliseconds)
+                    // Say why it stopped and when it retries on its
+                    // own, counting down on the row (field test B2:
+                    // "No recent progress" with no reason, minutes
+                    // of silence). One bad upload waits here in its
+                    // own slot; other slots keep moving.
+                    var remaining = backoffSeconds.toLong()
+                    while (remaining > 0) {
+                        val reason = messages?.retrying(
+                            outcome.message, attempt, maxRetries, remaining
+                        ) ?: "${outcome.message} — retry $attempt of " +
+                            "$maxRetries in $remaining s"
+                        val stillRunning = withContext(NonCancellable) {
+                            transferDao.setRetryWait(
+                                transferId, reason, System.currentTimeMillis()
+                            )
+                        }
+                        if (stillRunning == 0) return
+                        delay(1_000.milliseconds)
+                        remaining--
+                    }
                 }
             }
         }
