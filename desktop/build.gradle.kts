@@ -1104,6 +1104,7 @@ val verifyHtmlEngineRuntime = tasks.register("verifyHtmlEngineRuntime") {
     val classifier = javafxClassifier
     val version = libs.versions.javafx.get()
     val engineModules = htmlEngineJdkModules
+    val allPackagedModules = packagedJdkModules
     doLast {
         val appParent = File(buildDirPath, "compose/binaries/main/app")
         val appRoot = listOf(
@@ -1123,15 +1124,40 @@ val verifyHtmlEngineRuntime = tasks.register("verifyHtmlEngineRuntime") {
         fun findJava(root: File): File? =
             root.walkTopDown()
                 .firstOrNull { it.isFile && it.name in javaNames && it.parentFile?.name == "bin" }
-        val javaBin = findJava(appRoot)
+        var javaBin = findJava(appRoot)
             ?: File(buildDirPath, "compose").walkTopDown()
                 .filter { it.isFile && it.name in javaNames && it.parentFile?.name == "bin" }
                 .firstOrNull()
-            ?: error(
-                "Packaged runtime java binary not found under $appRoot " +
-                    "or the compose runtime image; app image contains: " +
-                    appRoot.walkTopDown().take(40).joinToString { it.name }
+        if (javaBin == null) {
+            // jpackage strips the java launcher from the app image and
+            // Compose cleans its runtime image, so rebuild the exact
+            // packaged runtime with jlink from the same declared
+            // module list the distributable used, then run the gate
+            // on that image with the packaged jars. Same modules,
+            // same jars — a missing closure module still dies here.
+            val jdkHome = File(System.getProperty("java.home"))
+            val jlink = listOf("jlink.exe", "jlink")
+                .map { File(jdkHome, "bin/$it") }.firstOrNull { it.isFile }
+                ?: error("jlink not found under $jdkHome; cannot rebuild packaged runtime")
+            val imageDir = File(buildDirPath, "html-engine-gate-runtime")
+            imageDir.deleteRecursively()
+            val jlinkProcess = ProcessBuilder(
+                jlink.absolutePath,
+                "--add-modules", allPackagedModules.joinToString(","),
+                "--output", imageDir.absolutePath,
+                "--strip-debug", "--no-header-files", "--no-man-pages"
+            ).redirectErrorStream(true).start()
+            val jlinkOutput = jlinkProcess.inputStream.readBytes().decodeToString()
+            check(jlinkProcess.waitFor() == 0) {
+                "jlink of the packaged module list failed:\n$jlinkOutput"
+            }
+            javaBin = findJava(imageDir)
+                ?: error("jlink image has no java launcher under $imageDir")
+            logger.lifecycle(
+                "HTML gate: app image launcher stripped; rebuilt packaged " +
+                    "runtime with jlink from declared modules"
             )
+        }
         val jarsDir = listOf("app", "lib/app", "Contents/app")
             .map { File(appRoot, it) }
             .firstOrNull { dir ->
