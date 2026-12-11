@@ -322,6 +322,26 @@ class ArchiveBrowserState(
         selection = emptySet()
     }
 
+    /** Rubber-band / range selection writes the whole set at once. */
+    fun setSelection(paths: Set<String>) {
+        selection = paths
+    }
+
+    /** Entry paths in the current folder/search view, in row order. */
+    fun visibleEntryPaths(): List<String> =
+        rows().filterIsInstance<ArchiveRow.Entry>().map { it.info.path }
+
+    fun selectAllVisible() {
+        selection = visibleEntryPaths().toSet()
+    }
+
+    fun invertSelection() {
+        val visible = visibleEntryPaths().toSet()
+        selection = com.drdisagree.teledrive.presentation.components.invertSelection(
+            selection.intersect(visible), visible
+        )
+    }
+
     /** Extract [paths] (null = every file entry) into [destination] as a queued job. */
     fun extract(paths: List<String>?, destination: File, archiveLabel: String) {
         val ready = loadState as? ArchiveLoadState.Ready ?: return

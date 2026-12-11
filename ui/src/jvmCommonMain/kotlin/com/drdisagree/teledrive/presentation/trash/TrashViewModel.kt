@@ -203,13 +203,36 @@ class TrashViewModel(
         uiState.value.rows.filter { row -> row.selectable }.map { row -> row.item.id }.toSet()
     }
 
+    private var bandMode =
+        com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+
     fun startRangeSelection() {
+        startBandSelection(
+            com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+        )
+    }
+
+    fun startBandSelection(
+        mode: com.drdisagree.teledrive.presentation.components.BandSelectMode
+    ) {
         rangeBase = selection.value
+        bandMode = mode
     }
 
     fun extendRangeSelection(ids: List<String>) {
         val base = rangeBase ?: return
-        selection.update { base + ids }
+        selection.update {
+            com.drdisagree.teledrive.presentation.components.combineBandSelection(
+                base, ids.toSet(), bandMode
+            )
+        }
+    }
+
+    fun invertSelection() {
+        val all = uiState.value.rows.filter { it.selectable }.map { it.item.id }.toSet()
+        selection.update {
+            com.drdisagree.teledrive.presentation.components.invertSelection(it, all)
+        }
     }
 
     fun endRangeSelection() {

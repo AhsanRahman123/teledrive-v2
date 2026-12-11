@@ -1,0 +1,290 @@
+package com.drdisagree.teledrive.presentation.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+
+class RubberBandLogicTest {
+
+    @Test
+    fun `plain drag on empty space replaces, on item yields to item drag`() {
+        assertEquals(
+            BandSelectMode.REPLACE,
+            classifyBandStart(onItem = false, ctrl = false, shift = false,
+                selectionMode = false, itemDragEnabled = true)
+        )
+        assertNull(
+            classifyBandStart(onItem = true, ctrl = false, shift = false,
+                selectionMode = false, itemDragEnabled = true)
+        )
+        // No item-drag on the surface: plain drag from an item bands.
+        assertEquals(
+            BandSelectMode.REPLACE,
+            classifyBandStart(onItem = true, ctrl = false, shift = false,
+                selectionMode = false, itemDragEnabled = false)
+        )
+        // Selection mode (checkbox picks exist): band from an item adds,
+        // never wipes the picks; band from empty space still replaces.
+        assertEquals(
+            BandSelectMode.ADD,
+            classifyBandStart(onItem = true, ctrl = false, shift = false,
+                selectionMode = true, itemDragEnabled = false)
+        )
+        assertEquals(
+            BandSelectMode.REPLACE,
+            classifyBandStart(onItem = false, ctrl = false, shift = false,
+                selectionMode = true, itemDragEnabled = false)
+        )
+    }
+
+    @Test
+    fun `ctrl drag toggles and shift drag adds from anywhere`() {
+        assertEquals(
+            BandSelectMode.TOGGLE,
+            classifyBandStart(onItem = true, ctrl = true, shift = false,
+                selectionMode = false, itemDragEnabled = true)
+        )
+        assertEquals(
+            BandSelectMode.ADD,
+            classifyBandStart(onItem = false, ctrl = false, shift = true,
+                selectionMode = false, itemDragEnabled = true)
+        )
+        // Shift starting on an item still belongs to item-drag.
+        assertNull(
+            classifyBandStart(onItem = true, ctrl = false, shift = true,
+                selectionMode = false, itemDragEnabled = true)
+        )
+    }
+
+    @Test
+    fun `combine is two-way - retreat restores the snapshot`() {
+        val base = setOf("a", "c")
+        assertEquals(setOf("b"), combineBandSelection(base, setOf("b"), BandSelectMode.REPLACE))
+        assertEquals(
+            setOf("a", "b", "c"),
+            combineBandSelection(base, setOf("b"), BandSelectMode.ADD)
+        )
+        // Ctrl band over a selected item deselects it; shrinking the
+        // band back to nothing restores the snapshot exactly.
+        assertEquals(setOf("c"), combineBandSelection(base, setOf("a"), BandSelectMode.TOGGLE))
+        assertEquals(base, combineBandSelection(base, emptySet(), BandSelectMode.TOGGLE))
+        assertEquals(base, combineBandSelection(base, emptySet(), BandSelectMode.ADD))
+        assertEquals(emptySet<String>(), combineBandSelection(base, emptySet(), BandSelectMode.REPLACE))
+    }
+
+    @Test
+    fun `band hits only items the rectangle actually overlaps`() {
+        val items = mapOf(
+            0 to Rect(0f, 0f, 100f, 100f),
+            1 to Rect(110f, 0f, 210f, 100f),
+            2 to Rect(0f, 110f, 100f, 210f),
+            3 to Rect(110f, 110f, 210f, 210f)
+        )
+        // Dragged up-left: rectangle normalises either direction.
+        assertEquals(
+            setOf(0, 1, 2, 3),
+            bandHits(bandRect(Offset(150f, 150f), Offset(50f, 50f)), items)
+        )
+        // Edge-touching alone is not a hit.
+        assertEquals(setOf(0), bandHits(Rect(0f, 0f, 110f, 100f), items))
+        assertEquals(emptySet<Int>(), bandHits(Rect(101f, 101f, 109f, 109f), items))
+    }
+
+    @Test
+    fun `invert flips against the full id set`() {
+        assertEquals(
+            setOf("b", "d"),
+            invertSelection(setOf("a", "c"), setOf("a", "b", "c", "d"))
+        )
+        assertEquals(emptySet<String>(), invertSelection(setOf("a"), setOf("a")))
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+class RubberBandPointerTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Test
+    fun `mouse drag on empty space rubber-bands and retreat unselects`() {
+        var selected by mutableStateOf<Set<Int>>(emptySet())
+        var base: Set<Int> = emptySet()
+        var mode = BandSelectMode.REPLACE
+        rule.setContent {
+            val gridState = rememberLazyGridState()
+            val band = rememberDragSelect(
+                gridState = gridState,
+                onStart = {},
+                onRange = {},
+                onEnd = {},
+                selectionMode = selected.isNotEmpty(),
+                onBandStart = { m -> mode = m; base = selected },
+                onBandHits = { hits ->
+                    selected = combineBandSelection(
+                        base.map { it.toString() }.toSet(),
+                        hits.map { it.toString() }.toSet(),
+                        mode
+                    ).map { it.toInt() }.toSet()
+                },
+                onBandEnd = {}
+            )
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.size(330.dp, 330.dp).testTag("grid").then(band)
+            ) {
+                items(9) { index ->
+                    Box(
+                        Modifier.size(100.dp)
+                            .background(if (index in selected) Color.Red else Color.Gray)
+                            .clickable {}
+                    )
+                }
+            }
+        }
+        // Press in the gap below/right area is hard to hit precisely;
+        // press on empty space under the grid content is not available,
+        // so start in the 10dp gap between tiles (x=105) and drag over
+        // the first two rows, then retreat to one row.
+        rule.onNodeWithTag("grid").performMouseInput {
+            moveTo(Offset(105f, 50f))
+            press()
+            moveTo(Offset(320f, 220f))
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(1, 2, 4, 5), selected)
+        rule.onNodeWithTag("grid").performMouseInput {
+            moveTo(Offset(320f, 90f))
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(1, 2), selected)
+        rule.onNodeWithTag("grid").performMouseInput { release() }
+        rule.waitForIdle()
+        assertEquals(setOf(1, 2), selected)
+    }
+
+    @Test
+    fun `ctrl click toggles off again - two way door`() {
+        var selected by mutableStateOf<Set<Int>>(emptySet())
+        rule.setContent {
+            Box(
+                Modifier.size(100.dp).testTag("row")
+                    .selectionClick(
+                        onToggle = {
+                            selected = if (0 in selected) selected - 0 else selected + 0
+                        },
+                        onRange = {}
+                    )
+                    .clickable {}
+            )
+        }
+        // Plain click does not toggle via selectionClick.
+        rule.onNodeWithTag("row").performMouseInput {
+            moveTo(center)
+            press()
+            release()
+        }
+        rule.waitForIdle()
+        assertEquals(emptySet<Int>(), selected)
+        // Ctrl+click selects; Ctrl+click again deselects (two-way door).
+        rule.onNodeWithTag("row").performMouseInput {
+            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
+            press()
+            release()
+            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(0), selected)
+        rule.onNodeWithTag("row").performMouseInput {
+            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
+            press()
+            release()
+            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
+        }
+        rule.waitForIdle()
+        assertEquals(emptySet<Int>(), selected)
+    }
+
+    @Test
+    fun `ctrl drag toggles the band against the press snapshot`() {
+        var selected by mutableStateOf<Set<Int>>(setOf(0))
+        var base: Set<Int> = emptySet()
+        var mode = BandSelectMode.REPLACE
+        rule.setContent {
+            val gridState = rememberLazyGridState()
+            val band = rememberDragSelect(
+                gridState = gridState,
+                onStart = {},
+                onRange = {},
+                onEnd = {},
+                selectionMode = selected.isNotEmpty(),
+                onBandStart = { m -> mode = m; base = selected },
+                onBandHits = { hits ->
+                    selected = combineBandSelection(
+                        base.map { it.toString() }.toSet(),
+                        hits.map { it.toString() }.toSet(),
+                        mode
+                    ).map { it.toInt() }.toSet()
+                },
+                onBandEnd = {}
+            )
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Fixed(3),
+                modifier = Modifier.size(330.dp, 330.dp).testTag("grid").then(band)
+            ) {
+                items(9) { index ->
+                    Box(
+                        Modifier.size(100.dp)
+                            .background(if (index in selected) Color.Red else Color.Gray)
+                            .clickable {}
+                    )
+                }
+            }
+        }
+        // Ctrl+drag from tile 0 across tile 1: 0 toggles off, 1 on.
+        rule.onNodeWithTag("grid").performMouseInput {
+            moveTo(Offset(50f, 50f))
+            keyDown(androidx.compose.ui.input.key.Key.CtrlLeft)
+            press()
+            moveTo(Offset(160f, 50f))
+        }
+        rule.waitForIdle()
+        assertEquals(setOf(1), selected)
+        // Retreating to tile 0 alone drops 1 again and keeps 0 off:
+        // the band is a pure function of snapshot + rectangle.
+        rule.onNodeWithTag("grid").performMouseInput {
+            moveTo(Offset(60f, 50f))
+        }
+        rule.waitForIdle()
+        assertEquals(emptySet<Int>(), selected)
+        rule.onNodeWithTag("grid").performMouseInput {
+            release()
+            keyUp(androidx.compose.ui.input.key.Key.CtrlLeft)
+        }
+        rule.waitForIdle()
+        assertEquals(emptySet<Int>(), selected)
+    }
+}

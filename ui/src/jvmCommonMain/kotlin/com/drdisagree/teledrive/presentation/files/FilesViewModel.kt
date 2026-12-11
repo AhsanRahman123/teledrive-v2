@@ -47,7 +47,9 @@ import com.drdisagree.teledrive.presentation.common.UiText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.toUiText
 import com.drdisagree.teledrive.presentation.components.GridZoomLevel
+import com.drdisagree.teledrive.presentation.components.BandSelectMode
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
+import com.drdisagree.teledrive.presentation.components.combineBandSelection
 import com.drdisagree.teledrive.presentation.components.zoomedIn
 import com.drdisagree.teledrive.presentation.components.zoomedOut
 import com.drdisagree.teledrive.presentation.navigation.Route
@@ -471,18 +473,31 @@ class FilesViewModel(
         publishSelectionSnapshot()
     }
 
+    private var bandMode = BandSelectMode.ADD
+
     fun startRangeSelection() {
-        rangeBase = selection.value to folderSelection.value
+        startBandSelection(BandSelectMode.ADD)
         rangeSelectionActive = true
         _selectionModeEnabled.value = true
         publishSelectionSnapshot()
     }
 
+    /**
+     * Rubber-band press: snapshot only. Selection mode turns on at
+     * the first band move, so a plain click that never drags cannot
+     * flip the selection bar on under the click.
+     */
+    fun startBandSelection(mode: BandSelectMode) {
+        rangeBase = selection.value to folderSelection.value
+        bandMode = mode
+    }
+
     fun extendRangeSelection(fileIds: List<String>, folderIds: List<String>) {
         val base = rangeBase ?: return
         _allSelected.update { false }
-        selection.update { base.first + fileIds }
-        folderSelection.update { base.second + folderIds }
+        rangeSelectionActive = true
+        selection.update { combineBandSelection(base.first, fileIds.toSet(), bandMode) }
+        folderSelection.update { combineBandSelection(base.second, folderIds.toSet(), bandMode) }
         refreshSelectionMode()
     }
 

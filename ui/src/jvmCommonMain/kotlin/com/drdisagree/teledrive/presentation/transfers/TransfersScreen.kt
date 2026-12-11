@@ -53,9 +53,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +93,12 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.rememberLocalBandSelection
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.platform.LocalFileOpener
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.resources.Res
@@ -167,6 +178,7 @@ import com.drdisagree.teledrive.resources.transfers_section_paused
 import com.drdisagree.teledrive.resources.transfers_select_visible
 import com.drdisagree.teledrive.resources.transfers_show_in_folder
 import com.drdisagree.teledrive.resources.transfers_shown_selected
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.transfers_sort_largest
 import com.drdisagree.teledrive.resources.transfers_sort_name
 import com.drdisagree.teledrive.resources.transfers_sort_newest
@@ -395,6 +407,51 @@ fun TransfersScreen(
             }
         }
         val keyboard = rememberKeyboardCollection(listState) { rows.getOrNull(it) != null }
+        // Rubber band + modifier clicks, same rules as Files. Lazy
+        // indices sit one past rows indices (the toolbar item).
+        val bandSelection = rememberLocalBandSelection(selectedTransferIds) {
+            selectedTransferIds = it
+        }
+        val selectionAnchor = rememberSelectionAnchor()
+        // Reorder handles keep their drag: their bounds (in list
+        // coordinates) are yield zones for a plain band press.
+        var listRoot by remember { mutableStateOf(Offset.Zero) }
+        val handleRects = remember { mutableStateMapOf<String, Rect>() }
+        val toggleTransferAt: (Int) -> Unit = { rowIndex ->
+            rows.getOrNull(rowIndex)?.let { transfer ->
+                selectedTransferIds = if (transfer.id in selectedTransferIds) {
+                    selectedTransferIds - transfer.id
+                } else {
+                    selectedTransferIds + transfer.id
+                }
+            }
+        }
+        val dragSelect = rememberDragSelect(
+            listState = listState,
+            onStart = { bandSelection.start(
+                com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+            ) },
+            onRange = { range ->
+                bandSelection.hits(
+                    range.mapNotNull { rows.getOrNull(it - 1)?.id }.toSet()
+                )
+            },
+            onEnd = bandSelection::end,
+            selectionMode = selectedTransferIds.isNotEmpty(),
+            isItem = { index -> rows.getOrNull(index - 1) != null },
+            onBandStart = bandSelection::start,
+            onBandHits = { hits ->
+                bandSelection.hits(
+                    hits.mapNotNull { rows.getOrNull(it - 1)?.id }.toSet()
+                )
+            },
+            onBandEnd = bandSelection::end,
+            onEmptyClick = { selectedTransferIds = emptySet() },
+            yieldZones = {
+                val liveIds = rows.mapNotNull { it?.id }.toSet()
+                handleRects.filterKeys { it in liveIds }.values.toList()
+            }
+        )
         val toggleSelectVisible: () -> Unit = {
             selectedTransferIds = if (allVisibleSelected) {
                 selectedTransferIds - visibleIds
@@ -403,16 +460,42 @@ fun TransfersScreen(
             }
         }
         val shortcuts = CollectionShortcuts(
+            onToggleSelect = toggleTransferAt,
             onSelectAll = toggleSelectVisible,
             onDelete = { index ->
                 rows.getOrNull(index)
                     ?.takeIf { it !in state.completed }
                     ?.let { viewModel.cancel(it.id) }
             },
-            onBack = onBack
+            onBack = onBack,
+            onClear = if (selectedTransferIds.isNotEmpty()) {
+                { selectedTransferIds = emptySet() }
+            } else {
+                null
+            },
+            onExtendSelection = { range, reset ->
+                bandSelection.extendRange(
+                    range.mapNotNull { rows.getOrNull(it)?.id }.toSet(),
+                    reset
+                )
+            }
         )
-        val itemModifier: (TransferTask) -> Modifier = { transfer ->
-            Modifier.keyboardCollectionItem(keyboard, rows.indexOf(transfer))
+        val itemModifier: @Composable (TransferTask) -> Modifier = { transfer ->
+            val rowIndex = rows.indexOf(transfer)
+            Modifier
+                .keyboardCollectionItem(keyboard, rowIndex)
+                .selectionClick(
+                    onToggle = { selectionAnchor.toggle(rowIndex, toggleTransferAt) },
+                    onRange = {
+                        selectionAnchor.range(rowIndex, toggleTransferAt) { range ->
+                            bandSelection.extendRange(
+                                range.mapNotNull { rows.getOrNull(it)?.id }.toSet(),
+                                reset = true
+                            )
+                            bandSelection.end()
+                        }
+                    }
+                )
         }
         // Queue position (parity 207): claim order is priority then
         // age, per direction; only waiting rows carry a position.
@@ -437,7 +520,14 @@ fun TransfersScreen(
                 val directionIds = visibleActive
                     .filter { it.type.isIncoming == transfer.type.isIncoming }
                     .map { it.id }
-                Modifier.pointerInput(transfer.id, directionIds) {
+                Modifier
+                    .onGloballyPositioned { coordinates ->
+                        handleRects[transfer.id] = Rect(
+                            coordinates.positionInRoot() - listRoot,
+                            coordinates.size.toSize()
+                        )
+                    }
+                    .pointerInput(transfer.id, directionIds) {
                     detectDragGestures(
                         onDragStart = {
                             draggedTransferId = transfer.id
@@ -524,7 +614,9 @@ fun TransfersScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .keyboardCollection(keyboard, rows.size, shortcuts),
+                .onGloballyPositioned { listRoot = it.positionInRoot() }
+                .keyboardCollection(keyboard, rows.size, shortcuts)
+                .then(dragSelect),
             contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -691,6 +783,14 @@ fun TransfersScreen(
                                 enabled = selectedTransfers.any { !it.state.isTerminal }
                             ) {
                                 Text(stringResource(Res.string.common_cancel))
+                            }
+                            TextButton(onClick = {
+                                selectedTransferIds = invertSelection(
+                                    selectedTransferIds.intersect(visibleIds),
+                                    visibleIds
+                                )
+                            }) {
+                                Text(stringResource(Res.string.files_invert_selection))
                             }
                             TextButton(onClick = { selectedTransferIds = emptySet() }) {
                                 Text(stringResource(Res.string.common_clear))

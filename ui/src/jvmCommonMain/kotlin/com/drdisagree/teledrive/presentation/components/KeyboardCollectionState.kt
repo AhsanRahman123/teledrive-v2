@@ -61,6 +61,8 @@ class KeyboardCollectionState internal constructor(
     internal var containerFocused by mutableStateOf(false)
         private set
     private var itemFocusAllowed = false
+    private var extendAnchor: Int? = null
+    private var extendFocus: Int? = null
 
     internal fun requester(index: Int): FocusRequester =
         requesters.getOrPut(index) { FocusRequester() }
@@ -88,7 +90,17 @@ class KeyboardCollectionState internal constructor(
         focusOnItem = focused
         focusInItem = hasFocus
         if (hasFocus) focusedIndex = index else if (focusedIndex == index) focusedIndex = -1
-        if (hasFocus) current = index
+        if (hasFocus) {
+            // Focus landing somewhere the Shift+arrow run did not put
+            // it (a mouse click, Tab) ends the run: the next
+            // Shift+arrow anchors fresh instead of ranging from a
+            // stale anchor over a stale snapshot.
+            if (extendAnchor != null && index != extendFocus && index != extendAnchor) {
+                extendAnchor = null
+                extendFocus = null
+            }
+            current = index
+        }
     }
 
     internal fun onContainerFocusChanged(focused: Boolean, hasFocus: Boolean) {
@@ -98,7 +110,7 @@ class KeyboardCollectionState internal constructor(
 
     internal fun handle(event: KeyEvent, shortcuts: CollectionShortcuts): Boolean {
         if (event.type == KeyEventType.KeyDown && containerTabStop && containerFocused) {
-            return enterFromContainer(event)
+            return enterFromContainer(event, shortcuts)
         }
         if (event.type != KeyEventType.KeyDown || !focusInItem) return false
         restorePending = false
@@ -110,6 +122,13 @@ class KeyboardCollectionState internal constructor(
         val vertical = plain && !horizontal
         val across = plain && (horizontal || columns > 1)
         val index = current
+        if (event.isShiftPressed && !command && !alt && shortcuts.onExtendSelection != null) {
+            extendSelection(event, shortcuts)?.let { return it }
+        }
+        if (plain && event.key in MOVE_KEYS) {
+            extendAnchor = null
+            extendFocus = null
+        }
         return when {
             onItem && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> {
                 KeyboardHandoff.armed = true
@@ -132,6 +151,8 @@ class KeyboardCollectionState internal constructor(
             plain && event.key == Key.MoveEnd -> focusIndex(lastItem()).let { true }
             vertical && event.key == Key.PageDown -> page(1).let { true }
             vertical && event.key == Key.PageUp -> page(-1).let { true }
+            command && !alt && focusOnItem && event.key == Key.Spacebar ->
+                shortcuts.onToggleSelect.fire(index)
             onItem && event.key == Key.Spacebar ->
                 if (shortcuts.onPreview != null) {
                     shortcuts.onPreview.fire(index)
@@ -210,7 +231,12 @@ class KeyboardCollectionState internal constructor(
         focusNow(current)
     }
 
-    private fun enterFromContainer(event: KeyEvent): Boolean {
+    private fun enterFromContainer(event: KeyEvent, shortcuts: CollectionShortcuts): Boolean {
+        if (event.key == Key.Escape && !event.isCtrlPressed && !event.isMetaPressed &&
+            !event.isAltPressed && !event.isShiftPressed
+        ) {
+            return shortcuts.onClear.fire()
+        }
         val plain = !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed &&
                 !event.isShiftPressed
         if (!plain || event.key !in ENTER_KEYS) return false
@@ -222,6 +248,40 @@ class KeyboardCollectionState internal constructor(
                 else -> current.takeIf(isItem) ?: firstItem()
             }
         )
+        return true
+    }
+
+    /**
+     * Shift+arrow/Home/End: move focus and report the anchor..focus
+     * range. Returns null when the key is not an extension key.
+     */
+    private fun extendSelection(event: KeyEvent, shortcuts: CollectionShortcuts): Boolean? {
+        val step = when (event.key) {
+            Key.DirectionDown -> if (horizontal) 1 else columns
+            Key.DirectionUp -> if (horizontal) -1 else -columns
+            Key.DirectionRight -> 1
+            Key.DirectionLeft -> -1
+            Key.MoveHome, Key.MoveEnd -> 0
+            else -> return null
+        }
+        val target = when (event.key) {
+            Key.MoveHome -> firstItem()
+            Key.MoveEnd -> lastItem()
+            else -> {
+                var next = current + step
+                while (next in 0 until totalCount() && !isItem(next)) {
+                    next += if (step > 0) 1 else -1
+                }
+                if (next !in 0 until totalCount()) return true
+                next
+            }
+        }
+        val reset = extendAnchor == null
+        if (reset) extendAnchor = current
+        val anchor = extendAnchor ?: current
+        extendFocus = target
+        focusIndex(target)
+        shortcuts.onExtendSelection?.invoke(rangeBetween(anchor, target), reset)
         return true
     }
 
@@ -296,6 +356,16 @@ class KeyboardCollectionState internal constructor(
 
     private companion object {
         const val FOCUS_ATTEMPTS = 10
+        val MOVE_KEYS = setOf(
+            Key.DirectionDown,
+            Key.DirectionUp,
+            Key.DirectionLeft,
+            Key.DirectionRight,
+            Key.MoveHome,
+            Key.MoveEnd,
+            Key.PageDown,
+            Key.PageUp
+        )
         val ENTER_KEYS = setOf(
             Key.DirectionDown,
             Key.DirectionUp,

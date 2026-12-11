@@ -68,12 +68,17 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -115,7 +120,13 @@ import com.drdisagree.teledrive.presentation.components.FileThumbnail
 import com.drdisagree.teledrive.presentation.components.GroupedList
 import com.drdisagree.teledrive.presentation.components.PermissionWarningCard
 import com.drdisagree.teledrive.presentation.components.chartColor
-import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.SelectionCheckbox
+import com.drdisagree.teledrive.presentation.components.columnRubberBand
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.rememberListSelection
+import com.drdisagree.teledrive.presentation.components.rememberLocalBandSelection
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.platform.FileDropArea
@@ -178,6 +189,11 @@ import com.drdisagree.teledrive.resources.home_favorite_remove
 import com.drdisagree.teledrive.resources.home_favorite_removed
 import com.drdisagree.teledrive.resources.home_favorite_rename
 import com.drdisagree.teledrive.resources.home_favorite_rename_message
+import com.drdisagree.teledrive.resources.common_clear_selection
+import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.home_section_recent
 import com.drdisagree.teledrive.resources.home_section_storage
 import com.drdisagree.teledrive.resources.home_session_progress
@@ -286,6 +302,8 @@ fun HomeScreen(
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
     val homeListState = rememberLazyListState()
+    var selectedRecentIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedFavoriteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     FileDropArea(onDropped = { references -> viewModel.importDropped(references) }) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -442,14 +460,131 @@ fun HomeScreen(
                         val homeScope = rememberCoroutineScope()
                         val removedMessage = stringResource(Res.string.home_favorite_removed)
                         val undoLabel = stringResource(Res.string.files_undo_action)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val favoriteAnchor = rememberSelectionAnchor()
+                        val favoriteBand = rememberLocalBandSelection(
+                            selectedFavoriteIds
+                        ) { selectedFavoriteIds = it }
+                        val favoriteRects = remember {
+                            mutableStateMapOf<Int, Rect>()
+                        }
+                        val favoriteDensity = LocalDensity.current
+                        val toggleFavoriteAt: (Int) -> Unit = { at ->
+                            shownFavorites.getOrNull(at)?.let { folder ->
+                                selectedFavoriteIds = if (folder.id in selectedFavoriteIds) {
+                                    selectedFavoriteIds - folder.id
+                                } else {
+                                    selectedFavoriteIds + folder.id
+                                }
+                            }
+                        }
+                        if (selectedFavoriteIds.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        Res.string.common_selection_count,
+                                        selectedFavoriteIds.size
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    val removed = selectedFavoriteIds.toList()
+                                    removed.forEach(viewModel::removeFavorite)
+                                    selectedFavoriteIds = emptySet()
+                                    homeScope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = removedMessage,
+                                            actionLabel = undoLabel,
+                                            duration = SnackbarDuration.Long
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            removed.forEach(viewModel::restoreFavorite)
+                                        }
+                                    }
+                                }) {
+                                    Text(stringResource(Res.string.home_favorite_remove))
+                                }
+                                TextButton(onClick = {
+                                    selectedFavoriteIds =
+                                        shownFavorites.map { it.id }.toSet()
+                                }) {
+                                    Text(stringResource(Res.string.common_select_all))
+                                }
+                                TextButton(onClick = {
+                                    val all = shownFavorites.map { it.id }.toSet()
+                                    selectedFavoriteIds = invertSelection(
+                                        selectedFavoriteIds.intersect(all), all
+                                    )
+                                }) {
+                                    Text(stringResource(Res.string.files_invert_selection))
+                                }
+                                TextButton(onClick = { selectedFavoriteIds = emptySet() }) {
+                                    Text(stringResource(Res.string.common_clear_selection))
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.columnRubberBand(
+                                itemRects = { favoriteRects.toMap() },
+                                selectionMode = selectedFavoriteIds.isNotEmpty(),
+                                onBandStart = favoriteBand::start,
+                                onBandHits = { hits ->
+                                    favoriteBand.hits(
+                                        hits.mapNotNull {
+                                            shownFavorites.getOrNull(it)?.id
+                                        }.toSet()
+                                    )
+                                },
+                                onBandEnd = favoriteBand::end,
+                                onEmptyClick = { selectedFavoriteIds = emptySet() },
+                                // The reorder-handle strip keeps its drag.
+                                yieldStartX = with(favoriteDensity) { 34.dp.toPx() }
+                            )
+                        ) {
                             shownFavorites.forEachIndexed { index, folder ->
                                 FavoriteFolderRow(
                                     folder = folder,
                                     displayName = state.favoriteAliases[folder.id] ?: folder.name,
                                     index = index,
                                     count = shownFavorites.size,
-                                    onOpen = { onOpenFolder(folder.id) },
+                                    selected = folder.id in selectedFavoriteIds,
+                                    selectionModifier = Modifier
+                                        .onGloballyPositioned { coordinates ->
+                                            favoriteRects[index] = Rect(
+                                                coordinates.positionInParent(),
+                                                coordinates.size.toSize()
+                                            )
+                                        }
+                                        .selectionClick(
+                                        onToggle = {
+                                            favoriteAnchor.toggle(index, toggleFavoriteAt)
+                                        },
+                                        onRange = {
+                                            favoriteAnchor.range(
+                                                index, toggleFavoriteAt
+                                            ) { range ->
+                                                favoriteBand.extendRange(
+                                                    range.mapNotNull {
+                                                        shownFavorites.getOrNull(it)?.id
+                                                    }.toSet(),
+                                                    reset = true
+                                                )
+                                                favoriteBand.end()
+                                            }
+                                        }
+                                    ),
+                                    onOpen = {
+                                        if (selectedFavoriteIds.isNotEmpty()) {
+                                            toggleFavoriteAt(index)
+                                        } else {
+                                            onOpenFolder(folder.id)
+                                        }
+                                    },
                                     onMove = { target ->
                                         viewModel.moveFavorite(folder.id, target)
                                     },
@@ -491,6 +626,14 @@ fun HomeScreen(
                         Spacer(Modifier.height(8.dp))
                         val recentState = rememberLazyListState()
                         val recentKeyboard = rememberKeyboardCollection(recentState, horizontal = true)
+                        val recentSelection = rememberListSelection(
+                            listState = recentState,
+                            selected = selectedRecentIds,
+                            onChange = { selectedRecentIds = it },
+                            idAt = { index -> state.recentFiles.getOrNull(index)?.id },
+                            allIds = { state.recentFiles.map { it.id }.toSet() },
+                            horizontal = true
+                        )
                         val recentPreview = rememberDirectLookPreview(
                             fileAt = { index -> state.recentFiles.getOrNull(index) },
                             sortField = FileSortField.DATE_ADDED,
@@ -505,26 +648,86 @@ fun HomeScreen(
                                 )
                             },
                             onClosed = { recentKeyboard.refocusCurrent() },
-                            toggleAt = {}
+                            toggleAt = { index ->
+                                state.recentFiles.getOrNull(index)?.let { file ->
+                                    selectedRecentIds = if (file.id in selectedRecentIds) {
+                                        selectedRecentIds - file.id
+                                    } else {
+                                        selectedRecentIds + file.id
+                                    }
+                                }
+                            }
                         )
+                        if (selectedRecentIds.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        Res.string.common_selection_count,
+                                        selectedRecentIds.size
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    viewModel.downloadFiles(selectedRecentIds.toList())
+                                    selectedRecentIds = emptySet()
+                                }) {
+                                    Text(stringResource(Res.string.common_download))
+                                }
+                                TextButton(onClick = {
+                                    selectedRecentIds =
+                                        state.recentFiles.map { it.id }.toSet()
+                                }) {
+                                    Text(stringResource(Res.string.common_select_all))
+                                }
+                                TextButton(onClick = { recentSelection.invert() }) {
+                                    Text(stringResource(Res.string.files_invert_selection))
+                                }
+                                TextButton(onClick = { selectedRecentIds = emptySet() }) {
+                                    Text(stringResource(Res.string.common_clear_selection))
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
                         LazyRow(
                             state = recentState,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.keyboardCollection(
-                                recentKeyboard,
-                                state.recentFiles.size,
-                                CollectionShortcuts(onPreview = recentPreview),
-                                label = stringResource(Res.string.home_section_recent)
-                            )
+                            modifier = Modifier
+                                .keyboardCollection(
+                                    recentKeyboard,
+                                    state.recentFiles.size,
+                                    recentSelection.shortcuts(onPreview = recentPreview),
+                                    label = stringResource(Res.string.home_section_recent)
+                                )
+                                .then(recentSelection.bandModifier)
                         ) {
                             itemsIndexed(state.recentFiles, key = { _, it -> it.id }) { index, file ->
+                                val recentSelected = file.id in selectedRecentIds
                                 Column(
                                     modifier = Modifier
                                         .keyboardCollectionItem(recentKeyboard, index)
+                                        .then(recentSelection.rowModifier(index))
                                         .width(112.dp)
                                         .clip(MaterialTheme.shapes.large)
-                                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                        .background(
+                                            if (recentSelected) {
+                                                MaterialTheme.colorScheme.primaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            }
+                                        )
                                         .clickable(role = Role.Button) {
+                                            if (selectedRecentIds.isNotEmpty()) {
+                                                selectedRecentIds = if (recentSelected) {
+                                                    selectedRecentIds - file.id
+                                                } else {
+                                                    selectedRecentIds + file.id
+                                                }
+                                                return@clickable
+                                            }
                                             onOpenFile(
                                                 file.id,
                                                 PreviewSequence(
@@ -535,13 +738,28 @@ fun HomeScreen(
                                         }
                                         .padding(6.dp)
                                 ) {
-                                    FileThumbnail(
-                                        file = file,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(100.dp)
-                                            .clip(MaterialTheme.shapes.medium)
-                                    )
+                                    Box {
+                                        FileThumbnail(
+                                            file = file,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(100.dp)
+                                                .clip(MaterialTheme.shapes.medium)
+                                        )
+                                        if (selectedRecentIds.isNotEmpty()) {
+                                            SelectionCheckbox(
+                                                checked = recentSelected,
+                                                onClick = {
+                                                    selectedRecentIds = if (recentSelected) {
+                                                        selectedRecentIds - file.id
+                                                    } else {
+                                                        selectedRecentIds + file.id
+                                                    }
+                                                },
+                                                modifier = Modifier.align(Alignment.TopEnd)
+                                            )
+                                        }
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = file.name,
@@ -1335,21 +1553,26 @@ private fun FavoriteFolderRow(
     onOpen: () -> Unit,
     onMove: (Int) -> Unit,
     onRename: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    selected: Boolean = false,
+    selectionModifier: Modifier = Modifier
 ) {
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var menuOpen by remember { mutableStateOf(false) }
     val rowHeightPx = with(LocalDensity.current) { 48.dp.toPx() }
     val dragging = dragOffsetPx != 0f
     Row(
-        modifier = Modifier
+        modifier = selectionModifier
             .fillMaxWidth()
             .zIndex(if (dragging) 1f else 0f)
             .graphicsLayer { translationY = dragOffsetPx }
             .clip(MaterialTheme.shapes.medium)
             .background(
-                if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh
-                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f)
+                when {
+                    dragging -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    selected -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0f)
+                }
             )
             .onDesktopContextClick { menuOpen = true }
             .clickable(role = Role.Button) { onOpen() }

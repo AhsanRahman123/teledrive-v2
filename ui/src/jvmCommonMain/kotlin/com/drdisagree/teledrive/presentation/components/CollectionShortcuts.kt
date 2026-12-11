@@ -25,5 +25,13 @@ class CollectionShortcuts(
     val onExpand: ((Int) -> Unit)? = null,
     val onCollapse: ((Int) -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
-    val onClear: (() -> Unit)? = null
+    val onClear: (() -> Unit)? = null,
+    /**
+     * Shift+arrow/Home/End: extend the selection from the anchor
+     * (where the run started) to the new focus. [reset] is true on
+     * the first press of a run, when the surface must snapshot its
+     * selection as the base the range is layered over; shrinking
+     * the run then unselects exactly what fell out.
+     */
+    val onExtendSelection: ((range: IntRange, reset: Boolean) -> Unit)? = null
 )

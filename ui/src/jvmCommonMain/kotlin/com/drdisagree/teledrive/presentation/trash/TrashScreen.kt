@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -97,6 +98,7 @@ import com.drdisagree.teledrive.resources.common_expand
 import com.drdisagree.teledrive.resources.common_restore
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
+import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.common_selection_count
 import com.drdisagree.teledrive.resources.trash
@@ -158,7 +160,19 @@ fun TrashScreen(
                 }
             )
         },
-        onEnd = viewModel::endRangeSelection
+        onEnd = viewModel::endRangeSelection,
+        selectionMode = state.selectionMode,
+        isItem = { index -> state.rows.getOrNull(index)?.selectable == true },
+        onBandStart = viewModel::startBandSelection,
+        onBandHits = { hits ->
+            viewModel.extendRangeSelection(
+                hits.mapNotNull { index ->
+                    state.rows.getOrNull(index)?.takeIf { it.selectable }?.item?.id
+                }
+            )
+        },
+        onBandEnd = viewModel::endRangeSelection,
+        onEmptyClick = viewModel::clearSelection
     )
     val keyboard = rememberKeyboardCollection(listState)
     val selectableIdAt: (Int) -> String? = { index ->
@@ -182,7 +196,11 @@ fun TrashScreen(
         onUndo = viewModel::undo,
         onRedo = viewModel::redo,
         onBack = onBack,
-        onClear = if (state.selectionMode) viewModel::clearSelection else null
+        onClear = if (state.selectionMode) viewModel::clearSelection else null,
+        onExtendSelection = { range, reset ->
+            if (reset) viewModel.startRangeSelection()
+            viewModel.extendRangeSelection(range.mapNotNull(selectableIdAt))
+        }
     )
     val selectionAnchor = rememberSelectionAnchor()
     val toggleAt: (Int) -> Unit = { index ->
@@ -236,6 +254,17 @@ fun TrashScreen(
                                 } else {
                                     stringResource(Res.string.common_select_all)
                                 }
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.files_invert_selection),
+                            onClick = viewModel::invertSelection
+                        ) {
+                            Icon(
+                                Icons.Filled.SwapHoriz,
+                                contentDescription = stringResource(
+                                    Res.string.files_invert_selection
+                                )
                             )
                         }
                         TooltipIconButton(

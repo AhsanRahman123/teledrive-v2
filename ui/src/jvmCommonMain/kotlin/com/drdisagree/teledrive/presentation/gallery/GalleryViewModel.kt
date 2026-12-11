@@ -551,14 +551,40 @@ class GalleryViewModel(
         }
     }
 
+    private var bandMode =
+        com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+
     fun startRangeSelection() {
+        startBandSelection(
+            com.drdisagree.teledrive.presentation.components.BandSelectMode.ADD
+        )
+    }
+
+    fun startBandSelection(
+        mode: com.drdisagree.teledrive.presentation.components.BandSelectMode
+    ) {
         rangeBase = selection.value
+        bandMode = mode
     }
 
     fun extendRangeSelection(ids: List<String>) {
         val base = rangeBase ?: return
         _allSelected.update { false }
-        selection.update { base + ids }
+        selection.update {
+            com.drdisagree.teledrive.presentation.components.combineBandSelection(
+                base, ids.toSet(), bandMode
+            )
+        }
+    }
+
+    fun invertSelection() {
+        viewModelScope.launch {
+            val all = fileRepository.fileIds(spec.first()).toSet()
+            selection.update {
+                com.drdisagree.teledrive.presentation.components.invertSelection(it, all)
+            }
+            _allSelected.update { all.isNotEmpty() && selection.value.size == all.size }
+        }
     }
 
     fun endRangeSelection() {
