@@ -1,19 +1,29 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
@@ -89,6 +99,18 @@ import com.drdisagree.teledrive.desktop.resources.archive_sort_descending
 import com.drdisagree.teledrive.desktop.resources.archive_sort_name
 import com.drdisagree.teledrive.desktop.resources.archive_sort_size
 import com.drdisagree.teledrive.desktop.resources.archive_sort_type
+import com.drdisagree.teledrive.desktop.resources.archive_layout_grid
+import com.drdisagree.teledrive.desktop.resources.archive_layout_list
+import com.drdisagree.teledrive.desktop.resources.archive_layout_details
+import com.drdisagree.teledrive.desktop.resources.archive_select_all_visible
+import com.drdisagree.teledrive.desktop.resources.archive_invert_selection
+import com.drdisagree.teledrive.desktop.resources.archive_clear_selection
+import com.drdisagree.teledrive.desktop.resources.archive_selected_count
+import com.drdisagree.teledrive.desktop.resources.archive_details_name
+import com.drdisagree.teledrive.desktop.resources.archive_details_size
+import com.drdisagree.teledrive.desktop.resources.archive_details_packed
+import com.drdisagree.teledrive.desktop.resources.archive_details_modified
+import com.drdisagree.teledrive.desktop.resources.archive_details_type
 import com.drdisagree.teledrive.desktop.resources.archive_root
 import com.drdisagree.teledrive.desktop.resources.archive_try_again
 import com.drdisagree.teledrive.presentation.common.Formatters
@@ -100,7 +122,12 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import org.jetbrains.compose.resources.stringResource
+import com.drdisagree.teledrive.domain.model.ViewMode
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
 
 /**
  * The archive as a virtual folder (spec §9.1): navigate inside it, open
@@ -218,47 +245,12 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
-                ) {
-                    items(state.rows(), key = { row ->
-                        when (row) {
-                            is ArchiveRow.Folder -> "folder:${row.path}"
-                            is ArchiveRow.Entry -> "entry:${row.info.path}"
-                        }
-                    }) { row ->
-                        when (row) {
-                            is ArchiveRow.Folder -> ArchiveFolderRow(
-                                name = row.name,
-                                onClick = { state.openFolder(row.path) }
-                            )
-
-                            is ArchiveRow.Entry -> ArchiveEntryRow(
-                                entry = row.info,
-                                showFullPath = state.query.isNotBlank(),
-                                selected = row.info.path in state.selection,
-                                onToggleSelection = { state.toggleSelection(row.info.path) },
-                                onOpen = {
-                                    state.openEntry(row.info) { file ->
-                                        onOpenEntryFile(row.info, file)
-                                    }
-                                },
-                                onExtract = {
-                                    folderPicker.pick { result ->
-                                        if (result is PickResult.Picked) {
-                                            state.extract(
-                                                listOf(row.info.path),
-                                                File(result.path),
-                                                archiveName
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
+                ArchiveRowsBody(
+                    state = state,
+                    archiveName = archiveName,
+                    onOpenEntryFile = onOpenEntryFile,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
             }
         }
         if (archiveJobs.isNotEmpty()) {
@@ -371,6 +363,31 @@ private fun ArchiveHeader(
                 modifier = Modifier.weight(1f)
             )
             ArchiveSortMenu(state)
+            ArchiveLayoutToggle(state)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            TextButton(onClick = { state.selectAllVisible(state.rows()) }) {
+                Text(stringResource(DesktopRes.string.archive_select_all_visible))
+            }
+            TextButton(onClick = { state.invertVisible(state.rows()) }) {
+                Text(stringResource(DesktopRes.string.archive_invert_selection))
+            }
+            if (state.selection.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        DesktopRes.string.archive_selected_count,
+                        state.selection.size
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { state.clearSelection() }) {
+                    Text(stringResource(DesktopRes.string.archive_clear_selection))
+                }
+            }
         }
         // Breadcrumb: root + one chip per folder segment.
         Row(
@@ -458,9 +475,22 @@ private fun ArchiveSortMenu(state: ArchiveBrowserState) {
 }
 
 @Composable
-private fun ArchiveFolderRow(name: String, onClick: () -> Unit) {
+private fun ArchiveFolderRow(
+    name: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = modifier.fillMaxWidth()
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+            )
+            .clickable(onClick = onClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -487,10 +517,19 @@ private fun ArchiveEntryRow(
     selected: Boolean,
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
-    onExtract: () -> Unit
+    onExtract: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)
+        modifier = modifier.fillMaxWidth()
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+            )
+            .clickable(onClick = onOpen)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -541,6 +580,328 @@ private fun ArchiveEntryRow(
                 contentDescription = stringResource(DesktopRes.string.archive_extract_entry)
             )
         }
+    }
+}
+
+
+@Composable
+private fun ArchiveLayoutToggle(state: ArchiveBrowserState) {
+    listOf(
+        ViewMode.GRID to (Icons.Filled.GridView to DesktopRes.string.archive_layout_grid),
+        ViewMode.LIST to (Icons.AutoMirrored.Filled.List to DesktopRes.string.archive_layout_list),
+        ViewMode.DETAILS to (Icons.Filled.TableRows to DesktopRes.string.archive_layout_details)
+    ).forEach { (mode, iconAndLabel) ->
+        val (icon, label) = iconAndLabel
+        TooltipIconButton(
+            tooltip = stringResource(label),
+            onClick = { state.setLayout(mode) }
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = stringResource(label),
+                tint = if (state.layout == mode) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+/**
+ * The entry list in the chosen layout, with the same selection grammar as
+ * Files: Ctrl+click toggles, Shift+click ranges from the anchor, drag
+ * selects a range (mechanism shared with the other destinations), and
+ * go-to-first/last edge controls ride the scroll container (#11/#23).
+ */
+@Composable
+private fun ArchiveRowsBody(
+    state: ArchiveBrowserState,
+    archiveName: String,
+    onOpenEntryFile: (entry: ArchiveEntryInfo, extracted: File) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val folderPicker = LocalFolderPicker.current
+    val rows = state.rows()
+    val anchor = rememberSelectionAnchor()
+
+    @Composable
+    fun rowModifier(index: Int, row: ArchiveRow): Modifier = Modifier.selectionClick(
+        onToggle = { anchor.toggle(index) { state.toggleRowSelection(row) } },
+        onRange = {
+            anchor.range(
+                at = index,
+                toggleAt = { state.toggleRowSelection(row) },
+                selectRange = { range ->
+                    state.selectRowRange(rows, range, state.selection)
+                }
+            )
+        }
+    )
+
+    fun openRow(row: ArchiveRow) {
+        when (row) {
+            is ArchiveRow.Folder -> state.openFolder(row.path)
+            is ArchiveRow.Entry -> state.openEntry(row.info) { file ->
+                onOpenEntryFile(row.info, file)
+            }
+        }
+    }
+
+    fun extractEntry(entry: ArchiveEntryInfo) {
+        folderPicker.pick { result ->
+            if (result is PickResult.Picked) {
+                state.extract(listOf(entry.path), File(result.path), archiveName)
+            }
+        }
+    }
+
+    when (state.layout) {
+        ViewMode.GRID -> {
+            val gridState = rememberLazyGridState()
+            val dragSelect = rememberDragSelect(
+                gridState = gridState,
+                onStart = state::startRangeSelection,
+                onRange = { range -> state.extendRangeSelection(rows, range) },
+                onEnd = state::endRangeSelection
+            )
+            DesktopVerticalScrollContainer(state = gridState, modifier = modifier) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(150.dp),
+                    modifier = Modifier.fillMaxSize().then(dragSelect),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    gridItems(rows, key = { row ->
+                        when (row) {
+                            is ArchiveRow.Folder -> "folder:${row.path}"
+                            is ArchiveRow.Entry -> "entry:${row.info.path}"
+                        }
+                    }) { row ->
+                        val index = rows.indexOf(row)
+                        ArchiveGridCell(
+                            row = row,
+                            selected = when (row) {
+                                is ArchiveRow.Entry -> row.info.path in state.selection
+                                is ArchiveRow.Folder -> false
+                            },
+                            onClick = { openRow(row) },
+                            modifier = rowModifier(index, row)
+                        )
+                    }
+                }
+            }
+        }
+
+        ViewMode.LIST, ViewMode.DETAILS -> {
+            val listState = rememberLazyListState()
+            val dragSelect = rememberDragSelect(
+                listState = listState,
+                onStart = state::startRangeSelection,
+                onRange = { range -> state.extendRangeSelection(rows, range) },
+                onEnd = state::endRangeSelection
+            )
+            DesktopVerticalScrollContainer(state = listState, modifier = modifier) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize().then(dragSelect),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
+                ) {
+                    if (state.layout == ViewMode.DETAILS) {
+                        item(key = "details-header") { ArchiveDetailsHeader() }
+                    }
+                    items(rows, key = { row ->
+                        when (row) {
+                            is ArchiveRow.Folder -> "folder:${row.path}"
+                            is ArchiveRow.Entry -> "entry:${row.info.path}"
+                        }
+                    }) { row ->
+                        val index = rows.indexOf(row)
+                        when (row) {
+                            is ArchiveRow.Folder -> ArchiveFolderRow(
+                                name = row.name,
+                                onClick = { state.openFolder(row.path) },
+                                modifier = rowModifier(index, row)
+                            )
+
+                            is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
+                                ArchiveDetailsRow(
+                                    entry = row.info,
+                                    selected = row.info.path in state.selection,
+                                    onToggleSelection = {
+                                        state.toggleSelection(row.info.path)
+                                    },
+                                    onOpen = { openRow(row) },
+                                    modifier = rowModifier(index, row)
+                                )
+                            } else {
+                                ArchiveEntryRow(
+                                    entry = row.info,
+                                    showFullPath = state.query.isNotBlank(),
+                                    selected = row.info.path in state.selection,
+                                    onToggleSelection = {
+                                        state.toggleSelection(row.info.path)
+                                    },
+                                    onOpen = { openRow(row) },
+                                    onExtract = { extractEntry(row.info) },
+                                    modifier = rowModifier(index, row)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveGridCell(
+    row: ArchiveRow,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                shape = MaterialTheme.shapes.medium
+            )
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = when (row) {
+                is ArchiveRow.Folder -> Icons.Filled.Folder
+                is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
+            },
+            contentDescription = null,
+            modifier = Modifier.size(28.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = when (row) {
+                is ArchiveRow.Folder -> row.name
+                is ArchiveRow.Entry -> row.info.path.substringAfterLast('/')
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (row is ArchiveRow.Entry) {
+            Text(
+                text = Formatters.bytes(row.info.sizeBytes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArchiveDetailsHeader() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Spacer(Modifier.size(48.dp))
+        Text(
+            text = stringResource(DesktopRes.string.archive_details_name),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = stringResource(DesktopRes.string.archive_details_type),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+        )
+        Text(
+            text = stringResource(DesktopRes.string.archive_details_size),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+        )
+        Text(
+            text = stringResource(DesktopRes.string.archive_details_packed),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+        )
+        Text(
+            text = stringResource(DesktopRes.string.archive_details_modified),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.size(width = 130.dp, height = 20.dp)
+        )
+    }
+}
+
+@Composable
+private fun ArchiveDetailsRow(
+    entry: ArchiveEntryInfo,
+    selected: Boolean,
+    onToggleSelection: () -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth()
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+            )
+            .clickable(onClick = onOpen)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
+        Text(
+            text = entry.path.substringAfterLast('/'),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+        )
+        Text(
+            text = entry.path.substringAfterLast('.', "").uppercase(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+        )
+        Text(
+            text = Formatters.bytes(entry.sizeBytes),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+        )
+        Text(
+            text = if (entry.compressedBytes > 0) {
+                Formatters.bytes(entry.compressedBytes)
+            } else {
+                "—"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+        )
+        Text(
+            text = entry.modifiedAtMillis?.let {
+                DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
+            } ?: "—",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.size(width = 130.dp, height = 20.dp)
+        )
     }
 }
 

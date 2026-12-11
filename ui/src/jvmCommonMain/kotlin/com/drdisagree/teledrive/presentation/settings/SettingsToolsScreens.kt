@@ -57,6 +57,7 @@ import com.drdisagree.teledrive.domain.repository.StorageExplorerRepository
 import com.drdisagree.teledrive.domain.repository.StorageExplorerSnapshot
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.platform.LocalFileOpener
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_cancel
@@ -249,6 +250,7 @@ fun CacheManagerSection() {
     var sort by remember { mutableStateOf("LARGEST") }
     var pageLimit by remember { mutableStateOf(TOOL_PAGE_SIZE) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
@@ -262,7 +264,7 @@ fun CacheManagerSection() {
             loading = true
             summary = repository.cacheManagerSummary()
             folders = if (query.isBlank()) {
-                repository.cacheFolders(folderId, sort)
+                repository.cacheFolders(folderId, sort, typeFilter)
             } else {
                 emptyList()
             }
@@ -291,6 +293,7 @@ fun CacheManagerSection() {
                 scope.launch {
                     repository.removeCacheEntries(selected.toList())
                     selected = emptySet()
+                    selectedFolders = emptySet()
                     reload()
                 }
             },
@@ -308,6 +311,7 @@ fun CacheManagerSection() {
                 scope.launch {
                     repository.clearAll()
                     selected = emptySet()
+                    selectedFolders = emptySet()
                     reload()
                 }
             },
@@ -379,7 +383,8 @@ fun CacheManagerSection() {
                 "ALL" to stringResource(Res.string.settings_tools_cache_all),
                 "PREVIEW" to stringResource(Res.string.settings_tools_cache_preview),
                 "STREAM" to stringResource(Res.string.settings_tools_cache_stream),
-                "TEMP" to stringResource(Res.string.settings_tools_cache_temp)
+                "TEMP" to stringResource(Res.string.settings_tools_cache_temp),
+                "THUMBNAIL" to stringResource(Res.string.settings_tools_cache_thumbnail)
             ).forEach { (value, label) ->
                 FilterChip(
                     selected = typeFilter == value,
@@ -469,9 +474,30 @@ fun CacheManagerSection() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { stack = stack + (folder.id to folder.name) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Folder rows are selectable (#24): checking one
+                            // selects every matching entry in its tree;
+                            // unchecking removes exactly those again.
+                            Checkbox(
+                                checked = folder.id in selectedFolders,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        val paths = repository
+                                            .cacheEntryPathsInFolderTree(
+                                                folder.id, typeFilter, query
+                                            )
+                                        if (checked) {
+                                            selectedFolders = selectedFolders + folder.id
+                                            selected = selected + paths
+                                        } else {
+                                            selectedFolders = selectedFolders - folder.id
+                                            selected = selected - paths.toSet()
+                                        }
+                                    }
+                                }
+                            )
                             Icon(
                                 Icons.Filled.Folder,
                                 contentDescription = null,
@@ -595,6 +621,12 @@ fun StorageExplorerSection() {
     var filter by remember { mutableStateOf("ALL") }
     var sort by remember { mutableStateOf("LARGEST") }
     var rootId by remember { mutableStateOf<String?>(null) }
+    // Real navigation (#24): a stack of directory paths inside the chosen
+    // root; empty = the locations overview. Clicking a location or a
+    // folder walks in, Up walks back out, files open.
+    var pathStack by remember { mutableStateOf<List<String>>(emptyList()) }
+    val opener = LocalFileOpener.current
+    val revealer = LocalFileRevealer.current
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -665,10 +697,15 @@ fun StorageExplorerSection() {
     }
 
     val current = snapshot
-    val visibleEntries = remember(current, query, filter, sort, rootId) {
+    val currentPath = pathStack.lastOrNull()
+    val visibleEntries = remember(current, query, filter, sort, rootId, currentPath) {
         val all = current?.entries.orEmpty()
         val filtered = all.filter { entry ->
             (rootId == null || entry.rootId == rootId) &&
+                // Browsing a folder shows its direct children; searching
+                // still looks everywhere under the chosen location.
+                (currentPath == null || query.isNotBlank() ||
+                    entry.parentPath == currentPath) &&
                 (filter == "ALL" ||
                     (filter == "CACHE" && entry.category == "Cache") ||
                     (filter == "DELETABLE" && entry.canDelete)) &&
@@ -755,6 +792,21 @@ fun StorageExplorerSection() {
                 Text(stringResource(Res.string.settings_tools_clear_telegram_cache))
             }
         }
+        if (currentPath != null) {
+            ToolActionRow {
+                OutlinedButton(onClick = {
+                    pathStack = pathStack.dropLast(1)
+                    if (pathStack.isEmpty()) rootId = null
+                }) { Text(stringResource(Res.string.settings_tools_up)) }
+                Text(
+                    text = currentPath,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         if (loading && current == null) {
             ToolLoading()
         } else {
@@ -769,7 +821,13 @@ fun StorageExplorerSection() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                rootId = if (rootId == root.id) null else root.id
+                                if (root.isDirectory && root.exists) {
+                                    rootId = root.id
+                                    pathStack = listOf(root.path)
+                                } else {
+                                    rootId = if (rootId == root.id) null else root.id
+                                    pathStack = emptyList()
+                                }
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -821,7 +879,20 @@ fun StorageExplorerSection() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { infoPath = entry.path }
+                            .clickable {
+                                when {
+                                    entry.isDirectory -> {
+                                        rootId = entry.rootId
+                                        pathStack = if (pathStack.lastOrNull() == entry.parentPath) {
+                                            pathStack + entry.path
+                                        } else {
+                                            listOf(entry.parentPath, entry.path)
+                                        }
+                                    }
+                                    opener != null -> opener.openDefault(entry.path)
+                                    else -> infoPath = entry.path
+                                }
+                            }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -869,6 +940,21 @@ fun StorageExplorerSection() {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(entry.path))
+                        }) {
+                            Text(stringResource(Res.string.settings_tools_copy_path))
+                        }
+                        if (!entry.isDirectory && opener != null) {
+                            TextButton(onClick = { opener.openDefault(entry.path) }) {
+                                Text(stringResource(Res.string.common_open))
+                            }
+                        }
+                        if (revealer != null) {
+                            TextButton(onClick = { revealer.reveal(entry.path) }) {
+                                Text(stringResource(Res.string.settings_tools_reveal_copy))
+                            }
                         }
                         Text(
                             Formatters.bytes(entry.sizeBytes),

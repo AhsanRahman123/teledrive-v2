@@ -95,6 +95,18 @@
     <string name="archive_sort_type">Type</string>
     <string name="archive_sort_ascending">Ascending</string>
     <string name="archive_sort_descending">Descending</string>
+    <string name="archive_layout_grid">Grid layout</string>
+    <string name="archive_layout_list">List layout</string>
+    <string name="archive_layout_details">Details layout</string>
+    <string name="archive_select_all_visible">Select all shown</string>
+    <string name="archive_invert_selection">Invert selection</string>
+    <string name="archive_clear_selection">Clear selection</string>
+    <string name="archive_selected_count">%1$d selected</string>
+    <string name="archive_details_name">Name</string>
+    <string name="archive_details_type">Type</string>
+    <string name="archive_details_size">Size</string>
+    <string name="archive_details_packed">Packed size</string>
+    <string name="archive_details_modified">Modified</string>
     <string name="archive_download_selected">Download selected (%1$d)</string>
 
     <!-- Image viewer -->

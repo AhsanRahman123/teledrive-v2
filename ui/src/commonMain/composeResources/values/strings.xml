@@ -751,6 +751,12 @@
     <string name="transfers_open_with">Open with\u2026</string>
     <string name="transfers_open_default">Open with default app</string>
     <string name="transfers_queue_position">#%1$d in queue</string>
+    <string name="transfers_finishing">Finishing up</string>
+    <string name="transfers_summary_running">%1$d running</string>
+    <string name="transfers_summary_waiting">%1$d waiting</string>
+    <string name="transfers_summary_paused">%1$d paused</string>
+    <string name="transfers_summary_failed">%1$d failed</string>
+    <string name="transfers_summary_remaining">%1$s left to transfer</string>
     <string name="transfers_transferred_of">%1$s of %2$s</string>
     <string name="transfers_show_in_folder">Show in folder</string>
     <string name="transfers_details">Details</string>
@@ -1335,6 +1341,7 @@
     <string name="settings_tools_cache_preview">Previews</string>
     <string name="settings_tools_cache_stream">Streams</string>
     <string name="settings_tools_cache_temp">Temporary</string>
+    <string name="settings_tools_cache_thumbnail">Thumbnails</string>
     <string name="settings_tools_remove_selected">Remove selected</string>
     <string name="settings_tools_remove_selected_cache_title">Remove selected cache?</string>
     <string name="settings_tools_remove_selected_cache_message">Only the selected cache entries will be removed. Original Telegram files are not deleted.</string>
@@ -1356,7 +1363,7 @@
     <string name="settings_tools_copy_path">Copy path</string>
     <string name="settings_tools_delete_selected">Delete selected</string>
     <string name="settings_tools_delete_selected_title">Delete selected storage items?</string>
-    <string name="settings_tools_delete_selected_message">Files deleted from cache may be downloaded or generated again when needed. Only cache locations can be deleted here.</string>
+    <string name="settings_tools_delete_selected_message">Files deleted from cache may be downloaded or generated again when needed. Only cache locations can be deleted here. Your original files, local copies you kept, and anything in Telegram are never deleted by this.</string>
     <string name="settings_tools_clear_telegram_cache">Clear Telegram downloaded cache</string>
     <string name="settings_tools_clear_telegram_cache_title">Clear Telegram downloaded cache?</string>
     <string name="settings_tools_clear_telegram_cache_message">Telegram removes its downloaded file cache. Your files stay in your drive and can be downloaded again.</string>

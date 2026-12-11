@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.data.repository
 
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.StorageInspector
 import com.drdisagree.teledrive.core.media.ThumbnailMemoryCache
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -151,26 +152,37 @@ class CacheRepositoryImpl(
 
     override suspend fun cacheFolders(
         parentId: String?,
-        sortOrder: String
+        sortOrder: String,
+        typeFilter: String
     ): List<CacheFolderUsage> {
         val folders = folderDao.allFoldersAnyOwner().filter { it.trashedAt == null }
         val filesById = fileDao.allFiles().associateBy { it.id }
-        val entries = cacheDao.all()
+        // (fileId, sizeBytes) pairs for the active chip, thumbnails included.
+        val owned: List<Pair<String?, Long>> = buildList {
+            if (typeFilter == "ALL" || typeFilter != "THUMBNAIL") {
+                cacheDao.all()
+                    .filter { typeFilter == "ALL" || it.type.name == typeFilter }
+                    .forEach { add(it.fileId to it.sizeBytes) }
+            }
+            if (typeFilter == "ALL" || typeFilter == "THUMBNAIL") {
+                thumbnailDao.all().forEach { add(it.fileId to it.sizeBytes) }
+            }
+        }
         val children = folders.filter { it.parentId == parentId }
         val usages = children.map { folder ->
             val subtree = subtreeFolderIds(folder.id, folders)
-            val owned = entries.filter { entry ->
-                val file = entry.fileId?.let(filesById::get)
+            val mine = owned.filter { (fileId, _) ->
+                val file = fileId?.let(filesById::get)
                 file != null && effectiveFolderId(file) in subtree
             }
             CacheFolderUsage(
                 id = folder.id,
                 name = folder.name,
                 parentId = folder.parentId,
-                totalBytes = owned.sumOf { it.sizeBytes },
-                entryCount = owned.size
+                totalBytes = mine.sumOf { it.second },
+                entryCount = mine.size
             )
-        }
+        }.filter { typeFilter == "ALL" || it.entryCount > 0 }
         return when (sortOrder) {
             "SMALLEST" -> usages.sortedBy { it.totalBytes }
             "NAME_ASC" -> usages.sortedBy { it.name.lowercase() }
@@ -215,30 +227,50 @@ class CacheRepositoryImpl(
         val folders = folderDao.allFoldersAnyOwner()
         val subtree = subtreeFolderIds(folderId, folders)
         val filesById = fileDao.allFiles().associateBy { it.id }
-        return cacheDao.all()
-            .filter { entry ->
-                (typeFilter == "ALL" || entry.type.name == typeFilter) &&
-                    (searchQuery.isBlank() ||
-                        (entry.fileId?.let(filesById::get)?.name ?: File(entry.path).name)
-                            .contains(searchQuery, ignoreCase = true))
+        fun inTree(fileId: String?, path: String): Boolean {
+            val file = fileId?.let(filesById::get) ?: return false
+            if (effectiveFolderId(file) !in subtree) return false
+            return searchQuery.isBlank() ||
+                file.name.contains(searchQuery, ignoreCase = true) ||
+                File(path).name.contains(searchQuery, ignoreCase = true)
+        }
+        return buildList {
+            if (typeFilter == "ALL" || typeFilter != "THUMBNAIL") {
+                cacheDao.all()
+                    .filter { typeFilter == "ALL" || it.type.name == typeFilter }
+                    .filter { inTree(it.fileId, it.path) }
+                    .forEach { add(it.path) }
             }
-            .filter { entry ->
-                val file = entry.fileId?.let(filesById::get)
-                file != null && effectiveFolderId(file) in subtree
+            if (typeFilter == "ALL" || typeFilter == "THUMBNAIL") {
+                thumbnailDao.all()
+                    .filter { inTree(it.fileId, it.path) }
+                    .forEach { add(it.path) }
             }
-            .map { it.path }
+        }
     }
 
     override suspend fun removeCacheEntries(paths: List<String>): CacheRemovalResult {
         var removed = 0
         var bytes = 0L
         val byPath = cacheDao.all().associateBy { it.path }
+        val thumbnailsByPath = thumbnailDao.all().associateBy { it.path }
         for (path in paths.distinct()) {
-            val entry = byPath[path] ?: continue
-            File(entry.path).delete()
-            cacheDao.delete(entry.path)
+            val entry = byPath[path]
+            if (entry != null) {
+                File(entry.path).delete()
+                cacheDao.delete(entry.path)
+                removed++
+                bytes += entry.sizeBytes
+                continue
+            }
+            // Thumbnail rows ride the same selection; removing one drops
+            // the cached preview only, never the original file.
+            val thumbnail = thumbnailsByPath[path] ?: continue
+            File(thumbnail.path).delete()
+            thumbnailDao.delete(thumbnail.fileId)
+            thumbnailMemoryCache.remove(thumbnail.fileId)
             removed++
-            bytes += entry.sizeBytes
+            bytes += thumbnail.sizeBytes
         }
         refreshStats()
         return CacheRemovalResult(removed, bytes)
@@ -264,9 +296,36 @@ class CacheRepositoryImpl(
         val folders = folderDao.allFoldersAnyOwner()
         val foldersById = folders.associateBy { it.id }
         val filesById = fileDao.allFiles().associateBy { it.id }
-        return cacheDao.all()
-            .filter { typeFilter == "ALL" || it.type.name == typeFilter }
-            .map { entry ->
+        val cacheRows = if (typeFilter == "THUMBNAIL") {
+            emptyList()
+        } else {
+            cacheDao.all()
+                .filter { typeFilter == "ALL" || it.type.name == typeFilter }
+        }
+        val thumbnailRows = if (typeFilter == "ALL" || typeFilter == "THUMBNAIL") {
+            thumbnailDao.all().map { thumbnail ->
+                val file = filesById[thumbnail.fileId]
+                CacheEntryUsage(
+                    path = thumbnail.path,
+                    fileId = thumbnail.fileId,
+                    type = "THUMBNAIL",
+                    sizeBytes = thumbnail.sizeBytes,
+                    encrypted = thumbnail.encrypted,
+                    createdAt = thumbnail.generatedAt,
+                    lastAccessAt = thumbnail.lastAccessAt,
+                    name = file?.name ?: File(thumbnail.path).name,
+                    mimeType = file?.mimeType ?: "",
+                    category = file?.category?.name ?: "",
+                    folderId = file?.let(::effectiveFolderId),
+                    folderPath = file?.let {
+                        folderPath(effectiveFolderId(it), foldersById)
+                    } ?: ""
+                )
+            }
+        } else {
+            emptyList()
+        }
+        return (cacheRows.map { entry ->
                 val file = entry.fileId?.let(filesById::get)
                 CacheEntryUsage(
                     path = entry.path,
@@ -284,7 +343,7 @@ class CacheRepositoryImpl(
                         folderPath(effectiveFolderId(it), foldersById)
                     } ?: ""
                 )
-            }
+            } + thumbnailRows)
             .filter { row ->
                 // A search looks everywhere; browsing stays in the folder.
                 if (searchQuery.isNotBlank()) {
@@ -406,6 +465,29 @@ class CacheRepositoryImpl(
         val cached = thumbnailDao.all().map { it.fileId }.toSet()
         return fileDao.allFiles()
             .filter { it.trashedAt == null && isThumbnailEligible(it) && it.id !in cached }
+            .map { it.id }
+    }
+
+    override suspend fun thumbnailFileIdsInFolderTree(
+        folderId: String,
+        cacheFilter: String,
+        searchQuery: String
+    ): List<String> {
+        val folders = folderDao.allFoldersAnyOwner()
+        val subtree = subtreeFolderIds(folderId, folders)
+        val cached = thumbnailDao.all().map { it.fileId }.toSet()
+        return fileDao.allFiles()
+            .filter { file ->
+                file.trashedAt == null && isThumbnailEligible(file) &&
+                    effectiveFolderId(file) in subtree &&
+                    (searchQuery.isBlank() ||
+                        file.name.contains(searchQuery, ignoreCase = true)) &&
+                    when (cacheFilter) {
+                        "GENERATED" -> file.id in cached
+                        "MISSING" -> file.id !in cached
+                        else -> true
+                    }
+            }
             .map { it.id }
     }
 
@@ -725,6 +807,7 @@ class CacheRepositoryImpl(
     private fun isThumbnailEligible(file: FileEntity): Boolean =
         file.category == FileCategory.IMAGE ||
             file.category == FileCategory.VIDEO ||
+            MimeTypes.isVideo(file.mimeType, file.name) ||
             file.mimeType == "application/vnd.android.package-archive"
 
     private fun effectiveFolderId(file: FileEntity): String? =

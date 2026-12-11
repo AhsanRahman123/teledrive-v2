@@ -194,6 +194,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
     var folderSort by remember { mutableStateOf("MOST_MISSING") }
     var pageLimit by remember { mutableStateOf(TOOL_PAGE_SIZE) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
     var queuedResult by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var currentFolderPolicy by remember { mutableStateOf(ThumbnailPolicy.INHERIT) }
@@ -212,7 +213,16 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 repository.thumbnailPolicy(ThumbnailTargetType.FOLDER, it)
             } ?: ThumbnailPolicy.INHERIT
             folders = if (query.isBlank()) {
-                repository.thumbnailFolders(folderId, folderSort)
+                // The chip filters folder rows too (#26), not just files:
+                // Generated hides folders with nothing generated, Missing
+                // hides folders with nothing missing.
+                repository.thumbnailFolders(folderId, folderSort).filter { folder ->
+                    when (cacheFilter) {
+                        "GENERATED" -> folder.generatedFiles > 0
+                        "MISSING" -> folder.missingFiles > 0
+                        else -> true
+                    }
+                }
             } else {
                 emptyList()
             }
@@ -496,9 +506,29 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { stack = stack + (folder.id to folder.name) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Folder rows are selectable (#26): checking one
+                            // selects every matching file in its tree.
+                            Checkbox(
+                                checked = folder.id in selectedFolders,
+                                onCheckedChange = { checked ->
+                                    scope.launch {
+                                        val ids = repository
+                                            .thumbnailFileIdsInFolderTree(
+                                                folder.id, cacheFilter, query
+                                            )
+                                        if (checked) {
+                                            selectedFolders = selectedFolders + folder.id
+                                            selected = selected + ids
+                                        } else {
+                                            selectedFolders = selectedFolders - folder.id
+                                            selected = selected - ids.toSet()
+                                        }
+                                    }
+                                }
+                            )
                             Icon(
                                 Icons.Filled.Folder,
                                 contentDescription = null,
