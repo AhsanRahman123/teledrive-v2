@@ -1,8 +1,5 @@
 package com.drdisagree.teledrive.desktop.media.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,7 +70,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -109,7 +105,6 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -268,9 +263,7 @@ import org.jetbrains.compose.resources.stringResource
 private enum class PlayerPanel { NONE, TRACKS, SETTINGS, QUEUE }
 private enum class PlayerCard { NONE, SPEED, ASPECT, BRIGHTNESS, SLIDER_SETTINGS, SUBTITLE }
 
-/** CloudStream-face glass: dark translucent pills, one amber accent. */
-private val GlassBackground = Color(0xE614161A)
-private val GlassBorder = Color.White.copy(alpha = 0.10f)
+/** One amber accent on solid dark decks (DeckBackground & co. in VideoDeckLayout). */
 private val PlayerAmber = Color(0xFFF59E0B)
 private val PlayerColorScheme = darkColorScheme(
     primary = PlayerAmber,
@@ -280,19 +273,18 @@ private val PlayerColorScheme = darkColorScheme(
 )
 
 /**
- * The video player face: floating dark-glass pills over the libmpv
- * surface (CloudStream form), TeleDrive features inside it — Shuffle,
+ * The video player, restored old-player form (2.1.1): solid
+ * control decks around the libmpv stage, TeleDrive features inside
+ * it — Shuffle,
  * Repeat all/one, Background playback, seek-interval setting, manual
  * brightness (video + physical monitor), sleep timer with end-of-track
  * and custom durations, resume position, subtitle appearance.
  *
- * The face does not live in the main window's Compose tree: libmpv
- * paints natively into a heavyweight AWT canvas above that tree, which
- * buried the controls in the 2.0 field test. It lives in
- * [VideoOverlayWindow], a transparent heavyweight window synced to the
- * canvas, so the pills render over the video and take pointer input
- * first. If the overlay cannot be created, the same face renders
- * inline as a fallback.
+ * The face lives in the main window's Compose tree, in decks
+ * beside the native canvas (VideoDeckLayout) — never over it, and
+ * never in a second window. The 2.1.0 overlay window that floated
+ * controls over the video trapped fullscreen and burned CPU/RAM;
+ * it is gone, with the design it served.
  *
  * Instant-controls rule: every slider writes to the engine in its
  * onValueChange — volume, seek, speed and brightness act while the
@@ -334,9 +326,6 @@ internal fun MpvVideoPlayer(
             add(canvas, BorderLayout.CENTER)
         }
     }
-    val overlay = remember { VideoOverlayWindow(canvas) }
-    var overlayAttached by remember { mutableStateOf(false) }
-    var overlayFailed by remember { mutableStateOf(false) }
 
     var currentIndex by remember(playlist) {
         mutableIntStateOf(startIndex.coerceIn(0, playlist.lastIndex.coerceAtLeast(0)))
@@ -389,12 +378,11 @@ internal fun MpvVideoPlayer(
     var volumeFlashUntilMs by remember { mutableLongStateOf(0L) }
     val focusRequester = remember { FocusRequester() }
     val fullscreen = LocalFullscreenController.current
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
 
     val currentMrl = playlist.getOrElse(currentIndex) { mrl }
 
-    // -- Control visibility (old-app system + CloudStream rules). --
+    // -- Control visibility (old-app system). --
     var pinned by remember { mutableStateOf(false) }
     var manuallyHidden by remember { mutableStateOf(false) }
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -421,7 +409,13 @@ internal fun MpvVideoPlayer(
     }
     LaunchedEffect(controlsVisible) {
         onControlsVisibilityChange(controlsVisible)
-        overlay.setCursorBlank(!controlsVisible && controlPrefs.showPlayerControls)
+        // Blank cursor over the stage while controls are hidden
+        // (old app); decks keep the normal cursor.
+        canvas.cursor = if (!controlsVisible && controlPrefs.showPlayerControls) {
+            blankCursor
+        } else {
+            java.awt.Cursor.getDefaultCursor()
+        }
     }
     fun interaction() {
         val now = System.currentTimeMillis()
@@ -537,7 +531,6 @@ internal fun MpvVideoPlayer(
                     )
                 )
             }
-            overlay.dispose()
             engine.destroy()
             ScreenAwake.keepAwake(false)
         }
@@ -948,11 +941,20 @@ internal fun MpvVideoPlayer(
         return true
     }
     val latestKeyHandler by rememberUpdatedState(::handleKeyAction)
+    // Layered Escape at the AWT level: card, then sheet, then
+    // fullscreen exit (the window shortcut owns the last step).
+    // Registered while composed so Esc works whichever child —
+    // canvas, deck, dialog — currently holds focus.
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            latestKeyHandler(PlayerKeyAction.EXIT_FULLSCREEN_OR_CLOSE)
+        }
+        onDispose { unregister?.invoke() }
+    }
     var hKeyPressed by remember { mutableStateOf(false) }
 
-    // Pointer input on the native surface itself: the canvas is the
-    // heavyweight window mpv paints into, so AWT listeners on it are
-    // the one path that always hears the mouse over the bare video —
+    // Pointer input on the native surface itself: AWT listeners
+    // on the canvas hear the mouse over the bare video —
     // move reveals, left-click toggles controls, double-click
     // fullscreen, wheel is volume.
     var lastClickAtMs by remember { mutableLongStateOf(0L) }
@@ -965,9 +967,8 @@ internal fun MpvVideoPlayer(
     val latestInteraction by rememberUpdatedState(::interaction)
     fun handleVideoClick(x: Int, y: Int, clickCount: Int) {
         val now = System.currentTimeMillis()
-        // The same physical click can be reported by both the canvas
-        // and the overlay background where alpha hit-testing does not
-        // pass it through; that is one click, not a double-click.
+        // Guard against a duplicated report of one physical click
+        // being read as a double-click.
         if (now - lastClickAtMs < 80L && abs(x - lastClickX) < 4 && abs(y - lastClickY) < 4) {
             return
         }
@@ -1038,15 +1039,15 @@ internal fun MpvVideoPlayer(
         }
     }
     @Composable
-    fun GlassCard(
+    fun DeckCard(
         title: String,
         modifier: Modifier = Modifier,
         content: @Composable () -> Unit
     ) {
         Column(
             modifier = modifier.widthIn(min = 300.dp, max = 360.dp)
-                .background(GlassBackground, RoundedCornerShape(18.dp))
-                .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                .background(DeckButtonBackground, RoundedCornerShape(18.dp))
+                .border(1.dp, DeckBorder, RoundedCornerShape(18.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1058,7 +1059,7 @@ internal fun MpvVideoPlayer(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                GlassIconButton(
+                DeckIconButton(
                     icon = Icons.Filled.Close,
                     description = stringResource(Res.string.player_close),
                     onClick = { activeCard = PlayerCard.NONE; interaction() }
@@ -1189,7 +1190,7 @@ internal fun MpvVideoPlayer(
 
     @Composable
     fun SpeedCard(modifier: Modifier = Modifier) {
-        GlassCard(
+        DeckCard(
             title = stringResource(Res.string.player_speed),
             modifier = modifier
         ) {
@@ -1231,7 +1232,7 @@ internal fun MpvVideoPlayer(
 
     @Composable
     fun AspectCard(modifier: Modifier = Modifier) {
-        GlassCard(
+        DeckCard(
             title = stringResource(Res.string.player_aspect),
             modifier = modifier
         ) {
@@ -1324,7 +1325,7 @@ internal fun MpvVideoPlayer(
                 WindowsMonitorBrightness.setPercent(target)
             }
         }
-        GlassCard(
+        DeckCard(
             title = stringResource(Res.string.player_brightness),
             modifier = modifier
         ) {
@@ -1387,7 +1388,7 @@ internal fun MpvVideoPlayer(
 
     @Composable
     fun SliderSettingsCard(modifier: Modifier = Modifier) {
-        GlassCard(
+        DeckCard(
             title = stringResource(Res.string.player_slider_settings),
             modifier = modifier
         ) {
@@ -1397,15 +1398,10 @@ internal fun MpvVideoPlayer(
 
     @Composable
     fun SubtitleCard(modifier: Modifier = Modifier) {
-        GlassCard(
+        DeckCard(
             title = stringResource(Res.string.player_subtitle_appearance),
             modifier = modifier.widthIn(min = 340.dp, max = 400.dp)
         ) {
-            Text(
-                text = stringResource(Res.string.player_drag_subtitle_hint),
-                color = Color.White.copy(alpha = 0.75f),
-                style = MaterialTheme.typography.labelMedium
-            )
             Column(
                 modifier = Modifier.heightIn(max = 520.dp)
                     .verticalScroll(rememberScrollState())
@@ -1424,46 +1420,6 @@ internal fun MpvVideoPlayer(
     }
 
     @Composable
-    fun SubtitleDragPreview() {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val heightPx = with(density) { maxHeight.toPx() }
-            val previewY = (appearance.verticalPosition * heightPx).roundToInt()
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(0, previewY) }
-                    .align(Alignment.TopCenter)
-                    .background(GlassBackground, RoundedCornerShape(8.dp))
-                    .border(1.dp, PlayerAmber, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 18.dp, vertical = 8.dp)
-                    .pointerInput(heightPx) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            if (heightPx > 0f) {
-                                val next = (appearance.verticalPosition +
-                                    dragAmount.y / heightPx)
-                                    .coerceIn(0.08f, 0.92f)
-                                val updated = appearance.copy(
-                                    verticalPosition = next,
-                                    useSystemDefaults = false
-                                )
-                                appearance = updated
-                                SubtitleAppearanceStore.save(updated)
-                                engine.applyAppearance(updated)
-                            }
-                            interaction()
-                        }
-                    }
-            ) {
-                Text(
-                    text = stringResource(Res.string.player_subtitles),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        }
-    }
-
-    @Composable
     fun SeekBarRow() {
         val durationMs = state.durationMs
         val positionMs = scrubMs ?: state.positionMs
@@ -1471,8 +1427,8 @@ internal fun MpvVideoPlayer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
-                .background(GlassBackground, RoundedCornerShape(50))
-                .border(1.dp, GlassBorder, RoundedCornerShape(50))
+                .background(DeckButtonBackground, RoundedCornerShape(50))
+                .border(1.dp, DeckBorder, RoundedCornerShape(50))
                 .padding(horizontal = 16.dp, vertical = 6.dp)
         ) {
             Text(
@@ -1614,56 +1570,6 @@ internal fun MpvVideoPlayer(
                                 .background(Color.White, CircleShape)
                                 .border(3.dp, PlayerAmber, CircleShape)
                         )
-                        val previewTarget = seekPreviewTargetMs
-                        if (previewTarget != null) {
-                            val fraction = (previewTarget.toFloat() / durationMs)
-                                .coerceIn(0f, 1f)
-                            val bubbleWidth = 176.dp
-                            val bubbleX = (trackWidth * fraction - bubbleWidth / 2)
-                                .coerceIn(0.dp, (trackWidth - bubbleWidth).coerceAtLeast(0.dp))
-                            val chapter = state.chapters
-                                .lastOrNull { it.timeMs <= previewTarget }
-                            Column(
-                                modifier = Modifier.width(bubbleWidth)
-                                    .offset(
-                                        x = bubbleX,
-                                        y = if (seekPreviewBitmap != null) {
-                                            (-168).dp
-                                        } else {
-                                            (-64).dp
-                                        }
-                                    )
-                                    .background(GlassBackground, RoundedCornerShape(12.dp))
-                                    .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
-                                    .padding(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                seekPreviewBitmap?.let { bitmap ->
-                                    Image(
-                                        bitmap = bitmap,
-                                        contentDescription = null,
-                                        modifier = Modifier.width(164.dp).height(92.dp),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                                Text(
-                                    text = Formatters.duration(previewTarget),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                                if (chapter != null && chapter.title.isNotBlank()) {
-                                    Text(
-                                        text = chapter.title,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.8f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1683,7 +1589,7 @@ internal fun MpvVideoPlayer(
             Column(
                 modifier = Modifier
                     .background(Color(0xFF14161A), RoundedCornerShape(18.dp))
-                    .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, DeckBorder, RoundedCornerShape(18.dp))
                     .padding(20.dp)
                     .widthIn(min = 420.dp, max = 760.dp)
             ) {
@@ -1695,7 +1601,7 @@ internal fun MpvVideoPlayer(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    GlassIconButton(
+                    DeckIconButton(
                         icon = Icons.Filled.Close,
                         description = stringResource(Res.string.player_close),
                         onClick = { activePanel = PlayerPanel.NONE }
@@ -1819,7 +1725,7 @@ internal fun MpvVideoPlayer(
             Column(
                 modifier = Modifier
                     .background(Color(0xFF14161A), RoundedCornerShape(18.dp))
-                    .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, DeckBorder, RoundedCornerShape(18.dp))
                     .padding(20.dp)
                     .widthIn(min = 420.dp, max = 720.dp)
             ) {
@@ -1831,7 +1737,7 @@ internal fun MpvVideoPlayer(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    GlassIconButton(
+                    DeckIconButton(
                         icon = Icons.Filled.Close,
                         description = stringResource(Res.string.player_close),
                         onClick = { activePanel = PlayerPanel.NONE }
@@ -2096,7 +2002,7 @@ internal fun MpvVideoPlayer(
             Column(
                 modifier = Modifier
                     .background(Color(0xFF14161A), RoundedCornerShape(18.dp))
-                    .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
+                    .border(1.dp, DeckBorder, RoundedCornerShape(18.dp))
                     .padding(20.dp)
                     .widthIn(min = 440.dp, max = 820.dp)
             ) {
@@ -2108,7 +2014,7 @@ internal fun MpvVideoPlayer(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    GlassIconButton(
+                    DeckIconButton(
                         icon = Icons.Filled.Close,
                         description = stringResource(Res.string.player_close),
                         onClick = { activePanel = PlayerPanel.NONE }
@@ -2260,11 +2166,520 @@ internal fun MpvVideoPlayer(
         }
     }
 
+    // -- The restored old-player face: solid decks around the stage.
+    // Nothing here is drawn over the native canvas; the decks are
+    // layout neighbours of it (VideoDeckLayout), so every control
+    // is visible and clickable in one window, windowed and
+    // fullscreen alike. Width shedding uses the stage width.
+    val narrow = stageWidthPx in 1 until 950
+    val veryNarrow = stageWidthPx in 1 until 720
+    val margin = if (veryNarrow) 12.dp else 20.dp
+
     @Composable
-    fun PlayerFace() {
-        BoxWithConstraints(
+    fun TopDeck() {
+        // Top deck: identity left, labelled actions right.
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = margin, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IdentityPill(
+                title = title,
+                state = state,
+                modifier = Modifier.weight(1f, fill = false)
+                    .widthIn(max = 460.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            if (!narrow) {
+                ClockPill(state = state)
+            }
+            if (!veryNarrow) {
+                DeckPillButton(
+                    label = qualityLabel(state),
+                    description = stringResource(Res.string.player_quality),
+                    onClick = {
+                        activePanel = PlayerPanel.SETTINGS
+                        interaction()
+                    }
+                )
+            }
+            DeckPillButton(
+                icon = Icons.Filled.Subtitles,
+                label = if (veryNarrow) {
+                    null
+                } else {
+                    stringResource(Res.string.player_audio_subtitles)
+                },
+                description = stringResource(Res.string.player_audio_subtitles),
+                onClick = {
+                    activePanel = PlayerPanel.TRACKS
+                    interaction()
+                }
+            )
+            if (playlist.size > 1 && !veryNarrow) {
+                DeckPillButton(
+                    icon = Icons.Filled.SkipPrevious,
+                    label = stringResource(Res.string.player_previous),
+                    description = stringResource(Res.string.player_previous),
+                    enabled = order.onPrevious(currentIndex) != null,
+                    onClick = { previousTrack() }
+                )
+                DeckPillButton(
+                    icon = Icons.Filled.SkipNext,
+                    label = stringResource(Res.string.player_next),
+                    description = stringResource(Res.string.player_next),
+                    enabled = order.onNextPeek(currentIndex) != null,
+                    onClick = { nextTrack() }
+                )
+            }
+    }
+    }
+
+    @Composable
+    fun BottomDeck() {
+        // Bottom deck: seek bar on its own line, then the
+        // three-zone row (volume | transport | playlist +
+        // toolbar), zones far apart, centre optically centred.
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = margin, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SeekBarRow()
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // Left zone: volume pill.
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart)
+                        .background(DeckButtonBackground, RoundedCornerShape(50))
+                        .border(1.dp, DeckBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerAutoHideSlider(
+                        icon = if (state.muted || volumeUi == 0) {
+                            Icons.AutoMirrored.Filled.VolumeOff
+                        } else {
+                            Icons.AutoMirrored.Filled.VolumeUp
+                        },
+                        contentDescription = stringResource(Res.string.player_volume),
+                        value = volumeUi.toFloat(),
+                        valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
+                        autoHide = controlPrefs.autoHideVolumeSlider,
+                        hideDelayMillis = controlPrefs.hideDelayMillis,
+                        onButtonClick = {
+                            engine.setMuted(!state.muted)
+                            interaction()
+                        },
+                        onValueChange = { value ->
+                            setVolume(value.roundToInt())
+                            interaction()
+                        }
+                    )
+                    Text(
+                        text = "$volumeUi%",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.width(42.dp)
+                    )
+                }
+                // Centre zone: transport cluster.
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    TransportButton(
+                        label = "-${seekInterval}s",
+                        description = stringResource(
+                            Res.string.player_back_seconds, seekInterval
+                        ),
+                        size = 52.dp,
+                        onClick = { seekBy(-seekInterval * 1000L, feedback = false) }
+                    )
+                    Box(
+                        modifier = Modifier.size(68.dp)
+                            .background(DeckButtonBackground, CircleShape)
+                            .border(1.dp, DeckBorder, CircleShape)
+                            .clickable { togglePlay() }
+                            .semantics {
+                                contentDescription = "Play or pause"
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                state.ended -> Icons.Filled.Replay
+                                state.playing -> Icons.Filled.Pause
+                                else -> Icons.Filled.PlayArrow
+                            },
+                            contentDescription = stringResource(
+                                Res.string.player_play_pause
+                            ),
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                    TransportButton(
+                        label = "+${seekInterval}s",
+                        description = stringResource(
+                            Res.string.player_forward_seconds, seekInterval
+                        ),
+                        size = 52.dp,
+                        onClick = { seekBy(seekInterval * 1000L, feedback = false) }
+                    )
+                }
+                // Right zone: playlist pill + icon toolbar pill.
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DeckPillButton(
+                        icon = Icons.AutoMirrored.Filled.QueueMusic,
+                        label = if (narrow) {
+                            null
+                        } else {
+                            stringResource(Res.string.player_playlist)
+                        },
+                        description = stringResource(Res.string.player_playlist),
+                        onClick = {
+                            activePanel = PlayerPanel.QUEUE
+                            interaction()
+                        }
+                    )
+                    Row(
+                        modifier = Modifier
+                            .background(DeckButtonBackground, RoundedCornerShape(50))
+                            .border(1.dp, DeckBorder, RoundedCornerShape(50))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        DeckIconButton(
+                            icon = Icons.Filled.PictureInPictureAlt,
+                            description = stringResource(
+                                Res.string.player_background_playback
+                            ),
+                            active = backgroundPlayback,
+                            onClick = {
+                                onBackgroundPlaybackChange(!backgroundPlayback)
+                                interaction()
+                            }
+                        )
+                        DeckIconButton(
+                            icon = Icons.Filled.Speed,
+                            description = stringResource(Res.string.player_speed) +
+                                " " + stringResource(
+                                    Res.string.player_rate_value, state.rate
+                                ),
+                            active = activeCard == PlayerCard.SPEED,
+                            onClick = {
+                                activeCard = if (activeCard == PlayerCard.SPEED) {
+                                    PlayerCard.NONE
+                                } else {
+                                    PlayerCard.SPEED
+                                }
+                                interaction()
+                            }
+                        )
+                        DeckIconButton(
+                            icon = Icons.Filled.AspectRatio,
+                            description = stringResource(Res.string.player_aspect) +
+                                " " + scalePreset.label,
+                            active = activeCard == PlayerCard.ASPECT,
+                            onClick = {
+                                activeCard = if (activeCard == PlayerCard.ASPECT) {
+                                    PlayerCard.NONE
+                                } else {
+                                    PlayerCard.ASPECT
+                                }
+                                interaction()
+                            }
+                        )
+                        if (!narrow) {
+                            DeckIconButton(
+                                icon = Icons.Filled.Brightness6,
+                                description = stringResource(
+                                    Res.string.player_brightness
+                                ),
+                                active = activeCard == PlayerCard.BRIGHTNESS,
+                                onClick = {
+                                    activeCard =
+                                        if (activeCard == PlayerCard.BRIGHTNESS) {
+                                            PlayerCard.NONE
+                                        } else {
+                                            PlayerCard.BRIGHTNESS
+                                        }
+                                    interaction()
+                                }
+                            )
+                        }
+                        if (!veryNarrow) {
+                            DeckIconButton(
+                                icon = Icons.Filled.Shuffle,
+                                description = stringResource(Res.string.player_shuffle),
+                                active = shuffle,
+                                onClick = { shuffle = !shuffle; interaction() }
+                            )
+                            DeckIconButton(
+                                icon = if (repeatMode == RepeatMode.ONE) {
+                                    Icons.Filled.RepeatOne
+                                } else {
+                                    Icons.Filled.Repeat
+                                },
+                                description = stringResource(
+                                    Res.string.player_repeat, repeatMode.name
+                                ),
+                                active = repeatMode != RepeatMode.OFF,
+                                onClick = {
+                                    repeatMode = when (repeatMode) {
+                                        RepeatMode.OFF -> RepeatMode.ALL
+                                        RepeatMode.ALL -> RepeatMode.ONE
+                                        RepeatMode.ONE -> RepeatMode.OFF
+                                    }
+                                    interaction()
+                                }
+                            )
+                        }
+                        if (!narrow) {
+                            DeckIconButton(
+                                icon = Icons.Filled.Tune,
+                                description = stringResource(
+                                    Res.string.player_slider_settings
+                                ),
+                                active = activeCard == PlayerCard.SLIDER_SETTINGS,
+                                onClick = {
+                                    activeCard =
+                                        if (activeCard == PlayerCard.SLIDER_SETTINGS) {
+                                            PlayerCard.NONE
+                                        } else {
+                                            PlayerCard.SLIDER_SETTINGS
+                                        }
+                                    interaction()
+                                }
+                            )
+                        }
+                        DeckIconButton(
+                            icon = Icons.Filled.Settings,
+                            description = stringResource(
+                                Res.string.player_playback_settings
+                            ),
+                            onClick = {
+                                activePanel = PlayerPanel.SETTINGS
+                                interaction()
+                            }
+                        )
+                        DeckIconButton(
+                            icon = Icons.Filled.VisibilityOff,
+                            description = stringResource(
+                                Res.string.player_hide_controls
+                            ),
+                            onClick = { toggleControls() }
+                        )
+                        fullscreen?.let { controller ->
+                            DeckIconButton(
+                                icon = if (controller.isFullscreen()) {
+                                    Icons.Filled.FullscreenExit
+                                } else {
+                                    Icons.Filled.Fullscreen
+                                },
+                                description = stringResource(
+                                    Res.string.player_fullscreen
+                                ),
+                                onClick = {
+                                    controller.toggle()
+                                    interaction()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+    }
+    }
+
+    @Composable
+    fun NoticeRow() {
+        // Centre messages live in their own strip between stage and
+        // deck — visible, never buried under the native surface.
+        val showBuffering = (state.pausedForCache || state.seeking) && !state.ended
+        val showVolume = visibilityNowMs < volumeFlashUntilMs
+        val previewTarget = seekPreviewTargetMs
+        if (!showBuffering && !state.failed && !showVolume &&
+            snapshotMessage == null && resumedNoticeMs == null &&
+            previewTarget == null
+        ) {
+            return
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = margin, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (showBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = Color.White
+                )
+            }
+            if (state.failed) {
+                Text(
+                    text = stringResource(Res.string.player_video_unplayable),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            }
+            if (showVolume) {
+                Text(
+                    text = stringResource(Res.string.player_volume) + " $volumeUi%",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+            snapshotMessage?.let { message ->
+                Text(
+                    text = if (message.isEmpty()) {
+                        stringResource(Res.string.player_snapshot_failed)
+                    } else {
+                        stringResource(Res.string.player_snapshot_saved, message)
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
+            resumedNoticeMs?.let { resumedAt ->
+                Text(
+                    text = stringResource(
+                        Res.string.player_resumed_at,
+                        Formatters.duration(resumedAt)
+                    ),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                TextButton(onClick = {
+                    PlaybackPositions.clear(resumeIdentity(currentMrl))
+                    engine.seekTo(0)
+                    resumedNoticeMs = null
+                    interaction()
+                }) {
+                    Text(
+                        stringResource(Res.string.player_restart),
+                        color = PlayerAmber
+                    )
+                }
+                DeckIconButton(
+                    icon = Icons.Filled.Close,
+                    description = stringResource(Res.string.player_close),
+                    onClick = { resumedNoticeMs = null }
+                )
+            }
+            if (previewTarget != null) {
+                seekPreviewBitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        modifier = Modifier.width(112.dp).height(63.dp),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Text(
+                    text = Formatters.duration(previewTarget),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                val chapter = state.chapters
+                    .lastOrNull { it.timeMs <= previewTarget }
+                if (chapter != null && chapter.title.isNotBlank()) {
+                    Text(
+                        text = chapter.title,
+                        color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun CardRow() {
+        if (activeCard == PlayerCard.NONE) return
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = margin, vertical = 8.dp),
+            horizontalArrangement = Arrangement.End
+        ) {
+            when (activeCard) {
+                PlayerCard.SPEED -> SpeedCard()
+                PlayerCard.ASPECT -> AspectCard()
+                PlayerCard.BRIGHTNESS -> BrightnessCard()
+                PlayerCard.SLIDER_SETTINGS -> SliderSettingsCard()
+                PlayerCard.SUBTITLE -> SubtitleCard()
+                PlayerCard.NONE -> Unit
+            }
+        }
+    }
+
+    @Composable
+    fun HiddenStrip() {
+        // The show-controls button remains when everything else is
+        // hidden (old app), so the way back is always visible.
+        Row(
             modifier = Modifier.fillMaxSize()
+                .padding(horizontal = margin),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = Formatters.duration(state.positionMs) + " / " +
+                    Formatters.duration(state.durationMs),
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelMedium
+            )
+            Box(
+                modifier = Modifier.size(36.dp)
+                    .background(DeckButtonBackground, CircleShape)
+                    .border(1.dp, DeckBorder, CircleShape)
+                    .clickable { toggleControls() }
+                    .semantics {
+                        contentDescription = "Show player controls"
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.Visibility,
+                    contentDescription = stringResource(Res.string.player_show_controls),
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = PlayerColorScheme) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .focusRequester(focusRequester)
+                .focusable()
                 .pointerInput(Unit) {
+                    // Move over the decks reveals controls; wheel is
+                    // volume. The stage itself reports through the
+                    // canvas AWT listeners.
                     awaitPointerEventScope {
                         var lastX = -1f
                         var lastY = -1f
@@ -2294,624 +2709,102 @@ internal fun MpvVideoPlayer(
                         }
                     }
                 }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyUp) {
+                        if (event.key == Key.H) hKeyPressed = false
+                        return@onPreviewKeyEvent false
+                    }
+                    if (event.type != KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val action = playerKeyAction(
+                        key = event.key,
+                        ctrl = event.isCtrlPressed,
+                        alt = event.isAltPressed,
+                        shift = event.isShiftPressed
+                    ) ?: return@onPreviewKeyEvent false
+                    // H is repeat-guarded (old app): holding it must not
+                    // strobe the controls.
+                    if (action == PlayerKeyAction.TOGGLE_CONTROLS) {
+                        if (hKeyPressed) return@onPreviewKeyEvent true
+                        hKeyPressed = true
+                    }
+                    latestKeyHandler(action)
+                }
         ) {
-            // Centre tap layer, behind the controls: left-click
-            // toggles the controls, double-click fullscreen. It sits
-            // clear of the pill rows and side buttons so a click on a
-            // control can never also toggle the chrome. (Where the
-            // overlay's transparent pixels are click-through, the
-            // canvas listener takes the same click instead.)
-            Box(
-                modifier = Modifier.fillMaxSize()
-                    .padding(horizontal = 96.dp, vertical = 150.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                latestVideoClick(offset.x.toInt(), offset.y.toInt(), 1)
-                            },
-                            onDoubleTap = { offset ->
-                                latestVideoClick(offset.x.toInt(), offset.y.toInt(), 2)
-                            }
-                        )
-                    }
-            )
-            val widthDp = maxWidth
-            val narrow = widthDp < 950.dp
-            val veryNarrow = widthDp < 720.dp
-            val margin = if (veryNarrow) 12.dp else 20.dp
-
-            if ((state.pausedForCache || state.seeking) && !state.ended) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(56.dp).align(Alignment.Center),
-                    color = Color.White
-                )
-            }
-            if (state.failed) {
-                Text(
-                    text = stringResource(Res.string.player_video_unplayable),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.align(Alignment.Center)
-                        .background(GlassBackground, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                )
-            }
-            if (visibilityNowMs < volumeFlashUntilMs) {
-                Text(
-                    text = stringResource(Res.string.player_volume) + " $volumeUi%",
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.align(Alignment.Center)
-                        .offset(y = (-72).dp)
-                        .background(GlassBackground, RoundedCornerShape(50))
-                        .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-            snapshotMessage?.let { message ->
-                Text(
-                    text = if (message.isEmpty()) {
-                        stringResource(Res.string.player_snapshot_failed)
-                    } else {
-                        stringResource(Res.string.player_snapshot_saved, message)
-                    },
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 176.dp)
-                        .background(GlassBackground, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
-            resumedNoticeMs?.let { resumedAt ->
-                Row(
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .padding(bottom = 176.dp)
-                        .background(GlassBackground, RoundedCornerShape(50))
-                        .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(
-                            Res.string.player_resumed_at,
-                            Formatters.duration(resumedAt)
-                        ),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    TextButton(onClick = {
-                        PlaybackPositions.clear(resumeIdentity(currentMrl))
-                        engine.seekTo(0)
-                        resumedNoticeMs = null
-                        interaction()
-                    }) {
-                        Text(
-                            stringResource(Res.string.player_restart),
-                            color = PlayerAmber
-                        )
-                    }
-                    GlassIconButton(
-                        icon = Icons.Filled.Close,
-                        description = stringResource(Res.string.player_close),
-                        onClick = { resumedNoticeMs = null }
-                    )
-                }
-            }
-
-            // Side-corner previous/next: always reachable, even when
-            // the rest of the controls have hidden (dim until hover).
-            if (playlist.size > 1) {
-                SideTrackButton(
-                    icon = Icons.Filled.ChevronLeft,
-                    description = stringResource(Res.string.player_previous),
-                    enabled = order.onPrevious(currentIndex) != null,
-                    controlsVisible = controlsVisible,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                        .padding(start = 10.dp),
-                    onClick = { previousTrack() }
-                )
-                SideTrackButton(
-                    icon = Icons.Filled.ChevronRight,
-                    description = stringResource(Res.string.player_next),
-                    enabled = order.onNextPeek(currentIndex) != null,
-                    controlsVisible = controlsVisible,
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                        .padding(end = 10.dp),
-                    onClick = { nextTrack() }
-                )
-            }
-
-            // The show-controls button remains when everything else is
-            // hidden (old app), so the way back is always visible.
-            if (!controlsVisible) {
-                Box(
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .padding(end = margin, bottom = margin)
-                        .size(44.dp)
-                        .alpha(0.55f)
-                        .background(GlassBackground, CircleShape)
-                        .border(1.dp, GlassBorder, CircleShape)
-                        .clickable { toggleControls() }
-                        .semantics {
-                            contentDescription = "Show player controls"
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Filled.Visibility,
-                        contentDescription = stringResource(Res.string.player_show_controls),
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = controlsVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    // Top row: identity left, labelled action pills right.
-                    Row(
-                        modifier = Modifier.align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = margin, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        IdentityPill(
-                            title = title,
-                            state = state,
-                            modifier = Modifier.weight(1f, fill = false)
-                                .widthIn(max = 460.dp)
-                        )
-                        Spacer(Modifier.weight(1f))
-                        if (!narrow) {
-                            ClockPill(state = state)
+            VideoDeckLayout(
+                controlsVisible = controlsVisible,
+                topDeck = { TopDeck() },
+                stage = {
+                    SwingPanel(
+                        factory = { swingHost },
+                        modifier = Modifier.fillMaxSize().onSizeChanged { size ->
+                            stageWidthPx = size.width
+                            stageHeightPx = size.height
                         }
-                        if (!veryNarrow) {
-                            GlassPillButton(
-                                label = qualityLabel(state),
-                                description = stringResource(Res.string.player_quality),
-                                onClick = {
-                                    activePanel = PlayerPanel.SETTINGS
-                                    interaction()
-                                }
-                            )
-                        }
-                        GlassPillButton(
-                            icon = Icons.Filled.Subtitles,
-                            label = if (veryNarrow) {
-                                null
-                            } else {
-                                stringResource(Res.string.player_audio_subtitles)
-                            },
-                            description = stringResource(Res.string.player_audio_subtitles),
-                            onClick = {
-                                activePanel = PlayerPanel.TRACKS
-                                interaction()
-                            }
-                        )
-                        if (playlist.size > 1 && !veryNarrow) {
-                            GlassPillButton(
-                                icon = Icons.Filled.SkipPrevious,
-                                label = stringResource(Res.string.player_previous),
+                    )
+                },
+                bottomDeck = { BottomDeck() },
+                notice = { NoticeRow() },
+                card = { CardRow() },
+                sideStart = if (playlist.size > 1) {
+                    {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SideTrackButton(
+                                icon = Icons.Filled.ChevronLeft,
                                 description = stringResource(Res.string.player_previous),
                                 enabled = order.onPrevious(currentIndex) != null,
+                                controlsVisible = controlsVisible,
                                 onClick = { previousTrack() }
                             )
-                            GlassPillButton(
-                                icon = Icons.Filled.SkipNext,
-                                label = stringResource(Res.string.player_next),
+                        }
+                    }
+                } else {
+                    null
+                },
+                sideEnd = if (playlist.size > 1) {
+                    {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SideTrackButton(
+                                icon = Icons.Filled.ChevronRight,
                                 description = stringResource(Res.string.player_next),
                                 enabled = order.onNextPeek(currentIndex) != null,
+                                controlsVisible = controlsVisible,
                                 onClick = { nextTrack() }
                             )
                         }
                     }
+                } else {
+                    null
+                },
+                hiddenStrip = { HiddenStrip() }
+            )
 
-                    // Bottom: seek bar on its own line, then the
-                    // three-zone row (volume | transport | playlist +
-                    // toolbar), zones far apart, centre optically centred.
-                    Column(
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = margin, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SeekBarRow()
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            // Left zone: volume pill.
-                            Row(
-                                modifier = Modifier.align(Alignment.CenterStart)
-                                    .background(GlassBackground, RoundedCornerShape(50))
-                                    .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PlayerAutoHideSlider(
-                                    icon = if (state.muted || volumeUi == 0) {
-                                        Icons.AutoMirrored.Filled.VolumeOff
-                                    } else {
-                                        Icons.AutoMirrored.Filled.VolumeUp
-                                    },
-                                    contentDescription = stringResource(Res.string.player_volume),
-                                    value = volumeUi.toFloat(),
-                                    valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
-                                    autoHide = controlPrefs.autoHideVolumeSlider,
-                                    hideDelayMillis = controlPrefs.hideDelayMillis,
-                                    onButtonClick = {
-                                        engine.setMuted(!state.muted)
-                                        interaction()
-                                    },
-                                    onValueChange = { value ->
-                                        setVolume(value.roundToInt())
-                                        interaction()
-                                    }
-                                )
-                                Text(
-                                    text = "$volumeUi%",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    modifier = Modifier.width(42.dp)
-                                )
-                            }
-                            // Centre zone: transport cluster.
-                            Row(
-                                modifier = Modifier.align(Alignment.Center),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                TransportButton(
-                                    label = "-${seekInterval}s",
-                                    description = stringResource(
-                                        Res.string.player_back_seconds, seekInterval
-                                    ),
-                                    size = 52.dp,
-                                    onClick = { seekBy(-seekInterval * 1000L, feedback = false) }
-                                )
-                                Box(
-                                    modifier = Modifier.size(68.dp)
-                                        .background(GlassBackground, CircleShape)
-                                        .border(1.dp, GlassBorder, CircleShape)
-                                        .clickable { togglePlay() }
-                                        .semantics {
-                                            contentDescription = "Play or pause"
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = when {
-                                            state.ended -> Icons.Filled.Replay
-                                            state.playing -> Icons.Filled.Pause
-                                            else -> Icons.Filled.PlayArrow
-                                        },
-                                        contentDescription = stringResource(
-                                            Res.string.player_play_pause
-                                        ),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                }
-                                TransportButton(
-                                    label = "+${seekInterval}s",
-                                    description = stringResource(
-                                        Res.string.player_forward_seconds, seekInterval
-                                    ),
-                                    size = 52.dp,
-                                    onClick = { seekBy(seekInterval * 1000L, feedback = false) }
-                                )
-                            }
-                            // Right zone: playlist pill + icon toolbar pill.
-                            Row(
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                GlassPillButton(
-                                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                                    label = if (narrow) {
-                                        null
-                                    } else {
-                                        stringResource(Res.string.player_playlist)
-                                    },
-                                    description = stringResource(Res.string.player_playlist),
-                                    onClick = {
-                                        activePanel = PlayerPanel.QUEUE
-                                        interaction()
-                                    }
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .background(GlassBackground, RoundedCornerShape(50))
-                                        .border(1.dp, GlassBorder, RoundedCornerShape(50))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    GlassIconButton(
-                                        icon = Icons.Filled.PictureInPictureAlt,
-                                        description = stringResource(
-                                            Res.string.player_background_playback
-                                        ),
-                                        active = backgroundPlayback,
-                                        onClick = {
-                                            onBackgroundPlaybackChange(!backgroundPlayback)
-                                            interaction()
-                                        }
-                                    )
-                                    GlassIconButton(
-                                        icon = Icons.Filled.Speed,
-                                        description = stringResource(Res.string.player_speed) +
-                                            " " + stringResource(
-                                                Res.string.player_rate_value, state.rate
-                                            ),
-                                        active = activeCard == PlayerCard.SPEED,
-                                        onClick = {
-                                            activeCard = if (activeCard == PlayerCard.SPEED) {
-                                                PlayerCard.NONE
-                                            } else {
-                                                PlayerCard.SPEED
-                                            }
-                                            interaction()
-                                        }
-                                    )
-                                    GlassIconButton(
-                                        icon = Icons.Filled.AspectRatio,
-                                        description = stringResource(Res.string.player_aspect) +
-                                            " " + scalePreset.label,
-                                        active = activeCard == PlayerCard.ASPECT,
-                                        onClick = {
-                                            activeCard = if (activeCard == PlayerCard.ASPECT) {
-                                                PlayerCard.NONE
-                                            } else {
-                                                PlayerCard.ASPECT
-                                            }
-                                            interaction()
-                                        }
-                                    )
-                                    if (!narrow) {
-                                        GlassIconButton(
-                                            icon = Icons.Filled.Brightness6,
-                                            description = stringResource(
-                                                Res.string.player_brightness
-                                            ),
-                                            active = activeCard == PlayerCard.BRIGHTNESS,
-                                            onClick = {
-                                                activeCard =
-                                                    if (activeCard == PlayerCard.BRIGHTNESS) {
-                                                        PlayerCard.NONE
-                                                    } else {
-                                                        PlayerCard.BRIGHTNESS
-                                                    }
-                                                interaction()
-                                            }
-                                        )
-                                    }
-                                    if (!veryNarrow) {
-                                        GlassIconButton(
-                                            icon = Icons.Filled.Shuffle,
-                                            description = stringResource(Res.string.player_shuffle),
-                                            active = shuffle,
-                                            onClick = { shuffle = !shuffle; interaction() }
-                                        )
-                                        GlassIconButton(
-                                            icon = if (repeatMode == RepeatMode.ONE) {
-                                                Icons.Filled.RepeatOne
-                                            } else {
-                                                Icons.Filled.Repeat
-                                            },
-                                            description = stringResource(
-                                                Res.string.player_repeat, repeatMode.name
-                                            ),
-                                            active = repeatMode != RepeatMode.OFF,
-                                            onClick = {
-                                                repeatMode = when (repeatMode) {
-                                                    RepeatMode.OFF -> RepeatMode.ALL
-                                                    RepeatMode.ALL -> RepeatMode.ONE
-                                                    RepeatMode.ONE -> RepeatMode.OFF
-                                                }
-                                                interaction()
-                                            }
-                                        )
-                                    }
-                                    if (!narrow) {
-                                        GlassIconButton(
-                                            icon = Icons.Filled.Tune,
-                                            description = stringResource(
-                                                Res.string.player_slider_settings
-                                            ),
-                                            active = activeCard == PlayerCard.SLIDER_SETTINGS,
-                                            onClick = {
-                                                activeCard =
-                                                    if (activeCard == PlayerCard.SLIDER_SETTINGS) {
-                                                        PlayerCard.NONE
-                                                    } else {
-                                                        PlayerCard.SLIDER_SETTINGS
-                                                    }
-                                                interaction()
-                                            }
-                                        )
-                                    }
-                                    GlassIconButton(
-                                        icon = Icons.Filled.Settings,
-                                        description = stringResource(
-                                            Res.string.player_playback_settings
-                                        ),
-                                        onClick = {
-                                            activePanel = PlayerPanel.SETTINGS
-                                            interaction()
-                                        }
-                                    )
-                                    GlassIconButton(
-                                        icon = Icons.Filled.VisibilityOff,
-                                        description = stringResource(
-                                            Res.string.player_hide_controls
-                                        ),
-                                        onClick = { toggleControls() }
-                                    )
-                                    fullscreen?.let { controller ->
-                                        GlassIconButton(
-                                            icon = if (controller.isFullscreen()) {
-                                                Icons.Filled.FullscreenExit
-                                            } else {
-                                                Icons.Filled.Fullscreen
-                                            },
-                                            description = stringResource(
-                                                Res.string.player_fullscreen
-                                            ),
-                                            onClick = {
-                                                controller.toggle()
-                                                interaction()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Anchored glass cards above the toolbar.
-                    when (activeCard) {
-                        PlayerCard.SPEED -> SpeedCard(
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                                .padding(end = margin, bottom = 168.dp)
-                        )
-                        PlayerCard.ASPECT -> AspectCard(
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                                .padding(end = margin, bottom = 168.dp)
-                        )
-                        PlayerCard.BRIGHTNESS -> BrightnessCard(
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                                .padding(end = margin, bottom = 168.dp)
-                        )
-                        PlayerCard.SLIDER_SETTINGS -> SliderSettingsCard(
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                                .padding(end = margin, bottom = 168.dp)
-                        )
-                        PlayerCard.SUBTITLE -> SubtitleCard(
-                            modifier = Modifier.align(Alignment.CenterEnd)
-                                .padding(end = margin)
-                        )
-                        PlayerCard.NONE -> Unit
-                    }
-
-                    // Drag-on-video subtitle positioning: the preview
-                    // line sits where the subtitles will sit; dragging
-                    // it vertically moves them, live.
-                    if (activeCard == PlayerCard.SUBTITLE) {
-                        SubtitleDragPreview()
-                    }
-                }
+            if (activePanel == PlayerPanel.TRACKS) {
+                TracksSheet()
+            }
+            if (activePanel == PlayerPanel.QUEUE) {
+                QueueSheet()
+            }
+            if (activePanel == PlayerPanel.SETTINGS) {
+                SettingsSheet()
             }
         }
     }
+}
 
-
-
-    // The face, as a lambda the overlay window's ComposePanel renders.
-    // rememberUpdatedState keeps it pointing at the latest composition,
-    // so state and handlers are never the stale first-frame captures.
-    val faceContent by rememberUpdatedState<@Composable () -> Unit> {
-        CompositionLocalProvider(
-            LocalDensity provides density,
-            LocalFullscreenController provides fullscreen
-        ) {
-            MaterialTheme(colorScheme = PlayerColorScheme) {
-                PlayerFace()
-            }
-        }
-    }
-    LaunchedEffect(Unit) {
-        // The canvas needs an owner window and a showing peer before
-        // the overlay can sync to it; retry briefly, then fall back to
-        // the inline face rather than showing nothing.
-        repeat(60) {
-            if (overlay.attach { faceContent() }) {
-                overlayAttached = true
-                return@LaunchedEffect
-            }
-            delay(50L)
-        }
-        overlayFailed = true
-    }
-    // The overlay window is shaped to the control zones; keep the
-    // shape matched to the face density and to what is actually
-    // showing, so cards and centre messages are inside the window
-    // while they are up and the bare-video centre is outside it the
-    // rest of the time.
-    val overlayCardsShowing = activeCard != PlayerCard.NONE
-    val overlayCentreShowing = state.failed ||
-        ((state.pausedForCache || state.seeking) && !state.ended) ||
-        visibilityNowMs < volumeFlashUntilMs ||
-        activeCard == PlayerCard.SUBTITLE
-    LaunchedEffect(density.density, overlayCardsShowing, overlayCentreShowing) {
-        overlay.setDensity(density.density)
-        overlay.setExpandedZones(
-            cards = overlayCardsShowing,
-            centre = overlayCentreShowing
-        )
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .focusRequester(focusRequester)
-            .focusable()
-            .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyUp) {
-                    if (event.key == Key.H) hKeyPressed = false
-                    return@onPreviewKeyEvent false
-                }
-                if (event.type != KeyEventType.KeyDown) {
-                    return@onPreviewKeyEvent false
-                }
-                val action = playerKeyAction(
-                    key = event.key,
-                    ctrl = event.isCtrlPressed,
-                    alt = event.isAltPressed,
-                    shift = event.isShiftPressed
-                ) ?: return@onPreviewKeyEvent false
-                // H is repeat-guarded (old app): holding it must not
-                // strobe the controls.
-                if (action == PlayerKeyAction.TOGGLE_CONTROLS) {
-                    if (hKeyPressed) return@onPreviewKeyEvent true
-                    hKeyPressed = true
-                }
-                latestKeyHandler(action)
-            }
-    ) {
-        SwingPanel(
-            factory = { swingHost },
-            modifier = Modifier.fillMaxSize().onSizeChanged { size ->
-                stageWidthPx = size.width
-                stageHeightPx = size.height
-            }
-        )
-
-        // Fallback only: if the overlay window could not be created,
-        // the same face renders inline (buried under the native
-        // surface, but no worse than the shipped behaviour).
-        if (overlayFailed && !overlayAttached) {
-            MaterialTheme(colorScheme = PlayerColorScheme) {
-                PlayerFace()
-            }
-        }
-
-        if (activePanel == PlayerPanel.TRACKS) {
-            TracksSheet()
-        }
-        if (activePanel == PlayerPanel.QUEUE) {
-            QueueSheet()
-        }
-        if (activePanel == PlayerPanel.SETTINGS) {
-            SettingsSheet()
-        }
-    }
-
+private val blankCursor: java.awt.Cursor by lazy {
+    java.awt.Toolkit.getDefaultToolkit().createCustomCursor(
+        java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB),
+        java.awt.Point(0, 0),
+        "blank"
+    )
 }
 
 private fun qualityLabel(state: MpvPlaybackState): String = when {
@@ -2930,8 +2823,8 @@ private fun IdentityPill(
 ) {
     Column(
         modifier = modifier
-            .background(GlassBackground, RoundedCornerShape(20.dp))
-            .border(1.dp, GlassBorder, RoundedCornerShape(20.dp))
+            .background(DeckButtonBackground, RoundedCornerShape(20.dp))
+            .border(1.dp, DeckBorder, RoundedCornerShape(20.dp))
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         if (title.isNotBlank()) {
@@ -2983,8 +2876,8 @@ private fun ClockPill(state: MpvPlaybackState) {
     if (clock.isBlank()) return
     Row(
         modifier = Modifier
-            .background(GlassBackground, RoundedCornerShape(50))
-            .border(1.dp, GlassBorder, RoundedCornerShape(50))
+            .background(DeckButtonBackground, RoundedCornerShape(50))
+            .border(1.dp, DeckBorder, RoundedCornerShape(50))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -3009,7 +2902,7 @@ private fun ClockPill(state: MpvPlaybackState) {
 }
 
 @Composable
-private fun GlassPillButton(
+private fun DeckPillButton(
     label: String?,
     description: String,
     modifier: Modifier = Modifier,
@@ -3020,8 +2913,8 @@ private fun GlassPillButton(
     Row(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
-            .background(GlassBackground, RoundedCornerShape(50))
-            .border(1.dp, GlassBorder, RoundedCornerShape(50))
+            .background(DeckButtonBackground, RoundedCornerShape(50))
+            .border(1.dp, DeckBorder, RoundedCornerShape(50))
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 16.dp, vertical = 10.dp)
             .semantics { contentDescription = description },
@@ -3048,7 +2941,7 @@ private fun GlassPillButton(
 }
 
 @Composable
-private fun GlassIconButton(
+private fun DeckIconButton(
     icon: ImageVector,
     description: String,
     modifier: Modifier = Modifier,
@@ -3078,8 +2971,8 @@ private fun TransportButton(
 ) {
     Box(
         modifier = Modifier.size(size)
-            .background(GlassBackground, CircleShape)
-            .border(1.dp, GlassBorder, CircleShape)
+            .background(DeckButtonBackground, CircleShape)
+            .border(1.dp, DeckBorder, CircleShape)
             .clickable { onClick() }
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
@@ -3114,8 +3007,8 @@ private fun SideTrackButton(
                 }
             )
             .hoverable(interactionSource)
-            .background(GlassBackground, CircleShape)
-            .border(1.dp, GlassBorder, CircleShape)
+            .background(DeckButtonBackground, CircleShape)
+            .border(1.dp, DeckBorder, CircleShape)
             .clickable(enabled = enabled) { onClick() }
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
@@ -3381,7 +3274,7 @@ private fun SubtitleColorRow(
             Box(
                 modifier = Modifier.size(28.dp)
                     .background(choice.color, CircleShape)
-                    .border(1.dp, GlassBorder, CircleShape)
+                    .border(1.dp, DeckBorder, CircleShape)
                     .clickable { onSelect(choice.argb) }
                     .semantics { contentDescription = nameText },
                 contentAlignment = Alignment.Center

@@ -5,7 +5,7 @@ import androidx.compose.ui.input.key.Key
 /**
  * The video player's keyboard map as a pure decision: key + modifiers in,
  * action out. This is the old app's VLC key map restored whole (the v2
- * remapping of H/K/L/R and +/− is undone), plus the few CloudStream-face
+ * remapping of H/K/L/R and +/− is undone), plus the few deck-face
  * additions that do not collide with it (Esc layers, Shift+R rotate —
  * plain R is repeat-all again, and mirror lives in the aspect card now
  * that H hides/shows the controls).

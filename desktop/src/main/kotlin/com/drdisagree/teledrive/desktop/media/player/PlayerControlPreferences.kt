@@ -75,7 +75,7 @@ internal object PlayerControlPreferencesStore {
             autoHideVolumeSlider = bool(KEY_AUTO_HIDE_VOLUME, false),
             autoHideBrightnessSlider = bool(KEY_AUTO_HIDE_BRIGHTNESS, false),
             // The one default that differs from the old app: auto-hide
-            // starts on (the CloudStream face hides after stillness);
+            // starts on (the player hides after stillness);
             // the toggle restores the old always-up behaviour, and a
             // value carried over from the old app wins either way.
             autoHidePlayerControls = bool(KEY_AUTO_HIDE_PLAYER_CONTROLS, true),
