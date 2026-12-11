@@ -71,7 +71,7 @@ fun FolderGridItem(
                 imageVector = Icons.Filled.Folder,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
-                tint = MaterialTheme.colorScheme.primary
+                tint = FolderIconColor
             )
             // Phase 1 item 5 (from the modified line): selection checkbox,
             // visible whenever selection mode is on or the item is selected.

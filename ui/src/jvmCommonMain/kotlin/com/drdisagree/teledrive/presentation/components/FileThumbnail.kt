@@ -67,12 +67,18 @@ fun FileThumbnail(
                 onError = { failed = true }
             )
         } else {
-            Icon(
-                imageVector = iconFor(file.category),
-                contentDescription = contentDescription,
-                modifier = Modifier.size(28.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(fileIconColor(file.name, file.category).copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = iconForFile(file.name, file.category),
+                    contentDescription = contentDescription,
+                    modifier = Modifier.size(28.dp),
+                    tint = fileIconColor(file.name, file.category)
+                )
+            }
         }
 
         if (file.category == FileCategory.VIDEO) {

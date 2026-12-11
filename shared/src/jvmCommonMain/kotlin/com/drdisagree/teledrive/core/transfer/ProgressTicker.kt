@@ -3,6 +3,11 @@ package com.drdisagree.teledrive.core.transfer
 /**
  * Averages each one-second interval and eases into the last reading, so speed and time left stop
  * jumping.
+ *
+ * The first progress event after [start] is only a baseline: a resumed
+ * transfer reports the bytes already on disk, and counting those as
+ * one second of movement would show a huge false speed spike
+ * (field test problem 22 — app speed vs Windows speed mismatch).
  */
 class ProgressTicker(
     private val intervalMs: Long = INTERVAL_MS,
@@ -12,14 +17,22 @@ class ProgressTicker(
     private var lastBytes = 0L
     private var lastTick = 0L
     private var speed = 0L
+    private var primed = false
 
     fun start(bytes: Long, now: Long) {
         lastBytes = bytes
         lastTick = now
         speed = 0
+        primed = false
     }
 
     fun tick(bytes: Long, now: Long): Long? {
+        if (!primed) {
+            primed = true
+            lastBytes = bytes
+            lastTick = now
+            return null
+        }
         val elapsed = now - lastTick
         if (elapsed < intervalMs) return null
 

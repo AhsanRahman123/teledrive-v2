@@ -262,6 +262,13 @@ class TransferExecutor(
                                 }
                             }
                         releaseLocalCopy(transfer.type, entity, localPath, contentHash)
+                        // Keep the local path on the transfer row so
+                        // Transfers can offer Show in folder / Open
+                        // (field test problem 22: it was never set,
+                        // so those menu items never appeared).
+                        if (File(localPath).exists()) {
+                            transferDao.setLocalPath(transfer.id, localPath)
+                        }
                         transferDao.setCompleted(transfer.id, System.currentTimeMillis())
                         outcome = TransferOutcome.Completed
                     }
@@ -416,6 +423,9 @@ class TransferExecutor(
                                 }
                             }
                             releaseLocalCopy(transfer.type, entity, localPath, finalHash)
+                            if (File(localPath).exists()) {
+                                transferDao.setLocalPath(transfer.id, localPath)
+                            }
                             transferDao.setCompleted(transfer.id, System.currentTimeMillis())
                             outcome = TransferOutcome.Completed
                         }
@@ -582,7 +592,10 @@ class TransferExecutor(
             return TransferOutcome.Failed(messages.verifyFailed)
         }
         val savedPath = target.finish() ?: return TransferOutcome.Failed(messages.saveFailed)
-        transferDao.setLocalPath(transfer.id, null)
+        // The finished file's path stays on the transfer row for
+        // Show in folder / Open in Transfers (problem 22); the
+        // partial token is replaced by the real saved path.
+        transferDao.setLocalPath(transfer.id, savedPath)
         fileDao.setLocalPath(entity.id, savedPath)
         transferDao.setCompleted(transfer.id, System.currentTimeMillis())
         return TransferOutcome.Completed
@@ -660,6 +673,7 @@ class TransferExecutor(
         )
 
         fileDao.setLocalPath(fileId, savedPath)
+        transferDao.setLocalPath(transfer.id, savedPath)
         transferDao.setCompleted(transfer.id, System.currentTimeMillis())
         return TransferOutcome.Completed
     }

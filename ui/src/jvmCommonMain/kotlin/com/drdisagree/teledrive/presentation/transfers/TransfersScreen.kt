@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -85,6 +86,7 @@ import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
@@ -185,6 +187,7 @@ import com.drdisagree.teledrive.resources.transfers_select_visible
 import com.drdisagree.teledrive.resources.transfers_show_in_folder
 import com.drdisagree.teledrive.resources.transfers_shown_selected
 import com.drdisagree.teledrive.resources.files_invert_selection
+import com.drdisagree.teledrive.resources.picker_sort
 import com.drdisagree.teledrive.resources.transfers_sort_largest
 import com.drdisagree.teledrive.resources.transfers_sort_name
 import com.drdisagree.teledrive.resources.transfers_sort_newest
@@ -628,6 +631,7 @@ fun TransfersScreen(
                 .fillMaxSize()
                 .onGloballyPositioned { listRoot = it.positionInRoot() }
                 .keyboardCollection(keyboard, rows.size, shortcuts)
+                .middleMouseAutoscroll(listState)
                 .then(dragSelect),
             contentPadding = padding.add(horizontal = 16.dp, top = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -696,8 +700,18 @@ fun TransfersScreen(
                             }
                         )
                         Box {
+                            // Labelled sort control (problem 22: the
+                            // bare current-value text was not
+                            // recognisable as sorting).
                             TextButton(onClick = { showSortMenu = true }) {
-                                Text(sortLabel(sortOrder))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = null
+                                )
+                                Text(
+                                    stringResource(Res.string.picker_sort) +
+                                        ": " + sortLabel(sortOrder)
+                                )
                             }
                             DropdownMenu(
                                 expanded = showSortMenu,
@@ -1188,7 +1202,7 @@ private fun LazyListScope.section(
     if (transfers.isEmpty()) return
     item(key = "header-$sectionKey") {
         Text(
-            text = title,
+            text = "$title · $total",
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier
                 .padding(top = 8.dp, bottom = 2.dp)
