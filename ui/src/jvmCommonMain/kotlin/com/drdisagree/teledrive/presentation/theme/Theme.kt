@@ -4,9 +4,13 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import com.drdisagree.teledrive.domain.model.ResolvedTheme
+import kotlinx.coroutines.delay
+
+private const val SYSTEM_ACCENT_POLL_MS = 2_000L
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -38,15 +42,32 @@ fun TeleDriveTheme(
         ResolvedTheme.DARK_GRAY -> GrayDarkColorScheme
     }
 
-    // Part 11.2 accent: an explicit custom colour wins; otherwise the
-    // followed system accent (Windows) applies. Either re-derives the
-    // scheme's primary family from the chosen colour.
-    val systemAccent = if (followSystemAccent && accentColorArgb == 0) {
-        remember { systemAccentColorArgb() }
-    } else {
-        null
+    // Part 11.2 accent: following the system accent (Windows) wins
+    // while it is on; otherwise an explicit custom colour applies.
+    // Either re-derives the scheme's primary family from the chosen
+    // colour. The system accent is re-read while following, so
+    // changing it in Windows Settings applies live (field test
+    // problem 8: it was read once, and a previously picked preset
+    // silently overrode the follow toggle forever).
+    val systemAccentState = produceState<Int?>(
+        initialValue = null,
+        key1 = followSystemAccent
+    ) {
+        if (!followSystemAccent) {
+            value = null
+            return@produceState
+        }
+        while (true) {
+            value = systemAccentColorArgb()
+            delay(SYSTEM_ACCENT_POLL_MS)
+        }
     }
-    val accentArgb = if (accentColorArgb != 0) accentColorArgb else systemAccent
+    val systemAccent by systemAccentState
+    val accentArgb = when {
+        followSystemAccent && systemAccent != null -> systemAccent
+        accentColorArgb != 0 -> accentColorArgb
+        else -> systemAccent
+    }
     if (accentArgb != null && accentArgb != 0) {
         colorScheme = colorScheme.withAccent(Color(accentArgb), darkTheme)
     }
