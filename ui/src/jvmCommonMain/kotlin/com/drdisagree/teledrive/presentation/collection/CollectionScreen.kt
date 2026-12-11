@@ -749,11 +749,13 @@ fun CollectionScreen(
             )
             PublishShellStatus(
                 owner = "collection-${viewModel.type.name}",
-                status = ShellStatus(
-                    itemCount = visibleFolders.size + files.observedItemCount,
-                    selectedCount = selectionCount,
-                    note = subtype?.label
-                )
+                status = {
+                    ShellStatus(
+                        itemCount = visibleFolders.size + files.observedItemCount,
+                        selectedCount = selectionCount,
+                        note = subtype?.label
+                    )
+                }
             )
             return@Scaffold
         }
@@ -894,11 +896,13 @@ fun CollectionScreen(
         )
         PublishShellStatus(
             owner = "collection-${viewModel.type.name}",
-            status = ShellStatus(
-                itemCount = visibleFolders.size + files.observedItemCount,
-                selectedCount = selectionCount,
-                note = subtype?.label
-            )
+            status = {
+                ShellStatus(
+                    itemCount = visibleFolders.size + files.observedItemCount,
+                    selectedCount = selectionCount,
+                    note = subtype?.label
+                )
+            }
         )
         }
     }

@@ -625,11 +625,13 @@ fun SearchScreen(
             )
             PublishShellStatus(
                 owner = "search",
-                status = ShellStatus(
-                    itemCount = state.folders.size + state.results.size,
-                    selectedCount = state.selection.size,
-                    selectedBytes = state.capabilities.selectedBytes
-                )
+                status = {
+                    ShellStatus(
+                        itemCount = state.folders.size + state.results.size,
+                        selectedCount = state.selection.size,
+                        selectedBytes = state.capabilities.selectedBytes
+                    )
+                }
             )
         }
     }

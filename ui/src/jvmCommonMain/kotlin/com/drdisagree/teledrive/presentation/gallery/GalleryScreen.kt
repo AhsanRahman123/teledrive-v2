@@ -1482,16 +1482,18 @@ fun GalleryScreen(
             )
             PublishShellStatus(
                 owner = "gallery",
-                status = ShellStatus(
-                    itemCount = media.observedItemCount,
-                    selectedCount = state.selection.size,
-                    selectedBytes = state.capabilities.selectedBytes,
-                    note = if (state.filters.missingThumbnailOnly) {
-                        "No thumbnail"
-                    } else {
-                        null
-                    }
-                )
+                status = {
+                    ShellStatus(
+                        itemCount = media.observedItemCount,
+                        selectedCount = state.selection.size,
+                        selectedBytes = state.capabilities.selectedBytes,
+                        note = if (state.filters.missingThumbnailOnly) {
+                            "No thumbnail"
+                        } else {
+                            null
+                        }
+                    )
+                }
             )
         }
     }

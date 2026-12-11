@@ -2,12 +2,15 @@ package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /**
@@ -63,12 +66,35 @@ val LocalShellStatusState = staticCompositionLocalOf<ShellStatusState?> { null }
  * Publishes this screen's counts to the shell status bar while
  * composed. [owner] names the place for readability; the entry is
  * keyed by this composition instance (see [ShellStatusState]).
+ *
+ * [status] is a lambda, evaluated inside [snapshotFlow], not a
+ * value computed by the calling scope. The counts mix inputs that
+ * arrive two different ways: StateFlow-backed screen state (folders,
+ * selection), which reaches here by recomposition with a fresh
+ * lambda, and paging presentation (itemSnapshotList / loadState),
+ * which is snapshot state that updates without recomposing the
+ * scope this call sits in — the grid scope recomposes when a page
+ * lands, this one may not, so a value computed at the call site
+ * stayed at the pre-paging count over a populated place
+ * (ShellLayoutRenderTest: stuck at "1 items", never "2 items").
+ * snapshotFlow subscribes directly to every snapshot read inside
+ * the lambda, so a page landing republishes regardless of which
+ * scopes recompose; [rememberUpdatedState] feeds it the freshest
+ * lambda, so StateFlow-driven changes republish too, and the
+ * SideEffect covers the recomposition path directly. Publishing
+ * writes only [ShellStatusState], which the lambda never reads,
+ * so this cannot loop.
  */
 @Composable
-fun PublishShellStatus(owner: String, status: ShellStatus) {
+fun PublishShellStatus(owner: String, status: () -> ShellStatus) {
     val state = LocalShellStatusState.current ?: return
     val publisher = remember { Any() }
-    SideEffect { state.publish(publisher, status) }
+    val currentStatus by rememberUpdatedState(status)
+    LaunchedEffect(state, publisher) {
+        snapshotFlow { currentStatus() }
+            .collect { state.publish(publisher, it) }
+    }
+    SideEffect { state.publish(publisher, status()) }
     DisposableEffect(state, publisher) {
         onDispose { state.clear(publisher) }
     }

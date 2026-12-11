@@ -1242,11 +1242,13 @@ fun FilesScreen(
             )
             PublishShellStatus(
                 owner = "files-${state.folderId ?: "root"}",
-                status = ShellStatus(
-                    itemCount = state.folders.size + files.observedItemCount,
-                    selectedCount = state.selectionCount,
-                    selectedBytes = state.capabilities.selectedBytes
-                )
+                status = {
+                    ShellStatus(
+                        itemCount = state.folders.size + files.observedItemCount,
+                        selectedCount = state.selectionCount,
+                        selectedBytes = state.capabilities.selectedBytes
+                    )
+                }
             )
         }
     }

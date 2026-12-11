@@ -605,10 +605,12 @@ fun TrashScreen(
     )
     PublishShellStatus(
         owner = "trash",
-        status = ShellStatus(
-            itemCount = state.items.size,
-            selectedCount = state.selection.size
-        )
+        status = {
+            ShellStatus(
+                itemCount = state.items.size,
+                selectedCount = state.selection.size
+            )
+        }
     )
     if (confirmEmpty) {
         ConfirmDialog(
