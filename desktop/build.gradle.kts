@@ -1,4 +1,5 @@
 import java.net.URI
+import java.util.zip.ZipFile
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -919,7 +920,7 @@ val verifyHtmlEnginePackaging = tasks.register("verifyHtmlEnginePackaging") {
                 problems += "$expectedName is not on the runtime classpath " +
                     "(found: ${jars.filter { it.name.startsWith(module) }.map { it.name }})"
             } else {
-                val hasClass = java.util.zip.ZipFile(jar).use { zip ->
+                val hasClass = ZipFile(jar).use { zip ->
                     zip.getEntry(keyClass) != null
                 }
                 if (!hasClass) {
