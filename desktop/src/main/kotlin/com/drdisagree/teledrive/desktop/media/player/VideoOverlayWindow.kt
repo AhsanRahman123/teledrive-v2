@@ -118,7 +118,7 @@ internal class VideoOverlayWindow(
             // rendering on for panels created from here.
             System.setProperty("compose.swing.render.on.graphics", "true")
             val panel = ComposePanel(
-                renderSettings = RenderSettings.SwingGraphics
+                renderSettings = RenderSettings.SwingGraphics()
             ).apply {
                 isOpaque = false
                 background = TRANSPARENT
