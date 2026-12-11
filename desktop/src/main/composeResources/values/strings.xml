@@ -184,6 +184,7 @@
     <string name="pdf_fit_height">Fit height</string>
     <string name="pdf_fit_actual">Actual size</string>
     <string name="pdf_fit_custom">Custom</string>
+    <string name="pdf_copied">Copied</string>
     <string name="pdf_copy">Copy</string>
     <string name="pdf_highlight">Highlight</string>
     <string name="pdf_underline">Underline</string>

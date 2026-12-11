@@ -20,6 +20,26 @@ object PdfGeometry {
     fun clampZoom(zoom: Float): Float = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
 
     /**
+     * The percent the toolbar shows for [scale] (device px per point):
+     * 100% is actual size ([dpiScale]), and a higher percent always
+     * means a bigger page — scale and percent move together, never
+     * against each other (2.1.1 field test: 725% must be huge).
+     */
+    fun zoomPercent(scale: Float, dpiScale: Float): Int =
+        if (dpiScale <= 0f) 100 else (scale / dpiScale * 100f).toInt().coerceAtLeast(1)
+
+    /** The scale for a toolbar [percent]; inverse of [zoomPercent]. */
+    fun scaleForPercent(percent: Int, dpiScale: Float): Float =
+        dpiScale * percent.coerceAtLeast(1) / 100f
+
+    /** Displayed page size in px at [scale]: strictly grows with scale. */
+    fun displaySize(pageW: Float, pageH: Float, scale: Float): Pair<Int, Int> =
+        Pair(
+            (pageW * scale).toInt().coerceAtLeast(1),
+            (pageH * scale).toInt().coerceAtLeast(1)
+        )
+
+    /**
      * Scale (device px per point) fitting a page of [pageW]x[pageH] points
      * into a viewport of [viewW]x[viewH] px.
      *

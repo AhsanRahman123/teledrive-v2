@@ -23,10 +23,15 @@ import org.jetbrains.skia.ImageInfo
 /** What to render: a page displayed at [pixelWidth]x[pixelHeight] px. */
 data class PdfRenderRequest(
     val pageIndex: Int,
+    /** Bitmap size: the whole page, or one tile of it. */
     val pixelWidth: Int,
     val pixelHeight: Int,
+    /** Page top-left inside the bitmap; negative for a tile offset. */
     val startX: Int = 0,
     val startY: Int = 0,
+    /** Full displayed page size the bitmap is a window onto. */
+    val displayWidth: Int = pixelWidth,
+    val displayHeight: Int = pixelHeight,
     /** Clockwise quarter turns, 0..3. */
     val rotationQuarter: Int = 0,
     val renderAnnotations: Boolean = true
@@ -132,7 +137,7 @@ class PdfiumDocument private constructor(
                 var status = lib.FPDF_RenderPageBitmap_Start(
                     bitmap, page,
                     request.startX, request.startY,
-                    request.pixelWidth, request.pixelHeight,
+                    request.displayWidth, request.displayHeight,
                     rotate, flags, pause.pointer
                 )
                 var abandoned = false
@@ -296,12 +301,20 @@ class PdfiumDocument private constructor(
         if (chars.isEmpty()) return chars
         val result = ArrayList<PdfChar>(chars.size)
         var line = 0
-        var previous = chars.first()
-        result += previous.copy(line = 0)
-        for (i in 1 until chars.size) {
-            val char = chars[i]
-            val tolerance = max(2f, 0.6f * max(char.bounds.height, previous.bounds.height))
-            if (abs(char.bounds.centerY - previous.bounds.centerY) > tolerance) line++
+        var previous: PdfChar? = null
+        for (char in chars) {
+            // Zero-size boxes sit at the origin; letting one set the
+            // line (or become "previous") exploded the line numbering
+            // and broke drag selection. They inherit the current line.
+            if (char.bounds.width <= 0f || char.bounds.height <= 0f) {
+                result += char.copy(line = line)
+                continue
+            }
+            val prev = previous
+            if (prev != null) {
+                val tolerance = max(2f, 0.6f * max(char.bounds.height, prev.bounds.height))
+                if (abs(char.bounds.centerY - prev.bounds.centerY) > tolerance) line++
+            }
             result += char.copy(line = line)
             previous = char
         }

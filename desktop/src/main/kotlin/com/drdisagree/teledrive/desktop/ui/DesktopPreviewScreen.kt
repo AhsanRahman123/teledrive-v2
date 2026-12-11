@@ -133,7 +133,6 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
-import com.drdisagree.teledrive.presentation.common.LinkedText
 import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
@@ -1595,59 +1594,43 @@ private fun PreviewPane(
                 modifier = Modifier.fillMaxSize()
             )
 
-            is PreviewContent.PlainText -> SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(effectiveFile.id) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type != PointerEventType.Scroll) continue
-                                    val change = event.changes.firstOrNull() ?: continue
-                                    if (event.keyboardModifiers.isCtrlPressed) {
-                                        change.consume()
-                                        val factor = if (change.scrollDelta.y < 0) 1.1f else 1f / 1.1f
-                                        viewModel.setTextScale(
-                                            (textScale * factor).coerceIn(0.6f, 2.5f)
-                                        )
-                                    }
-                                }
-                            }
+            is PreviewContent.PlainText -> {
+                val isHtml = effectiveFile.mimeType == "text/html" ||
+                        effectiveFile.name.endsWith(".html", ignoreCase = true) ||
+                        effectiveFile.name.endsWith(".htm", ignoreCase = true)
+                when {
+                    MimeTypes.isMarkdown(effectiveFile.mimeType) -> SelectionContainer {
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp)
+                        ) {
+                            MarkdownText(
+                                text = current.text,
+                                onOpenUrl = { url -> urlOpener.open(url) }
+                            )
                         }
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp)
-                ) {
-                    val isHtml = effectiveFile.mimeType == "text/html" ||
-                            effectiveFile.name.endsWith(".html", ignoreCase = true) ||
-                            effectiveFile.name.endsWith(".htm", ignoreCase = true)
-                    if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
-                        MarkdownText(
-                            text = current.text,
-                            onOpenUrl = { url -> urlOpener.open(url) }
-                        )
-                    } else if (isHtml) {
-                        HtmlTextBlocks(text = current.text, textScale = textScale)
-                    } else {
-                        LinkedText(
-                            text = current.text,
-                            style = MaterialTheme.typography.bodySmall
-                                .copy(fontFamily = FontFamily.Monospace)
-                                .copy(
-                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * textScale
-                                )
-                                .copy(color = MaterialTheme.colorScheme.onSurface),
-                            linkColor = MaterialTheme.colorScheme.primary,
-                            onOpenUrl = { url -> urlOpener.open(url) }
-                        )
                     }
-                    if (current.truncated) {
-                        Text(
-                            text = stringResource(Res.string.preview_truncated_download_view),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    isHtml -> SelectionContainer {
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp)
+                        ) {
+                            HtmlTextBlocks(text = current.text, textScale = textScale)
+                        }
                     }
+                    else -> com.drdisagree.teledrive.desktop.documents.TextViewer(
+                        text = current.text,
+                        textScale = textScale,
+                        onTextScaleChange = viewModel::setTextScale,
+                        onOpenUrl = { url -> urlOpener.open(url) },
+                        truncated = current.truncated,
+                        truncatedNote = stringResource(
+                            Res.string.preview_truncated_download_view
+                        ),
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
 
@@ -1730,7 +1713,7 @@ private fun HtmlTextBlocks(text: String, textScale: Float) {
                     }
                     Text(
                         text = block.text,
-                        style = style.copy(fontSize = style.fontSize * textScale)
+                        style = com.drdisagree.teledrive.desktop.documents.scaledTextStyle(style, textScale)
                     )
                 }
 

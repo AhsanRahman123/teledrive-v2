@@ -103,11 +103,21 @@ data class PdfTextPage(
      * every zoom because bounds are already display-space.
      */
     fun charIndexAt(x: Float, y: Float): Int? {
-        if (chars.isEmpty()) return null
-        val lines = chars.groupBy { it.line }
+        // Zero-size boxes (spaces and synthetic chars PDFium reports
+        // at the origin) must never win "nearest": they used to pull
+        // the anchor to the first character, so a small drag selected
+        // everything above it.
+        val placed = chars.filter { it.bounds.width > 0f && it.bounds.height > 0f }
+        if (placed.isEmpty()) return null
+        val lines = placed.groupBy { it.line }
         val nearestLine = lines.minByOrNull { (_, lineChars) ->
-            val centreY = lineChars.map { it.bounds.centerY }.average()
-            kotlin.math.abs(centreY - y)
+            val top = lineChars.minOf { it.bounds.top }
+            val bottom = lineChars.maxOf { it.bounds.bottom }
+            when {
+                y < top -> top - y
+                y > bottom -> y - bottom
+                else -> 0f
+            }
         }?.value ?: return null
         return nearestLine.minByOrNull { char ->
             when {
@@ -117,6 +127,25 @@ data class PdfTextPage(
             }
         }?.index
     }
+
+    /** This page's chars with every bound scaled by [factor]. */
+    fun scaled(factor: Float): PdfTextPage =
+        if (factor == 1f) {
+            this
+        } else {
+            copy(
+                chars = chars.map { char ->
+                    char.copy(
+                        bounds = PdfRectF(
+                            char.bounds.left * factor,
+                            char.bounds.top * factor,
+                            char.bounds.right * factor,
+                            char.bounds.bottom * factor
+                        )
+                    )
+                }
+            )
+        }
 
     /** Text-flow range between two glyph indices, either direction. */
     fun flowRange(anchor: Int, focus: Int): IntRange? {
