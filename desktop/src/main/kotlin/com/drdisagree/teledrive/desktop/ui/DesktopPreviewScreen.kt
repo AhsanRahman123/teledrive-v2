@@ -1224,7 +1224,7 @@ private fun PreviewPane(
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     androidx.compose.runtime.SideEffect {
         onEntryNavigationChanged(
-            if (entryFile != null && ownerState != null && siblingCount > 1) {
+            if (isCurrent && entryFile != null && ownerState != null && siblingCount > 1) {
                 EntryNavigation(
                     canPrevious = siblingIndex > 0,
                     canNext = siblingIndex in 0 until siblingCount - 1,
