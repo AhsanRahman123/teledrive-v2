@@ -74,7 +74,7 @@ class ItemDragState {
     var operation by mutableStateOf(DragOperation.MOVE)
         private set
 
-    fun setOperation(operation: DragOperation) {
+    fun updateOperation(operation: DragOperation) {
         this.operation = operation
     }
 
@@ -193,7 +193,7 @@ fun Modifier.itemDragSource(
                         }
                         if (dragging) {
                             change.consume()
-                            state.setOperation(
+                            state.updateOperation(
                                 dragOperationFor(
                                     ctrlPressed = event.keyboardModifiers.isCtrlPressed,
                                     shiftPressed = event.keyboardModifiers.isShiftPressed

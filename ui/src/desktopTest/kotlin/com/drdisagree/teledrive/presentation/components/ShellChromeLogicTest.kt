@@ -65,7 +65,7 @@ class ShellChromeLogicTest {
             onDropTrash = {}
         )
         state.begin(payload, Offset(50f, 50f))
-        state.setOperation(DragOperation.COPY)
+        state.updateOperation(DragOperation.COPY)
         state.drop()
         assertEquals(listOf("folder-1" to DragOperation.COPY), delivered)
         // The next drag starts back at the default.
