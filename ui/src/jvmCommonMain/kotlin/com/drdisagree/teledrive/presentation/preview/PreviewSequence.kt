@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.preview
 
+import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.presentation.navigation.Route
@@ -20,6 +22,8 @@ data class PreviewSequence(
     val missingThumbnailOnly: Boolean = false,
     val withThumbnailOnly: Boolean = false,
     val extension: String? = null,
+    /** Subtype-section extensions (GIF/WebP inside Pictures); the section scope, carried whole. */
+    val extensions: List<String> = emptyList(),
     val minSizeBytes: Long? = null,
     val maxSizeBytes: Long? = null,
     val modifiedAfter: Long? = null,
@@ -47,6 +51,7 @@ data class PreviewSequence(
         missingThumbnailOnly = missingThumbnailOnly,
         withThumbnailOnly = withThumbnailOnly,
         extension = extension,
+        extensions = extensions.takeIf { it.isNotEmpty() }?.joinToString(CATEGORY_SEPARATOR),
         minSizeBytes = minSizeBytes,
         maxSizeBytes = maxSizeBytes,
         modifiedAfter = modifiedAfter,
@@ -57,3 +62,33 @@ data class PreviewSequence(
 }
 
 const val CATEGORY_SEPARATOR = ","
+
+/**
+ * The catalogue query this sequence stands for, resolved against the
+ * file it was opened on (hidden/archived visibility follows that file).
+ * Explicit fileIds sequences resolve by id instead.
+ */
+fun PreviewSequence.toQuerySpec(target: DriveFile): FileQuerySpec = FileQuerySpec(
+    folderId = folderId,
+    filterByFolder = filterByFolder,
+    categories = categories,
+    nameQuery = nameQuery,
+    favoritesOnly = favoritesOnly,
+    availableOfflineOnly = availableOfflineOnly,
+    hiddenOnly = hiddenOnly,
+    archivedOnly = archivedOnly,
+    backedUpOnly = backedUpOnly,
+    notBackedUpOnly = notBackedUpOnly,
+    missingThumbnailOnly = missingThumbnailOnly,
+    withThumbnailOnly = withThumbnailOnly,
+    extension = extension,
+    extensions = extensions,
+    minSizeBytes = minSizeBytes,
+    maxSizeBytes = maxSizeBytes,
+    modifiedAfter = modifiedAfter,
+    modifiedBefore = modifiedBefore,
+    showHidden = hiddenOnly || target.isHidden,
+    showArchived = archivedOnly || target.isArchived,
+    sortField = sortField,
+    sortDirection = sortDirection
+)

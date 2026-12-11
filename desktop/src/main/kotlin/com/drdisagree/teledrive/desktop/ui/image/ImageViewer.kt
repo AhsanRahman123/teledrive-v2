@@ -53,7 +53,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,6 +72,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,6 +88,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import java.awt.Cursor
 import java.awt.Point
@@ -93,7 +99,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.BitmapImage
 import coil3.SingletonImageLoader
+import coil3.request.CachePolicy
+import coil3.request.SuccessResult
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
@@ -332,6 +341,85 @@ fun ImageViewer(
         }
     }
 
+    // Full-resolution decode (problem 7): the bound follows the zoom
+    // (ImageDecodePlan), only ever rises within one image, and the new
+    // bitmap replaces the old only once decoded — zooming never flashes
+    // blank or crossfades. The sharp bitmap is held by this viewer only
+    // (outside Coil's capped memory cache) and dropped on switch/exit.
+    var shownBitmap by remember(file.id) { mutableStateOf<ImageBitmap?>(null) }
+    var sharpening by remember(file.id) { mutableStateOf(false) }
+    // Vector decodes (SVG) have no bitmap to hold; they render through
+    // AsyncImage and scale losslessly at any zoom.
+    var vectorFallback by remember(file.id) { mutableStateOf(false) }
+    var dimsFromBitmap by remember(file.id) { mutableStateOf(false) }
+    var decodeBound by remember(file.id) { mutableIntStateOf(0) }
+    val wantedBound = run {
+        val size = dims
+        val percent = if (size != null && viewport.width > 0f) {
+            transform.zoomPercent(viewport.width, viewport.height, size.first, size.second)
+        } else {
+            (transform.zoom * 100).toInt()
+        }
+        ImageDecodePlan.boundFor(
+            viewportLongEdge = maxOf(viewport.width, viewport.height).toInt()
+                .coerceAtLeast(1024),
+            zoomPercent = percent,
+            naturalWidth = if (dimsFromBitmap) null else dims?.first,
+            naturalHeight = if (dimsFromBitmap) null else dims?.second
+        )
+    }
+    LaunchedEffect(wantedBound) {
+        if (wantedBound > decodeBound) decodeBound = wantedBound
+    }
+    LaunchedEffect(file.id, model, decodeBound, isGif) {
+        if (isGif || decodeBound <= 0) return@LaunchedEffect
+        sharpening = shownBitmap != null
+        val loader = SingletonImageLoader.get(context)
+        val result = loader.execute(
+            ImageRequest.Builder(context)
+                .data(model)
+                .size(decodeBound, decodeBound)
+                .diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCachePolicy(
+                    if (decodeBound <= BASE_DECODE_BOUND) {
+                        CachePolicy.ENABLED
+                    } else {
+                        CachePolicy.DISABLED
+                    }
+                )
+                .build()
+        )
+        sharpening = false
+        val image = (result as? SuccessResult)?.image
+        if (image is BitmapImage) {
+            shownBitmap = image.bitmap.asComposeImageBitmap()
+            if (dims == null && image.width > 0 && image.height > 0) {
+                // Header never answered (AVIF/RAW-class): the decoded
+                // size still gives true aspect, so every control works;
+                // the bound keeps growing with zoom from here.
+                dims = image.width to image.height
+                dimsFromBitmap = maxOf(image.width, image.height) >= decodeBound
+            }
+        } else if (image != null) {
+            vectorFallback = true
+        } else if (shownBitmap == null) {
+            undecodable = true
+        }
+    }
+    DisposableEffect(file.id) {
+        onDispose { shownBitmap = null }
+    }
+    // Dimensions landing late must pull any pre-dimension pan/zoom
+    // back inside the real framing.
+    LaunchedEffect(dims) {
+        val size = dims ?: return@LaunchedEffect
+        if (viewport.width > 0f) {
+            transform.clampOffsets(
+                viewport.width, viewport.height, size.first, size.second
+            )
+        }
+    }
+
     if (undecodable) {
         EmptyState(
             icon = Icons.Filled.BrokenImage,
@@ -365,6 +453,8 @@ fun ImageViewer(
                             transform.zoomInCentre(
                                 viewport.width, viewport.height, size.first, size.second
                             )
+                        } else {
+                            transform.zoomStepCentre(1.25f)
                         }
                         true
                     }
@@ -375,6 +465,8 @@ fun ImageViewer(
                             transform.zoomOutCentre(
                                 viewport.width, viewport.height, size.first, size.second
                             )
+                        } else {
+                            transform.zoomStepCentre(1f / 1.25f)
                         }
                         true
                     }
@@ -386,6 +478,8 @@ fun ImageViewer(
                                 ImageFitMode.ACTUAL,
                                 viewport.width, viewport.height, size.first, size.second
                             )
+                        } else {
+                            transform.setModeOnly(ImageFitMode.ACTUAL)
                         }
                         true
                     }
@@ -404,6 +498,8 @@ fun ImageViewer(
                                 mode, viewport.width, viewport.height,
                                 size.first, size.second
                             )
+                        } else {
+                            transform.setModeOnly(mode)
                         }
                         true
                     }
@@ -470,12 +566,6 @@ fun ImageViewer(
             viewport.width = viewportWidth
             viewport.height = viewportHeight
             val size = dims
-            val request = remember(model, context) {
-                ImageRequest.Builder(context)
-                    .data(model)
-                    .size(DECODE_BOUND, DECODE_BOUND)
-                    .build()
-            }
             if (size == null) {
                 // No trustworthy dimensions yet: plain centred fit
                 // until the header probe lands. Click still toggles
@@ -483,35 +573,69 @@ fun ImageViewer(
                 // whether dimensions arrived.
                 Box(
                     modifier = Modifier.fillMaxSize()
+                        .onPointerEvent(PointerEventType.Scroll) { event ->
+                            val change = event.changes.firstOrNull()
+                                ?: return@onPointerEvent
+                            slideshow.onUserInteraction()
+                            transform.zoomWheelStepsOnly(
+                                steps = -change.scrollDelta.y,
+                                cursorX = change.position.x - viewportWidth / 2f,
+                                cursorY = change.position.y - viewportHeight / 2f
+                            )
+                            change.consume()
+                        }
+                        .pointerInput(file.id) {
+                            detectDragGestures(
+                                onDragStart = { slideshow.onUserInteraction() },
+                                onDrag = { change, dragAmount ->
+                                    transform.panByOnly(dragAmount.x, dragAmount.y)
+                                    change.consume()
+                                }
+                            )
+                        }
                         .pointerInput(file.id) {
                             detectTapGestures(
                                 onTap = {
                                     slideshow.onUserInteraction()
                                     toggleControlsManual()
+                                },
+                                onDoubleTap = {
+                                    slideshow.onUserInteraction()
+                                    if (transform.zoom > 1.01f) {
+                                        transform.reset()
+                                    } else {
+                                        transform.zoomStepCentre(2f)
+                                    }
                                 }
                             )
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    val bitmap = gifBitmap
+                    val bitmap = gifBitmap ?: shownBitmap
+                    val imageModifier = Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = transform.zoom *
+                            if (transform.flippedHorizontally) -1f else 1f
+                        scaleY = transform.zoom *
+                            if (transform.flippedVertically) -1f else 1f
+                        rotationZ = transform.rotationDegrees
+                        translationX = transform.offsetX
+                        translationY = transform.offsetY
+                    }
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap,
                             contentDescription = file.name,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = imageModifier,
                             contentScale = ContentScale.Fit
                         )
                     } else {
+                        // Instant thumbnail while the real decode runs:
+                        // never a blank flash, never dead controls.
                         AsyncImage(
-                            model = request,
+                            model = if (vectorFallback) model else ThumbnailModel(file.id),
                             contentDescription = file.name,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit,
-                            onState = { state ->
-                                if (state is AsyncImagePainter.State.Error) {
-                                    undecodable = true
-                                }
-                            }
+                            modifier = imageModifier,
+                            contentScale = ContentScale.Fit
                         )
                     }
                 }
@@ -609,10 +733,11 @@ fun ImageViewer(
                                 scaleX = if (transform.flippedHorizontally) -1f else 1f
                                 scaleY = if (transform.flippedVertically) -1f else 1f
                             }
-                        val bitmap = gifBitmap
+                        val bitmap = gifBitmap ?: shownBitmap
                         if (bitmap != null) {
-                            // Animated GIF frame, swapped in place:
-                            // zoom/pan/rotate keep animating.
+                            // Animated GIF frame or the held decode,
+                            // swapped in place: zoom/pan/rotate keep
+                            // working while a sharper decode runs.
                             Image(
                                 bitmap = bitmap,
                                 contentDescription = file.name,
@@ -621,20 +746,35 @@ fun ImageViewer(
                             )
                         } else {
                             AsyncImage(
-                                model = request,
+                                model = if (vectorFallback) model else ThumbnailModel(file.id),
                                 contentDescription = file.name,
                                 modifier = imageModifier,
-                                contentScale = ContentScale.Fit,
-                                onState = { state ->
-                                    if (state is AsyncImagePainter.State.Error) {
-                                        undecodable = true
-                                    }
-                                }
+                                contentScale = ContentScale.Fit
                             )
                         }
                     }
                 }
             }
+        }
+
+        if (sharpening || (shownBitmap == null && gifBitmap == null && !isGif && !vectorFallback)) {
+            Text(
+                text = if (sharpening) {
+                    "Sharpening to full resolution\u2026"
+                } else {
+                    "Loading picture\u2026"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 72.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            )
         }
 
         AnimatedVisibility(
@@ -716,7 +856,14 @@ private fun ImageToolbar(
     fun setMode(mode: ImageFitMode) {
         act {
             slideshow.onUserInteraction()
-            dims?.let { (w, h) -> transform.setMode(mode, viewport.width, viewport.height, w, h) }
+            val size = dims
+            if (size != null) {
+                transform.setMode(
+                    mode, viewport.width, viewport.height, size.first, size.second
+                )
+            } else {
+                transform.setModeOnly(mode)
+            }
         }
     }
     Row(
@@ -731,12 +878,16 @@ private fun ImageToolbar(
         ToolButton(
             icon = Icons.Filled.ZoomOut,
             label = stringResource(DesktopRes.string.image_zoom_out),
-            enabled = dims != null,
             onClick = {
                 act {
                     slideshow.onUserInteraction()
-                    dims?.let { (w, h) ->
-                        transform.zoomOutCentre(viewport.width, viewport.height, w, h)
+                    val size = dims
+                    if (size != null) {
+                        transform.zoomOutCentre(
+                            viewport.width, viewport.height, size.first, size.second
+                        )
+                    } else {
+                        transform.zoomStepCentre(1f / 1.25f)
                     }
                 }
             }
@@ -759,17 +910,34 @@ private fun ImageToolbar(
                     .padding(horizontal = 6.dp, vertical = 8.dp)
             )
         } else {
-            Box(modifier = Modifier.width(48.dp))
+            Text(
+                text = transform.mode.name.lowercase()
+                    .replaceFirstChar { it.uppercase() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .clickable {
+                        act {
+                            slideshow.onUserInteraction()
+                            transform.reset()
+                        }
+                    }
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+            )
         }
         ToolButton(
             icon = Icons.Filled.ZoomIn,
             label = stringResource(DesktopRes.string.image_zoom_in),
-            enabled = dims != null,
             onClick = {
                 act {
                     slideshow.onUserInteraction()
-                    dims?.let { (w, h) ->
-                        transform.zoomInCentre(viewport.width, viewport.height, w, h)
+                    val size = dims
+                    if (size != null) {
+                        transform.zoomInCentre(
+                            viewport.width, viewport.height, size.first, size.second
+                        )
+                    } else {
+                        transform.zoomStepCentre(1.25f)
                     }
                 }
             }
@@ -778,25 +946,21 @@ private fun ImageToolbar(
         ModeButton(
             label = "Auto",
             selected = transform.mode == ImageFitMode.AUTO,
-            enabled = dims != null,
             onClick = { setMode(ImageFitMode.AUTO) }
         )
         ModeButton(
             label = stringResource(DesktopRes.string.image_fit),
             selected = transform.mode == ImageFitMode.FIT,
-            enabled = dims != null,
             onClick = { setMode(ImageFitMode.FIT) }
         )
         ModeButton(
             label = stringResource(DesktopRes.string.image_fill),
             selected = transform.mode == ImageFitMode.FILL,
-            enabled = dims != null,
             onClick = { setMode(ImageFitMode.FILL) }
         )
         ModeButton(
             label = stringResource(DesktopRes.string.image_actual_size),
             selected = transform.mode == ImageFitMode.ACTUAL,
-            enabled = dims != null,
             onClick = { setMode(ImageFitMode.ACTUAL) }
         )
         ToolbarDivider()
@@ -998,7 +1162,6 @@ private fun ToolButton(
 private fun ModeButton(
     label: String,
     selected: Boolean,
-    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Text(
@@ -1018,7 +1181,7 @@ private fun ModeButton(
                     MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0f)
                 }
             )
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     )
 }
@@ -1033,6 +1196,10 @@ private fun ToolbarDivider() {
     )
 }
 
+@OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    ExperimentalComposeUiApi::class
+)
 @Composable
 private fun Filmstrip(
     images: List<DriveFile>,
@@ -1041,6 +1208,7 @@ private fun Filmstrip(
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val stripScope = rememberCoroutineScope()
     val currentIndex = images.indexOfFirst { it.id == currentId }
     LaunchedEffect(currentIndex) {
         if (currentIndex >= 0) listState.animateScrollToItem(currentIndex)
@@ -1048,6 +1216,17 @@ private fun Filmstrip(
     LazyRow(
         state = listState,
         modifier = modifier
+            .onPointerEvent(PointerEventType.Scroll) { event ->
+                val change = event.changes.firstOrNull()
+                    ?: return@onPointerEvent
+                // Wheel over the strip scrolls the strip, never zooms
+                // the picture behind it.
+                val delta = (change.scrollDelta.y + change.scrollDelta.x) * 160f
+                if (delta != 0f) {
+                    stripScope.launch { listState.scrollBy(delta) }
+                    change.consume()
+                }
+            }
             .padding(bottom = 12.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f))
@@ -1199,8 +1378,8 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
     }
 )
 
-/** Decode bound for the shown image and pre-decoded neighbours: sharp to ~2x on a 1080p screen. */
-private const val DECODE_BOUND = 2048
+/** At/below this bound the decode may sit in Coil's capped memory cache. */
+private const val BASE_DECODE_BOUND = 2048
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
 private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(

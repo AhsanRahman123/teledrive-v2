@@ -217,18 +217,12 @@ fun SearchScreen(
         onOpenFull = { file ->
             onOpenFile(
                 file.id,
-                PreviewSequence(
-                    nameQuery = state.query.takeIf { it.isNotBlank() },
-                    categories = state.filters.category
-                        ?.let { category -> listOf(category) }
-                        .orEmpty(),
-                    sortField = state.filters.sortField,
-                    sortDirection = state.filters.sortDirection
-                )
+                PreviewSequence(fileIds = state.results.map { it.id })
             )
         },
         onClosed = { keyboard.refocusCurrent() },
-        toggleAt = toggleAt
+        toggleAt = toggleAt,
+        sequence = { PreviewSequence(fileIds = state.results.map { it.id }) }
     )
     val shortcuts = CollectionShortcuts(
         onToggleSelect = toggleAt,
@@ -580,14 +574,7 @@ fun SearchScreen(
                                 } else {
                                     onOpenFile(
                                         file.id,
-                                        PreviewSequence(
-                                            nameQuery = state.query.takeIf { it.isNotBlank() },
-                                            categories = state.filters.category
-                                                ?.let { category -> listOf(category) }
-                                                .orEmpty(),
-                                            sortField = state.filters.sortField,
-                                            sortDirection = state.filters.sortDirection
-                                        )
+                                        PreviewSequence(fileIds = state.results.map { it.id })
                                     )
                                 }
                             },

@@ -48,6 +48,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import com.drdisagree.teledrive.desktop.ui.image.ImageDecodePlan
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
 import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
@@ -355,9 +359,45 @@ fun ComicViewer(
             viewportWidthPx = viewportWidth
             viewportHeightPx = viewportHeight
             val size = dims
+            // Page decode bound follows zoom (full resolution when
+            // zoomed, capped), only rising within one page.
+            val pageContext = LocalPlatformContext.current
+            var decodeBound by remember(pageFile.absolutePath) {
+                mutableIntStateOf(0)
+            }
+            val wantedBound = ImageDecodePlan.boundFor(
+                viewportLongEdge = maxOf(viewportWidth, viewportHeight).toInt()
+                    .coerceAtLeast(1024),
+                zoomPercent = if (size != null) {
+                    transform.zoomPercent(
+                        viewportWidth, viewportHeight, size.first, size.second
+                    )
+                } else {
+                    (transform.zoom * 100).toInt()
+                },
+                naturalWidth = size?.first,
+                naturalHeight = size?.second
+            )
+            LaunchedEffect(wantedBound) {
+                if (wantedBound > decodeBound) decodeBound = wantedBound
+            }
+            val pageRequest = remember(pageFile.absolutePath, decodeBound) {
+                ImageRequest.Builder(pageContext)
+                    .data(pageFile)
+                    .size(
+                        decodeBound.coerceAtLeast(1024),
+                        decodeBound.coerceAtLeast(1024)
+                    )
+                        .diskCachePolicy(CachePolicy.DISABLED)
+                    .memoryCachePolicy(
+                        if (decodeBound <= 2048) CachePolicy.ENABLED
+                        else CachePolicy.DISABLED
+                    )
+                    .build()
+            }
             if (size == null) {
                 AsyncImage(
-                    model = pageFile,
+                    model = pageRequest,
                     contentDescription = file.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
@@ -420,7 +460,7 @@ fun ComicViewer(
                         contentAlignment = Alignment.Center
                     ) {
                         AsyncImage(
-                            model = pageFile,
+                            model = pageRequest,
                             contentDescription = file.name,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.requiredSize(

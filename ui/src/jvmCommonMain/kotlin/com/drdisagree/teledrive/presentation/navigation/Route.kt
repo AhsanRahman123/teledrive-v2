@@ -43,6 +43,8 @@ sealed interface Route {
         val missingThumbnailOnly: Boolean = false,
         val withThumbnailOnly: Boolean = false,
         val extension: String? = null,
+        /** Comma-joined subtype-section extensions the preview must stay inside. */
+        val extensions: String? = null,
         val minSizeBytes: Long? = null,
         val maxSizeBytes: Long? = null,
         val modifiedAfter: Long? = null,

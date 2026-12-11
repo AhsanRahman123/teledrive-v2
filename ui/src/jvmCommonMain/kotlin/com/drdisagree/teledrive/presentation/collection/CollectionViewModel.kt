@@ -207,9 +207,13 @@ class CollectionViewModel(
         sortDirection = sort.second
     )
 
-    val previewSequence: StateFlow<PreviewSequence> = _sort.map { sort ->
+    // The preview sequence mirrors specFor exactly, subtype included:
+    // opening a GIF/WebP from its subtype section must page inside that
+    // section, never out into every picture (field-test problem 6).
+    val previewSequence: StateFlow<PreviewSequence> = combine(_sort, _subtype) { sort, subtype ->
         PreviewSequence(
             categories = listOfNotNull(type.category),
+            extensions = subtype?.extensions.orEmpty(),
             favoritesOnly = type == CollectionType.FAVORITES,
             availableOfflineOnly = type == CollectionType.AVAILABLE_OFFLINE,
             hiddenOnly = type == CollectionType.HIDDEN,

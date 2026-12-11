@@ -128,6 +128,7 @@ class PreviewViewModel(
                     missingThumbnailOnly = route.missingThumbnailOnly,
                     withThumbnailOnly = route.withThumbnailOnly,
                     extension = route.extension,
+                    extensions = route.extensions?.split(CATEGORY_SEPARATOR)?.filter { it.isNotBlank() }.orEmpty(),
                     minSizeBytes = route.minSizeBytes,
                     maxSizeBytes = route.maxSizeBytes,
                     modifiedAfter = route.modifiedAfter,
@@ -221,6 +222,11 @@ class PreviewViewModel(
      * Follows the row and transfer queue, so a started download shows progress and the viewer
      * switches when it lands.
      */
+    /** Forget a file's resolved content so the next ask fetches afresh (retry after a stall). */
+    fun invalidateContent(fileId: String) {
+        contentCache.keys.removeAll { it.startsWith("$fileId|") }
+    }
+
     fun contentFor(file: DriveFile): StateFlow<PreviewContent> =
         contentFor(file, PreviewFetchPolicy.DEFAULT)
 

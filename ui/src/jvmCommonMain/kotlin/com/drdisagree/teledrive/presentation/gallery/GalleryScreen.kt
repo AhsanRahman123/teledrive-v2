@@ -1206,7 +1206,8 @@ fun GalleryScreen(
                         gridKeyboard.refocusCurrent()
                     }
                 },
-                toggleAt = toggleAt
+                toggleAt = toggleAt,
+                sequence = { previewSequence }
             )
             val shortcuts = CollectionShortcuts(
                 onToggleSelect = toggleAt,
