@@ -18,7 +18,7 @@ import com.drdisagree.teledrive.desktop.archive.PasswordRequiredException
 import com.drdisagree.teledrive.desktop.archive.RemoteArchiveReader
 import com.drdisagree.teledrive.desktop.archive.remoteListingStage
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.runtime.mutableStateMapOf
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
@@ -728,7 +728,7 @@ class ArchiveBrowserState(
             drawImage(source, 0, 0, width, height, null)
             dispose()
         }
-        return scaled.asImageBitmap()
+        return scaled.toComposeImageBitmap()
     }
 
     fun dispose() {

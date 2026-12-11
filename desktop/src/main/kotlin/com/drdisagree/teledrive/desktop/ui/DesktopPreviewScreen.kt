@@ -204,6 +204,11 @@ import java.awt.Desktop
 import java.io.File
 import kotlinx.coroutines.delay
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.desktop.resources.archive_first_entry
+import com.drdisagree.teledrive.desktop.resources.archive_previous_entry
+import com.drdisagree.teledrive.desktop.resources.archive_entry_position
+import com.drdisagree.teledrive.desktop.resources.archive_next_entry
+import com.drdisagree.teledrive.desktop.resources.archive_last_entry
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
@@ -1315,8 +1320,7 @@ private fun PreviewPane(
                 if (ownerState != null && siblingCount > 1) {
                     TooltipIconButton(
                         tooltip = stringResource(
-                            com.drdisagree.teledrive.desktop.resources.Res.string
-                                .archive_first_entry
+                            DesktopRes.string.archive_first_entry
                         ),
                         onClick = { switchEntry(ownerState.firstSiblingEntry()) },
                         enabled = siblingIndex > 0
@@ -1333,8 +1337,7 @@ private fun PreviewPane(
                     }
                     TooltipIconButton(
                         tooltip = stringResource(
-                            com.drdisagree.teledrive.desktop.resources.Res.string
-                                .archive_previous_entry
+                            DesktopRes.string.archive_previous_entry
                         ),
                         onClick = { switchEntry(ownerState.siblingEntry(-1)) },
                         enabled = siblingIndex > 0
@@ -1346,8 +1349,7 @@ private fun PreviewPane(
                     }
                     Text(
                         text = stringResource(
-                            com.drdisagree.teledrive.desktop.resources.Res.string
-                                .archive_entry_position,
+                            DesktopRes.string.archive_entry_position,
                             siblingIndex + 1,
                             siblingCount
                         ),
@@ -1356,8 +1358,7 @@ private fun PreviewPane(
                     )
                     TooltipIconButton(
                         tooltip = stringResource(
-                            com.drdisagree.teledrive.desktop.resources.Res.string
-                                .archive_next_entry
+                            DesktopRes.string.archive_next_entry
                         ),
                         onClick = { switchEntry(ownerState.siblingEntry(1)) },
                         enabled = siblingIndex in 0 until siblingCount - 1
@@ -1369,8 +1370,7 @@ private fun PreviewPane(
                     }
                     TooltipIconButton(
                         tooltip = stringResource(
-                            com.drdisagree.teledrive.desktop.resources.Res.string
-                                .archive_last_entry
+                            DesktopRes.string.archive_last_entry
                         ),
                         onClick = { switchEntry(ownerState.lastSiblingEntry()) },
                         enabled = siblingIndex in 0 until siblingCount - 1

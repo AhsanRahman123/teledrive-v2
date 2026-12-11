@@ -740,8 +740,6 @@ internal fun MpvAudioPlayer(
                                 document = displayDocument,
                                 rawDocument = rawDocument,
                                 resolution = resolution,
-                        searchingSource = lyricsSearchingSource,
-                        onRetrySearch = { lyricsRetryTick++ },
                                 searchingSource = lyricsSearchingSource,
                                 onRetrySearch = { lyricsRetryTick++ },
                                 positionMs = engineState.positionMs,

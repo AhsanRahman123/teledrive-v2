@@ -170,9 +170,13 @@ private fun apkIconBytes(
             canvas.createGraphics().apply {
                 if (background != null) {
                     drawImage(background, 0, 0, size, size, null)
-                } else if (info.adaptiveBackgroundColor != null) {
-                    color = java.awt.Color(info.adaptiveBackgroundColor, true)
-                    fillRect(0, 0, size, size)
+                } else {
+                    // ?.let: a public API property from another
+                    // module cannot smart-cast after a null check.
+                    info.adaptiveBackgroundColor?.let { backgroundColor ->
+                        color = java.awt.Color(backgroundColor, true)
+                        fillRect(0, 0, size, size)
+                    }
                 }
                 drawImage(foreground, 0, 0, size, size, null)
                 dispose()

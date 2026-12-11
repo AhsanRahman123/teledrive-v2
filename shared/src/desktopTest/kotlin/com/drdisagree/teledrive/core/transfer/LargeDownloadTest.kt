@@ -75,7 +75,9 @@ class LargeDownloadTest {
         assertEquals("big.vhdx", saved.name)
         assertEquals(destination, saved.parentFile)
         assertEquals(whole.toList(), saved.readBytes().toList())
-        assertNull(database.transferDao().byId("t1")!!.localPath)
+        // Completed transfers keep the saved path on the row so
+        // Transfers can offer Show in folder / Open (2.1.1).
+        assertEquals(saved.absolutePath, database.transferDao().byId("t1")!!.localPath)
     }
 
     @Test

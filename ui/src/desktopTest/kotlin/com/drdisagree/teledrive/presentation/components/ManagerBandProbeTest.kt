@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -25,6 +26,8 @@ import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
+import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -40,6 +43,18 @@ class ManagerBandProbeTest {
         val folders = listOf("f1", "f2")
         val entries = listOf("a", "b", "c", "d")
         rule.setContent {
+          // rowModifier/selectionClick reads the platform capabilities
+          // the app shell provides (desktop: no touch action bar).
+          CompositionLocalProvider(
+            LocalPlatformCapabilities provides object : PlatformCapabilities {
+                override val supportsAutoBackup = false
+                override val requiresPermissions = false
+                override val supportsPullToRefresh = false
+                override val supportsAppLock = false
+                override val supportsScreenCaptureBlocking = false
+                override val supportsDynamicColor = false
+            }
+          ) {
             val entryStart = 1 + folders.size + 1
             val listState = rememberLazyListState()
             val listSelection = rememberListSelection(
@@ -81,6 +96,7 @@ class ManagerBandProbeTest {
                     }
                 }
             }
+          }
         }
         // Entries start at y=40+112+40=192. Drag from entry a across b and c.
         rule.onNodeWithTag("list").performMouseInput {

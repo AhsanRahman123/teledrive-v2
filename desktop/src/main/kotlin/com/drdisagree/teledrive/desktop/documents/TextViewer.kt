@@ -67,7 +67,13 @@ internal fun scaledTextStyle(base: TextStyle, scale: Float): TextStyle {
     }
     return base.copy(
         fontSize = fontSize,
-        lineHeight = maxOf(declaredLineHeight, fontSize * 1.4f)
+        // TextUnit is not Comparable, so maxOf cannot pick; compare
+        // the raw values and keep the larger unit.
+        lineHeight = if (declaredLineHeight.value >= (fontSize * 1.4f).value) {
+            declaredLineHeight
+        } else {
+            fontSize * 1.4f
+        }
     )
 }
 

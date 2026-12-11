@@ -911,7 +911,12 @@ val verifyHtmlEnginePackaging = tasks.register("verifyHtmlEnginePackaging") {
             "javafx-web" to "javafx/scene/web/WebView.class",
             "javafx-swing" to "javafx/embed/swing/JFXPanel.class"
         )
-        val jars = runtimeClasspath.get().files.filter { it.extension == "jar" }
+        // inputs.files, not the captured configuration provider:
+        // configuration cache cannot restore a
+        // NamedDomainObjectProvider captured by a doLast closure
+        // (it came back null and packaging failed on CI), while
+        // declared task inputs are restored exactly.
+        val jars = inputs.files.files.filter { it.extension == "jar" }
         val problems = mutableListOf<String>()
         required.forEach { (module, keyClass) ->
             val expectedName = "$module-$version-$classifier.jar"
