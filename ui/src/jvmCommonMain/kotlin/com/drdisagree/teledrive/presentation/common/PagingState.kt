@@ -9,20 +9,25 @@ val LazyPagingItems<*>.isInitialLoad: Boolean
 
 /**
  * Item count for readers outside the lazy list (the shell status
- * bar): [LazyPagingItems.itemCount] is a plain differ field, not
- * snapshot state, so reading it alone never recomposes when pages
- * land — a count published from it stays at whatever it was before
- * the first page arrived (folders only, over a populated place)
- * until some unrelated state change recomposes the screen. The
- * snapshot list and load state are snapshot-backed and update when
- * pages are presented, so reading them inside PublishShellStatus's
- * snapshotFlow subscribes the publisher to page arrivals and the
- * count stays truthful even when the publishing scope itself does
- * not recompose.
+ * bar), subscribed to page arrivals: reading [LazyPagingItems.itemCount]
+ * is the invalidation signal the lazy list itself relies on
+ * (`items(count = itemCount)` must recompose when a page lands),
+ * so a snapshotFlow or composition scope reading it re-runs on
+ * presentation. The previous version read only loadState and the
+ * snapshot list — neither is guaranteed to change when items are
+ * presented (a static PagingData presents with loadState already
+ * NotLoading), so the publisher never re-fired and the status bar
+ * stayed at the pre-paging count over a populated place
+ * (ShellLayoutRenderTest stuck below "2 items" through two fixes).
+ * loadState and the snapshot list are read too, and the larger of
+ * itemCount / snapshot size wins, so whichever signal a paging
+ * version backs, the count republishes and never under-reports.
  */
-@Suppress("UNUSED_EXPRESSION") // the loadState read is the subscription
 val LazyPagingItems<*>.observedItemCount: Int
     get() {
+        val presented = itemCount
+        val snapshot = itemSnapshotList.size
+        @Suppress("UNUSED_EXPRESSION") // the loadState read is a subscription
         loadState
-        return itemSnapshotList.size
+        return maxOf(presented, snapshot)
     }

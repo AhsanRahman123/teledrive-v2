@@ -12,6 +12,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.Flow
 
 /**
  * What the shell status bar says about the place on show: how many
@@ -95,6 +96,27 @@ fun PublishShellStatus(owner: String, status: () -> ShellStatus) {
             .collect { state.publish(publisher, it) }
     }
     SideEffect { state.publish(publisher, status()) }
+    DisposableEffect(state, publisher) {
+        onDispose { state.clear(publisher) }
+    }
+}
+
+/**
+ * Flow form: publishes every emission while composed. Prefer this
+ * when the counts come from StateFlows — collecting the flow
+ * directly cannot go stale the way a lambda capturing a StateFlow
+ * value can if the scope holding the lambda does not recompose
+ * (rememberUpdatedState only refreshes on recomposition). The
+ * flow should be remembered by the caller so collection does not
+ * restart on every recomposition.
+ */
+@Composable
+fun PublishShellStatus(owner: String, statusFlow: Flow<ShellStatus>) {
+    val state = LocalShellStatusState.current ?: return
+    val publisher = remember { Any() }
+    LaunchedEffect(state, publisher, statusFlow) {
+        statusFlow.collect { state.publish(publisher, it) }
+    }
     DisposableEffect(state, publisher) {
         onDispose { state.clear(publisher) }
     }

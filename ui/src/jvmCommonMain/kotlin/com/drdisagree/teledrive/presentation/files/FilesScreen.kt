@@ -310,6 +310,7 @@ import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -346,6 +347,29 @@ fun FilesScreen(
     val batchRenameTargets by viewModel.batchRenameTargets.collectAsStateWithLifecycle()
     val shelfFiles by viewModel.shelfFiles.collectAsStateWithLifecycle()
     val files = viewModel.pagedFiles.collectAsLazyPagingItems()
+    // Status bar counts, collected from the flows themselves at
+    // the top of the screen: uiState emissions republish folders/
+    // selection without depending on this scope (or the Scaffold
+    // content scope the old call sat in) recomposing to refresh a
+    // captured lambda, and the snapshotFlow republishes when a
+    // paging page lands. The transform re-reads the paging count
+    // fresh on either signal, so a page that landed before the
+    // folders emission is still counted.
+    PublishShellStatus(
+        owner = "files",
+        statusFlow = remember(viewModel, files) {
+            combine(
+                viewModel.uiState,
+                snapshotFlow { files.observedItemCount }
+            ) { ui, _ ->
+                ShellStatus(
+                    itemCount = ui.folders.size + files.observedItemCount,
+                    selectedCount = ui.selectionCount,
+                    selectedBytes = ui.capabilities.selectedBytes
+                )
+            }
+        }
+    )
     val infoTarget by viewModel.infoTarget.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val allSelected by viewModel.allSelected.collectAsStateWithLifecycle()
@@ -1239,16 +1263,6 @@ fun FilesScreen(
             CursorAnchoredActionMenu(
                 anchor = contextMenuAnchor,
                 actions = selectionMenuActions
-            )
-            PublishShellStatus(
-                owner = "files-${state.folderId ?: "root"}",
-                status = {
-                    ShellStatus(
-                        itemCount = state.folders.size + files.observedItemCount,
-                        selectedCount = state.selectionCount,
-                        selectedBytes = state.capabilities.selectedBytes
-                    )
-                }
             )
         }
     }

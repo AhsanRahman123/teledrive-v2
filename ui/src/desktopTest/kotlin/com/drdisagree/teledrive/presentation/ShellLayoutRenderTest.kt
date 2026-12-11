@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -163,8 +165,21 @@ class ShellLayoutRenderTest {
             onNodeWithText("annual-report.pdf").assertIsDisplayed()
             // Status bar: 1 folder + 1 file. The count is published
             // from the paging/folder flows, so wait for it to land.
-            waitUntil(timeoutMillis = 5_000) {
-                onAllNodesWithText("2 items").fetchSemanticsNodes().isNotEmpty()
+            try {
+                waitUntil(timeoutMillis = 5_000) {
+                    onAllNodesWithText("2 items").fetchSemanticsNodes().isNotEmpty()
+                }
+            } catch (failure: Throwable) {
+                // Show what the status bar actually said (and
+                // everything else on screen) instead of a bare
+                // timeout — this count has been stuck before and
+                // the dump is what tells stuck-at-1 from absent.
+                val dump = runCatching { onRoot().printToString() }
+                    .getOrElse { "<semantics dump failed: ${it.message}>" }
+                throw AssertionError(
+                    "status bar never showed \"2 items\"; semantics tree:\n$dump",
+                    failure
+                )
             }
             onNodeWithText("2 items").assertIsDisplayed()
         }
