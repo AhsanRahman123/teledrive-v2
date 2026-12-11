@@ -21,7 +21,8 @@ import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.ThumbnailModel
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.TransferTask
-import com.drdisagree.teledrive.presentation.components.iconFor
+import com.drdisagree.teledrive.presentation.components.fileIconColor
+import com.drdisagree.teledrive.presentation.components.iconForFile
 
 /** The category comes from the file name because a transfer can outlive its file record. */
 @Composable
@@ -54,10 +55,10 @@ fun TransferThumbnail(
             )
         } else {
             Icon(
-                imageVector = iconFor(category),
+                imageVector = iconForFile(transfer.displayName, category),
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = fileIconColor(transfer.displayName, category)
             )
         }
     }

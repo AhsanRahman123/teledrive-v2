@@ -121,12 +121,14 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.nav_home),
                         icon = Icons.Filled.Home,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF4F86F7),
                         selected = currentRoute == Route.Home,
                         expanded = expanded
                     ) { onNavigate(Route.Home) }
                     PlaceRow(
                         label = stringResource(Res.string.nav_files),
                         icon = Icons.AutoMirrored.Filled.InsertDriveFile,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFF4A62A),
                         selected = currentRoute is Route.Files,
                         expanded = expanded,
                         dropTargetId = "sidebar-files",
@@ -138,12 +140,14 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.collection_favorites_title),
                         icon = Icons.Filled.Star,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFF2B705),
                         selected = currentRoute.isCollection(CollectionType.FAVORITES),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.FAVORITES.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.nav_gallery),
                         icon = Icons.Filled.Photo,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF4F86F7),
                         selected = currentRoute == Route.Gallery ||
                             currentRoute is Route.GalleryAlbum,
                         expanded = expanded
@@ -151,12 +155,14 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.transfers),
                         icon = Icons.Filled.SwapVert,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF00A896),
                         selected = currentRoute == Route.Transfers,
                         expanded = expanded
                     ) { onNavigate(Route.Transfers) }
                     PlaceRow(
                         label = stringResource(Res.string.trash),
                         icon = Icons.Filled.Delete,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFD64545),
                         selected = currentRoute == Route.Trash,
                         expanded = expanded,
                         dropTargetId = "sidebar-trash",
@@ -166,6 +172,7 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.nav_settings),
                         icon = Icons.Filled.Settings,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF8A93A6),
                         selected = currentRoute == Route.Settings ||
                             currentRoute is Route.SettingsSection,
                         expanded = expanded
@@ -182,6 +189,7 @@ internal fun ShellSidebar(
                                 null
                             },
                             icon = Icons.Filled.Storage,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF5B7FA6),
                             selected = channel.isActive,
                             expanded = expanded
                         ) { onOpenChannel(channel) }
@@ -189,6 +197,7 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.common_storage_channels),
                         icon = Icons.Filled.Storage,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF5B7FA6),
                         selected = currentRoute == Route.Channels,
                         expanded = expanded
                     ) { onNavigate(Route.Channels) }
@@ -198,36 +207,42 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.common_category_documents),
                         icon = Icons.Filled.Description,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFD97706),
                         selected = currentRoute.isCollection(CollectionType.DOCUMENTS),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.DOCUMENTS.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.shell_pictures),
                         icon = Icons.Filled.Image,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF4F86F7),
                         selected = currentRoute.isCollection(CollectionType.IMAGES),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.IMAGES.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.shell_music),
                         icon = Icons.Filled.MusicNote,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF00A896),
                         selected = currentRoute.isCollection(CollectionType.AUDIO),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.AUDIO.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.common_category_videos),
                         icon = Icons.Filled.Movie,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF9B5DE5),
                         selected = currentRoute.isCollection(CollectionType.VIDEOS),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.VIDEOS.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.common_category_archives),
                         icon = Icons.Filled.Archive,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFF2617A),
                         selected = currentRoute.isCollection(CollectionType.ARCHIVES),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.ARCHIVES.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.shell_downloads),
                         icon = Icons.Filled.Download,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF3FA34D),
                         selected = currentRoute.isCollection(CollectionType.AVAILABLE_OFFLINE),
                         expanded = expanded
                     ) {
@@ -239,12 +254,14 @@ internal fun ShellSidebar(
                     PlaceRow(
                         label = stringResource(Res.string.collection_archived_title),
                         icon = Icons.Filled.Archive,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFFF2617A),
                         selected = currentRoute.isCollection(CollectionType.ARCHIVED),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.ARCHIVED.name)) }
                     PlaceRow(
                         label = stringResource(Res.string.collection_hidden_title),
                         icon = Icons.Filled.VisibilityOff,
+                        iconColor = androidx.compose.ui.graphics.Color(0xFF8A93A6),
                         selected = currentRoute.isCollection(CollectionType.HIDDEN),
                         expanded = expanded
                     ) { onNavigate(Route.Collection(CollectionType.HIDDEN.name)) }
@@ -307,6 +324,7 @@ private fun PlaceRow(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    iconColor: androidx.compose.ui.graphics.Color? = null,
     expanded: Boolean,
     subtitle: String? = null,
     dropTargetId: String? = null,
@@ -342,7 +360,9 @@ private fun PlaceRow(
                 icon,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = if (selected) {
+                // Colourful place icons (problem 23): each place
+                // keeps its kind colour, selected or not.
+                tint = iconColor ?: if (selected) {
                     MaterialTheme.colorScheme.onSecondaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant

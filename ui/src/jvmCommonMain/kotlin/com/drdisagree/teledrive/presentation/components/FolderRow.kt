@@ -81,13 +81,13 @@ fun FolderRow(
             modifier = Modifier
                 .size(if (compact) 38.dp else 48.dp)
                 .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                .background(FolderIconColor.copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Folder,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+                tint = FolderIconColor
             )
         }
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))

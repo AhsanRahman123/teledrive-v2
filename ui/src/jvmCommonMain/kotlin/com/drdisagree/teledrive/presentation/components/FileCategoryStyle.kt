@@ -35,3 +35,36 @@ fun FileCategory.chartColor(): Color = when (this) {
     FileCategory.ARCHIVE -> ChartPalette.Rose
     FileCategory.OTHER -> ChartPalette.Slate
 }.harmonizedWithPrimary()
+
+/**
+ * Colourful kind icons (field test problem 23, Arke-style): one
+ * consistent palette so kinds are distinguishable by colour in
+ * both themes. Same hues as [chartColor] and the desktop picker,
+ * slightly deepened where the chart tone is too light for an icon
+ * on a light surface.
+ */
+fun FileCategory.iconColor(): Color = when (this) {
+    FileCategory.IMAGE -> Color(0xFF4F86F7)
+    FileCategory.VIDEO -> Color(0xFF9B5DE5)
+    FileCategory.AUDIO -> Color(0xFF00A896)
+    FileCategory.DOCUMENT -> Color(0xFFD97706)
+    FileCategory.ARCHIVE -> Color(0xFFF2617A)
+    FileCategory.OTHER -> Color(0xFF8A93A6)
+}
+
+/** Folders are amber everywhere, like Arke/Explorer. */
+val FolderIconColor: Color = Color(0xFFF4A62A)
+
+/** Android packages read green; Windows programs steel blue. */
+val ApkIconColor: Color = Color(0xFF3FA34D)
+val ProgramIconColor: Color = Color(0xFF5B7FA6)
+
+/** Icon colour for one file, splitting APKs/programs out of OTHER. */
+fun fileIconColor(name: String, category: FileCategory): Color {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return when (ext) {
+        "apk", "xapk", "apks" -> ApkIconColor
+        "exe", "msi", "bat", "cmd", "com", "scr" -> ProgramIconColor
+        else -> category.iconColor()
+    }
+}

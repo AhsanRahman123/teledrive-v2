@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -141,6 +143,19 @@ fun transferWidgetColor(colorIndex: Int): androidx.compose.ui.graphics.Color =
 const val TRANSFER_WIDGET_COLOR_COUNT = 7
 
 /**
+ * Readable content on the widget: white on the fixed colour
+ * presets, theme content on the theme-following preset. Without
+ * this the count/icon stayed dark-on-blue when a colour was picked.
+ */
+@Composable
+fun transferWidgetContentColor(colorIndex: Int): androidx.compose.ui.graphics.Color =
+    if (colorIndex == 0) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        androidx.compose.ui.graphics.Color.White
+    }
+
+/**
  * The floating transfer strip over the desktop shell: live count
  * and running progress, queue waiting, pause/resume/cancel-all,
  * hide for the session, click through to Transfers.
@@ -165,6 +180,7 @@ fun TransferStrip(
         Surface(
             shape = MaterialTheme.shapes.large,
             color = transferWidgetColor(colorIndex),
+            contentColor = transferWidgetContentColor(colorIndex),
             shadowElevation = 6.dp,
             modifier = Modifier.widthIn(min = 280.dp, max = 420.dp)
         ) {
@@ -356,7 +372,13 @@ private fun TransferBubble(
     val anchor = com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor()
 
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
-        if (!summary.visible || hiddenForSession) return@BoxWithConstraints
+        // Visible whenever the bubble style is selected, idle
+        // included: it used to render only while a transfer was
+        // active, so selecting it in Settings showed nothing and
+        // looked broken (field test problem 9). Hide-for-session
+        // from its own menu still hides it.
+        if (hiddenForSession) return@BoxWithConstraints
+        val idle = !summary.visible
         val density = androidx.compose.ui.platform.LocalDensity.current
         val bubbleSize = 64.dp
         val maxX = (maxWidth - bubbleSize).coerceAtLeast(0.dp)
@@ -377,9 +399,13 @@ private fun TransferBubble(
         Surface(
             shape = androidx.compose.foundation.shape.CircleShape,
             color = transferWidgetColor(colorIndex),
+            contentColor = transferWidgetContentColor(colorIndex),
             shadowElevation = 8.dp,
             modifier = Modifier
                 .offset(x = offsetX, y = offsetY)
+                .graphicsLayer {
+                    alpha = if (idle) 0.82f else 1f
+                }
                 .size(bubbleSize)
                 .onDesktopContextClickAt { anchor.openAt(it) }
                 .pointerInput(Unit) {
@@ -420,18 +446,20 @@ private fun TransferBubble(
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        if (summary.downloadingCount > 0) {
-                            Icons.Filled.ArrowDownward
-                        } else {
-                            Icons.Filled.ArrowUpward
+                        when {
+                            idle -> Icons.Filled.SwapVert
+                            summary.downloadingCount > 0 -> Icons.Filled.ArrowDownward
+                            else -> Icons.Filled.ArrowUpward
                         },
                         contentDescription = stringResource(Res.string.bubble_show_transfers),
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = (summary.activeCount + summary.pausedCount).toString(),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    if (!idle) {
+                        Text(
+                            text = (summary.activeCount + summary.pausedCount).toString(),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }

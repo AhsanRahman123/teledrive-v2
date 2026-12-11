@@ -25,6 +25,13 @@ interface PlatformCapabilities {
     /** Phase 9 (Part 11.2): Windows 11 window background materials (Mica/Acrylic). */
     val supportsWindowMaterials: Boolean get() = false
 
+    /**
+     * The material control exists here but this machine cannot show
+     * it (older Windows): Settings names that state instead of
+     * offering dead buttons (field test problem 8).
+     */
+    val windowMaterialsAvailable: Boolean get() = supportsWindowMaterials
+
     /** Phase 9 (Part 11.2): the interface-scale control applies to this shell. */
     val supportsInterfaceScale: Boolean get() = false
 

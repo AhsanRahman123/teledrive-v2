@@ -60,7 +60,9 @@
     <string name="settings_accent_hex_hint">Hex, e.g. 1B6EF3</string>
     <string name="settings_accent_invalid">Enter 6 hex digits</string>
     <string name="settings_window_material">Window material</string>
-    <string name="settings_window_material_subtitle">Windows 11 background effect for the window frame</string>
+    <string name="settings_window_material_subtitle">Mica or Acrylic on the window frame and title bar (Windows 11)</string>
+    <string name="settings_window_material_unavailable">Needs Windows 11 — this PC cannot show Mica or Acrylic</string>
+    <string name="settings_window_material_current">%1$s · frame and title bar</string>
     <string name="settings_material_none">None</string>
     <string name="settings_material_mica">Mica</string>
     <string name="settings_material_acrylic">Acrylic</string>
@@ -430,6 +432,7 @@
     <string name="files_search">Search</string>
     <string name="files_search_in_folder">Search in this folder</string>
     <string name="files_find_duplicates">Find duplicate files in this folder</string>
+    <string name="files_find_duplicates_all">Find duplicate files</string>
     <string name="files_find_empty_items">Find empty files and folders</string>
     <string name="files_storage_locations">Storage locations / Free up space</string>
     <string name="files_share_destination_confirm">Save here</string>
@@ -965,6 +968,11 @@
     <string name="picker_choose_files">Upload selected</string>
     <string name="picker_select_current_folder">Use this folder</string>
     <string name="picker_no_items">No items in this location</string>
+    <string name="picker_no_matching_files">No files of this kind in this folder. Folders below are for browsing.</string>
+    <string name="picker_go_top">Go to top</string>
+    <string name="picker_go_bottom">Go to bottom</string>
+    <string name="picker_scroll_chips_left">Scroll filters left</string>
+    <string name="picker_scroll_chips_right">Scroll filters right</string>
     <string name="picker_up">Up one folder</string>
     <string name="picker_grid_view">Grid view</string>
     <string name="picker_list_view">List view</string>

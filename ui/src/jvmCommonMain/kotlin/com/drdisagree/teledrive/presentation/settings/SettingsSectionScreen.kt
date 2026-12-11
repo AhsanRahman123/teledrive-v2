@@ -330,7 +330,9 @@ import com.drdisagree.teledrive.resources.settings_accent_hue
 import com.drdisagree.teledrive.resources.settings_accent_hex_hint
 import com.drdisagree.teledrive.resources.settings_accent_invalid
 import com.drdisagree.teledrive.resources.settings_window_material
+import com.drdisagree.teledrive.resources.settings_window_material_current
 import com.drdisagree.teledrive.resources.settings_window_material_subtitle
+import com.drdisagree.teledrive.resources.settings_window_material_unavailable
 import com.drdisagree.teledrive.resources.settings_material_none
 import com.drdisagree.teledrive.resources.settings_material_mica
 import com.drdisagree.teledrive.resources.settings_material_acrylic
@@ -1698,10 +1700,29 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
             )
         }
         add(visible = capabilities.supportsWindowMaterials) {
+            val materialName = stringResource(
+                when (prefs.windowMaterial) {
+                    WindowMaterial.NONE -> Res.string.settings_material_none
+                    WindowMaterial.MICA -> Res.string.settings_material_mica
+                    WindowMaterial.ACRYLIC -> Res.string.settings_material_acrylic
+                }
+            )
             SettingsClickRow(
                 title = stringResource(Res.string.settings_window_material),
-                subtitle = stringResource(Res.string.settings_window_material_subtitle),
-                onClick = { showMaterialDialog = true }
+                subtitle = if (capabilities.windowMaterialsAvailable) {
+                    stringResource(
+                        Res.string.settings_window_material_current,
+                        materialName
+                    ) + " · " +
+                        stringResource(Res.string.settings_window_material_subtitle)
+                } else {
+                    stringResource(Res.string.settings_window_material_unavailable)
+                },
+                onClick = {
+                    if (capabilities.windowMaterialsAvailable) {
+                        showMaterialDialog = true
+                    }
+                }
             )
         }
         add(visible = capabilities.supportsInterfaceScale) {
@@ -1732,7 +1753,16 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 subtitle = stringResource(Res.string.settings_accent_follow_system_subtitle),
                 checked = prefs.followSystemAccent,
                 onChange = { value ->
-                    viewModel.update { it.copy(followSystemAccent = value) }
+                    // Turning follow on clears any preset/custom pick,
+                    // or the old colour would keep winning and the
+                    // toggle would look dead (field test problem 8).
+                    viewModel.update {
+                        if (value) {
+                            it.copy(followSystemAccent = true, accentColorArgb = 0)
+                        } else {
+                            it.copy(followSystemAccent = false)
+                        }
+                    }
                 }
             )
         }
