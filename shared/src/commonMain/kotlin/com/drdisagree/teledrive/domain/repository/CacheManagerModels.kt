@@ -22,7 +22,9 @@ data class CacheFolderUsage(
     val name: String,
     val parentId: String?,
     val totalBytes: Long,
-    val entryCount: Int
+    val entryCount: Int,
+    /** Newest cache entry in the subtree, for NEWEST/OLDEST folder sort. */
+    val newestAt: Long = 0L
 )
 
 data class CacheManagerSummary(

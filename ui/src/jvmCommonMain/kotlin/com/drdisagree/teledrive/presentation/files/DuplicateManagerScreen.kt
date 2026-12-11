@@ -814,6 +814,10 @@ fun DuplicateManagerScreen(
                 }
                 TextButton(onClick = ::selectAllMatches) { Text("Select all") }
                 TextButton(onClick = ::autoSelectExtras) { Text("Auto-select extras") }
+                TextButton(onClick = {
+                    val all = visibleFileIds()
+                    selectedIds = invertSelection(selectedIds.intersect(all), all)
+                }) { Text("Invert") }
                 TextButton(
                     enabled = selectedIds.isNotEmpty(),
                     onClick = { selectedIds = emptySet() }
@@ -851,17 +855,55 @@ fun DuplicateManagerScreen(
                     )
                 }
             } else {
+                // Flattened group-header + file rows so the rubber
+                // band, Ctrl/Shift+click and keyboard selection work
+                // per file here like everywhere else (they were
+                // missing: one lazy item held a whole group).
+                val resultRows = remember(filteredGroups, fileSort) {
+                    buildList<Pair<DuplicateFileGroup, DuplicateScanFile?>> {
+                        filteredGroups.forEach { group ->
+                            add(group to null)
+                            orderedFiles(group).forEach { file -> add(group to file) }
+                        }
+                    }
+                }
+                val resultListState = rememberLazyListState()
+                val resultSelection = rememberListSelection(
+                    listState = resultListState,
+                    selected = selectedIds,
+                    onChange = { selectedIds = it },
+                    idAt = { index -> resultRows.getOrNull(index)?.second?.id },
+                    allIds = { visibleFileIds() },
+                    bandItemAt = { index -> resultRows.getOrNull(index) != null }
+                )
+                val resultKeyboard = rememberKeyboardCollection(resultListState) {
+                    resultRows.getOrNull(it)?.second != null
+                }
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    state = resultListState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .keyboardCollection(
+                            resultKeyboard,
+                            resultRows.size,
+                            resultSelection.shortcuts()
+                        )
+                        .then(resultSelection.bandModifier),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(filteredGroups, key = { it.contentHash }) { group ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                    itemsIndexed(
+                        resultRows,
+                        key = { _, row ->
+                            row.first.contentHash + "|" + (row.second?.id ?: "header")
+                        }
+                    ) { index, row ->
+                        val group = row.first
+                        val file = row.second
+                        if (file == null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp, start = 10.dp, end = 10.dp)
+                            ) {
                                 Text(
                                     group.files.size.toString() + " identical files · " +
                                         Formatters.bytes(group.wastedBytes) + " extra space",
@@ -872,37 +914,38 @@ fun DuplicateManagerScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                orderedFiles(group).forEach { file ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                selectedIds = if (file.id in selectedIds) {
-                                                    selectedIds - file.id
-                                                } else selectedIds + file.id
-                                            }
-                                            .padding(vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = file.id in selectedIds,
-                                            onCheckedChange = { checked ->
-                                                selectedIds = if (checked) {
-                                                    selectedIds + file.id
-                                                } else selectedIds - file.id
-                                            }
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(file.name, maxLines = 1)
-                                            Text(
-                                                Formatters.bytes(file.sizeBytes) + " · " +
-                                                    file.mimeType + " · " + file.folderPath,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2
-                                            )
-                                        }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .keyboardCollectionItem(resultKeyboard, index)
+                                    .then(resultSelection.rowModifier(index))
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedIds = if (file.id in selectedIds) {
+                                            selectedIds - file.id
+                                        } else selectedIds + file.id
                                     }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = file.id in selectedIds,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = if (checked) {
+                                            selectedIds + file.id
+                                        } else selectedIds - file.id
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(file.name, maxLines = 1)
+                                    Text(
+                                        Formatters.bytes(file.sizeBytes) + " · " +
+                                            file.mimeType + " · " + file.folderPath,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
                                 }
                             }
                         }

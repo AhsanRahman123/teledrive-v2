@@ -12,6 +12,19 @@ import com.drdisagree.teledrive.domain.model.ViewMode
 const val MIN_GRID_COLUMNS = 2
 const val MAX_GRID_COLUMNS = 12
 
+/**
+ * Columns for a gallery grid of [widthDp]: the chosen [gridSize],
+ * but never so few that tiles become huge on a wide window (field
+ * test 2.1.0 #24: 2-per-row giant tiles from a saved small column
+ * count). Tiles cap at about [maxTileDp]; on a phone the chosen
+ * count always wins.
+ */
+fun galleryColumns(gridSize: Int, widthDp: Int, maxTileDp: Int = 320): Int {
+    if (widthDp <= 0) return gridSize.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+    val floor = (widthDp + maxTileDp - 1) / maxTileDp
+    return maxOf(gridSize, floor).coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
+}
+
 fun GridZoomLevel.zoomedIn(): GridZoomLevel = when {
     viewMode != ViewMode.GRID -> GridZoomLevel(ViewMode.GRID, MAX_GRID_COLUMNS)
     else -> GridZoomLevel(ViewMode.GRID, (gridSize - 1).coerceAtLeast(MIN_GRID_COLUMNS))

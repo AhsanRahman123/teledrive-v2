@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
@@ -27,7 +28,9 @@ import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.PlatformCapabilities
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -115,6 +118,35 @@ class RubberBandLogicTest {
         // Edge-touching alone is not a hit.
         assertEquals(setOf(0), bandHits(Rect(0f, 0f, 110f, 100f), items))
         assertEquals(emptySet<Int>(), bandHits(Rect(101f, 101f, 109f, 109f), items))
+    }
+
+    @Test
+    fun `band zone drag bands and adds to existing picks`() {
+        // Row background with item-drag present: band, not move.
+        assertEquals(
+            BandSelectMode.REPLACE,
+            classifyBandStart(onItem = false, ctrl = false, shift = false,
+                selectionMode = false, itemDragEnabled = true, bandZone = true)
+        )
+        assertEquals(
+            BandSelectMode.ADD,
+            classifyBandStart(onItem = false, ctrl = false, shift = false,
+                selectionMode = true, itemDragEnabled = true, bandZone = true)
+        )
+    }
+
+    @Test
+    fun `move zone is icon-name side, rest of row and tile edges band`() {
+        val row = Size(1000f, 56f)
+        assertTrue(isRowMoveZone(Offset(40f, 28f), row))
+        assertTrue(isRowMoveZone(Offset(300f, 28f), row))
+        assertFalse(isRowMoveZone(Offset(600f, 28f), row))
+        assertFalse(isRowMoveZone(Offset(990f, 28f), row))
+        val tile = Size(200f, 200f)
+        assertTrue(isTileMoveZone(Offset(100f, 60f), tile))
+        assertFalse(isTileMoveZone(Offset(10f, 60f), tile))
+        assertFalse(isTileMoveZone(Offset(190f, 60f), tile))
+        assertFalse(isTileMoveZone(Offset(100f, 190f), tile))
     }
 
     @Test

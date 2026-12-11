@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -153,6 +154,7 @@ val LocalItemDragState = staticCompositionLocalOf<ItemDragState?> { null }
  */
 fun Modifier.itemDragSource(
     state: ItemDragState?,
+    moveZone: ((Offset, Size) -> Boolean)? = null,
     payload: () -> DragPayload
 ): Modifier {
     if (state == null) return this
@@ -180,6 +182,13 @@ fun Modifier.itemDragSource(
                     }
                     val press = down ?: return@awaitEachGesture
                     if (press.type != PointerType.Mouse || modified) {
+                        return@awaitEachGesture
+                    }
+                    // Outside the icon/name move zone the drag belongs
+                    // to the rubber band (see isRowMoveZone/isTileMoveZone);
+                    // starting a move there too made band selection
+                    // nearly impossible to start in Files.
+                    if (moveZone != null && !moveZone(press.position, bounds.size)) {
                         return@awaitEachGesture
                     }
                     var dragging = false

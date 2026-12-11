@@ -145,7 +145,7 @@ internal fun keepFilesSelectionMode(
 ): Boolean = rangeSelectionActive || selectedFileCount > 0 || selectedFolderCount > 0
 
 class FilesViewModel(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
     private val trashRepository: TrashRepository,
     private val transferRepository: TransferRepository,
@@ -167,33 +167,59 @@ class FilesViewModel(
         // Seed the scroll position from the per-folder memory when saved
         // state has none (a fresh relaunch), and persist later movements.
         listPosition.onChange = { index, offset -> onScrollChanged(index, offset) }
+        if (listPosition.index == 0 && listPosition.offset == 0) {
+            listPosition.restoreReady = false
+        }
         viewModelScope.launch {
-            val prefs = settingsRepository.preferences.first()
-            val remembered = FolderViewMemory.entry(prefs.folderViewMemory, folderId)
-            if (remembered != null && listPosition.index == 0 && listPosition.offset == 0 &&
-                (remembered.scrollIndex != 0 || remembered.scrollOffset != 0)
-            ) {
-                listPosition.remember(remembered.scrollIndex, remembered.scrollOffset)
+            try {
+                val prefs = settingsRepository.preferences.first()
+                val remembered = FolderViewMemory.entry(prefs.folderViewMemory, folderId)
+                if (remembered != null && listPosition.index == 0 &&
+                    listPosition.offset == 0 &&
+                    (remembered.scrollIndex != 0 || remembered.scrollOffset != 0)
+                ) {
+                    listPosition.remember(remembered.scrollIndex, remembered.scrollOffset)
+                }
+            } finally {
+                listPosition.restoreReady = true
             }
         }
     }
 
-    private val selection = MutableStateFlow<Set<String>>(emptySet())
-    private val folderSelection = MutableStateFlow<Set<String>>(emptySet())
+    // Selection rides saved state so leaving Files and returning
+    // (or the entry being recreated) keeps it until the user
+    // deselects — it must never vanish unexplained (#4).
+    private val selection = MutableStateFlow<Set<String>>(
+        savedStateHandle.get<ArrayList<String>>(KEY_SELECTION)?.toSet() ?: emptySet()
+    )
+    private val folderSelection = MutableStateFlow<Set<String>>(
+        savedStateHandle.get<ArrayList<String>>(KEY_FOLDER_SELECTION)?.toSet()
+            ?: emptySet()
+    )
 
     // Phase 1 item 5 (from the modified line): selection mode is a state of
     // its own, not just "selection is non-empty" — a right-click, the
     // toolbar's Select action or a range gesture turns it on even before
     // anything is selected, and it stays on for the whole range gesture.
-    private val _selectionModeEnabled = MutableStateFlow(false)
+    private val _selectionModeEnabled = MutableStateFlow(
+        selection.value.isNotEmpty() || folderSelection.value.isNotEmpty()
+    )
     val selectionModeEnabled: StateFlow<Boolean> = _selectionModeEnabled.asStateFlow()
 
     private var rangeSelectionActive = false
 
-    private val _selectionSnapshot = MutableStateFlow(FilesSelectionSnapshot())
+    private val _selectionSnapshot = MutableStateFlow(
+        FilesSelectionSnapshot(
+            fileIds = selection.value,
+            folderIds = folderSelection.value,
+            selectionModeEnabled = _selectionModeEnabled.value
+        )
+    )
     internal val selectionSnapshot: StateFlow<FilesSelectionSnapshot> = _selectionSnapshot.asStateFlow()
 
     private fun publishSelectionSnapshot() {
+        savedStateHandle[KEY_SELECTION] = ArrayList(selection.value)
+        savedStateHandle[KEY_FOLDER_SELECTION] = ArrayList(folderSelection.value)
         _selectionSnapshot.value = FilesSelectionSnapshot(
             fileIds = selection.value,
             folderIds = folderSelection.value,
@@ -1299,6 +1325,10 @@ class FilesViewModel(
         // Dropping a folder onto itself or into its own subtree is a
         // no-op, not an error the user has to dismiss.
         if (targetFolderId != null && targetFolderId in folderIds) return
+        // Dropping back onto the folder these items already live in
+        // (e.g. releasing a drag over the same pane) changes
+        // nothing — and must not clear the selection.
+        if (targetFolderId == folderId) return
         clearSelection()
         move(ids, folderIds, targetFolderId)
     }
@@ -1821,6 +1851,8 @@ class FilesViewModel(
     }
 
     companion object {
+        private const val KEY_SELECTION = "files-selection"
+        private const val KEY_FOLDER_SELECTION = "files-folder-selection"
         private const val MIN_REFRESH_VISIBLE_MS = 700L
         private const val MAX_BREADCRUMB_DEPTH = 64
         private const val SCROLL_PERSIST_DEBOUNCE_MS = 600L

@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -92,14 +93,36 @@ fun classifyBandStart(
     ctrl: Boolean,
     shift: Boolean,
     selectionMode: Boolean,
-    itemDragEnabled: Boolean
+    itemDragEnabled: Boolean,
+    // Press landed on an item but outside its move zone: the band
+    // starts (never yields to item-drag) and, like a band from an
+    // item, adds to existing picks instead of wiping them.
+    bandZone: Boolean = false
 ): BandSelectMode? = when {
     ctrl -> BandSelectMode.TOGGLE
-    onItem && itemDragEnabled -> null
+    onItem && itemDragEnabled && !bandZone -> null
     shift -> BandSelectMode.ADD
-    onItem && selectionMode -> BandSelectMode.ADD
+    (onItem || bandZone) && selectionMode -> BandSelectMode.ADD
     else -> BandSelectMode.REPLACE
 }
+
+/**
+ * Where a plain drag on an item means "move this" rather than
+ * "start a rubber band" (field test 2.1.0 #4: starting a band was
+ * nearly impossible because every row drag became a file move and
+ * the empty space was too little). The icon/name side of a row and
+ * the centre of a grid tile move; the rest of the row/tile — its
+ * background, padding and trailing space — starts the band, the
+ * way Arke/Explorer let a band start from most of the surface.
+ * Ctrl+drag bands from anywhere regardless of zone.
+ */
+fun isRowMoveZone(local: Offset, size: Size): Boolean =
+    size.width > 0f && local.x < size.width * 0.45f
+
+fun isTileMoveZone(local: Offset, size: Size): Boolean =
+    size.width > 0f && size.height > 0f &&
+        local.x >= size.width * 0.2f && local.x <= size.width * 0.8f &&
+        local.y < size.height * 0.75f
 
 /** Normalised rectangle between the press point and the pointer. */
 fun bandRect(anchor: Offset, current: Offset): Rect = Rect(
@@ -176,7 +199,8 @@ fun rememberDragSelect(
     onBandHits: (Set<Int>) -> Unit = {},
     onBandEnd: () -> Unit = {},
     onEmptyClick: () -> Unit = {},
-    yieldZones: () -> List<Rect> = { emptyList() }
+    yieldZones: () -> List<Rect> = { emptyList() },
+    moveZone: ((Int, Offset, Size) -> Boolean)? = null
 ): Modifier = dragSelect(
     scrollable = gridState,
     horizontal = false,
@@ -202,7 +226,8 @@ fun rememberDragSelect(
     onBandHits = onBandHits,
     onBandEnd = onBandEnd,
     onEmptyClick = onEmptyClick,
-    yieldZones = yieldZones
+    yieldZones = yieldZones,
+    moveZone = moveZone
 )
 
 @Composable
@@ -221,7 +246,8 @@ fun rememberDragSelect(
     onBandHits: (Set<Int>) -> Unit = {},
     onBandEnd: () -> Unit = {},
     onEmptyClick: () -> Unit = {},
-    yieldZones: () -> List<Rect> = { emptyList() }
+    yieldZones: () -> List<Rect> = { emptyList() },
+    moveZone: ((Int, Offset, Size) -> Boolean)? = null
 ): Modifier = dragSelect(
     scrollable = listState,
     horizontal = horizontal,
@@ -257,7 +283,8 @@ fun rememberDragSelect(
     onBandHits = onBandHits,
     onBandEnd = onBandEnd,
     onEmptyClick = onEmptyClick,
-    yieldZones = yieldZones
+    yieldZones = yieldZones,
+    moveZone = moveZone
 )
 
 /**
@@ -325,7 +352,11 @@ fun rememberListSelection(
     onChange: (Set<String>) -> Unit,
     idAt: (Int) -> String?,
     allIds: () -> Set<String>,
-    horizontal: Boolean = false
+    horizontal: Boolean = false,
+    // Rows that are items for band-start purposes but carry no
+    // selectable id (manager folder rows): a band may start on them
+    // and a plain click on them must not clear the selection.
+    bandItemAt: ((Int) -> Boolean)? = null
 ): ListSelection {
     val band = rememberLocalBandSelection(selected, onChange)
     val anchor = rememberSelectionAnchor()
@@ -333,6 +364,7 @@ fun rememberListSelection(
     val currentSelected by rememberUpdatedState(selected)
     val currentOnChange by rememberUpdatedState(onChange)
     val currentAllIds by rememberUpdatedState(allIds)
+    val currentBandItemAt by rememberUpdatedState(bandItemAt)
     val toggleAt: (Int) -> Unit = { index ->
         currentIdAt(index)?.let { id ->
             currentOnChange(
@@ -347,7 +379,7 @@ fun rememberListSelection(
         onEnd = band::end,
         selectionMode = selected.isNotEmpty(),
         horizontal = horizontal,
-        isItem = { currentIdAt(it) != null },
+        isItem = { currentIdAt(it) != null || currentBandItemAt?.invoke(it) == true },
         onBandStart = band::start,
         onBandHits = { hits -> band.hits(hits.mapNotNull(currentIdAt).toSet()) },
         onBandEnd = band::end,
@@ -397,7 +429,8 @@ private fun dragSelect(
     onBandHits: (Set<Int>) -> Unit,
     onBandEnd: () -> Unit,
     onEmptyClick: () -> Unit,
-    yieldZones: () -> List<Rect>
+    yieldZones: () -> List<Rect>,
+    moveZone: ((Int, Offset, Size) -> Boolean)? = null
 ): Modifier {
     val density = LocalDensity.current
     val edgePx = with(density) { edgeSize.toPx() }
@@ -419,6 +452,7 @@ private fun dragSelect(
     val currentOnBandEnd by rememberUpdatedState(onBandEnd)
     val currentOnEmptyClick by rememberUpdatedState(onEmptyClick)
     val currentYieldZones by rememberUpdatedState(yieldZones)
+    val currentMoveZone by rememberUpdatedState(moveZone)
 
     fun shift(offset: Offset, scroll: Float): Offset =
         if (horizontal) Offset(offset.x + scroll, offset.y)
@@ -484,20 +518,29 @@ private fun dragSelect(
                     ) {
                         return@awaitEachGesture
                     }
-                    if (!ctrl && !shiftKey &&
-                        currentYieldZones().any { it.contains(press.position) }
-                    ) {
-                        return@awaitEachGesture
-                    }
-                    val onItem = currentItemRects().any { (index, rect) ->
+                    val hit = currentItemRects().entries.firstOrNull { (index, rect) ->
                         currentIsItem(index) && rect.contains(press.position)
                     }
+                    // On an item but outside its move zone (row
+                    // background / tile edge): the band starts here
+                    // just like empty space, but a plain click there
+                    // must not clear the selection — it landed on an
+                    // item, not on empty space.
+                    val onAnyItem = hit != null
+                    val onItem = hit != null && (!currentItemDragEnabled ||
+                        currentMoveZone == null ||
+                        currentMoveZone!!.invoke(
+                            hit.key,
+                            press.position - hit.value.topLeft,
+                            hit.value.size
+                        ))
                     val mode = classifyBandStart(
                         onItem = onItem,
                         ctrl = ctrl,
                         shift = shiftKey,
                         selectionMode = currentSelectionMode,
-                        itemDragEnabled = currentItemDragEnabled
+                        itemDragEnabled = currentItemDragEnabled,
+                        bandZone = onAnyItem && !onItem
                     ) ?: return@awaitEachGesture
                     currentOnBandStart(mode)
                     band.active = true
@@ -538,7 +581,7 @@ private fun dragSelect(
                     band.active = false
                     bandViewportRect = null
                     currentOnBandEnd()
-                    if (!dragged && !onItem && mode == BandSelectMode.REPLACE) {
+                    if (!dragged && !onAnyItem && mode == BandSelectMode.REPLACE) {
                         currentOnEmptyClick()
                     }
                     return@awaitEachGesture

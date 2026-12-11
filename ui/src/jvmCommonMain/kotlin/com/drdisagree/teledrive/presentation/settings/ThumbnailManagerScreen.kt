@@ -55,6 +55,7 @@ import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberListSelection
+import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_clear_selection
@@ -129,6 +130,7 @@ import com.drdisagree.teledrive.resources.settings_tools_thumb_unfiled
 import com.drdisagree.teledrive.resources.settings_tools_thumb_unlinked
 import com.drdisagree.teledrive.resources.settings_tools_thumb_view_queue
 import com.drdisagree.teledrive.resources.settings_tools_up
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -213,19 +215,27 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
     val folderId = stack.lastOrNull()?.first
     val rootLabel = stringResource(Res.string.common_drive_root)
 
+    var reloadJob by remember { mutableStateOf<Job?>(null) }
     fun reload() {
-        scope.launch {
+        val requestFolderId = folderId
+        val requestQuery = query
+        val requestFilter = cacheFilter
+        val requestSort = sort
+        val requestFolderSort = folderSort
+        val requestLimit = pageLimit
+        reloadJob?.cancel()
+        reloadJob = scope.launch {
             loading = true
             summary = repository.thumbnailManagerSummary()
-            currentFolderPolicy = folderId?.let {
+            currentFolderPolicy = requestFolderId?.let {
                 repository.thumbnailPolicy(ThumbnailTargetType.FOLDER, it)
             } ?: ThumbnailPolicy.INHERIT
-            folders = if (query.isBlank()) {
+            folders = if (requestQuery.isBlank()) {
                 // The chip filters folder rows too (#26), not just files:
                 // Generated hides folders with nothing generated, Missing
                 // hides folders with nothing missing.
-                repository.thumbnailFolders(folderId, folderSort).filter { folder ->
-                    when (cacheFilter) {
+                repository.thumbnailFolders(requestFolderId, requestFolderSort).filter { folder ->
+                    when (requestFilter) {
                         "GENERATED" -> folder.generatedFiles > 0
                         "MISSING" -> folder.missingFiles > 0
                         else -> true
@@ -235,14 +245,14 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 emptyList()
             }
             files = repository.thumbnailFiles(
-                folderId = folderId,
+                folderId = requestFolderId,
                 offset = 0,
-                limit = pageLimit,
-                cacheFilter = cacheFilter,
+                limit = requestLimit,
+                cacheFilter = requestFilter,
                 policyFilter = "ALL",
                 effectivePolicyFilter = "ALL",
-                searchQuery = query,
-                sortOrder = sort
+                searchQuery = requestQuery,
+                sortOrder = requestSort
             )
             loading = false
         }
@@ -322,39 +332,42 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        // Slim header (#6): one summary line, search, chips+sorts,
+        // one actions row that swaps to selection actions in place.
         summary?.let { current ->
             ToolSummaryLine(
-                stringResource(
-                    Res.string.settings_tools_thumb_summary,
-                    current.cachedFiles,
-                    Formatters.bytes(current.totalBytes),
-                    current.pendingJobs
-                )
-            )
-            if (current.unfiledCachedFiles > 0) {
-                ToolSummaryLine(
+                listOfNotNull(
                     stringResource(
-                        Res.string.settings_tools_thumb_unfiled,
-                        current.unfiledCachedFiles,
-                        Formatters.bytes(current.unfiledBytes)
-                    )
-                )
-            }
-            if (current.orphanedCachedFiles > 0) {
-                ToolSummaryLine(
-                    stringResource(
-                        Res.string.settings_tools_thumb_unlinked,
-                        current.orphanedCachedFiles,
-                        Formatters.bytes(current.orphanedBytes)
-                    )
-                )
-            }
-        }
-        queuedResult?.let { (newly, already) ->
-            ToolSummaryLine(
-                stringResource(
-                    Res.string.settings_tools_thumb_queued_result, newly, already
-                )
+                        Res.string.settings_tools_thumb_summary,
+                        current.cachedFiles,
+                        Formatters.bytes(current.totalBytes),
+                        current.pendingJobs
+                    ),
+                    if (current.unfiledCachedFiles > 0) {
+                        stringResource(
+                            Res.string.settings_tools_thumb_unfiled,
+                            current.unfiledCachedFiles,
+                            Formatters.bytes(current.unfiledBytes)
+                        )
+                    } else {
+                        null
+                    },
+                    if (current.orphanedCachedFiles > 0) {
+                        stringResource(
+                            Res.string.settings_tools_thumb_unlinked,
+                            current.orphanedCachedFiles,
+                            Formatters.bytes(current.orphanedBytes)
+                        )
+                    } else {
+                        null
+                    },
+                    queuedResult?.let { (newly, already) ->
+                        stringResource(
+                            Res.string.settings_tools_thumb_queued_result, newly, already
+                        )
+                    },
+                    folders.size.toString() + " folders · " + files.size + " files shown"
+                ).joinToString(" · ")
             )
         }
         ToolSearchField(
@@ -398,7 +411,10 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                         stringResource(Res.string.settings_tools_sort_most_generated),
                     "CACHE_LARGEST" to
                         stringResource(Res.string.settings_tools_sort_largest),
-                    "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc)
+                    "CACHE_SMALLEST" to
+                        stringResource(Res.string.settings_tools_sort_smallest),
+                    "NAME_ASC" to stringResource(Res.string.settings_tools_sort_name_asc),
+                    "NAME_DESC" to stringResource(Res.string.settings_tools_sort_name_desc)
                 ),
                 selected = folderSort,
                 onSelect = { folderSort = it }
@@ -426,8 +442,6 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
             OutlinedButton(onClick = onViewQueue) {
                 Text(stringResource(Res.string.settings_tools_thumb_view_queue))
             }
-        }
-        ToolActionRow {
             OutlinedButton(onClick = {
                 scope.launch {
                     val result = repository.generateAllThumbnails()
@@ -462,8 +476,8 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 Text(stringResource(Res.string.settings_tools_thumb_delete_all))
             }
         }
-        if (selected.isNotEmpty()) {
-            ToolActionRow {
+        ToolActionRow {
+            if (selected.isNotEmpty()) {
                 Text(
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
@@ -490,12 +504,13 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 }) {
                     Text(stringResource(Res.string.files_invert_selection))
                 }
-                TextButton(onClick = { selected = emptySet() }) {
+                TextButton(onClick = {
+                    selected = emptySet()
+                    selectedFolders = emptySet()
+                }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
-            }
-        }
-        ToolActionRow {
+            } else {
             OutlinedButton(onClick = {
                 selected = selected + files.map { it.fileId }
             }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
@@ -506,6 +521,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     )
                 }
             }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
+            }
         }
         if (loading && files.isEmpty() && folders.isEmpty()) {
             ToolLoading()
@@ -518,7 +534,10 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 selected = selected,
                 onChange = { selected = it },
                 idAt = { index -> files.getOrNull(index - fileStart)?.fileId },
-                allIds = { files.map { it.fileId }.toSet() }
+                allIds = { files.map { it.fileId }.toSet() },
+                bandItemAt = { index ->
+                    folders.isNotEmpty() && index in 1..folders.size
+                }
             )
             val keyboard = rememberKeyboardCollection(listState) {
                 files.getOrNull(it - fileStart) != null
@@ -538,8 +557,27 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                         SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
                     }
                     items(folders, key = { "folder-" + it.id }) { folder ->
+                        fun toggleFolderTree() {
+                            val checked = folder.id !in selectedFolders
+                            scope.launch {
+                                val ids = repository.thumbnailFileIdsInFolderTree(
+                                    folder.id, cacheFilter, query
+                                )
+                                if (checked) {
+                                    selectedFolders = selectedFolders + folder.id
+                                    selected = selected + ids
+                                } else {
+                                    selectedFolders = selectedFolders - folder.id
+                                    selected = selected - ids.toSet()
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier
+                                .selectionClick(
+                                    onToggle = { toggleFolderTree() },
+                                    onRange = { toggleFolderTree() }
+                                )
                                 .fillMaxWidth()
                                 .clickable { stack = stack + (folder.id to folder.name) }
                                 .padding(horizontal = 8.dp, vertical = 10.dp),
@@ -549,21 +587,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                             // selects every matching file in its tree.
                             Checkbox(
                                 checked = folder.id in selectedFolders,
-                                onCheckedChange = { checked ->
-                                    scope.launch {
-                                        val ids = repository
-                                            .thumbnailFileIdsInFolderTree(
-                                                folder.id, cacheFilter, query
-                                            )
-                                        if (checked) {
-                                            selectedFolders = selectedFolders + folder.id
-                                            selected = selected + ids
-                                        } else {
-                                            selectedFolders = selectedFolders - folder.id
-                                            selected = selected - ids.toSet()
-                                        }
-                                    }
-                                }
+                                onCheckedChange = { toggleFolderTree() }
                             )
                             Icon(
                                 Icons.Filled.Folder,
@@ -721,12 +745,16 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var confirmCancelAll by remember { mutableStateOf(false) }
 
+    var reloadJob by remember { mutableStateOf<Job?>(null) }
     fun reload() {
-        scope.launch {
+        val requestSort = sort
+        val requestLimit = pageLimit
+        reloadJob?.cancel()
+        reloadJob = scope.launch {
             loading = true
             total = repository.thumbnailQueueCount()
             pausedAll = repository.thumbnailQueuePaused()
-            queueItems = repository.thumbnailQueue(0, pageLimit, sort)
+            queueItems = repository.thumbnailQueue(0, requestLimit, requestSort)
             loading = false
         }
     }
@@ -799,8 +827,6 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     contentDescription = stringResource(Res.string.common_refresh)
                 )
             }
-        }
-        ToolActionRow {
             if (pausedAll) {
                 OutlinedButton(onClick = {
                     scope.launch {
@@ -827,8 +853,10 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 Text(stringResource(Res.string.settings_tools_queue_cancel_all))
             }
         }
-        if (selected.isNotEmpty()) {
-            ToolActionRow {
+        // One row that swaps in place: the list never jumps when a
+        // selection appears.
+        ToolActionRow {
+            if (selected.isNotEmpty()) {
                 Text(
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
@@ -867,17 +895,16 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 TextButton(onClick = { selected = emptySet() }) {
                     Text(stringResource(Res.string.common_clear_selection))
                 }
+            } else {
+                OutlinedButton(onClick = {
+                    selected = selected + queueItems.map { it.fileId }
+                }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        selected = selected + repository.thumbnailQueueAllFileIds()
+                    }
+                }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
             }
-        }
-        ToolActionRow {
-            OutlinedButton(onClick = {
-                selected = selected + queueItems.map { it.fileId }
-            }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    selected = selected + repository.thumbnailQueueAllFileIds()
-                }
-            }) { Text(stringResource(Res.string.settings_tools_select_matching)) }
         }
         if (loading && queueItems.isEmpty()) {
             ToolLoading()

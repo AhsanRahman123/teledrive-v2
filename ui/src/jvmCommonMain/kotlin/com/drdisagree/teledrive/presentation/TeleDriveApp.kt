@@ -121,6 +121,7 @@ import com.drdisagree.teledrive.presentation.components.ItemDragState
 import com.drdisagree.teledrive.presentation.components.LocalItemDragState
 import com.drdisagree.teledrive.presentation.components.itemDropTarget
 import com.drdisagree.teledrive.presentation.navigation.TopLevelDestination
+import com.drdisagree.teledrive.presentation.navigation.rememberedFilesRoute
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalUpdateNotifier
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
@@ -326,7 +327,9 @@ internal fun RailShell(
     channels: List<com.drdisagree.teledrive.domain.model.DriveChannel> = emptyList(),
     onOpenChannel: (com.drdisagree.teledrive.domain.model.DriveChannel) -> Unit = {},
     onCloseAllTabs: () -> Unit = {},
-    paneRoute: Route? = null
+    paneRoute: Route? = null,
+    lastFilesFolderId: String? = null,
+    hasLastFilesPlace: Boolean = false
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -365,8 +368,17 @@ internal fun RailShell(
             channels = channels,
             itemDragState = itemDragState,
             onNavigate = { route ->
-                navController.navigateOnce(route) {
-                    popUpTo(Route.Home) { inclusive = route == Route.Home }
+                // Files returns to the folder it was left in (#5),
+                // not the drive root.
+                val target = if (route is Route.Files) {
+                    rememberedFilesRoute(
+                        currentRoute, lastFilesFolderId, hasLastFilesPlace
+                    )
+                } else {
+                    route
+                }
+                navController.navigateOnce(target) {
+                    popUpTo(Route.Home) { inclusive = target == Route.Home }
                     launchSingleTop = true
                 }
             },
@@ -570,6 +582,31 @@ private fun MainScaffold(
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
+    // Last Files place, so leaving Files and coming back returns to
+    // the same folder (scroll rides the per-folder view memory).
+    var lastFilesFolderId by remember { mutableStateOf<String?>(null) }
+    var hasLastFilesPlace by remember { mutableStateOf(false) }
+    val currentShellRoute = shellRouteOf(backStackEntry)
+    LaunchedEffect(currentShellRoute) {
+        if (currentShellRoute is Route.Files) {
+            lastFilesFolderId = currentShellRoute.folderId
+            hasLastFilesPlace = true
+        }
+    }
+    fun navigateTopLevelRemembering(destination: TopLevelDestination) {
+        if (destination == TopLevelDestination.FILES) {
+            navController.navigateOnce(
+                rememberedFilesRoute(
+                    currentShellRoute, lastFilesFolderId, hasLastFilesPlace
+                )
+            ) {
+                popUpTo(Route.Home)
+                launchSingleTop = true
+            }
+        } else {
+            navigateTopLevel(navController, destination)
+        }
+    }
 
     val isTopLevel = TopLevelDestination.entries.any { destination ->
         destination.matches(backStackEntry)
@@ -656,7 +693,7 @@ private fun MainScaffold(
                 ShellCommand(
                     id = "nav-${destination.name}",
                     label = stringResource(destination.labelRes)
-                ) { navigateTopLevel(navController, destination) }
+                ) { navigateTopLevelRemembering(destination) }
             )
         }
         add(
@@ -810,7 +847,7 @@ private fun MainScaffold(
             ShortcutCatalog.TOGGLE_SPLIT_VIEW -> splitOpen = !splitOpen
             ShortcutCatalog.UNDO_FILE_OPERATION -> {
                 if (!FileOperationBus.undo()) {
-                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    navigateTopLevelRemembering(TopLevelDestination.FILES)
                     paletteScope.launch {
                         delay(350)
                         FileOperationBus.undo()
@@ -819,7 +856,7 @@ private fun MainScaffold(
             }
             ShortcutCatalog.REDO_FILE_OPERATION -> {
                 if (!FileOperationBus.redo()) {
-                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    navigateTopLevelRemembering(TopLevelDestination.FILES)
                     paletteScope.launch {
                         delay(350)
                         FileOperationBus.redo()
@@ -827,10 +864,10 @@ private fun MainScaffold(
                 }
             }
             ShortcutCatalog.NAV_HOME ->
-                navigateTopLevel(navController, TopLevelDestination.HOME)
+                navigateTopLevelRemembering(TopLevelDestination.HOME)
             ShortcutCatalog.NAV_FILES -> {
                 if (targetFolderId == null) {
-                    navigateTopLevel(navController, TopLevelDestination.FILES)
+                    navigateTopLevelRemembering(TopLevelDestination.FILES)
                 } else {
                     navController.navigateOnce(Route.Files(targetFolderId)) {
                         launchSingleTop = true
@@ -838,21 +875,21 @@ private fun MainScaffold(
                 }
             }
             ShortcutCatalog.NAV_FAVORITES ->
-                navigateTopLevel(navController, TopLevelDestination.FAVORITES)
+                navigateTopLevelRemembering(TopLevelDestination.FAVORITES)
             ShortcutCatalog.NAV_OFFLINE ->
-                navigateTopLevel(navController, TopLevelDestination.OFFLINE)
+                navigateTopLevelRemembering(TopLevelDestination.OFFLINE)
             ShortcutCatalog.NAV_ARCHIVED ->
-                navigateTopLevel(navController, TopLevelDestination.ARCHIVED)
+                navigateTopLevelRemembering(TopLevelDestination.ARCHIVED)
             ShortcutCatalog.NAV_HIDDEN ->
-                navigateTopLevel(navController, TopLevelDestination.HIDDEN)
+                navigateTopLevelRemembering(TopLevelDestination.HIDDEN)
             ShortcutCatalog.NAV_TRANSFERS ->
-                navigateTopLevel(navController, TopLevelDestination.TRANSFERS)
+                navigateTopLevelRemembering(TopLevelDestination.TRANSFERS)
             ShortcutCatalog.NAV_TRASH ->
-                navigateTopLevel(navController, TopLevelDestination.TRASH)
+                navigateTopLevelRemembering(TopLevelDestination.TRASH)
             ShortcutCatalog.NAV_GALLERY ->
-                navigateTopLevel(navController, TopLevelDestination.GALLERY)
+                navigateTopLevelRemembering(TopLevelDestination.GALLERY)
             ShortcutCatalog.NAV_SETTINGS ->
-                navigateTopLevel(navController, TopLevelDestination.SETTINGS)
+                navigateTopLevelRemembering(TopLevelDestination.SETTINGS)
             ShortcutCatalog.NAV_CHANNELS ->
                 navController.navigateOnce(Route.Channels)
             ShortcutCatalog.TRANSFERS_PAUSE_ALL ->
@@ -1011,7 +1048,9 @@ private fun MainScaffold(
                 }
             },
             onCloseAllTabs = ::closeAllTabs,
-            paneRoute = paneTabRoute
+            paneRoute = paneTabRoute,
+            lastFilesFolderId = lastFilesFolderId,
+            hasLastFilesPlace = hasLastFilesPlace
         )
     } else {
         Box(
@@ -1050,7 +1089,7 @@ private fun MainScaffold(
                 FloatingNavigationBar(
                     entries = bottomDestinations,
                     selectedIndex = selectedNavIndex,
-                    onNavigate = { navigateTopLevel(navController, it) },
+                    onNavigate = { navigateTopLevelRemembering(it) },
                     slots = navSlots,
                     onSlotMeasured = { index, slot ->
                         if (navSlots[index] != slot) navSlots = navSlots + (index to slot)

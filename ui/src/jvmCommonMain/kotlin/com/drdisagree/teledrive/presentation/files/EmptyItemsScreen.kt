@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +54,11 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.invertSelection
+import com.drdisagree.teledrive.presentation.components.keyboardCollection
+import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
+import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
+import com.drdisagree.teledrive.presentation.components.rememberListSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -144,8 +151,8 @@ fun EmptyItemsScreen(
     val emptyFolderCount = results.count { it.isFolder }
 
     Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        modifier = modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -173,75 +180,63 @@ fun EmptyItemsScreen(
             }
         }
 
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(12.dp)
+        // Slim header (#6): counts, scope toggle and search share
+        // rows; actions swap in place. The old stacked explainer
+        // card + five rows squeezed the list.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                Text(
-                    "Find zero-byte files and folders with no files or subfolders.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    "Hidden and archived items are included.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Checkbox(
-                        checked = includeSubfolders,
-                        onCheckedChange = { includeSubfolders = it },
-                        enabled = !scanning
-                    )
-                    Text("Include all subfolders")
-                }
-            }
+            Text(
+                when {
+                    scanning -> "Scanning folders… " + scannedFolders + " checked"
+                    error != null -> error.orEmpty()
+                    else -> emptyFileCount.toString() + " empty files · " +
+                        emptyFolderCount + " empty folders · " +
+                        selectedItems.size + " selected"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                color = if (error != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Checkbox(
+                checked = includeSubfolders,
+                onCheckedChange = { includeSubfolders = it },
+                enabled = !scanning
+            )
+            Text("Include subfolders", style = MaterialTheme.typography.bodySmall)
         }
-
         if (scanning) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text(
-                "Scanning folders… " + scannedFolders + " checked",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
-
-        if (error != null) {
-            Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-        } else if (!scanning) {
-            Text(
-                emptyFileCount.toString() + " empty files · " +
-                    emptyFolderCount + " empty folders · " +
-                    selectedItems.size + " selected",
-                style = MaterialTheme.typography.titleSmall
-            )
-        }
-
         actionMessage?.let { message ->
             Text(
                 message,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-
-        OutlinedTextField(
-            value = search,
-            onValueChange = { search = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Search empty items") }
-        )
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                label = { Text("Search empty items") }
+            )
             TextButton(
                 enabled = matchingResults.isNotEmpty() && !scanning,
                 onClick = { selectedKeys = matchingResults.map { it.key }.toSet() }
@@ -250,12 +245,17 @@ fun EmptyItemsScreen(
                 Text("Select all")
             }
             TextButton(
+                enabled = matchingResults.isNotEmpty(),
+                onClick = {
+                    val all = matchingResults.map { it.key }.toSet()
+                    selectedKeys = invertSelection(selectedKeys.intersect(all), all)
+                }
+            ) { Text("Invert") }
+            TextButton(
                 enabled = selectedKeys.isNotEmpty(),
                 onClick = { selectedKeys = emptySet() }
             ) { Text("Clear") }
-            Spacer(modifier = Modifier.weight(1f))
         }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -302,14 +302,32 @@ fun EmptyItemsScreen(
                 }
             }
             else -> {
+                val listState = rememberLazyListState()
+                val listSelection = rememberListSelection(
+                    listState = listState,
+                    selected = selectedKeys,
+                    onChange = { selectedKeys = it },
+                    idAt = { index -> matchingResults.getOrNull(index)?.key },
+                    allIds = { matchingResults.map { it.key }.toSet() }
+                )
+                val keyboard = rememberKeyboardCollection(listState)
                 LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .keyboardCollection(
+                            keyboard,
+                            matchingResults.size,
+                            listSelection.shortcuts()
+                        )
+                        .then(listSelection.bandModifier),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(matchingResults, key = { it.key }) { item ->
+                    itemsIndexed(matchingResults, key = { _, it -> it.key }) { index, item ->
                         val selected = item.key in selectedKeys
                         Row(
                             modifier = Modifier
+                                .keyboardCollectionItem(keyboard, index)
+                                .then(listSelection.rowModifier(index))
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(

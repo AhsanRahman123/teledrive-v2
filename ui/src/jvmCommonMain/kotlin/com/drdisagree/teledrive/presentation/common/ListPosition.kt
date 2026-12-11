@@ -27,6 +27,15 @@ class ListPosition(private val state: SavedStateHandle) {
      */
     var onChange: ((index: Int, offset: Int) -> Unit)? = null
 
+    /**
+     * False while an owner is still seeding the position from
+     * persisted memory. Restore must wait for the seed: it used to
+     * run first, see (0, 0), mark itself restored, and the seeded
+     * scroll position then never applied — returning to a folder
+     * landed at the top (field test 2.1.0 #5).
+     */
+    var restoreReady by mutableStateOf(true)
+
     fun remember(index: Int, offset: Int) {
         state[KEY_INDEX] = index
         state[KEY_OFFSET] = offset
@@ -47,8 +56,10 @@ class ListPosition(private val state: SavedStateHandle) {
 fun LazyGridState.rememberPosition(position: ListPosition, itemCount: Int) {
     var restored by remember { mutableStateOf(false) }
 
-    LaunchedEffect(this, itemCount, restored) {
-        if (restored || itemCount == 0) return@LaunchedEffect
+    LaunchedEffect(this, itemCount, restored, position.restoreReady) {
+        if (restored || itemCount == 0 || !position.restoreReady) {
+            return@LaunchedEffect
+        }
         val target = position.index
         if (target == 0 && position.offset == 0) {
             restored = true
@@ -68,8 +79,10 @@ fun LazyGridState.rememberPosition(position: ListPosition, itemCount: Int) {
 fun LazyListState.rememberPosition(position: ListPosition, itemCount: Int) {
     var restored by remember { mutableStateOf(false) }
 
-    LaunchedEffect(this, itemCount, restored) {
-        if (restored || itemCount == 0) return@LaunchedEffect
+    LaunchedEffect(this, itemCount, restored, position.restoreReady) {
+        if (restored || itemCount == 0 || !position.restoreReady) {
+            return@LaunchedEffect
+        }
         val target = position.index
         if (target == 0 && position.offset == 0) {
             restored = true

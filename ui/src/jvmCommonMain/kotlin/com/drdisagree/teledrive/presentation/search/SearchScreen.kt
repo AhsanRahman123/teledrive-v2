@@ -714,14 +714,15 @@ private fun SearchSelectionBar(
                 label = stringResource(Res.string.common_select_all),
                 icon = Icons.Filled.SelectAll,
                 onClick = viewModel::selectAll
-            ),
-            PaneAction(
+            )
+        ),
+        extraOverflow = listOf(
+            MenuAction(
                 label = stringResource(Res.string.files_invert_selection),
                 icon = Icons.Filled.SwapHoriz,
                 onClick = viewModel::invertSelection
             )
-        ),
-        extraOverflow = actions
+        ) + actions
     )
 }
 
