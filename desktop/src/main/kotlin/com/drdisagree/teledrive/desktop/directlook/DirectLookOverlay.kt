@@ -703,12 +703,15 @@ private fun DirectLookPane(
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                // True counts and a named stage, never a percent
+                // pinned at 99 while work remains.
                 Text(
-                    text = stringResource(
-                        Res.string.preview_progress_bytes,
-                        Formatters.bytes(current.transferred),
-                        Formatters.bytes(current.total)
-                    ) + if (current.finishing) " · finishing…" else "",
+                    text = (if (current.finishing) "Fetched " else "Fetching… ") +
+                        stringResource(
+                            Res.string.preview_progress_bytes,
+                            Formatters.bytes(current.transferred),
+                            Formatters.bytes(current.total)
+                        ) + if (current.finishing) " · finishing…" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -839,13 +842,53 @@ private fun DirectLookPane(
                 }
             )
 
-            is PreviewContent.PlainText -> SelectionContainer {
+            // HTML renders in the browser engine here too, exactly
+            // as in the full preview — every surface, same behaviour.
+            // A flattened copy with the file on this PC still goes
+            // to the engine; only a file that is not local yet falls
+            // through to the named text view below.
+            is PreviewContent.PlainText -> {
+                val isHtml = effectiveFile.mimeType == "text/html" ||
+                    effectiveFile.name.endsWith(".html", ignoreCase = true) ||
+                    effectiveFile.name.endsWith(".htm", ignoreCase = true)
+                val localHtmlPath = if (isHtml) {
+                    effectiveFile.localPath?.takeIf { File(it).exists() }
+                } else {
+                    null
+                }
+                if (localHtmlPath != null) {
+                    HtmlViewer(
+                        file = effectiveFile,
+                        path = localHtmlPath,
+                        textScale = zoomFactor,
+                        onTextScaleChange = {},
+                        onOpenUrl = { url -> urlOpener.open(url) },
+                        modifier = Modifier.fillMaxSize(),
+                        onEscape = {
+                            if (entryStack.isNotEmpty()) {
+                                entryStack = entryStack.dropLast(1)
+                            } else {
+                                onClose()
+                            }
+                        }
+                    )
+                } else SelectionContainer {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(24.dp)
                 ) {
+                    if (isHtml) {
+                        Text(
+                            text = "Showing text only — the page file is not on " +
+                                "this PC yet, so its styling and scripts cannot " +
+                                "run. Download it to see the page as designed.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 16.dp)
+                        )
+                    }
                     if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
                         MarkdownText(
                             text = current.text,
@@ -870,6 +913,7 @@ private fun DirectLookPane(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
                 }
             }
 

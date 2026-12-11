@@ -1511,22 +1511,28 @@ private fun PreviewPane(
                 } else {
                     LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                // True counts and a named stage, never a percent
+                // number: bookmarks.html sat pinned at "99%" while
+                // the last bytes and the copy finished (2.1.1 field
+                // test). Fetching X of Y, then finishing, then the
+                // viewer's own rendering stage — each stage named,
+                // none invented.
                 Text(
                     text = when {
                         current.finishing && current.total > 0 ->
-                            stringResource(
+                            "Fetched " + stringResource(
                                 Res.string.preview_progress_bytes,
                                 Formatters.bytes(current.transferred),
                                 Formatters.bytes(current.total)
                             ) + " · finishing…"
                         current.total > 0 ->
-                            stringResource(
+                            "Fetching… " + stringResource(
                                 Res.string.preview_progress_bytes,
                                 Formatters.bytes(current.transferred),
                                 Formatters.bytes(current.total)
-                            ) + " · " +
-                                "${(current.transferred.coerceIn(0, current.total) * 100 / current.total)}%"
-                        else -> Formatters.bytes(current.transferred) + " so far"
+                            )
+                        else -> "Fetching… " +
+                            Formatters.bytes(current.transferred) + " so far"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1735,13 +1741,52 @@ private fun PreviewPane(
                             )
                         }
                     }
-                    isHtml -> SelectionContainer {
-                        Column(
-                            modifier = Modifier.fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(24.dp)
-                        ) {
-                            HtmlTextBlocks(text = current.text, textScale = textScale)
+                    // HTML is a page for the browser engine on every
+                    // surface, never unstyled text as the main path
+                    // (2.1.1 field test: study HTML rendered plain).
+                    // The resolver normally routes HTML to
+                    // HtmlDocument; if a flattened copy ever arrives
+                    // here and the file is on this PC, the engine
+                    // still renders it. Text blocks remain only as
+                    // the named fallback when no local file exists.
+                    isHtml -> {
+                        val localHtmlPath = effectiveFile.localPath
+                            ?.takeIf { File(it).exists() }
+                        if (localHtmlPath != null) {
+                            HtmlViewer(
+                                file = effectiveFile,
+                                path = localHtmlPath,
+                                textScale = textScale,
+                                onTextScaleChange = viewModel::setTextScale,
+                                onOpenUrl = { url -> urlOpener.open(url) },
+                                modifier = Modifier.fillMaxSize(),
+                                onEscape = {
+                                    if (entryStack.isNotEmpty()) {
+                                        entryStack = entryStack.dropLast(1)
+                                    } else {
+                                        onBack()
+                                    }
+                                }
+                            )
+                        } else {
+                            SelectionContainer {
+                                Column(
+                                    modifier = Modifier.fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(24.dp)
+                                ) {
+                                    Text(
+                                        text = "Showing text only — the page file is " +
+                                            "not on this PC yet, so its styling and " +
+                                            "scripts cannot run. Download it to see " +
+                                            "the page as designed.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 16.dp)
+                                    )
+                                    HtmlTextBlocks(text = current.text, textScale = textScale)
+                                }
+                            }
                         }
                     }
                     else -> com.drdisagree.teledrive.desktop.documents.TextViewer(

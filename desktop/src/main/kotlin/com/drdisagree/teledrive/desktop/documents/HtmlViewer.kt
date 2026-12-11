@@ -12,6 +12,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -101,8 +103,22 @@ fun HtmlViewer(
     // is shown (honest-progress rule; the old build pinned at 99%).
     var rendering by remember(path) { mutableStateOf(true) }
     var zoom by remember(path) { mutableStateOf(textScale.coerceIn(0.5f, 3f)) }
+    // Find-in-page, the browser/Android-WebView behaviour: Ctrl+F in
+    // the page or the Find button opens it, Close/Esc dismisses it
+    // (two-way door), Next/Previous walk the matches and say plainly
+    // whether the text was found.
+    var findOpen by remember(path) { mutableStateOf(false) }
+    var findQuery by remember(path) { mutableStateOf("") }
+    var findResult by remember(path) { mutableStateOf<String?>(null) }
+    // The app says what it did: copying reports back instead of
+    // silently doing nothing when nothing is selected.
+    var copyResult by remember(path) { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
     val holder = remember(path) { HtmlEngineHolder() }
+    // The SwingPanel factory runs once, so callbacks handed to the
+    // engine must read current state, not the values at first attach.
+    val currentFindOpen by rememberUpdatedState(findOpen)
+    val currentOnEscape by rememberUpdatedState(onEscape)
 
     DisposableEffect(path) {
         onDispose { holder.dispose() }
@@ -129,36 +145,99 @@ fun HtmlViewer(
                     maxLines = 1
                 )
             }
-            TextButton(onClick = {
-                zoom = (zoom / 1.1f).coerceIn(0.5f, 3f)
-                holder.setZoom(zoom)
-                onTextScaleChange(zoom)
-            }) { Text("Zoom −") }
-            Text(
-                text = "${(zoom * 100).toInt()}%",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            TextButton(onClick = {
-                zoom = (zoom * 1.1f).coerceIn(0.5f, 3f)
-                holder.setZoom(zoom)
-                onTextScaleChange(zoom)
-            }) { Text("Zoom +") }
-            TextButton(onClick = {
-                zoom = 1f
-                holder.setZoom(zoom)
-                onTextScaleChange(zoom)
-            }) { Text("100%") }
-            TextButton(onClick = {
-                holder.selectedText { text ->
-                    if (!text.isNullOrEmpty()) {
-                        clipboard.setText(AnnotatedString(text))
+            // Page controls exist only while the engine is actually
+            // up; in the named error state below they would be dead
+            // buttons, so they stand down and Try again / Open in
+            // browser are the only actions.
+            if (engineError == null && interopHost) {
+                TextButton(onClick = {
+                    zoom = (zoom / 1.1f).coerceIn(0.5f, 3f)
+                    holder.setZoom(zoom)
+                    onTextScaleChange(zoom)
+                }) { Text("Zoom −") }
+                Text(
+                    text = "${(zoom * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(onClick = {
+                    zoom = (zoom * 1.1f).coerceIn(0.5f, 3f)
+                    holder.setZoom(zoom)
+                    onTextScaleChange(zoom)
+                }) { Text("Zoom +") }
+                TextButton(onClick = {
+                    zoom = 1f
+                    holder.setZoom(zoom)
+                    onTextScaleChange(zoom)
+                }) { Text("100%") }
+                TextButton(onClick = {
+                    findOpen = !findOpen
+                    if (!findOpen) findResult = null
+                }) { Text("Find") }
+                TextButton(onClick = { holder.selectAll() }) { Text("Select all") }
+                TextButton(onClick = {
+                    holder.selectedText { text ->
+                        copyResult = if (!text.isNullOrEmpty()) {
+                            clipboard.setText(AnnotatedString(text))
+                            "Copied"
+                        } else {
+                            "Nothing selected"
+                        }
                     }
+                }) { Text("Copy selection") }
+                copyResult?.let { result ->
+                    Text(
+                        text = result,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
-            }) { Text("Copy selection") }
-            TextButton(onClick = {
-                rendering = true
-                holder.reload()
-            }) { Text("Reload") }
+                TextButton(onClick = {
+                    rendering = true
+                    copyResult = null
+                    holder.reload()
+                }) { Text("Reload") }
+            }
+        }
+        if (findOpen && engineError == null && interopHost) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                OutlinedTextField(
+                    value = findQuery,
+                    onValueChange = {
+                        findQuery = it
+                        findResult = null
+                    },
+                    label = { Text("Find in page") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    holder.find(findQuery, backwards = true) { found ->
+                        findResult = if (found) "Found" else "Not found"
+                    }
+                }) { Text("Previous") }
+                TextButton(onClick = {
+                    holder.find(findQuery, backwards = false) { found ->
+                        findResult = if (found) "Found" else "Not found"
+                    }
+                }) { Text("Next") }
+                findResult?.let { result ->
+                    Text(
+                        text = result,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                TextButton(onClick = {
+                    findOpen = false
+                    findResult = null
+                }) { Text("Close find") }
+            }
         }
         val error = engineError
         if (error != null || !interopHost) {
@@ -213,7 +292,18 @@ fun HtmlViewer(
                                     zoom = next
                                     onTextScaleChange(next)
                                 },
-                                onEscape = onEscape
+                                // Esc closes find first when it is
+                                // open; only then does it leave the
+                                // viewer (browser behaviour).
+                                onEscape = {
+                                    if (currentFindOpen) {
+                                        findOpen = false
+                                        findResult = null
+                                    } else {
+                                        currentOnEscape()
+                                    }
+                                },
+                                onFindRequest = { findOpen = true }
                             ) { failure ->
                                 rendering = false
                                 engineError = failure.message
@@ -242,6 +332,7 @@ internal fun formatHtmlSize(bytes: Long): String = when {
 /** Owns one WebView; all engine calls hop to the JavaFX thread. */
 internal class HtmlEngineHolder {
     private var webView: WebView? = null
+    private var fxPanel: JFXPanel? = null
     private var fileUri: String? = null
     @Volatile
     private var disposed = false
@@ -254,11 +345,13 @@ internal class HtmlEngineHolder {
         onRenderingChange: (Boolean) -> Unit = {},
         onZoomChange: (Float) -> Unit = {},
         onEscape: () -> Unit = {},
+        onFindRequest: () -> Unit = {},
         onError: (Throwable) -> Unit
     ) {
         disposed = false
         ensureToolkit()
         val fxPanel = JFXPanel()
+        this.fxPanel = fxPanel
         panel.add(fxPanel, BorderLayout.CENTER)
         val uri = file.toURI().toString()
         fileUri = uri
@@ -325,6 +418,10 @@ internal class HtmlEngineHolder {
                         onEscape()
                         event.consume()
                     }
+                    event.isControlDown && event.code == KeyCode.F -> {
+                        onFindRequest()
+                        event.consume()
+                    }
                     event.isControlDown && event.code in
                         setOf(KeyCode.PLUS, KeyCode.EQUALS, KeyCode.ADD) -> {
                         applyZoom(view.zoom.toFloat() * 1.1f)
@@ -380,11 +477,39 @@ internal class HtmlEngineHolder {
         }
     }
 
+    fun selectAll() {
+        runFx {
+            runCatching {
+                webView?.engine?.executeScript("document.execCommand('selectAll')")
+            }
+            webView?.requestFocus()
+        }
+    }
+
+    /** Browser find: selects and scrolls to the next/previous match. */
+    fun find(query: String, backwards: Boolean, onResult: (Boolean) -> Unit) {
+        if (query.isEmpty()) {
+            onResult(false)
+            return
+        }
+        runFx {
+            val found = runCatching {
+                webView?.engine?.executeScript(htmlFindScript(query, backwards)) as? Boolean
+            }.getOrNull() ?: false
+            onResult(found)
+        }
+    }
+
     fun dispose() {
         disposed = true
+        // Release the page and the scene: a 16.7 MB bookmarks page
+        // must not stay resident after the viewer closes (the cheap
+        // phone handles this; the PC must too, memory included).
         runFx {
             runCatching { webView?.engine?.load(null) }
+            runCatching { fxPanel?.scene = null }
             webView = null
+            fxPanel = null
         }
     }
 
@@ -454,6 +579,26 @@ internal class HtmlEngineHolder {
 }
 
 /**
+ * The find script, with the query escaped as a JS string literal —
+ * a query containing a quote or backslash must search for itself,
+ * never break (or inject into) the script.
+ */
+internal fun htmlFindScript(query: String, backwards: Boolean): String {
+    val escaped = buildString {
+        query.forEach { char ->
+            when (char) {
+                '\\' -> append("\\\\")
+                '\'' -> append("\\'")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                else -> append(char)
+            }
+        }
+    }
+    return "window.find('$escaped', false, $backwards, true)"
+}
+
+/**
  * Headless probe used by the fixture test: loads [html] in a real
  * WebEngine and returns the text of the element with id "count" after
  * its script ran — proof the engine executes page scripts, which the
@@ -472,33 +617,66 @@ internal object HtmlEngineProbe {
             "javafx.scene.control.Control",
             "javafx.scene.media.MediaPlayer",
             "javafx.scene.web.WebView",
-            "javafx.embed.swing.JFXPanel"
+            "javafx.embed.swing.JFXPanel",
+            // The JDK-module closure behind the 2.1.1 failure: these
+            // classes live in JDK modules the jlink image must carry,
+            // not in any JavaFX jar.
+            "jdk.swing.interop.SwingInterOpUtils",
+            "netscape.javascript.JSObject",
+            "org.w3c.dom.html.HTMLDocument",
+            "java.net.http.HttpClient"
         ).forEach { name ->
             Class.forName(name, false, HtmlEngineProbe::class.java.classLoader)
         }
-        return runCatching {
-        HtmlEngineHolder.ensureToolkit()
-        val latch = CountDownLatch(1)
-        var result: String? = null
-        Platform.runLater {
-            val view = WebView()
-            val engine = view.engine
-            engine.isJavaScriptEnabled = true
-            engine.loadWorker.stateProperty().addListener { _, _, state ->
-                if (state == javafx.concurrent.Worker.State.SUCCEEDED) {
-                    result = runCatching {
-                        engine.executeScript(
-                            "document.getElementById('count').textContent"
-                        ) as? String
-                    }.getOrNull()
-                    latch.countDown()
-                } else if (state == javafx.concurrent.Worker.State.FAILED) {
+        return try {
+            HtmlEngineHolder.ensureToolkit()
+            val latch = CountDownLatch(1)
+            var result: String? = null
+            var failure: Throwable? = null
+            Platform.runLater {
+                try {
+                    val view = WebView()
+                    val engine = view.engine
+                    engine.isJavaScriptEnabled = true
+                    engine.loadWorker.stateProperty().addListener { _, _, state ->
+                        if (state == javafx.concurrent.Worker.State.SUCCEEDED) {
+                            result = runCatching {
+                                engine.executeScript(
+                                    "document.getElementById('count').textContent"
+                                ) as? String
+                            }.getOrNull()
+                            latch.countDown()
+                        } else if (state == javafx.concurrent.Worker.State.FAILED) {
+                            failure = engine.loadWorker.exception
+                            latch.countDown()
+                        }
+                    }
+                    engine.loadContent(html)
+                } catch (error: Throwable) {
+                    // A linkage failure here (missing jar/module) is a
+                    // packaging bug: surface it below, never let the
+                    // latch time out into a silent skip.
+                    failure = error
                     latch.countDown()
                 }
             }
-            engine.loadContent(html)
+            if (!latch.await(20, TimeUnit.SECONDS)) {
+                null
+            } else {
+                failure?.let { error ->
+                    if (error is LinkageError || error is ClassNotFoundException) {
+                        throw error
+                    }
+                }
+                result
+            }
+        } catch (error: LinkageError) {
+            throw error
+        } catch (error: ClassNotFoundException) {
+            throw error
+        } catch (error: Exception) {
+            // Environmental only: no display / headless toolkit.
+            null
         }
-            if (latch.await(20, TimeUnit.SECONDS)) result else null
-        }.getOrNull()
     }
 }

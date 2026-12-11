@@ -10,7 +10,11 @@ import org.junit.Test
  * The HTML fixture (field-test #15): a scripted page like
  * app_reinstall_tracker.html must run its script and update its
  * counter in the real engine — the old text flattening left it at 0.
- * Skips honestly where no JavaFX toolkit can start (headless CI).
+ * Skips honestly where no JavaFX toolkit can start (headless CI),
+ * except where CI declares a display exists
+ * (TELEDRIVE_HTML_ENGINE_REQUIRED=1, set on the Windows job): there
+ * an engine that cannot start is a failure, never a skip. A missing
+ * jar/module throws out of the probe in every environment.
  */
 class HtmlViewerFixtureTest {
 
@@ -26,7 +30,14 @@ class HtmlViewerFixtureTest {
             </script></body></html>
         """.trimIndent()
         val result = HtmlEngineProbe.counterTextAfterScript(html)
-        assumeTrue("JavaFX toolkit unavailable headless", result != null)
+        if (System.getenv("TELEDRIVE_HTML_ENGINE_REQUIRED") == "1") {
+            assertTrue(
+                "HTML engine must start where CI declares a display",
+                result != null
+            )
+        } else {
+            assumeTrue("JavaFX toolkit unavailable headless", result != null)
+        }
         assertEquals("Showing apps3 visible", result)
     }
 

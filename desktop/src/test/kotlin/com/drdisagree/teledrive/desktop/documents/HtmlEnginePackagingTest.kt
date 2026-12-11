@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +20,18 @@ import org.junit.Test
  * image. On the broken configuration it fails with
  * ClassNotFoundException for javafx.scene.control.Control; the
  * verifyHtmlEnginePackaging Gradle task is the packaging-side gate.
+ *
+ * The 2.1.1 round then proved the jars are only half the closure:
+ * the jlink runtime image lacked the JDK modules JavaFX requires
+ * (jdk.unsupported.desktop above all) and the engine died on
+ * jdk/swing/interop/SwingInterOpUtils. Those classes are listed in
+ * [everyJdkModuleClassInTheEngineClosureLoads] for the record, but
+ * this test JVM is a full JDK where they always exist — the gates
+ * that actually catch a missing JDK module are
+ * verifyHtmlEnginePackaging (closure derived from the jars' module
+ * descriptors vs the jlink module list) and
+ * verifyHtmlEngineRuntime (the engine run from the packaged
+ * runtime image in CI).
  */
 class HtmlEnginePackagingTest {
 
@@ -45,5 +58,45 @@ class HtmlEnginePackagingTest {
                 source.contains("javafx-") && source.endsWith(".jar")
             )
         }
+    }
+
+    @Test
+    fun everyJdkModuleClassInTheEngineClosureLoads() {
+        // One key class from every JDK module the JavaFX graph
+        // requires. In the packaged runtime these exist only if
+        // packagedJdkModules names their modules for jlink — the
+        // Gradle gates verify that; here they pin the closure list.
+        val required = listOf(
+            "jdk.swing.interop.SwingInterOpUtils", // jdk.unsupported.desktop
+            "netscape.javascript.JSObject", // jdk.jsobject
+            "org.w3c.dom.html.HTMLDocument", // jdk.xml.dom
+            "java.net.http.HttpClient", // java.net.http
+            "java.awt.Desktop", // java.desktop
+            "java.awt.datatransfer.Clipboard", // java.datatransfer
+            "java.util.prefs.Preferences", // java.prefs
+            "javax.xml.parsers.DocumentBuilder", // java.xml
+            "java.util.logging.Logger", // java.logging
+            "sun.misc.Unsafe", // jdk.unsupported
+            "jdk.jfr.Event" // jdk.jfr (static in javafx.base)
+        )
+        required.forEach { name ->
+            assertNotNull(name, Class.forName(name, false, javaClass.classLoader))
+        }
+    }
+
+    @Test
+    fun findScriptEscapesTheQuery() {
+        assertEquals(
+            "window.find('plain', false, false, true)",
+            htmlFindScript("plain", backwards = false)
+        )
+        assertEquals(
+            "window.find('it\\'s \\\\ here', false, true, true)",
+            htmlFindScript("it's \\ here", backwards = true)
+        )
+        assertEquals(
+            "window.find('a\\nb', false, false, true)",
+            htmlFindScript("a\nb", backwards = false)
+        )
     }
 }
