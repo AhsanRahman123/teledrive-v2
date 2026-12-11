@@ -11,7 +11,18 @@ sealed interface PreviewContent {
 
     data object Loading : PreviewContent
 
-    data class DownloadProgress(val transferred: Long, val total: Long) : PreviewContent
+    /**
+     * [finishing] is the named stage after the bytes land and before
+     * the viewer opens (copy/decrypt/cache, then render): the UI shows
+     * an indeterminate bar and the true counts, never a percent pinned
+     * at 99/100 while work remains (honest-progress rule; the 16.7 MB
+     * bookmarks.html pin in the 2.1.0 field test).
+     */
+    data class DownloadProgress(
+        val transferred: Long,
+        val total: Long,
+        val finishing: Boolean = false
+    ) : PreviewContent
 
     /** [model] is a file path or a ByteArray, both renderable by Coil. */
     data class Image(val model: Any) : PreviewContent

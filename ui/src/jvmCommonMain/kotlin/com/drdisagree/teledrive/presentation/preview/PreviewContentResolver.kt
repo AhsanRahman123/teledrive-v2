@@ -132,8 +132,8 @@ class PreviewContentResolver(
             return@flow
         }
 
-        val cached = fetchToCache(file) { transferred, total ->
-            emit(PreviewContent.DownloadProgress(transferred, total))
+        val cached = fetchToCache(file) { transferred, total, finishing ->
+            emit(PreviewContent.DownloadProgress(transferred, total, finishing))
         }
         if (cached == null) {
             emit(PreviewContent.Failed(Res.string.preview_fetch_failed))
@@ -241,7 +241,7 @@ class PreviewContentResolver(
 
     private suspend fun fetchToCache(
         file: DriveFile,
-        onProgress: suspend (Long, Long) -> Unit
+        onProgress: suspend (Long, Long, Boolean) -> Unit
     ): File? {
         val previewDir = File(storagePaths.cacheDir, "previews").apply { mkdirs() }
         val target = File(previewDir, "${file.id}-${file.name}")
@@ -251,13 +251,24 @@ class PreviewContentResolver(
         }
 
         var tdlibPath: String? = null
+        var lastTransferred = 0L
+        var lastTotal = file.sizeBytes
         telegramClient.downloadDocument(file.remoteFileId ?: return null)
             .collect { event ->
                 when (event) {
-                    is TelegramDownloadEvent.Progress ->
-                        onProgress(event.transferredBytes, event.totalBytes)
+                    is TelegramDownloadEvent.Progress -> {
+                        lastTransferred = event.transferredBytes
+                        lastTotal = event.totalBytes
+                        onProgress(event.transferredBytes, event.totalBytes, false)
+                    }
 
-                    is TelegramDownloadEvent.Completed -> tdlibPath = event.localPath
+                    is TelegramDownloadEvent.Completed -> {
+                        tdlibPath = event.localPath
+                        // Bytes landed; copy/decrypt/cache still ahead.
+                        // Name that stage instead of leaving the last
+                        // percent (99%) pinned while it runs.
+                        onProgress(lastTransferred, lastTotal, true)
+                    }
                 }
             }
         val source = tdlibPath?.let(::File)?.takeIf { it.exists() } ?: return null

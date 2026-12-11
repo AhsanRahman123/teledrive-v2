@@ -304,7 +304,8 @@ private fun DirectLookOverlay(
                         zoomFactor = state.zoomFactor,
                         onWheelZoom = { steps -> state.zoomBySteps(steps) },
                         snackbarHostState = snackbarHostState,
-                        folderFiles = files
+                        folderFiles = files,
+                        onClose = onClose
                     )
                 }
             }
@@ -395,7 +396,9 @@ private fun DirectLookPane(
     zoomFactor: Float,
     onWheelZoom: (Float) -> Unit,
     snackbarHostState: SnackbarHostState,
-    folderFiles: List<DriveFile> = emptyList()
+    folderFiles: List<DriveFile> = emptyList(),
+    // Esc forwarded from inside the HTML page (WebView owns the key).
+    onClose: () -> Unit = {}
 ) {
     val audioQueueFiles = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
@@ -661,7 +664,7 @@ private fun DirectLookPane(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 20.dp)
                 )
-                if (current.total > 0) {
+                if (current.total > 0 && !current.finishing) {
                     LinearProgressIndicator(
                         progress = (current.transferred.toFloat() / current.total)
                             .coerceIn(0f, 1f),
@@ -675,7 +678,7 @@ private fun DirectLookPane(
                         Res.string.preview_progress_bytes,
                         Formatters.bytes(current.transferred),
                         Formatters.bytes(current.total)
-                    ),
+                    ) + if (current.finishing) " · finishing…" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -796,7 +799,14 @@ private fun DirectLookPane(
                 textScale = zoomFactor,
                 onTextScaleChange = {},
                 onOpenUrl = { url -> urlOpener.open(url) },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                onEscape = {
+                    if (entryStack.isNotEmpty()) {
+                        entryStack = entryStack.dropLast(1)
+                    } else {
+                        onClose()
+                    }
+                }
             )
 
             is PreviewContent.PlainText -> SelectionContainer {
