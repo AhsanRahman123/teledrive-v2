@@ -13,10 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -65,6 +61,8 @@ import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
 import com.drdisagree.teledrive.desktop.window.WindowsCaptureBlocker
 import com.drdisagree.teledrive.desktop.window.WindowsMaterials
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
+import com.drdisagree.teledrive.desktop.window.WindowsBorderlessFullscreenController
+import com.drdisagree.teledrive.desktop.window.WindowKeyShortcut
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.core.logging.DebugLogController
@@ -95,14 +93,12 @@ import org.koin.core.context.startKoin
 import org.koin.java.KoinJavaComponent.getKoin
 
 fun main() {
-    // Offscreen ComposePanel rendering (renders into Swing graphics
-    // with alpha) is what lets the video overlay's transparent area
-    // composite over the native mpv surface instead of covering it
-    // with an opaque rectangle on Windows. Read once by Compose, so
-    // it is set before any window or panel exists. The overlay also
-    // asks for it per-panel and shapes its window to the control
-    // zones, so no single mechanism carries the whole fix.
-    System.setProperty("compose.swing.render.on.graphics", "true")
+    // NOTE: never set compose.swing.render.on.graphics here. 2.1.0
+    // did, to make the video overlay composite; it forced the WHOLE
+    // app into software offscreen rendering (46.7% CPU / 1.5 GB in
+    // his field test). The overlay is gone; the restored player
+    // keeps controls in solid decks in this window, hardware
+    // rendered like everything else.
     SafeLog.verbose = true
     startKoin {
         modules(desktopModule)
@@ -153,49 +149,18 @@ fun main() {
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)
-        // F11 (and the players' fullscreen buttons) toggle the whole
-        // window; leaving fullscreen returns to the placement the
-        // window had before — a maximised window stays maximised.
-        // Exact-restore bookkeeping is pure and unit-tested
-        // (FullscreenRestore): entering twice never overwrites the
-        // saved rectangle with the fullscreen one, and F11 / Esc /
-        // the viewer button all land in this one toggle.
-        val fullscreenRestore = remember {
-            FullscreenRestore<Triple<WindowPlacement, DpSize, WindowPosition>>()
-        }
-        val toggleFullscreen = {
-            if (windowState.placement == WindowPlacement.Fullscreen) {
-                val saved = fullscreenRestore.exit()
-                if (saved != null) {
-                    val (placement, size, position) = saved
-                    // Size/position first, placement last: restoring
-                    // a maximised window must not be undone by a
-                    // size write landing after the placement.
-                    windowState.size = size
-                    windowState.position = position
-                    windowState.placement = placement
-                } else {
-                    // Fullscreen was entered outside this toggle
-                    // (OS gesture): fall back to floating rather
-                    // than trapping the window fullscreen.
-                    windowState.placement = WindowPlacement.Floating
-                }
-            } else if (
-                fullscreenRestore.enter(
-                    Triple(
-                        windowState.placement,
-                        windowState.size,
-                        windowState.position
-                    )
-                )
-            ) {
-                windowState.placement = WindowPlacement.Fullscreen
-            }
-        }
+        // Fullscreen state mirror for recomposition (the borderless
+        // controller itself is created with the window below).
+        // Windows uses the restored old player's borderless
+        // fullscreen (exact style/placement/geometry snapshot,
+        // maximised included); other platforms use the viewers'
+        // FullscreenRestore exact-restore bookkeeping below.
+        var fullscreenActive by remember { mutableStateOf(false) }
+        var fullscreenToggle: () -> Unit = {}
         val fullscreenController = remember {
             FullscreenController(
-                isFullscreen = { windowState.placement == WindowPlacement.Fullscreen },
-                toggle = toggleFullscreen
+                isFullscreen = { fullscreenActive },
+                toggle = { fullscreenToggle() }
             )
         }
         Window(
@@ -206,17 +171,98 @@ fun main() {
             // constant here, never the shared resource.
             title = APP_TITLE,
             icon = painterResource(Res.drawable.app_icon),
-            state = windowState,
-            onPreviewKeyEvent = { event ->
-                if (event.type == KeyEventType.KeyDown && event.key == Key.F11) {
-                    toggleFullscreen()
-                    true
-                } else {
-                    false
-                }
-            }
+            state = windowState
         ) {
             window.minimumSize = Dimension(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
+            // Fullscreen, the old PC player's way (restored 2.1.1):
+            // on Windows a borderless NORMAL top-level window sized
+            // to the monitor — never WindowPlacement.Fullscreen,
+            // which Skiko maps to exclusive fullscreen and traps
+            // task switching (2.1.0: F11 would not exit, the whole
+            // desktop felt stuck). Exact style/placement/geometry
+            // snapshot restores on exit. F11 and Escape route at
+            // the AWT level, before the Compose focus chain, so
+            // they work whichever child holds focus.
+            val borderlessFullscreen = remember(window) {
+                if (com.sun.jna.Platform.isWindows()) {
+                    WindowsBorderlessFullscreenController(window, windowState)
+                } else {
+                    null
+                }
+            }
+            // Non-Windows fallback exact restore (viewers slice):
+            // entering twice never overwrites the saved rectangle
+            // with the fullscreen one; a maximised window returns
+            // maximised. Windows never reaches this — the borderless
+            // controller snapshots native placement itself.
+            val fullscreenRestore = remember {
+                FullscreenRestore<Triple<WindowPlacement, DpSize, WindowPosition>>()
+            }
+            DisposableEffect(borderlessFullscreen, windowState) {
+                fullscreenToggle = {
+                    val runToggle = {
+                        runCatching {
+                            if (borderlessFullscreen != null) {
+                                borderlessFullscreen.toggle()
+                                fullscreenActive = borderlessFullscreen.isFullscreen
+                            } else if (windowState.placement ==
+                                WindowPlacement.Fullscreen
+                            ) {
+                                val saved = fullscreenRestore.exit()
+                                if (saved != null) {
+                                    val (placement, size, position) = saved
+                                    // Size/position first, placement
+                                    // last, so a maximised restore is
+                                    // not undone by a late size write.
+                                    windowState.size = size
+                                    windowState.position = position
+                                    windowState.placement = placement
+                                } else {
+                                    // Entered outside this toggle (OS
+                                    // gesture): fall back to floating
+                                    // rather than trapping fullscreen.
+                                    windowState.placement =
+                                        WindowPlacement.Floating
+                                }
+                                fullscreenActive = false
+                            } else if (
+                                fullscreenRestore.enter(
+                                    Triple(
+                                        windowState.placement,
+                                        windowState.size,
+                                        windowState.position
+                                    )
+                                )
+                            ) {
+                                windowState.placement = WindowPlacement.Fullscreen
+                                fullscreenActive = true
+                            }
+                        }.onFailure { error ->
+                            SafeLog.w(
+                                "DesktopWindow",
+                                "Fullscreen toggle failed: ${error.message}"
+                            )
+                            fullscreenActive =
+                                borderlessFullscreen?.isFullscreen ?: fullscreenActive
+                        }
+                    }
+                    if (EventQueue.isDispatchThread()) {
+                        runToggle()
+                    } else {
+                        EventQueue.invokeLater { runToggle() }
+                    }
+                }
+                val keyShortcut = WindowKeyShortcut(
+                    window = window,
+                    onToggleFullscreen = { fullscreenController.toggle() },
+                    onEscape = { fullscreenController.handleEscape() }
+                )
+                keyShortcut.install()
+                onDispose {
+                    keyShortcut.dispose()
+                    fullscreenToggle = {}
+                }
+            }
             // A second launch stamps a focus request; surface this window.
             DisposableEffect(window) {
                 val stopWatching = singleInstance.watchFocusRequests {

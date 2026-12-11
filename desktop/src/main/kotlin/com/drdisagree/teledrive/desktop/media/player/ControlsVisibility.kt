@@ -4,7 +4,7 @@ package com.drdisagree.teledrive.desktop.media.player
  * The video player's control-visibility rules as pure logic, restored
  * from the old app's system (H / left-click toggle, C pin, seek-feedback
  * reveal, persisted Show-player-controls) and combined with the
- * CloudStream-face rules (mouse move reveals instantly, never auto-hide
+ * Old-player rules (mouse move reveals instantly, never auto-hide
  * while paused or while a panel is open).
  *
  * The composable owns the clock and the timers; this file only answers

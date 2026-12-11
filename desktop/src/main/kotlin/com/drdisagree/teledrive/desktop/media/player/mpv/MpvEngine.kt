@@ -126,6 +126,12 @@ internal class MpvEngine(
     private var presentedAccum = 0.0
     private var cachedChapterCount = -1
     private var cachedChapters: List<MpvChapter> = emptyList()
+    // Track list cache: the poll runs 4x/s and re-reading every
+    // track's five properties through JNA each time is pure waste —
+    // the list only changes with the file or the selection, both
+    // visible in (count, aid, sid).
+    private var cachedTrackKey: String? = null
+    private var cachedTracks: List<MpvTrack> = emptyList()
 
     /**
      * Creates the mpv context with no video output at all — the audio
@@ -235,6 +241,8 @@ internal class MpvEngine(
         presentedAccum = 0.0
         cachedChapterCount = -1
         cachedChapters = emptyList()
+        cachedTrackKey = null
+        cachedTracks = emptyList()
         watchdog.onLoadStarted()
         command(context, "loadfile", mrl, "replace")
         if (startMs > 0) {
@@ -555,7 +563,12 @@ internal class MpvEngine(
 
     private fun readTracks(context: Pointer): List<MpvTrack> {
         val count = property(context, "track-list/count")?.toIntOrNull() ?: return emptyList()
-        return (0 until count).mapNotNull { index ->
+        val key = count.toString() + "/" +
+            property(context, "aid").orEmpty() + "/" +
+            property(context, "sid").orEmpty()
+        if (key == cachedTrackKey) return cachedTracks
+        cachedTrackKey = key
+        cachedTracks = (0 until count).mapNotNull { index ->
             val type = property(context, "track-list/$index/type") ?: return@mapNotNull null
             MpvTrack(
                 id = property(context, "track-list/$index/id")?.toIntOrNull() ?: return@mapNotNull null,
@@ -565,6 +578,7 @@ internal class MpvEngine(
                 selected = property(context, "track-list/$index/selected") == "yes"
             )
         }
+        return cachedTracks
     }
 
     // -- Native helpers (engine thread only, except submit itself). --

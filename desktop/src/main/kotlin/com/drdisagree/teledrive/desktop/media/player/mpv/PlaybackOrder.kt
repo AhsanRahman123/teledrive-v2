@@ -8,7 +8,7 @@ internal enum class RepeatMode { OFF, ALL, ONE }
 
 /**
  * Decides what plays when a track ends, for the player's queue: the six
- * TeleDrive features CloudStream lacks include Shuffle and Repeat all/one,
+ * TeleDrive features include Shuffle and Repeat all/one,
  * and their end-of-track behaviour is pure logic, pinned by tests.
  *
  * [onEnded] returns the index to load next, or null to stop. Shuffle is
