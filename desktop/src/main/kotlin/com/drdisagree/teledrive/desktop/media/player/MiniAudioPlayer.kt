@@ -91,13 +91,33 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
     }
 
+    // Cover-adaptive like the full face (Limusic standard):
+    // accent and pill tint come from the album art everywhere
+    // the player appears, not just on the big face.
+    val coverColor by produceState<androidx.compose.ui.graphics.Color?>(
+        null, coverBytes
+    ) {
+        value = withContext(Dispatchers.Default) {
+            CoverColour.dominant(coverBytes)
+        }
+    }
+    val coverAccent = coverColor?.let {
+        CoverColour.accent(it, MaterialTheme.colorScheme.surface)
+    } ?: MaterialTheme.colorScheme.primary
+    val coverTint = coverColor?.let {
+        CoverColour.backgroundTint(
+            it, MaterialTheme.colorScheme.surface,
+            MaterialTheme.colorScheme.onSurface
+        )
+    }
+
     if (session.hasSession && current != null && fullPlayerSurfaces == 0) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(coverTint ?: MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -146,7 +166,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             }
             PlayCircleButton(
                 playing = engineState.playing,
-                accent = MaterialTheme.colorScheme.primary,
+                accent = coverAccent,
                 tooltip = stringResource(Res.string.player_play_pause),
                 onClick = { service.togglePlay() }
             )
