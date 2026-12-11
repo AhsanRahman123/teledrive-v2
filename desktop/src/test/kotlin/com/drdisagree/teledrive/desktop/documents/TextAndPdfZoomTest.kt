@@ -18,8 +18,10 @@ class TextAndPdfZoomTest {
         val zoomed = scaledTextStyle(base, 2.5f)
         assertEquals(30f, zoomed.fontSize.value, 0.01f)
         // The bug: line height stayed 16sp under a 30sp font.
+        // Declared 16sp scales to 40sp, but the 1.4x floor the
+        // style guarantees is 30 * 1.4 = 42sp, so 42 wins.
         assertTrue(zoomed.lineHeight.value >= 40f)
-        assertEquals(40f, zoomed.lineHeight.value, 0.01f)
+        assertEquals(42f, zoomed.lineHeight.value, 0.01f)
         val small = scaledTextStyle(base, 0.6f)
         assertTrue(small.lineHeight.value >= small.fontSize.value * 1.4f)
     }
