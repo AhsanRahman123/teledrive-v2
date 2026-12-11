@@ -58,7 +58,9 @@ sealed interface PreviewContent {
         val versionName: String?,
         val versionCode: Long?,
         val minSdk: Int?,
-        val targetSdk: Int?
+        val targetSdk: Int?,
+        val permissions: List<String> = emptyList(),
+        val sizeBytes: Long = 0L
     ) : PreviewContent {
         override fun equals(other: Any?): Boolean =
             other is Apk && label == other.label && packageName == other.packageName &&

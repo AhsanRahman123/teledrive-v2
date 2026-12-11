@@ -133,7 +133,6 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
-import com.drdisagree.teledrive.presentation.common.LinkedText
 import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
@@ -257,6 +256,10 @@ fun DesktopPreviewScreen(
     var copyTarget by remember { mutableStateOf<DriveFile?>(null) }
     var moveTarget by remember { mutableStateOf<DriveFile?>(null) }
     var playerChromeVisible by remember { mutableStateOf(true) }
+    // While an archive entry is open, next/previous walk the entries
+    // inside that archive — never the archive files outside it. The
+    // pane registers its entry navigation here; null = file paging.
+    var entryNavigation by remember { mutableStateOf<EntryNavigation?>(null) }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -407,13 +410,23 @@ fun DesktopPreviewScreen(
                     when (event.key) {
                         Key.DirectionLeft -> {
                             slideshow.onUserInteraction()
-                            if (index > 0) index--
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canPrevious) nav.onPrevious()
+                            } else if (index > 0) {
+                                index--
+                            }
                             true
                         }
 
                         Key.DirectionRight -> {
                             slideshow.onUserInteraction()
-                            if (index < state.files.lastIndex) index++
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canNext) nav.onNext()
+                            } else if (index < state.files.lastIndex) {
+                                index++
+                            }
                             true
                         }
 
@@ -436,11 +449,21 @@ fun DesktopPreviewScreen(
                         // Bubble phase: a focused text field (PDF find)
                         // consumes these first, so typing never navigates.
                         Key.W -> {
-                            if (index > 0) index--
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canPrevious) nav.onPrevious()
+                            } else if (index > 0) {
+                                index--
+                            }
                             true
                         }
                         Key.E -> {
-                            if (index < state.files.lastIndex) index++
+                            val nav = entryNavigation
+                            if (nav != null) {
+                                if (nav.canNext) nav.onNext()
+                            } else if (index < state.files.lastIndex) {
+                                index++
+                            }
                             true
                         }
                         Key.Delete -> {
@@ -489,7 +512,9 @@ fun DesktopPreviewScreen(
                         onTrashFile = { target ->
                             if (trashTarget == null) trashTarget = target
                         },
-                        onBack = onBack
+                        onBack = onBack,
+                        onEntryNavigationChanged = { entryNavigation = it },
+                        onExitArchive = onBack
                     )
                 }
             }
@@ -508,7 +533,10 @@ fun DesktopPreviewScreen(
             // hidden (H, click, auto-hide) the arrows hide too.
             // Each button sits in its own aligned Box so the edge
             // placement cannot be lost through a tooltip wrapper.
-            if (state.files.size > 1) {
+            // When an archive entry is open the same side pager
+            // switches sibling ENTRIES; otherwise it pages files.
+            val nav = entryNavigation
+            if (nav != null || state.files.size > 1) {
                 AnimatedVisibility(
                     visible = playerChromeVisible,
                     enter = fadeIn(),
@@ -519,10 +547,14 @@ fun DesktopPreviewScreen(
                         PreviewPagerButton(
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                             contentDescription = stringResource(Res.string.preview_previous),
-                            enabled = index > 0,
+                            enabled = nav?.canPrevious ?: (index > 0),
                             onClick = {
-                                slideshow.onUserInteraction()
-                                index--
+                                if (nav != null) {
+                                    nav.onPrevious()
+                                } else {
+                                    slideshow.onUserInteraction()
+                                    index--
+                                }
                             }
                         )
                     }
@@ -537,10 +569,14 @@ fun DesktopPreviewScreen(
                         PreviewPagerButton(
                             icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = stringResource(Res.string.preview_next),
-                            enabled = index < state.files.lastIndex,
+                            enabled = nav?.canNext ?: (index < state.files.lastIndex),
                             onClick = {
-                                slideshow.onUserInteraction()
-                                index++
+                                if (nav != null) {
+                                    nav.onNext()
+                                } else {
+                                    slideshow.onUserInteraction()
+                                    index++
+                                }
                             }
                         )
                     }
@@ -824,6 +860,17 @@ private fun PreviewPagerButton(
     }
 }
 
+/** One open archive entry: its synthetic file + the archive state that owns it. */
+private data class ArchiveEntryFrame(val ownerKey: String, val driveFile: DriveFile)
+
+/** Entry-to-entry paging registered by a pane while an entry is open. */
+internal data class EntryNavigation(
+    val canPrevious: Boolean,
+    val canNext: Boolean,
+    val onPrevious: () -> Unit,
+    val onNext: () -> Unit
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PreviewPane(
@@ -836,6 +883,8 @@ private fun PreviewPane(
     slideshow: SlideshowState? = null,
     onOpenImage: (String) -> Unit = {},
     onTrashFile: (DriveFile) -> Unit = {},
+    onEntryNavigationChanged: (EntryNavigation?) -> Unit = {},
+    onExitArchive: () -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit,
     // Esc forwarded from inside a heavyweight viewer (HTML page owns
     // the key); the pane pops an archive entry first, then this.
@@ -879,8 +928,11 @@ private fun PreviewPane(
     val storagePaths = koinInject<AppStoragePaths>()
     val contentResolver = koinInject<PreviewContentResolver>()
     val extractionQueue = koinInject<ArchiveExtractionQueue>()
-    var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
-    val entryFile = entryStack.lastOrNull()
+    var entryStack by remember(file.id) {
+        mutableStateOf<List<ArchiveEntryFrame>>(emptyList())
+    }
+    val entryFrame = entryStack.lastOrNull()
+    val entryFile = entryFrame?.driveFile
     val effectiveFile = entryFile ?: file
     // Delete inside the video player trashes this pane's file through
     // the preview's trash confirm (old-app parity). Only the current
@@ -921,9 +973,22 @@ private fun PreviewPane(
     // source — listing first, entry bytes on open, never the whole
     // file just to look inside.
     val remoteArchiveFormat = ArchiveFormats.detectName(effectiveFile.name)
+    val effectiveDocumentKind =
+        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name)
+    val isRemoteComic = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        (effectiveDocumentKind == DocumentKind.CBZ ||
+            effectiveDocumentKind == DocumentKind.CBR ||
+            effectiveDocumentKind == DocumentKind.CBT ||
+            effectiveDocumentKind == DocumentKind.CB7)
+    val isRemoteApk = entryFile == null &&
+        effectiveFile.localPath?.let { File(it).exists() } != true &&
+        effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
+        MimeTypes.isApk(effectiveFile.mimeType, effectiveFile.name)
     val isRemoteZip = entryFile == null && effectiveArchivePath == null &&
         effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
-        MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
+        effectiveDocumentKind == null &&
         (remoteArchiveFormat != null || MimeTypes.isArchive(effectiveFile.mimeType))
     val filePartDao = koinInject<FilePartDao>()
     val telegramClientForArchive = koinInject<TelegramClient>()
@@ -932,21 +997,65 @@ private fun PreviewPane(
     var remoteParts by remember(effectiveFile.id) {
         mutableStateOf<List<MediaPart>?>(null)
     }
-    LaunchedEffect(isRemoteZip, effectiveFile.id) {
-        if (!isRemoteZip) return@LaunchedEffect
+    LaunchedEffect(isRemoteZip || isRemoteComic || isRemoteApk, effectiveFile.id) {
+        if (!isRemoteZip && !isRemoteComic && !isRemoteApk) return@LaunchedEffect
         remoteParts = runCatching {
             filePartDao.partsOf(effectiveFile.id).mapNotNull { part ->
                 part.remoteFileId?.let { MediaPart(it, part.plainOffset, part.plainSize) }
             }
         }.getOrDefault(emptyList())
     }
+    // One ranged source factory for archive / comic / APK browsing.
+    val remoteSourceFactory: (() -> MediaByteSource)? =
+        if ((isRemoteZip || isRemoteComic || isRemoteApk) && remoteParts != null) {
+            val parts = remoteParts.orEmpty()
+            val remoteFileId = effectiveFile.remoteFileId.orEmpty()
+            val encrypted = effectiveFile.isEncrypted
+            val sizeBytes = effectiveFile.sizeBytes
+            val factory: () -> MediaByteSource = {
+                when {
+                    parts.isNotEmpty() -> PartedMediaByteSource(
+                        telegramClient = telegramClientForArchive,
+                        streamCrypto = streamCryptoForArchive,
+                        parts = parts,
+                        encrypted = encrypted,
+                        contentKey = if (encrypted) {
+                            wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                        } else {
+                            null
+                        }
+                    )
+                    encrypted -> PartedMediaByteSource(
+                        telegramClient = telegramClientForArchive,
+                        streamCrypto = streamCryptoForArchive,
+                        parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
+                        encrypted = true,
+                        contentKey = wrappedKeysForArchive.get(CryptoKeys.CONTENT)
+                    )
+                    else -> TelegramMediaByteSource(
+                        telegramClientForArchive,
+                        remoteFileId
+                    )
+                }
+            }
+            factory
+        } else {
+            null
+        }
     val showArchiveBrowser = (effectiveArchivePath != null &&
         (effectiveContent is PreviewContent.Archive ||
             effectiveContent is PreviewContent.Unsupported)) ||
         (isRemoteZip && remoteParts != null &&
             (effectiveContent is PreviewContent.RequiresDownload ||
                 effectiveContent is PreviewContent.Unsupported))
-    val archiveState = remember(effectiveArchivePath, isRemoteZip, remoteParts) {
+    // Archive states live in a cache keyed by the archive's own file
+    // id, so opening an entry does NOT throw the browser away: Back
+    // returns to the same listing, folder, search and selection.
+    val archiveStates = remember(file.id) {
+        mutableMapOf<String, ArchiveBrowserState>()
+    }
+    val archiveState = remember(effectiveFile.id, effectiveArchivePath, isRemoteZip, remoteParts) {
+        archiveStates[effectiveFile.id] ?: run {
         val tempRoot = File(
             storagePaths.cacheDir,
             "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
@@ -958,11 +1067,7 @@ private fun PreviewPane(
                 queue = extractionQueue,
                 scope = paneScope
             )
-            isRemoteZip && remoteParts != null -> {
-                val parts = remoteParts.orEmpty()
-                val remoteFileId = effectiveFile.remoteFileId.orEmpty()
-                val encrypted = effectiveFile.isEncrypted
-                val sizeBytes = effectiveFile.sizeBytes
+            isRemoteZip && remoteSourceFactory != null -> {
                 ArchiveBrowserState(
                     archivePath = effectiveFile.name,
                     tempRoot = tempRoot,
@@ -978,49 +1083,35 @@ private fun PreviewPane(
                         else -> com.drdisagree.teledrive.desktop.archive.ArchiveFormat.ZIP
                     },
                     remoteSizeBytes = effectiveFile.sizeBytes,
-                    remoteSourceFactory = {
-                        when {
-                            parts.isNotEmpty() -> PartedMediaByteSource(
-                                telegramClient = telegramClientForArchive,
-                                streamCrypto = streamCryptoForArchive,
-                                parts = parts,
-                                encrypted = encrypted,
-                                contentKey = if (encrypted) {
-                                    wrappedKeysForArchive.get(CryptoKeys.CONTENT)
-                                } else {
-                                    null
-                                }
-                            )
-                            encrypted -> PartedMediaByteSource(
-                                telegramClient = telegramClientForArchive,
-                                streamCrypto = streamCryptoForArchive,
-                                parts = listOf(MediaPart(remoteFileId, 0, sizeBytes)),
-                                encrypted = true,
-                                contentKey = wrappedKeysForArchive.get(CryptoKeys.CONTENT)
-                            )
-                            else -> TelegramMediaByteSource(
-                                telegramClientForArchive,
-                                remoteFileId
-                            )
-                        }
-                    }
+                    remoteSourceFactory = remoteSourceFactory
                 )
             }
             else -> null
+        }
+        }.also { created ->
+            if (created != null) archiveStates[effectiveFile.id] = created
         }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
         if (showArchiveBrowser) archiveState?.start()
     }
-    DisposableEffect(archiveState) {
-        val held = archiveState
-        onDispose { held?.dispose() }
+    DisposableEffect(file.id) {
+        val held = archiveStates
+        onDispose {
+            held.values.forEach { it.dispose() }
+            held.clear()
+        }
     }
 
-    fun pushEntry(entry: ArchiveEntryInfo, extracted: File) {
+    fun pushEntry(
+        entry: ArchiveEntryInfo,
+        extracted: File,
+        ownerKey: String,
+        replaceTop: Boolean = false
+    ) {
         val entryName = entry.path.substringAfterLast('/')
         val mime = MimeTypes.fromFileName(entryName)
-        entryStack = entryStack + DriveFile(
+        val frame = ArchiveEntryFrame(ownerKey, DriveFile(
             id = "archive-entry:${file.id}:${entry.path}",
             folderId = null,
             name = entryName,
@@ -1045,7 +1136,12 @@ private fun PreviewPane(
             createdAt = 0,
             modifiedAt = entry.modifiedAtMillis ?: 0,
             addedAt = 0
-        )
+        ))
+        entryStack = if (replaceTop && entryStack.isNotEmpty()) {
+            entryStack.dropLast(1) + frame
+        } else {
+            entryStack + frame
+        }
     }
     val localVideoPaths = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
@@ -1133,6 +1229,38 @@ private fun PreviewPane(
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
+    // Entry-to-entry switching: the owner archive state knows the
+    // sibling list; switching replaces the top frame, so Back still
+    // returns to the archive list in one step.
+    val ownerState = entryFrame?.let { archiveStates[it.ownerKey] }
+    fun switchEntry(target: ArchiveEntryInfo?) {
+        val owner = ownerState ?: return
+        val frame = entryFrame ?: return
+        if (target == null || target.path == owner.openedEntryPath) return
+        owner.openEntry(target) { extracted ->
+            pushEntry(target, extracted, frame.ownerKey, replaceTop = true)
+        }
+    }
+    val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
+    val siblingCount = ownerState?.openedSiblings?.size ?: 0
+    androidx.compose.runtime.SideEffect {
+        onEntryNavigationChanged(
+            if (isCurrent && entryFile != null && ownerState != null && siblingCount > 1) {
+                EntryNavigation(
+                    canPrevious = siblingIndex > 0,
+                    canNext = siblingIndex in 0 until siblingCount - 1,
+                    onPrevious = { switchEntry(ownerState.siblingEntry(-1)) },
+                    onNext = { switchEntry(ownerState.siblingEntry(1)) }
+                )
+            } else {
+                null
+            }
+        )
+    }
+    DisposableEffect(file.id) {
+        onDispose { onEntryNavigationChanged(null) }
+    }
+
     val edgeToEdge = when (effectiveContent) {
         is PreviewContent.Image,
         is PreviewContent.LocalMedia,
@@ -1140,18 +1268,124 @@ private fun PreviewPane(
 
         else -> false
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxSize().onKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown || event.key != Key.Escape) {
+                false
+            } else {
+                when (archiveEscapeAction(
+                    entryOpen = entryFile != null,
+                    query = if (showArchiveBrowser) archiveState?.query.orEmpty() else "",
+                    currentFolder = if (showArchiveBrowser) {
+                        archiveState?.currentFolder.orEmpty()
+                    } else {
+                        ""
+                    }
+                )) {
+                    ArchiveEscapeAction.CLOSE_ENTRY -> {
+                        entryStack = entryStack.dropLast(1)
+                        true
+                    }
+                    ArchiveEscapeAction.CLEAR_SEARCH -> {
+                        archiveState?.updateQuery("")
+                        true
+                    }
+                    ArchiveEscapeAction.UP_FOLDER -> {
+                        archiveState?.goUpFolder()
+                        true
+                    }
+                    ArchiveEscapeAction.EXIT_ARCHIVE -> false
+                }
+            }
+        }
+    ) {
         if (entryFile != null) {
             // Viewing an entry from inside an archive: the way back sits
             // in its own row above the viewer, never over it.
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp)
+                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ArchiveEntryBackChip(
                     archiveName = file.name,
                     onBack = { entryStack = entryStack.dropLast(1) }
                 )
+                if (ownerState != null && siblingCount > 1) {
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_first_entry
+                        ),
+                        onClick = { switchEntry(ownerState.firstSiblingEntry()) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_previous_entry
+                        ),
+                        onClick = { switchEntry(ownerState.siblingEntry(-1)) },
+                        enabled = siblingIndex > 0
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null
+                        )
+                    }
+                    Text(
+                        text = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_entry_position,
+                            siblingIndex + 1,
+                            siblingCount
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_next_entry
+                        ),
+                        onClick = { switchEntry(ownerState.siblingEntry(1)) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null
+                        )
+                    }
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            com.drdisagree.teledrive.desktop.resources.Res.string
+                                .archive_last_entry
+                        ),
+                        onClick = { switchEntry(ownerState.lastSiblingEntry()) },
+                        enabled = siblingIndex in 0 until siblingCount - 1
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                }
             }
         }
         Box(
@@ -1172,8 +1406,17 @@ private fun PreviewPane(
                 archiveName = effectiveFile.name,
                 state = archiveState,
                 queue = extractionQueue,
-                onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
-                modifier = Modifier.fillMaxSize()
+                onOpenEntryFile = { entry, extracted ->
+                    pushEntry(entry, extracted, effectiveFile.id)
+                },
+                modifier = Modifier.fillMaxSize(),
+                onExitArchive = {
+                    if (entryStack.isNotEmpty()) {
+                        entryStack = entryStack.dropLast(1)
+                    } else {
+                        onExitArchive()
+                    }
+                }
             )
         } else when (val current = effectiveContent) {
             is PreviewContent.Loading -> LoadingState()
@@ -1414,59 +1657,43 @@ private fun PreviewPane(
                 }
             )
 
-            is PreviewContent.PlainText -> SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(effectiveFile.id) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    if (event.type != PointerEventType.Scroll) continue
-                                    val change = event.changes.firstOrNull() ?: continue
-                                    if (event.keyboardModifiers.isCtrlPressed) {
-                                        change.consume()
-                                        val factor = if (change.scrollDelta.y < 0) 1.1f else 1f / 1.1f
-                                        viewModel.setTextScale(
-                                            (textScale * factor).coerceIn(0.6f, 2.5f)
-                                        )
-                                    }
-                                }
-                            }
+            is PreviewContent.PlainText -> {
+                val isHtml = effectiveFile.mimeType == "text/html" ||
+                        effectiveFile.name.endsWith(".html", ignoreCase = true) ||
+                        effectiveFile.name.endsWith(".htm", ignoreCase = true)
+                when {
+                    MimeTypes.isMarkdown(effectiveFile.mimeType) -> SelectionContainer {
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp)
+                        ) {
+                            MarkdownText(
+                                text = current.text,
+                                onOpenUrl = { url -> urlOpener.open(url) }
+                            )
                         }
-                        .verticalScroll(rememberScrollState())
-                        .padding(24.dp)
-                ) {
-                    val isHtml = effectiveFile.mimeType == "text/html" ||
-                            effectiveFile.name.endsWith(".html", ignoreCase = true) ||
-                            effectiveFile.name.endsWith(".htm", ignoreCase = true)
-                    if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
-                        MarkdownText(
-                            text = current.text,
-                            onOpenUrl = { url -> urlOpener.open(url) }
-                        )
-                    } else if (isHtml) {
-                        HtmlTextBlocks(text = current.text, textScale = textScale)
-                    } else {
-                        LinkedText(
-                            text = current.text,
-                            style = MaterialTheme.typography.bodySmall
-                                .copy(fontFamily = FontFamily.Monospace)
-                                .copy(
-                                    fontSize = MaterialTheme.typography.bodySmall.fontSize * textScale
-                                )
-                                .copy(color = MaterialTheme.colorScheme.onSurface),
-                            linkColor = MaterialTheme.colorScheme.primary,
-                            onOpenUrl = { url -> urlOpener.open(url) }
-                        )
                     }
-                    if (current.truncated) {
-                        Text(
-                            text = stringResource(Res.string.preview_truncated_download_view),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    isHtml -> SelectionContainer {
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(24.dp)
+                        ) {
+                            HtmlTextBlocks(text = current.text, textScale = textScale)
+                        }
                     }
+                    else -> com.drdisagree.teledrive.desktop.documents.TextViewer(
+                        text = current.text,
+                        textScale = textScale,
+                        onTextScaleChange = viewModel::setTextScale,
+                        onOpenUrl = { url -> urlOpener.open(url) },
+                        truncated = current.truncated,
+                        truncatedNote = stringResource(
+                            Res.string.preview_truncated_download_view
+                        ),
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
 
@@ -1514,10 +1741,34 @@ private fun PreviewPane(
                 fallbackName = effectiveFile.name
             )
 
-            is PreviewContent.RequiresDownload -> DownloadState(
-                sizeBytes = current.sizeBytes,
-                onDownload = { viewModel.download(file) }
-            )
+            is PreviewContent.RequiresDownload -> when {
+                isRemoteApk && remoteSourceFactory != null ->
+                    com.drdisagree.teledrive.desktop.documents.ApkRemotePreview(
+                        file = effectiveFile,
+                        sourceFactory = remoteSourceFactory,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                isRemoteComic && remoteSourceFactory != null -> ComicViewer(
+                    file = effectiveFile,
+                    path = "",
+                    modifier = Modifier.fillMaxSize(),
+                    remoteSourceFactory = remoteSourceFactory,
+                    remoteFormat = when (effectiveDocumentKind) {
+                        DocumentKind.CBR ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.RAR
+                        DocumentKind.CBT ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.TAR
+                        DocumentKind.CB7 ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.SEVEN_ZIP
+                        else ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.ZIP
+                    }
+                )
+                else -> DownloadState(
+                    sizeBytes = current.sizeBytes,
+                    onDownload = { viewModel.download(file) }
+                )
+            }
 
             is PreviewContent.Unsupported -> EmptyState(
                 icon = Icons.Outlined.Description,
@@ -1549,7 +1800,7 @@ private fun HtmlTextBlocks(text: String, textScale: Float) {
                     }
                     Text(
                         text = block.text,
-                        style = style.copy(fontSize = style.fontSize * textScale)
+                        style = com.drdisagree.teledrive.desktop.documents.scaledTextStyle(style, textScale)
                     )
                 }
 

@@ -1,0 +1,214 @@
+package com.drdisagree.teledrive.desktop.archive
+
+import com.drdisagree.teledrive.core.media.BufferedMediaByteSource
+import com.drdisagree.teledrive.core.media.MediaByteSource
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.ClosedChannelException
+import java.nio.channels.SeekableByteChannel
+import kotlinx.coroutines.runBlocking
+import net.sf.sevenzipjbinding.IInStream
+import net.sf.sevenzipjbinding.SevenZipException
+
+/**
+ * Blocking ranged access over a [MediaByteSource] — the seam that lets
+ * the archive engines (SevenZipJBinding's seekable [IInStream], Commons
+ * Compress' [SeekableByteChannel]) read a Telegram archive the way the
+ * phone does: the header/index ranges first, an entry's own ranges when
+ * it is opened, never the whole file just to list it.
+ *
+ * Every read is served from a 256 KiB chunk cache, so the engines' many
+ * small header reads collapse into a handful of ranged fetches.
+ * [onBytesFetched] reports the true count of bytes pulled over the
+ * wire so far (cache hits do not count) — the honest progress number
+ * the browser shows while listing.
+ *
+ * Not thread-safe: one archive operation at a time, on an IO thread.
+ * The suspending source is bridged with [runBlocking]; the source's
+ * own reads already block until their range is buffered.
+ */
+class RangedByteSource(
+    source: MediaByteSource,
+    private val onBytesFetched: (Long) -> Unit = {}
+) : AutoCloseable {
+
+    /** True bytes fetched from the remote file so far (cache hits excluded). */
+    var bytesFetched: Long = 0L
+        private set
+
+    private val counting = object : MediaByteSource {
+        override suspend fun size(): Long = source.size()
+        override suspend fun read(position: Long, count: Int): ByteArray {
+            val chunk = source.read(position, count)
+            if (chunk.isNotEmpty()) {
+                bytesFetched += chunk.size
+                onBytesFetched(bytesFetched)
+            }
+            return chunk
+        }
+        override fun close() = source.close()
+    }
+
+    private val buffered = BufferedMediaByteSource(counting, CHUNK_BYTES)
+
+    private var cachedSize: Long = -1L
+
+    fun size(): Long {
+        if (cachedSize < 0L) {
+            cachedSize = runBlocking { buffered.size() }
+        }
+        return cachedSize
+    }
+
+    /**
+     * Reads up to [length] bytes at [position] into [target] at
+     * [offset]; returns the count read, 0 at end of file.
+     */
+    fun readAt(position: Long, target: ByteArray, offset: Int, length: Int): Int {
+        if (length <= 0) return 0
+        val total = size()
+        if (position < 0L || position >= total) return 0
+        val wanted = minOf(length.toLong(), total - position).toInt()
+        var read = 0
+        while (read < wanted) {
+            val chunk = try {
+                runBlocking { buffered.read(position + read, wanted - read) }
+            } catch (failure: Exception) {
+                throw IOException(
+                    "Could not fetch bytes at $position from the online archive",
+                    failure
+                )
+            }
+            if (chunk.isEmpty()) break
+            val take = minOf(chunk.size, wanted - read)
+            System.arraycopy(chunk, 0, target, offset + read, take)
+            read += take
+        }
+        return read
+    }
+
+    override fun close() {
+        runCatching { buffered.close() }
+    }
+
+    private companion object {
+        const val CHUNK_BYTES = 256 * 1024
+    }
+}
+
+/** SevenZipJBinding seekable stream over [RangedByteSource]. */
+class RangedMediaInStream(private val ranged: RangedByteSource) : IInStream {
+
+    private var position: Long = 0L
+
+    override fun seek(offset: Long, seekOrigin: Int): Long {
+        val target = when (seekOrigin) {
+            IInStream.SEEK_SET -> offset
+            IInStream.SEEK_CUR -> position + offset
+            IInStream.SEEK_END -> ranged.size() + offset
+            else -> throw SevenZipException("Bad seek origin: $seekOrigin")
+        }
+        position = target.coerceIn(0L, ranged.size())
+        return position
+    }
+
+    override fun read(data: ByteArray): Int {
+        val read = try {
+            ranged.readAt(position, data, 0, data.size)
+        } catch (failure: IOException) {
+            throw SevenZipException(failure)
+        }
+        position += read
+        return read
+    }
+
+    // The ranged source outlives one engine handle (listing, then
+    // entry opens); its owner closes it, not the stream.
+    override fun close() = Unit
+}
+
+/** Commons Compress seekable channel over [RangedByteSource]. */
+class RangedMediaByteChannel(
+    private val ranged: RangedByteSource
+) : SeekableByteChannel {
+
+    private var position: Long = 0L
+    private var open = true
+
+    override fun read(dst: ByteBuffer): Int {
+        if (!open) throw ClosedChannelException()
+        if (!dst.hasRemaining()) return 0
+        if (position >= ranged.size()) return -1
+        val scratch = ByteArray(dst.remaining())
+        val read = ranged.readAt(position, scratch, 0, scratch.size)
+        if (read <= 0) return -1
+        dst.put(scratch, 0, read)
+        position += read
+        return read
+    }
+
+    override fun write(src: ByteBuffer): Int =
+        throw IOException("The online archive is read-only")
+
+    override fun position(): Long = position
+
+    override fun position(newPosition: Long): SeekableByteChannel {
+        if (!open) throw ClosedChannelException()
+        require(newPosition >= 0L) { "Negative position" }
+        position = newPosition
+        return this
+    }
+
+    override fun size(): Long = ranged.size()
+
+    override fun truncate(size: Long): SeekableByteChannel =
+        throw IOException("The online archive is read-only")
+
+    override fun isOpen(): Boolean = open
+
+    override fun close() {
+        // See RangedMediaInStream.close: the owner closes the source.
+        open = false
+    }
+}
+
+/**
+ * Sequential stream over [RangedByteSource] for the stream formats
+ * (tar.gz/.xz/.bz2/.zst): reads walk forward, and [skip] is a seek, so
+ * skipping an entry's data in a plain tar never fetches it. A
+ * compressed tar still has to be decompressed from the start — that
+ * is the format's honest cost, reported through the fetched counter.
+ */
+class RangedMediaInputStream(
+    private val ranged: RangedByteSource
+) : InputStream() {
+
+    private var position: Long = 0L
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        val read = read(one, 0, 1)
+        return if (read <= 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(target: ByteArray, offset: Int, length: Int): Int {
+        if (length <= 0) return 0
+        val read = ranged.readAt(position, target, offset, length)
+        if (read <= 0) return -1
+        position += read
+        return read
+    }
+
+    override fun skip(count: Long): Long {
+        if (count <= 0L) return 0L
+        val skipped = minOf(count, (ranged.size() - position).coerceAtLeast(0L))
+        position += skipped
+        return skipped
+    }
+
+    override fun available(): Int =
+        minOf((ranged.size() - position).coerceAtLeast(0L), Int.MAX_VALUE.toLong()).toInt()
+
+    override fun close() = Unit
+}

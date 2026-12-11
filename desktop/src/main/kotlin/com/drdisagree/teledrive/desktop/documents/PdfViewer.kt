@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -97,8 +98,12 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -127,6 +132,7 @@ import com.drdisagree.teledrive.desktop.resources.pdf_annotated_uploading
 import com.drdisagree.teledrive.desktop.resources.pdf_clear_selection
 import com.drdisagree.teledrive.desktop.resources.pdf_close
 import com.drdisagree.teledrive.desktop.resources.pdf_copy
+import com.drdisagree.teledrive.desktop.resources.pdf_copied
 import com.drdisagree.teledrive.desktop.resources.pdf_favorites
 import com.drdisagree.teledrive.desktop.resources.pdf_find
 import com.drdisagree.teledrive.desktop.resources.pdf_find_hint
@@ -326,6 +332,7 @@ private fun PdfViewerContent(
     var autoscrollPos by remember(file.id) { mutableStateOf(Offset.Zero) }
 
     val textPages = remember(file.id) { mutableStateMapOf<Triple<Int, Int, Int>, PdfTextPage>() }
+    val horizontalScrollState = rememberScrollState()
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = initialState.page.coerceAtLeast(0),
         initialFirstVisibleItemScrollOffset = initialState.scrollOffsetPx.coerceAtLeast(0)
@@ -369,7 +376,21 @@ private fun PdfViewerContent(
     fun textKey(page: Int): Triple<Int, Int, Int> =
         Triple(page, rotationQuarter, scaleForPage(page).toBits())
 
-    fun currentTextPage(page: Int): PdfTextPage? = textPages[textKey(page)]
+    fun currentTextPage(page: Int): PdfTextPage? {
+        textPages[textKey(page)]?.let { return it }
+        // While the text layer for the new scale is still extracting,
+        // scale the previous one instead of dropping it: selection and
+        // find highlights stay glued to the glyphs at every zoom
+        // instead of flickering out or sitting at the old size.
+        val scale = scaleForPage(page)
+        val previous = textPages.entries
+            .filter { it.key.first == page && it.key.second == rotationQuarter }
+            .maxByOrNull { it.key.third }
+            ?: return null
+        val previousScale = Float.fromBits(previous.key.third)
+        if (previousScale <= 0f) return previous.value
+        return previous.value.scaled(scale / previousScale)
+    }
 
     fun ensureTextPage(page: Int) {
         val doc = document ?: return
@@ -538,8 +559,13 @@ private fun PdfViewerContent(
         if (continuous) {
             val anchorPage = listState.firstVisibleItemIndex
             val anchorOffset = listState.firstVisibleItemScrollOffset
+            val horizontal = horizontalScrollState.value
+            val cursorX = cursor?.x ?: (viewport.width / 2f)
             scope.launch {
                 listState.scrollToItem(anchorPage, (anchorOffset * ratio).toInt())
+                horizontalScrollState.scrollTo(
+                    ((horizontal + cursorX) * ratio - cursorX).toInt().coerceAtLeast(0)
+                )
             }
         }
     }
@@ -646,7 +672,12 @@ private fun PdfViewerContent(
         val range = selectionRange ?: return
         val textPage = currentTextPage(selectionPage) ?: return
         val text = PdfTextPage.reflow(textPage.textFor(range))
-        if (text.isNotEmpty()) clipboard.setText(AnnotatedString(text))
+        if (text.isNotEmpty()) {
+            clipboard.setText(AnnotatedString(text))
+            scope.launch {
+                snackbarHostState.showSnackbar(getString(DesktopRes.string.pdf_copied))
+            }
+        }
     }
 
     fun annotatedCopyName(): String =
@@ -1054,13 +1085,23 @@ private fun PdfViewerContent(
                         contentDescription = stringResource(DesktopRes.string.image_zoom_out)
                     )
                 }
-                Text(
-                    text = stringResource(
-                        DesktopRes.string.image_zoom_percent,
-                        (scaleForPage(currentPage) / dpiScale * 100).roundToInt()
-                    ),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                // The percent is also the actual-size button: click
+                // it for 100%, where a higher percent always means a
+                // bigger page.
+                TextButton(
+                    onClick = {
+                        fitMode = PdfFitMode.ACTUAL
+                        zoom = 1f
+                    }
+                ) {
+                    Text(
+                        text = stringResource(
+                            DesktopRes.string.image_zoom_percent,
+                            PdfGeometry.zoomPercent(scaleForPage(currentPage), dpiScale)
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.image_zoom_in),
                     onClick = { zoomStep(1.25f) }) {
@@ -1272,6 +1313,31 @@ private fun PdfViewerContent(
                 )
             }
 
+            // Updated-state holders for the pointer handlers below,
+            // whose pointerInput never restarts.
+            val currentZoomStep = rememberUpdatedState { factor: Float, cursor: Offset? ->
+                zoomStep(factor, cursor)
+            }
+            val currentContinuous = rememberUpdatedState(continuous)
+            val currentPanBy = rememberUpdatedState { dx: Float, dy: Float ->
+                if (continuous) {
+                    scope.launch {
+                        listState.scrollBy(-dy)
+                        horizontalScrollState.scrollBy(-dx)
+                    }
+                } else {
+                    val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+                    val displays = spread.map { displayFor(it) }
+                    val spreadWidth = displays.sumOf { it.second } +
+                        (spread.size - 1).coerceAtLeast(0) * 16
+                    val spreadHeight = displays.maxOfOrNull { it.third } ?: 0
+                    val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
+                    val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
+                    panX = (panX + dx).coerceIn(-maxPanX, maxPanX)
+                    panY = (panY + dy).coerceIn(-maxPanY, maxPanY)
+                }
+            }
+
             // ---- body: pages + optional side panel ----
             Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 Box(
@@ -1280,7 +1346,13 @@ private fun PdfViewerContent(
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .onSizeChanged { viewport = it }
-                        .pointerInput(continuous, spreadMode) {
+                        .pointerInput(Unit) {
+                            // Ctrl+wheel must work EVERY notch: the
+                            // handler reads the current zoom/pan through
+                            // updated-state holders instead of capturing
+                            // the values from when pointerInput was
+                            // first created (that made wheel zoom apply
+                            // once, then recompute from the same base).
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -1293,16 +1365,14 @@ private fun PdfViewerContent(
                                         } else {
                                             1f / 1.1f
                                         }
-                                        zoomStep(factor, change.position)
-                                    } else if (!continuous) {
+                                        currentZoomStep.value(factor, change.position)
+                                    } else if (!currentContinuous.value) {
                                         // Paged mode: the wheel pans the
-                                        // oversized page; consumed only when
-                                        // there is somewhere to pan to.
+                                        // oversized page.
                                         val dy = -change.scrollDelta.y * 60f
                                         if (dy != 0f) {
-                                            val old = panY
-                                            panY = (panY + dy)
-                                            if (panY != old) change.consume()
+                                            currentPanBy.value(0f, dy)
+                                            change.consume()
                                         }
                                     }
                                 }
@@ -1425,6 +1495,9 @@ private fun PdfViewerContent(
                                             onRectSelectionChange = { rect ->
                                                 rectPage = page
                                                 rectSelection = rect
+                                            },
+                                            onPanDelta = { dx, dy ->
+                                                currentPanBy.value(dx, dy)
                                             }
                                         )
                                     }
@@ -1443,7 +1516,7 @@ private fun PdfViewerContent(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(spreadIndex) {
+                                    .pointerInput(spreadIndex, maxPanX, maxPanY) {
                                         detectDragGestures { _, drag ->
                                             panX = (panX + drag.x).coerceIn(-maxPanX, maxPanX)
                                             panY = (panY + drag.y).coerceIn(-maxPanY, maxPanY)
@@ -1506,6 +1579,9 @@ private fun PdfViewerContent(
                                             onRectSelectionChange = { rect ->
                                                 rectPage = page
                                                 rectSelection = rect
+                                            },
+                                            onPanDelta = { dx, dy ->
+                                                currentPanBy.value(dx, dy)
                                             }
                                         )
                                     }
@@ -1773,11 +1849,15 @@ private fun flattenOutline(
 }
 
 /**
- * One page bitmap with its overlays. Renders go through [cache]; a pending
- * render shows a numbered placeholder and a failed render a plain message
- * with Retry — never a silent white box. The render coroutine is cancelled
- * when the page leaves composition or its key changes, and the cancellation
- * flag reaches the engine's progressive renderer.
+ * One page with its overlays. The page box is [requiredSize] at the
+ * true displayed size — a plain width/height modifier was clamped by
+ * the LazyColumn/viewport constraints, so zooming past fit-height
+ * squeezed the bitmap into the viewport box and the page SHRANK as
+ * the percent grew (the 725% field-test bug). At high zoom the page
+ * renders as visible tiles instead of one giant bitmap (which failed
+ * to a blank placeholder); tiles outside the window do not render.
+ * A pending render shows a numbered placeholder and a failed render
+ * a plain message with Retry — never a silent white box.
  */
 @Composable
 private fun PdfPage(
@@ -1799,87 +1879,41 @@ private fun PdfPage(
     onSelectionChange: (IntRange?) -> Unit,
     rectSelection: PdfRectF? = null,
     onRectSelectionChange: (PdfRectF?) -> Unit = {},
+    onPanDelta: (Float, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val densityObj = LocalDensity.current
-    val cacheKey = remember(
-        documentKey, pageIndex, pixelWidth, pixelHeight, rotationQuarter, showAnnotations
-    ) {
-        PdfCacheKey(
-            documentKey = documentKey,
-            pageIndex = pageIndex,
-            pixelWidth = pixelWidth,
-            pixelHeight = pixelHeight,
-            startX = 0,
-            startY = 0,
-            rotationQuarter = ((rotationQuarter % 4) + 4) % 4,
-            annotations = showAnnotations
-        )
-    }
-    var rendered by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
-    var failed by remember(cacheKey) { mutableStateOf(false) }
-    var retry by remember(cacheKey) { mutableIntStateOf(0) }
-
-    LaunchedEffect(cacheKey, retry) {
-        val cached = cache.get(cacheKey)
-        if (cached != null) {
-            rendered = cached
-            failed = false
-            return@LaunchedEffect
-        }
-        rendered = null
-        failed = false
-        val cancelled = AtomicBoolean(false)
-        val request = PdfRenderRequest(
-            pageIndex = pageIndex,
-            pixelWidth = pixelWidth,
-            pixelHeight = pixelHeight,
-            rotationQuarter = rotationQuarter,
-            renderAnnotations = showAnnotations
-        )
-        try {
-            val deferred = async(Dispatchers.Default) {
-                document.render(request) { cancelled.get() }
-            }
-            // A null result here is a genuine render failure. Cancellation
-            // (page left composition / key changed) surfaces as a
-            // CancellationException out of await instead, and the finally
-            // below flips the flag the engine's progressive renderer polls,
-            // so the abandoned native render stops promptly.
-            val result: PdfRenderedPage? = deferred.await()
-            if (result != null) {
-                cache.put(cacheKey, result)
-                rendered = result
-            } else {
-                failed = true
-            }
-        } finally {
-            cancelled.set(true)
-        }
-    }
     LaunchedEffect(pageIndex, rotationQuarter, scale) { onEnsureTextPage() }
-
-    val bitmap = remember(rendered) { rendered?.toImageBitmap() }
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     val hitColor = Color(0xFFFFEB3B).copy(alpha = 0.45f)
     val currentHitColor = Color(0xFFFF9800).copy(alpha = 0.6f)
+    val currentTextPage by rememberUpdatedState(textPage)
+    val currentOnSelection by rememberUpdatedState(onSelectionChange)
+    val currentOnRect by rememberUpdatedState(onRectSelectionChange)
+    val currentOnPan by rememberUpdatedState(onPanDelta)
 
     Box(
         modifier = modifier
-            .width(with(densityObj) { pixelWidth.toDp() })
-            .height(with(densityObj) { pixelHeight.toDp() })
+            .requiredSize(
+                with(densityObj) { pixelWidth.toDp() },
+                with(densityObj) { pixelHeight.toDp() }
+            )
             .background(Color.White)
-            .pointerInput(textPage, pageIndex) {
+            .pointerInput(pageIndex) {
                 // SumatraPDF selection discipline, glued to glyphs:
                 // plain drag = text-flow char by char; double-click =
                 // word; double-click-drag = word by word; Ctrl+drag =
                 // rectangle (also on scanned pages, copy-as-image);
-                // plain click clears. Initial pass claims the drag so
-                // page scroll never fights selection.
+                // right-drag pans; plain click clears. The handler is
+                // keyed on the page only and reads the text layer
+                // through updated state, so a zoom mid-drag cannot
+                // restart it and lose the anchor (selection flicker).
                 var anchorIndex: Int? = null
                 var anchorWord: IntRange? = null
                 var rectStart: Offset? = null
                 var pressPos: Offset? = null
+                var lastMovePos: Offset? = null
+                var panning = false
                 var lastPressMs = 0L
                 var lastPressPos: Offset? = null
                 var dragged = false
@@ -1890,7 +1924,16 @@ private fun PdfPage(
                         val change = event.changes.firstOrNull() ?: continue
                         when (event.type) {
                             PointerEventType.Press -> {
+                                if (event.buttons.isSecondaryPressed) {
+                                    panning = true
+                                    pressPos = change.position
+                                    lastMovePos = change.position
+                                    dragged = false
+                                    change.consume()
+                                    continue
+                                }
                                 if (!event.buttons.isPrimaryPressed) continue
+                                panning = false
                                 val now = System.currentTimeMillis()
                                 val prev = lastPressPos
                                 val isDouble = prev != null &&
@@ -1901,24 +1944,23 @@ private fun PdfPage(
                                 pressPos = change.position
                                 dragged = false
                                 wordMode = isDouble
+                                val page = currentTextPage
                                 if (event.keyboardModifiers.isCtrlPressed) {
                                     rectStart = change.position
                                     anchorIndex = null
                                     anchorWord = null
-                                } else if (textPage != null &&
-                                    textPage.chars.isNotEmpty()
-                                ) {
-                                    val index = textPage.charIndexAt(
+                                } else if (page != null && page.chars.isNotEmpty()) {
+                                    val index = page.charIndexAt(
                                         change.position.x, change.position.y
                                     )
                                     anchorIndex = index
                                     anchorWord = if (isDouble && index != null) {
-                                        textPage.wordRangeAt(index)
+                                        page.wordRangeAt(index)
                                     } else {
                                         null
                                     }
                                     if (isDouble) {
-                                        onSelectionChange(anchorWord)
+                                        currentOnSelection(anchorWord)
                                     }
                                 }
                                 change.consume()
@@ -1929,30 +1971,37 @@ private fun PdfPage(
                                 if ((change.position - start).getDistance() > 3f) {
                                     dragged = true
                                 }
+                                if (panning) {
+                                    val last = lastMovePos ?: change.position
+                                    val delta = change.position - last
+                                    lastMovePos = change.position
+                                    if (delta != Offset.Zero) {
+                                        currentOnPan(delta.x, delta.y)
+                                    }
+                                    change.consume()
+                                    continue
+                                }
                                 if (!dragged) continue
                                 val rectAnchor = rectStart
+                                val page = currentTextPage
                                 if (rectAnchor != null) {
-                                    onRectSelectionChange(
+                                    currentOnRect(
                                         PdfViewerMath.dragRect(
                                             rectAnchor.x, rectAnchor.y,
                                             change.position.x, change.position.y
                                         )
                                     )
-                                } else if (textPage != null &&
-                                    textPage.chars.isNotEmpty()
-                                ) {
-                                    val focus = textPage.charIndexAt(
+                                } else if (page != null && page.chars.isNotEmpty()) {
+                                    val focus = page.charIndexAt(
                                         change.position.x, change.position.y
                                     )
                                     if (focus != null) {
-                                        onSelectionChange(
+                                        currentOnSelection(
                                             if (wordMode && anchorWord != null) {
-                                                textPage.wordFlowRange(
-                                                    anchorWord!!, focus
-                                                )
+                                                page.wordFlowRange(anchorWord!!, focus)
                                             } else {
                                                 anchorIndex?.let { anchor ->
-                                                    textPage.flowRange(anchor, focus)
+                                                    page.flowRange(anchor, focus)
                                                 }
                                             }
                                         )
@@ -1961,11 +2010,13 @@ private fun PdfPage(
                                 change.consume()
                             }
                             PointerEventType.Release -> {
-                                if (!dragged && !wordMode && rectStart == null) {
-                                    onSelectionChange(null)
-                                    onRectSelectionChange(null)
+                                if (!panning && !dragged && !wordMode && rectStart == null) {
+                                    currentOnSelection(null)
+                                    currentOnRect(null)
                                 }
                                 pressPos = null
+                                lastMovePos = null
+                                panning = false
                                 rectStart = null
                                 anchorIndex = null
                                 // Keep anchorWord until next press so a
@@ -1978,39 +2029,38 @@ private fun PdfPage(
                 }
             }
     ) {
-        when {
-            bitmap != null -> Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                colorFilter = if (invertColours) INVERT_FILTER else null
+        if (PdfGeometry.needsTiles(pixelWidth, pixelHeight)) {
+            PdfGeometry.tilesFor(pixelWidth, pixelHeight).forEach { tile ->
+                PdfPageTile(
+                    document = document,
+                    cache = cache,
+                    documentKey = documentKey,
+                    pageIndex = pageIndex,
+                    tile = tile,
+                    displayWidth = pixelWidth,
+                    displayHeight = pixelHeight,
+                    rotationQuarter = rotationQuarter,
+                    showAnnotations = showAnnotations,
+                    invertColours = invertColours,
+                    modifier = Modifier.offset {
+                        IntOffset(tile.x, tile.y)
+                    }
+                )
+            }
+        } else {
+            PdfPageTile(
+                document = document,
+                cache = cache,
+                documentKey = documentKey,
+                pageIndex = pageIndex,
+                tile = PdfGeometry.PdfTile(0, 0, pixelWidth, pixelHeight),
+                displayWidth = pixelWidth,
+                displayHeight = pixelHeight,
+                rotationQuarter = rotationQuarter,
+                showAnnotations = showAnnotations,
+                invertColours = invertColours,
+                modifier = Modifier.fillMaxSize()
             )
-
-            failed -> Column(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = stringResource(DesktopRes.string.pdf_page_render_failed, pageIndex + 1),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                TextButton(onClick = { retry++ }) {
-                    Text(stringResource(DesktopRes.string.pdf_retry))
-                }
-            }
-
-            else -> Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(DesktopRes.string.pdf_page_label, pageIndex + 1),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Gray
-                )
-            }
         }
         if (highlightRects.isNotEmpty() || currentHighlightRects.isNotEmpty() ||
             selectionRects.isNotEmpty() || rectSelection != null
@@ -2045,6 +2095,143 @@ private fun PdfPage(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * One rendered tile of a page (the whole page when it fits the caps).
+ * Tiles render only while they intersect the window, so a 725% page
+ * costs the visible screenful, not a 180 MB bitmap.
+ */
+@Composable
+private fun PdfPageTile(
+    document: PdfiumDocument,
+    cache: PdfRenderCache,
+    documentKey: String,
+    pageIndex: Int,
+    tile: PdfGeometry.PdfTile,
+    displayWidth: Int,
+    displayHeight: Int,
+    rotationQuarter: Int,
+    showAnnotations: Boolean,
+    invertColours: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val densityObj = LocalDensity.current
+    val windowSize = LocalWindowInfo.current.containerSize
+    var visible by remember(tile, displayWidth, displayHeight) {
+        mutableStateOf(false)
+    }
+    val cacheKey = remember(
+        documentKey, pageIndex, tile, displayWidth, displayHeight,
+        rotationQuarter, showAnnotations
+    ) {
+        PdfCacheKey(
+            // Display size in the key: a 1024px tile at (0,0) is a
+            // different bitmap at every zoom.
+            documentKey = "$documentKey|${displayWidth}x$displayHeight",
+            pageIndex = pageIndex,
+            pixelWidth = tile.w,
+            pixelHeight = tile.h,
+            startX = -tile.x,
+            startY = -tile.y,
+            rotationQuarter = ((rotationQuarter % 4) + 4) % 4,
+            annotations = showAnnotations
+        )
+    }
+    var rendered by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
+    var failed by remember(cacheKey) { mutableStateOf(false) }
+    var retry by remember(cacheKey) { mutableIntStateOf(0) }
+    val wholePage = tile.x == 0 && tile.y == 0 &&
+        tile.w == displayWidth && tile.h == displayHeight
+
+    LaunchedEffect(cacheKey, retry, visible, wholePage) {
+        if (!wholePage && !visible) return@LaunchedEffect
+        val cached = cache.get(cacheKey)
+        if (cached != null) {
+            rendered = cached
+            failed = false
+            return@LaunchedEffect
+        }
+        rendered = null
+        failed = false
+        val cancelled = AtomicBoolean(false)
+        val request = PdfRenderRequest(
+            pageIndex = pageIndex,
+            pixelWidth = tile.w,
+            pixelHeight = tile.h,
+            startX = -tile.x,
+            startY = -tile.y,
+            displayWidth = displayWidth,
+            displayHeight = displayHeight,
+            rotationQuarter = rotationQuarter,
+            renderAnnotations = showAnnotations
+        )
+        try {
+            val deferred = async(Dispatchers.Default) {
+                document.render(request) { cancelled.get() }
+            }
+            val result: PdfRenderedPage? = deferred.await()
+            if (result != null) {
+                cache.put(cacheKey, result)
+                rendered = result
+            } else {
+                failed = true
+            }
+        } finally {
+            cancelled.set(true)
+        }
+    }
+
+    val bitmap = remember(rendered) { rendered?.toImageBitmap() }
+    Box(
+        modifier = modifier
+            .requiredSize(
+                with(densityObj) { tile.w.toDp() },
+                with(densityObj) { tile.h.toDp() }
+            )
+            .onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInWindow()
+                visible = bounds.right > 0f && bounds.bottom > 0f &&
+                    bounds.left < windowSize.width &&
+                    bounds.top < windowSize.height
+            }
+    ) {
+        when {
+            bitmap != null -> Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                colorFilter = if (invertColours) INVERT_FILTER else null
+            )
+            failed && wholePage -> Column(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = stringResource(
+                        DesktopRes.string.pdf_page_render_failed, pageIndex + 1
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { retry++ }) {
+                    Text(stringResource(DesktopRes.string.pdf_retry))
+                }
+            }
+            wholePage -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(DesktopRes.string.pdf_page_label, pageIndex + 1),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+            }
+            else -> Box(modifier = Modifier.fillMaxSize().background(Color.White))
         }
     }
 }

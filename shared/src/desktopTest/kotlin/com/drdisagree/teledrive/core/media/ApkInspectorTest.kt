@@ -33,6 +33,10 @@ class ApkInspectorTest {
         assertEquals(42L, info.versionCode)
         assertEquals(24, info.minSdk)
         assertEquals(34, info.targetSdk)
+        assertEquals(
+            listOf("android.permission.INTERNET", "android.permission.CAMERA"),
+            info.permissions
+        )
         assertEquals("res/ab.png", info.adaptiveForegroundPath)
         assertEquals("res/cd.png", info.adaptiveBackgroundPath)
         assertTrue(info.hasAdaptiveIcon)
@@ -43,6 +47,27 @@ class ApkInspectorTest {
         val image = ImageIO.read(icon!!.inputStream())
         assertNotNull(image)
         assertTrue(image.width >= 432)
+    }
+
+    @Test
+    fun `entry provider inspection needs only manifest and resources`() {
+        // The ranged online path: only these entries are fetched from
+        // a several-hundred-MB APK.
+        val apk = syntheticApk()
+        val fetched = mutableListOf<String>()
+        val info = java.util.zip.ZipFile(apk).use { zip ->
+            ApkInspector.inspectEntries { name ->
+                fetched += name
+                zip.getEntry(name)?.let { entry ->
+                    zip.getInputStream(entry).use { it.readBytes() }
+                }
+            }
+        }
+        assertNotNull(info)
+        assertEquals("com.example.app", info!!.packageName)
+        assertEquals(2, info.permissions.size)
+        assertTrue(fetched.all { it == "AndroidManifest.xml" || it == "resources.arsc" ||
+            it.endsWith(".xml") })
     }
 
     @Test
@@ -100,7 +125,9 @@ class ApkInspectorTest {
         val strings = listOf(
             "manifest", "package", "com.example.app", "versionCode", "versionName", "1.2",
             "uses-sdk", "minSdkVersion", "targetSdkVersion",
-            "application", "label", "My App", "icon"
+            "application", "label", "My App", "icon",
+            "uses-permission", "name",
+            "android.permission.INTERNET", "android.permission.CAMERA"
         )
         return axml(
             strings,
@@ -113,6 +140,20 @@ class ApkInspectorTest {
                 "uses-sdk" to listOf(
                     Attr("minSdkVersion", TYPE_INT, 24),
                     Attr("targetSdkVersion", TYPE_INT, 34)
+                ),
+                "uses-permission" to listOf(
+                    Attr(
+                        "name", TYPE_STRING,
+                        strings.indexOf("android.permission.INTERNET"),
+                        "android.permission.INTERNET"
+                    )
+                ),
+                "uses-permission" to listOf(
+                    Attr(
+                        "name", TYPE_STRING,
+                        strings.indexOf("android.permission.CAMERA"),
+                        "android.permission.CAMERA"
+                    )
                 ),
                 "application" to listOf(
                     Attr("label", TYPE_STRING, strings.indexOf("My App"), "My App"),

@@ -76,6 +76,12 @@
     <string name="archive_open_with_default">Open with the default app</string>
     <string name="archive_try_again">Try again</string>
     <string name="archive_back_to_archive">Back to %1$s</string>
+    <string name="archive_back_one_level">Back one level</string>
+    <string name="archive_previous_entry">Previous entry</string>
+    <string name="archive_next_entry">Next entry</string>
+    <string name="archive_first_entry">First entry</string>
+    <string name="archive_last_entry">Last entry</string>
+    <string name="archive_entry_position">Entry %1$d of %2$d</string>
     <string name="archive_extracting_entry">Preparing %1$s…</string>
     <string name="archive_job_extracting">Extracting %1$s</string>
     <string name="archive_job_done">Extracted %1$s</string>
@@ -178,6 +184,7 @@
     <string name="pdf_fit_height">Fit height</string>
     <string name="pdf_fit_actual">Actual size</string>
     <string name="pdf_fit_custom">Custom</string>
+    <string name="pdf_copied">Copied</string>
     <string name="pdf_copy">Copy</string>
     <string name="pdf_highlight">Highlight</string>
     <string name="pdf_underline">Underline</string>

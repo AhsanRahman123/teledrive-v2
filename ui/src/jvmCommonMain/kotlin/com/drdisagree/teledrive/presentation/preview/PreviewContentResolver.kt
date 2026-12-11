@@ -199,7 +199,9 @@ class PreviewContentResolver(
                 versionName = info?.versionName,
                 versionCode = info?.versionCode,
                 minSdk = info?.minSdk,
-                targetSdk = info?.targetSdk
+                targetSdk = info?.targetSdk,
+                permissions = info?.permissions.orEmpty(),
+                sizeBytes = file.length()
             )
         } else {
             PreviewContent.Unsupported(Res.string.preview_no_preview_for_type)
