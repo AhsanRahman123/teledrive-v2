@@ -65,7 +65,6 @@ import com.drdisagree.teledrive.resources.common_pause
 import com.drdisagree.teledrive.resources.common_refresh
 import com.drdisagree.teledrive.resources.common_resume
 import com.drdisagree.teledrive.resources.common_retry
-import com.drdisagree.teledrive.resources.settings_tools_entry_count
 import com.drdisagree.teledrive.resources.settings_tools_folders
 import com.drdisagree.teledrive.resources.settings_tools_load_more
 import com.drdisagree.teledrive.resources.settings_tools_queue_attempts
@@ -119,7 +118,6 @@ import com.drdisagree.teledrive.resources.settings_tools_thumb_policy
 import com.drdisagree.teledrive.resources.settings_tools_thumb_policy_automatic
 import com.drdisagree.teledrive.resources.settings_tools_thumb_policy_inherit
 import com.drdisagree.teledrive.resources.settings_tools_thumb_policy_manual
-import com.drdisagree.teledrive.resources.settings_tools_thumb_queued_result
 import com.drdisagree.teledrive.resources.settings_tools_thumb_remove_selected_message
 import com.drdisagree.teledrive.resources.settings_tools_thumb_remove_selected_title
 import com.drdisagree.teledrive.resources.settings_tools_thumb_remove_unlinked
@@ -130,7 +128,10 @@ import com.drdisagree.teledrive.resources.settings_tools_thumb_unfiled
 import com.drdisagree.teledrive.resources.settings_tools_thumb_unlinked
 import com.drdisagree.teledrive.resources.settings_tools_thumb_view_queue
 import com.drdisagree.teledrive.resources.settings_tools_up
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.core.media.ThumbnailQueueProgress
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -206,7 +207,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedFolders by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
-    var queuedResult by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var queuedResult by remember { mutableStateOf<String?>(null) }
     var currentFolderPolicy by remember { mutableStateOf(ThumbnailPolicy.INHERIT) }
     var confirmRemoveSelected by remember { mutableStateOf(false) }
     var confirmClearFolder by remember { mutableStateOf(false) }
@@ -260,8 +261,36 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
 
     LaunchedEffect(folderId, query, cacheFilter, sort, folderSort, pageLimit) { reload() }
 
-    fun reportQueued(newly: Int, already: Int) {
-        queuedResult = newly to already
+    // B7: folder rows obey the chips/sort on screen, not just in
+    // the repository call — Generated hides folders with nothing
+    // generated, Most generated really reorders them.
+    val visibleFolders = remember(folders, cacheFilter, folderSort) {
+        thumbnailFoldersVisible(folders, cacheFilter, folderSort)
+    }
+    // B5: band over a folder row selects its tree, like its checkbox.
+    var folderTreeIds by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    LaunchedEffect(visibleFolders, cacheFilter, query) {
+        folderTreeIds = visibleFolders.associate { folder ->
+            folder.id to repository.thumbnailFileIdsInFolderTree(
+                folder.id, cacheFilter, query
+            ).toSet()
+        }
+    }
+
+    // B8: the result says where the numbers went — added, already
+    // queued, already had one, and how many the queue holds now.
+    // Finished jobs leave the queue, so that last number dropping
+    // below what was added means generation is working, not lost.
+    suspend fun reportQueued(result: com.drdisagree.teledrive.domain.repository.ThumbnailEnqueueResult) {
+        queuedResult = "Added " + result.newlyQueued + " to the queue · " +
+            result.alreadyQueued + " already queued · " +
+            result.alreadyGenerated + " already had a thumbnail" +
+            if (result.duplicatesSkipped > 0) {
+                " · " + result.duplicatesSkipped + " duplicates counted once"
+            } else {
+                ""
+            } + ". Queue now holds " + repository.thumbnailQueueCount() +
+            " — finished ones leave as they generate."
     }
 
     if (confirmRemoveSelected) {
@@ -361,12 +390,8 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     } else {
                         null
                     },
-                    queuedResult?.let { (newly, already) ->
-                        stringResource(
-                            Res.string.settings_tools_thumb_queued_result, newly, already
-                        )
-                    },
-                    folders.size.toString() + " folders · " + files.size + " files shown"
+                    queuedResult,
+                    visibleFolders.size.toString() + " of " + folders.size + " folders · " + files.size + " files shown"
                 ).joinToString(" · ")
             )
         }
@@ -445,14 +470,14 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
             OutlinedButton(onClick = {
                 scope.launch {
                     val result = repository.generateAllThumbnails()
-                    reportQueued(result.newlyQueued, result.alreadyQueued)
+                    reportQueued(result)
                     reload()
                 }
             }) { Text(stringResource(Res.string.settings_tools_thumb_generate_all)) }
             OutlinedButton(onClick = {
                 scope.launch {
                     val result = repository.generateFolderThumbnails(folderId)
-                    reportQueued(result.newlyQueued, result.alreadyQueued)
+                    reportQueued(result)
                     reload()
                 }
             }) { Text(stringResource(Res.string.settings_tools_thumb_generate_folder)) }
@@ -485,7 +510,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 OutlinedButton(onClick = {
                     scope.launch {
                         val result = repository.generateThumbnails(selected.toList())
-                        reportQueued(result.newlyQueued, result.alreadyQueued)
+                        reportQueued(result)
                         reload()
                     }
                 }) { Text(stringResource(Res.string.settings_tools_thumb_generate)) }
@@ -499,7 +524,8 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     Text(stringResource(Res.string.settings_tools_thumb_delete_selected))
                 }
                 TextButton(onClick = {
-                    val all = files.map { it.fileId }.toSet()
+                    val all = files.map { it.fileId }.toSet() +
+                        folderTreeIds.values.flatten()
                     selected = invertSelection(selected.intersect(all), all)
                 }) {
                     Text(stringResource(Res.string.files_invert_selection))
@@ -526,7 +552,8 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
         if (loading && files.isEmpty() && folders.isEmpty()) {
             ToolLoading()
         } else {
-            val fileStart = (if (folders.isNotEmpty()) 1 + folders.size else 0) +
+            val fileStart = (if (visibleFolders.isNotEmpty()) 1 + visibleFolders.size else 0) +
+                (if (visibleFolders.isEmpty() && folders.isNotEmpty()) 1 else 0) +
                 if (files.isEmpty()) 1 else 0
             val listState = rememberLazyListState()
             val listSelection = rememberListSelection(
@@ -534,9 +561,18 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 selected = selected,
                 onChange = { selected = it },
                 idAt = { index -> files.getOrNull(index - fileStart)?.fileId },
-                allIds = { files.map { it.fileId }.toSet() },
+                allIds = {
+                    files.map { it.fileId }.toSet() + folderTreeIds.values.flatten()
+                },
                 bandItemAt = { index ->
-                    folders.isNotEmpty() && index in 1..folders.size
+                    visibleFolders.isNotEmpty() && index in 1..visibleFolders.size
+                },
+                idsAt = { index ->
+                    visibleFolders.getOrNull(index - 1)
+                        ?.let { folderTreeIds[it.id].orEmpty() }
+                        ?: files.getOrNull(index - fileStart)
+                            ?.let { setOf(it.fileId) }
+                        ?: emptySet()
                 }
             )
             val keyboard = rememberKeyboardCollection(listState) {
@@ -552,11 +588,11 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     )
                     .then(listSelection.bandModifier)
             ) {
-                if (folders.isNotEmpty()) {
+                if (visibleFolders.isNotEmpty()) {
                     item {
                         SettingsSectionTitle(stringResource(Res.string.settings_tools_folders))
                     }
-                    items(folders, key = { "folder-" + it.id }) { folder ->
+                    items(visibleFolders, key = { "folder-" + it.id }) { folder ->
                         fun toggleFolderTree() {
                             val checked = folder.id !in selectedFolders
                             scope.launch {
@@ -586,7 +622,10 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                             // Folder rows are selectable (#26): checking one
                             // selects every matching file in its tree.
                             Checkbox(
-                                checked = folder.id in selectedFolders,
+                                checked = folder.id in selectedFolders ||
+                                    folderTreeIds[folder.id]
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?.let { selected.containsAll(it) } == true,
                                 onCheckedChange = { toggleFolderTree() }
                             )
                             Icon(
@@ -617,12 +656,17 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                Formatters.bytes(folder.totalBytes),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            ToolSizeText(folder.totalBytes, label = "Thumbnails")
                         }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+                if (visibleFolders.isEmpty() && folders.isNotEmpty()) {
+                    item {
+                        ToolEmpty(
+                            "No folders match this filter — " +
+                                "pick All to see every folder."
+                        )
                     }
                 }
                 if (files.isEmpty()) {
@@ -694,17 +738,14 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                                     val result = repository.generateThumbnails(
                                         listOf(file.fileId)
                                     )
-                                    reportQueued(result.newlyQueued, result.alreadyQueued)
+                                    reportQueued(result)
                                     reload()
                                 }
                             }) {
                                 Text(stringResource(Res.string.settings_tools_thumb_generate))
                             }
                         }
-                        Text(
-                            Formatters.bytes(file.fileSizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(file.fileSizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
@@ -740,6 +781,8 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
     var total by remember { mutableStateOf(0) }
     var pausedAll by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf("OLDEST_FIRST") }
+    var query by remember { mutableStateOf("") }
+    var stateFilter by remember { mutableStateOf("ALL") }
     var pageLimit by remember { mutableStateOf(TOOL_PAGE_SIZE) }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loading by remember { mutableStateOf(true) }
@@ -761,6 +804,42 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
 
     LaunchedEffect(sort, pageLimit) { reload() }
 
+    // B8: the queue screen used to load once and sit static while
+    // generation ran behind it. It now re-reads every second, so
+    // rows leave as they finish and the counts move.
+    LaunchedEffect(sort, pageLimit) {
+        while (true) {
+            delay(1_000)
+            reload()
+        }
+    }
+    val progress by ThumbnailQueueProgress.state.collectAsStateWithLifecycle()
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    // Wholeness: the queue gets the same search + filter every
+    // other manager has. They act on the loaded rows; the header
+    // says how many are shown out of the true queue total.
+    val visibleQueueItems = remember(queueItems, query, stateFilter, progress.currentFileId) {
+        queueItems.filter { item ->
+            (query.isBlank() ||
+                item.name.contains(query, ignoreCase = true) ||
+                item.folderPath.contains(query, ignoreCase = true)) &&
+                when (stateFilter) {
+                    "FAILED" -> item.isFailed
+                    "PAUSED" -> item.isPaused
+                    "WAITING" -> !item.isFailed && !item.isPaused &&
+                        item.fileId != progress.currentFileId
+                    else -> true
+                }
+        }
+    }
+
     if (confirmCancelAll) {
         ConfirmDialog(
             title = stringResource(Res.string.settings_tools_queue_cancel_all_title),
@@ -781,20 +860,71 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
 
     Column(modifier = Modifier.fillMaxSize()) {
         SettingsSectionTitle(stringResource(Res.string.settings_tools_queue_title))
+        // Live truth (B8): what is generating now, how many finished
+        // this session, how many are left, and the measured rate.
+        // The old bar showed page-size/total and never moved.
+        val currentItem = queueItems.firstOrNull { it.fileId == progress.currentFileId }
+        val failedCount = queueItems.count { it.isFailed }
+        val pausedCount = queueItems.count { it.isPaused }
         ToolSummaryLine(
-            stringResource(Res.string.settings_tools_entry_count, total) +
-                if (pausedAll) {
-                    " · " + stringResource(Res.string.settings_tools_queue_paused_all)
+            listOfNotNull(
+                total.toString() + " left in queue",
+                if (progress.sessionDone > 0 || progress.sessionFailed > 0) {
+                    progress.sessionDone.toString() + " done this session" +
+                        if (progress.sessionFailed > 0) {
+                            " · " + progress.sessionFailed + " failed"
+                        } else {
+                            ""
+                        }
                 } else {
-                    ""
-                }
+                    null
+                },
+                when {
+                    pausedAll -> "Queue is paused — Resume to continue"
+                    progress.currentFileId != null ->
+                        "Generating now: " + (currentItem?.name ?: "one file")
+                    total > 0 -> "Waiting to generate"
+                    else -> "Nothing queued"
+                },
+                progress.perMinute(nowMs)?.let { rate ->
+                    "about " + rate.toInt().coerceAtLeast(1) + " per minute"
+                },
+                if (failedCount > 0) failedCount.toString() + " failed (shown)" else null,
+                if (pausedCount > 0) pausedCount.toString() + " paused (shown)" else null,
+                queueItems.size.toString() + " shown"
+            ).joinToString(" · ")
         )
-        if (total > 0) {
+        val sessionTotal = progress.sessionDone + progress.sessionFailed + total
+        if (sessionTotal > 0 && (progress.sessionDone > 0 || progress.running)) {
             LinearProgressIndicator(
-                progress = (queueItems.size.toFloat() / total).coerceIn(0f, 1f),
+                progress = {
+                    ((progress.sessionDone + progress.sessionFailed).toFloat() /
+                        sessionTotal).coerceIn(0f, 1f)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
+        ToolSearchField(query, { query = it }, "Search queue by name or folder")
+        ToolActionRow {
+            listOf(
+                "ALL" to "All",
+                "WAITING" to "Waiting",
+                "FAILED" to "Failed",
+                "PAUSED" to "Paused"
+            ).forEach { (value, label) ->
+                FilterChip(
+                    selected = stateFilter == value,
+                    onClick = { stateFilter = value },
+                    label = { Text(label) }
+                )
+            }
+            Text(
+                visibleQueueItems.size.toString() + " of " + queueItems.size +
+                    " loaded rows match",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         ToolActionRow {
@@ -858,7 +988,11 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
         ToolActionRow {
             if (selected.isNotEmpty()) {
                 Text(
-                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    stringResource(Res.string.settings_tools_selected_count, selected.size) +
+                        " · " + Formatters.bytes(
+                            queueItems.filter { it.fileId in selected }
+                                .sumOf { it.fileSizeBytes }
+                        ) + " of source files shown",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedButton(onClick = {
@@ -887,7 +1021,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     }
                 }) { Text(stringResource(Res.string.settings_tools_queue_cancel_selected)) }
                 TextButton(onClick = {
-                    val all = queueItems.map { it.fileId }.toSet()
+                    val all = visibleQueueItems.map { it.fileId }.toSet()
                     selected = invertSelection(selected.intersect(all), all)
                 }) {
                     Text(stringResource(Res.string.files_invert_selection))
@@ -897,7 +1031,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 }
             } else {
                 OutlinedButton(onClick = {
-                    selected = selected + queueItems.map { it.fileId }
+                    selected = selected + visibleQueueItems.map { it.fileId }
                 }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
                 OutlinedButton(onClick = {
                     scope.launch {
@@ -908,16 +1042,22 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
         }
         if (loading && queueItems.isEmpty()) {
             ToolLoading()
-        } else if (queueItems.isEmpty()) {
-            ToolEmpty(stringResource(Res.string.settings_tools_queue_empty))
+        } else if (visibleQueueItems.isEmpty()) {
+            ToolEmpty(
+                if (queueItems.isEmpty()) {
+                    stringResource(Res.string.settings_tools_queue_empty)
+                } else {
+                    "No queued rows match — clear the search or pick All."
+                }
+            )
         } else {
             val listState = rememberLazyListState()
             val listSelection = rememberListSelection(
                 listState = listState,
                 selected = selected,
                 onChange = { selected = it },
-                idAt = { index -> queueItems.getOrNull(index)?.fileId },
-                allIds = { queueItems.map { it.fileId }.toSet() }
+                idAt = { index -> visibleQueueItems.getOrNull(index)?.fileId },
+                allIds = { visibleQueueItems.map { it.fileId }.toSet() }
             )
             val keyboard = rememberKeyboardCollection(listState)
             LazyColumn(
@@ -925,12 +1065,12 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize()
                     .keyboardCollection(
                         keyboard,
-                        queueItems.size + 2,
+                        visibleQueueItems.size + 2,
                         listSelection.shortcuts()
                     )
                     .then(listSelection.bandModifier)
             ) {
-                itemsIndexed(queueItems, key = { _, item -> item.fileId }) { index, item ->
+                itemsIndexed(visibleQueueItems, key = { _, item -> item.fileId }) { index, item ->
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, index)
@@ -965,6 +1105,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                             )
                             Text(
                                 listOf(
+                                    queueRowState(item, progress.currentFileId, nowMs),
                                     item.folderPath,
                                     stringResource(
                                         Res.string.settings_tools_queue_attempts,
@@ -1006,10 +1147,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                                 }
                             }) { Text(stringResource(Res.string.common_pause)) }
                         }
-                        Text(
-                            Formatters.bytes(item.fileSizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(item.fileSizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }

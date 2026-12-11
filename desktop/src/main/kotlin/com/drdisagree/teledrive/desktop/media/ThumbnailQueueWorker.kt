@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media
 
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.media.ThumbnailQueueProgress
 import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.data.local.dao.ThumbnailJobDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailPolicyDao
@@ -49,11 +50,23 @@ class ThumbnailQueueWorker(
      * Zero when the queue is globally paused or nothing is ready.
      */
     suspend fun drainOnce(now: Long = System.currentTimeMillis()): Int {
-        if (thumbnailPolicyDao.isQueuePaused()) return 0
+        if (thumbnailPolicyDao.isQueuePaused()) {
+            ThumbnailQueueProgress.idle()
+            return 0
+        }
         val jobs = thumbnailJobDao.nextReady(BATCH_SIZE, now, MAX_ATTEMPTS)
+        if (jobs.isEmpty()) {
+            ThumbnailQueueProgress.idle()
+            return 0
+        }
         for (job in jobs) {
             // A pause pressed mid-batch stops the rest of the batch.
-            if (thumbnailPolicyDao.isQueuePaused()) break
+            if (thumbnailPolicyDao.isQueuePaused()) {
+                ThumbnailQueueProgress.idle()
+                break
+            }
+            // B8: say what is generating, live, and count outcomes.
+            ThumbnailQueueProgress.begin(job.fileId, System.currentTimeMillis())
             val bytes = runCatching { thumbnailStore.thumbnailBytes(job.fileId) }
                 .onFailure {
                     SafeLog.w(TAG, "thumbnail generation failed for ${job.fileId}", it)
@@ -61,11 +74,13 @@ class ThumbnailQueueWorker(
                 .getOrNull()
             if (bytes != null) {
                 thumbnailJobDao.delete(job.fileId)
+                ThumbnailQueueProgress.succeeded(System.currentTimeMillis())
             } else {
                 thumbnailJobDao.recordAttempt(
                     job.fileId,
                     retryAt = now + retryDelayMs(job.attempts)
                 )
+                ThumbnailQueueProgress.failed(System.currentTimeMillis())
             }
         }
         return jobs.size

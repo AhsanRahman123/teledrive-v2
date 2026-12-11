@@ -129,7 +129,8 @@ class DesktopThumbnailStore(
             // validated online cover instead of the placeholder
             // everywhere (field-test #19); either result is cached by
             // the save() below like every other thumbnail.
-            telegram ?: frameFromRemote(entity)?.let { toJpeg(it) }
+            telegram ?: remoteImageThumbnail(entity)?.let { toJpeg(it) }
+                ?: frameFromRemote(entity)?.let { toJpeg(it) }
                 ?: if (MimeTypes.isAudio(entity.mimeType)) {
                     withContext(Dispatchers.IO) {
                         CoverArtLookup.fetch(TrackMetadata.fromFileName(entity.name))
@@ -170,6 +171,46 @@ class DesktopThumbnailStore(
             val frame = frameFromParts(entity, parts, encrypted) ?: return@withPermit
             save(fileId, toJpeg(frame))
         }
+    }
+
+    /**
+     * A document-uploaded image often has no Telegram thumbnail at
+     * all, so the tile stayed grey forever (B12). Fetch the image
+     * itself (bounded size, failure cooldown) and shrink it here;
+     * the result is cached by save() like every other thumbnail.
+     * Encrypted images keep the icon/telegram path — their bytes
+     * are sealed and this shortcut must not guess at them.
+     */
+    private suspend fun remoteImageThumbnail(entity: FileEntity): BufferedImage? {
+        if (!MimeTypes.isImage(entity.mimeType) || entity.isEncrypted) return null
+        if (entity.sizeBytes <= 0 || entity.sizeBytes > REMOTE_IMAGE_LIMIT_BYTES) {
+            return null
+        }
+        val remoteFileId = entity.remoteFileId ?: return null
+        val cooldownKey = "img:" + entity.id
+        val lastFailure = failedFrameAt[cooldownKey]
+        if (lastFailure != null &&
+            System.currentTimeMillis() - lastFailure < FRAME_RETRY_COOLDOWN_MS
+        ) {
+            return null
+        }
+        var readyPath: String? = null
+        runCatching {
+            telegramClient.downloadDocument(remoteFileId).collect { event ->
+                if (event is TelegramDownloadEvent.Completed) {
+                    readyPath = event.localPath
+                }
+            }
+        }
+        val image = readyPath?.let { path ->
+            File(path).takeIf { it.exists() }?.let(::decodeImageThumbnail)
+        }
+        if (image == null) {
+            failedFrameAt[cooldownKey] = System.currentTimeMillis()
+        } else {
+            failedFrameAt.remove(cooldownKey)
+        }
+        return image
     }
 
     private suspend fun frameFromRemote(entity: FileEntity): BufferedImage? {
@@ -303,9 +344,34 @@ class DesktopThumbnailStore(
         return runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
     }
 
+    /**
+     * A24: decode subsampled. ImageIO.read materialised the whole
+     * photo (a 8000x6000 shot is ~192 MB of bitmap) only to shrink
+     * it to 512px; the reader now skips pixels during decode so the
+     * full bitmap never exists.
+     */
     private fun decodeImageThumbnail(file: File): BufferedImage? = runCatching {
-        val original = ImageIO.read(file) ?: return null
-        scaleToThumbnail(original)
+        ImageIO.createImageInputStream(file)?.use { input ->
+            val readers = ImageIO.getImageReaders(input)
+            if (!readers.hasNext()) return@runCatching null
+            val reader = readers.next()
+            try {
+                reader.input = input
+                val width = reader.getWidth(0)
+                val height = reader.getHeight(0)
+                val factor = maxOf(
+                    1,
+                    minOf(width, height) / MAX_DIMENSION
+                )
+                val param = reader.defaultReadParam.apply {
+                    if (factor > 1) setSourceSubsampling(factor, factor, 0, 0)
+                }
+                val decoded = reader.read(0, param) ?: return@runCatching null
+                scaleToThumbnail(decoded)
+            } finally {
+                reader.dispose()
+            }
+        }
     }.getOrNull()
 
     private fun scaleToThumbnail(original: BufferedImage): BufferedImage {

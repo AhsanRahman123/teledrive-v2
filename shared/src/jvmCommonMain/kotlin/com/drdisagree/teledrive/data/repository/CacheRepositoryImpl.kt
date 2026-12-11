@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.files.StorageInspector
 import com.drdisagree.teledrive.core.media.ThumbnailMemoryCache
+import com.drdisagree.teledrive.core.media.ThumbnailQueueProgress
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.data.local.dao.CacheDao
 import com.drdisagree.teledrive.data.local.dao.FileDao
@@ -396,26 +397,68 @@ class CacheRepositoryImpl(
         val foldersById = folders.associateBy { it.id }
         val files = fileDao.allFiles().filter { it.trashedAt == null && isThumbnailEligible(it) }
         val thumbnailsById = thumbnailDao.all().associateBy { it.fileId }
+        // A24: aggregate by walking each file's ancestor chain once
+        // instead of rebuilding every folder's subtree and rescanning
+        // all files per folder (quadratic in folders x files).
+        class Agg {
+            var eligible = 0
+            var generated = 0
+            var bytes = 0L
+            var directEligible = 0
+            var directGenerated = 0
+            var directBytes = 0L
+        }
+        val aggregates = HashMap<String, Agg>()
+        for (file in files) {
+            val thumbnail = thumbnailsById[file.id]
+            var current = effectiveFolderId(file)?.let(foldersById::get)
+            var direct = true
+            while (current != null) {
+                val agg = aggregates.getOrPut(current.id) { Agg() }
+                agg.eligible++
+                if (thumbnail != null) {
+                    agg.generated++
+                    agg.bytes += thumbnail.sizeBytes
+                }
+                if (direct) {
+                    agg.directEligible++
+                    if (thumbnail != null) {
+                        agg.directGenerated++
+                        agg.directBytes += thumbnail.sizeBytes
+                    }
+                }
+                direct = false
+                current = current.parentId?.let(foldersById::get)
+            }
+        }
+        val folderPolicies = thumbnailPolicyDao.allPolicies()
+            .filter { it.targetType == "FOLDER" }
+            .associate { it.targetId to it.policy }
+        fun policyOf(folderId: String): ThumbnailPolicy =
+            parsePolicy(folderPolicies[folderId]) ?: ThumbnailPolicy.INHERIT
+        fun effectiveOf(folder: FolderEntity): ThumbnailPolicy {
+            var current: FolderEntity? = folder
+            while (current != null) {
+                parsePolicy(folderPolicies[current.id])?.let { return it }
+                current = current.parentId?.let(foldersById::get)
+            }
+            return ThumbnailPolicy.MANUAL_ONLY
+        }
         val usages = folders.filter { it.parentId == parentId }.map { folder ->
-            val subtree = subtreeFolderIds(folder.id, folders)
-            val inTree = files.filter { effectiveFolderId(it) in subtree }
-            val direct = files.filter { effectiveFolderId(it) == folder.id }
-            val generated = inTree.filter { it.id in thumbnailsById }
-            val policy = folderPolicy(folder.id)
+            val agg = aggregates[folder.id] ?: Agg()
             ThumbnailFolderUsage(
                 id = folder.id,
                 name = folder.name,
                 parentId = folder.parentId,
-                totalBytes = generated.sumOf { thumbnailsById.getValue(it.id).sizeBytes },
-                cachedFiles = generated.size,
-                directBytes = direct.filter { it.id in thumbnailsById }
-                    .sumOf { thumbnailsById.getValue(it.id).sizeBytes },
-                directCachedFiles = direct.count { it.id in thumbnailsById },
-                eligibleFiles = inTree.size,
-                generatedFiles = generated.size,
-                missingFiles = inTree.size - generated.size,
-                policy = policy,
-                effectivePolicy = effectiveFolderPolicy(folder, foldersById),
+                totalBytes = agg.bytes,
+                cachedFiles = agg.generated,
+                directBytes = agg.directBytes,
+                directCachedFiles = agg.directGenerated,
+                eligibleFiles = agg.eligible,
+                generatedFiles = agg.generated,
+                missingFiles = agg.eligible - agg.generated,
+                policy = policyOf(folder.id),
+                effectivePolicy = effectiveOf(folder),
                 isTrashed = folder.trashedAt != null
             )
         }
@@ -562,18 +605,32 @@ class CacheRepositoryImpl(
         fileIds: List<String>
     ): ThumbnailEnqueueResult {
         val cached = thumbnailDao.all().map { it.fileId }.toSet()
-        val missing = fileIds.distinct().filter { it !in cached }
-        if (missing.isEmpty()) return ThumbnailEnqueueResult()
+        val distinct = fileIds.distinct()
+        val missing = distinct.filter { it !in cached }
+        val alreadyGenerated = distinct.size - missing.size
+        val duplicatesSkipped = fileIds.size - distinct.size
+        if (missing.isEmpty()) {
+            return ThumbnailEnqueueResult(
+                alreadyGenerated = alreadyGenerated,
+                duplicatesSkipped = duplicatesSkipped
+            )
+        }
         val already = missing.chunked(400)
             .flatMap { thumbnailJobDao.existingFileIds(it) }
             .toSet()
         val now = System.currentTimeMillis()
+        // Only genuinely new jobs are inserted: re-enqueueing with
+        // REPLACE used to reset attempts/backoff of jobs already
+        // waiting, so a struggling file could retry forever at 0.
         thumbnailJobDao.enqueue(
-            missing.map { ThumbnailJobEntity(it, now, attempts = 0, force = true) }
+            missing.filter { it !in already }
+                .map { ThumbnailJobEntity(it, now, attempts = 0, force = true) }
         )
         return ThumbnailEnqueueResult(
             newlyQueued = missing.size - already.size,
-            alreadyQueued = already.size
+            alreadyQueued = already.size,
+            alreadyGenerated = alreadyGenerated,
+            duplicatesSkipped = duplicatesSkipped
         )
     }
 
@@ -621,6 +678,8 @@ class CacheRepositoryImpl(
                 queuedAt = job.queuedAt,
                 attempts = job.attempts,
                 isForced = job.force,
+                isProcessing = job.fileId ==
+                    ThumbnailQueueProgress.state.value.currentFileId,
                 isPaused = job.fileId in paused
             )
         }
@@ -740,6 +799,25 @@ class CacheRepositoryImpl(
     ): List<ThumbnailFileUsage> {
         val foldersById = folderDao.allFoldersAnyOwner().associateBy { it.id }
         val thumbnailsById = thumbnailDao.all().associateBy { it.fileId }
+        // A24: this used to run two DAO queries per file (explicit +
+        // recursive effective) — thousands of round trips and the
+        // allocations to match on every manager reload. One read of
+        // the (small) policy table, resolved against the folder
+        // chain already in memory.
+        val policies = thumbnailPolicyDao.allPolicies()
+        val filePolicies = policies.filter { it.targetType == "FILE" }
+            .associate { it.targetId to it.policy }
+        val folderPolicies = policies.filter { it.targetType == "FOLDER" }
+            .associate { it.targetId to it.policy }
+        fun effectivePolicyFor(file: FileEntity): ThumbnailPolicy {
+            parsePolicy(filePolicies[file.id])?.let { return it }
+            var current = effectiveFolderId(file)?.let(foldersById::get)
+            while (current != null) {
+                parsePolicy(folderPolicies[current.id])?.let { return it }
+                current = current.parentId?.let(foldersById::get)
+            }
+            return ThumbnailPolicy.MANUAL_ONLY
+        }
         val rows = fileDao.allFiles()
             .filter {
                 it.trashedAt == null && isThumbnailEligible(it) &&
@@ -749,12 +827,9 @@ class CacheRepositoryImpl(
             }
             .map { file ->
                 val thumbnail = thumbnailsById[file.id]
-                val explicit = parsePolicy(
-                    thumbnailPolicyDao.policy("FILE", file.id)
-                ) ?: ThumbnailPolicy.INHERIT
-                val effective = parsePolicy(
-                    thumbnailPolicyDao.effectivePolicy(file.id)
-                ) ?: ThumbnailPolicy.MANUAL_ONLY
+                val explicit = parsePolicy(filePolicies[file.id])
+                    ?: ThumbnailPolicy.INHERIT
+                val effective = effectivePolicyFor(file)
                 ThumbnailFileUsage(
                     fileId = file.id,
                     name = file.name,
@@ -789,23 +864,6 @@ class CacheRepositoryImpl(
             }
             cacheOk && policyOk && effectiveOk
         }
-    }
-
-    private suspend fun folderPolicy(folderId: String): ThumbnailPolicy =
-        parsePolicy(thumbnailPolicyDao.policy("FOLDER", folderId))
-            ?: ThumbnailPolicy.INHERIT
-
-    private suspend fun effectiveFolderPolicy(
-        folder: FolderEntity,
-        foldersById: Map<String, FolderEntity>
-    ): ThumbnailPolicy {
-        var current: FolderEntity? = folder
-        while (current != null) {
-            parsePolicy(thumbnailPolicyDao.policy("FOLDER", current.id))
-                ?.let { return it }
-            current = current.parentId?.let(foldersById::get)
-        }
-        return ThumbnailPolicy.MANUAL_ONLY
     }
 
     private fun parsePolicy(value: String?): ThumbnailPolicy? =

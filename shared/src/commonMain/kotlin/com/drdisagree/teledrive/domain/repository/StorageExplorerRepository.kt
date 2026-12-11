@@ -11,7 +11,8 @@ data class StorageExplorerRoot(
     val fileCount: Int,
     val directoryCount: Int,
     val canDeleteContents: Boolean,
-    val protectionReason: String? = null
+    val protectionReason: String? = null,
+    val lastModifiedAt: Long = 0L
 )
 
 data class StorageExplorerEntry(

@@ -38,6 +38,7 @@ import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.repository.CacheRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
@@ -134,7 +135,8 @@ class GalleryViewModel(
     private val syncRepository: SyncRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter,
+    private val cacheRepository: CacheRepository? = null
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
@@ -459,6 +461,36 @@ class GalleryViewModel(
 
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    /**
+     * A16: thumbnail generation from the Gallery surface itself —
+     * it used to live only in a context menu / Settings, so grey
+     * tiles had no visible way to fix them. Selected files when a
+     * selection exists, otherwise every missing thumbnail (inside
+     * an album, that album's folder tree).
+     */
+    fun generateThumbnails() {
+        val repository = cacheRepository ?: return
+        val selected = selection.value
+        viewModelScope.launch {
+            val result = when {
+                selected.isNotEmpty() -> repository.generateThumbnails(selected.toList())
+                isAlbumView && albumFolderId != null ->
+                    repository.generateFolderThumbnails(albumFolderId)
+                else -> repository.generateAllThumbnails()
+            }
+            val queued = repository.thumbnailQueueCount()
+            _messages.tryEmit(
+                UiText.Plain(
+                    "Generating thumbnails: added " + result.newlyQueued +
+                        " · " + result.alreadyQueued + " already queued · " +
+                        result.alreadyGenerated + " already had one. " +
+                        "Queue now holds " + queued +
+                        " — tiles fill in as they finish."
+                )
+            )
+        }
+    }
 
     fun refresh() {
         if (_refreshing.value) return

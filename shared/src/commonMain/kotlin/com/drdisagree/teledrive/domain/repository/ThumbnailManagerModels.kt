@@ -67,7 +67,11 @@ enum class ThumbnailQueueSort {
 /** Counts unique missing thumbnails submitted by a manual generation request. */
 data class ThumbnailEnqueueResult(
     val newlyQueued: Int = 0,
-    val alreadyQueued: Int = 0
+    val alreadyQueued: Int = 0,
+    /** Submitted files that already had a thumbnail, so nothing was queued. */
+    val alreadyGenerated: Int = 0,
+    /** Duplicate ids in the submission, counted once. */
+    val duplicatesSkipped: Int = 0
 ) {
     val totalSubmitted: Int
         get() = newlyQueued + alreadyQueued
@@ -137,5 +141,10 @@ data class ThumbnailQueueItem(
     val isProcessing: Boolean = false,
     val isPaused: Boolean = false
 ) {
-    val isFailed: Boolean get() = attempts >= 3
+    val isFailed: Boolean get() = attempts >= FAILED_ATTEMPTS
+
+    companion object {
+        /** Matches the worker's retry limit and the failed-ids query. */
+        const val FAILED_ATTEMPTS = 5
+    }
 }

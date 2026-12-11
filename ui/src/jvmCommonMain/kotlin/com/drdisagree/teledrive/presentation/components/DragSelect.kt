@@ -356,7 +356,12 @@ fun rememberListSelection(
     // Rows that are items for band-start purposes but carry no
     // selectable id (manager folder rows): a band may start on them
     // and a plain click on them must not clear the selection.
-    bandItemAt: ((Int) -> Boolean)? = null
+    bandItemAt: ((Int) -> Boolean)? = null,
+    // Rows that stand for many ids (a manager folder/location row
+    // stands for every file in its tree): banding over the row
+    // selects exactly what its checkbox selects. Without this the
+    // band drew over folder rows and selected nothing (B5).
+    idsAt: ((Int) -> Set<String>)? = null
 ): ListSelection {
     val band = rememberLocalBandSelection(selected, onChange)
     val anchor = rememberSelectionAnchor()
@@ -365,6 +370,7 @@ fun rememberListSelection(
     val currentOnChange by rememberUpdatedState(onChange)
     val currentAllIds by rememberUpdatedState(allIds)
     val currentBandItemAt by rememberUpdatedState(bandItemAt)
+    val currentIdsAt by rememberUpdatedState(idsAt)
     val toggleAt: (Int) -> Unit = { index ->
         currentIdAt(index)?.let { id ->
             currentOnChange(
@@ -375,13 +381,24 @@ fun rememberListSelection(
     val bandModifier = rememberDragSelect(
         listState = listState,
         onStart = { band.start(BandSelectMode.ADD) },
-        onRange = { range -> band.hits(range.mapNotNull(currentIdAt).toSet()) },
+        onRange = { range ->
+            band.hits(range.flatMap { index ->
+                currentIdsAt?.invoke(index) ?: listOfNotNull(currentIdAt(index))
+            }.toSet())
+        },
         onEnd = band::end,
         selectionMode = selected.isNotEmpty(),
         horizontal = horizontal,
-        isItem = { currentIdAt(it) != null || currentBandItemAt?.invoke(it) == true },
+        isItem = {
+            currentIdAt(it) != null || currentBandItemAt?.invoke(it) == true ||
+                currentIdsAt?.invoke(it)?.isNotEmpty() == true
+        },
         onBandStart = band::start,
-        onBandHits = { hits -> band.hits(hits.mapNotNull(currentIdAt).toSet()) },
+        onBandHits = { hits ->
+            band.hits(hits.flatMap { index ->
+                currentIdsAt?.invoke(index) ?: listOfNotNull(currentIdAt(index))
+            }.toSet())
+        },
         onBandEnd = band::end,
         onEmptyClick = { currentOnChange(emptySet()) }
     )

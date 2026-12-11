@@ -20,6 +20,10 @@ interface ThumbnailPolicyDao {
     )
     suspend fun policy(targetType: String, targetId: String): String?
 
+    /** Every explicit rule in one read — inventories resolve in memory. */
+    @Query("SELECT * FROM thumbnail_policies")
+    suspend fun allPolicies(): List<com.drdisagree.teledrive.data.local.entity.ThumbnailPolicyEntity>
+
     /**
      * File overrides win. Otherwise the closest ancestor folder override wins. With no explicit
      * rule the caller treats the file as MANUAL_ONLY.

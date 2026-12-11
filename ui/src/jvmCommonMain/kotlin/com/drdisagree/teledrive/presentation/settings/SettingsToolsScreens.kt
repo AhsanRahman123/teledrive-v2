@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -175,15 +176,37 @@ internal fun ToolSearchField(
     onValueChange: (String) -> Unit,
     label: String
 ) {
+    // B3: height(48) with the padding inside it left 44dp for a
+    // field whose own content padding needs 56 — placeholder and
+    // typed text were vertically clipped in every manager. Padding
+    // goes outside; the field itself keeps its full height.
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = { Text(label) },
+        placeholder = {
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 16.dp, vertical = 2.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .heightIn(min = 56.dp)
+    )
+}
+
+/**
+ * A manager row's size, kept off the screen edge (B6/B7: sizes sat
+ * pinned to the far corner, partly clipped by the scrollbar).
+ */
+@Composable
+internal fun ToolSizeText(bytes: Long, label: String? = null) {
+    Text(
+        if (label == null) Formatters.bytes(bytes)
+        else label + " " + Formatters.bytes(bytes),
+        style = MaterialTheme.typography.bodyMedium,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp)
     )
 }
 
@@ -315,6 +338,18 @@ fun CacheManagerSection() {
     }
 
     LaunchedEffect(folderId, query, typeFilter, sort, pageLimit) { reload() }
+
+    // B5: a band over a folder row must select what its checkbox
+    // selects. The tree paths are loaded ahead so the band can
+    // resolve a folder row to its entries synchronously.
+    var folderTreePaths by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
+    LaunchedEffect(folders, typeFilter, query) {
+        folderTreePaths = folders.associate { folder ->
+            folder.id to repository.cacheEntryPathsInFolderTree(
+                folder.id, typeFilter, query
+            ).toSet()
+        }
+    }
 
     if (confirmRemove) {
         ConfirmDialog(
@@ -476,7 +511,8 @@ fun CacheManagerSection() {
                     Text(stringResource(Res.string.settings_tools_remove_selected))
                 }
                 TextButton(onClick = {
-                    val all = entries.map { it.path }.toSet()
+                    val all = entries.map { it.path }.toSet() +
+                        folderTreePaths.values.flatten()
                     selected = invertSelection(selected.intersect(all), all)
                     selectedFolders = emptySet()
                 }) {
@@ -521,9 +557,18 @@ fun CacheManagerSection() {
                 selected = selected,
                 onChange = { selected = it },
                 idAt = { index -> entries.getOrNull(index - entryStart)?.path },
-                allIds = { entries.map { it.path }.toSet() },
+                allIds = {
+                    entries.map { it.path }.toSet() +
+                        folderTreePaths.values.flatten()
+                },
                 bandItemAt = { index ->
                     folders.isNotEmpty() && index in 1..folders.size
+                },
+                idsAt = { index ->
+                    folders.getOrNull(index - 1)?.let { folderTreePaths[it.id] }
+                        ?: entries.getOrNull(index - entryStart)
+                            ?.let { setOf(it.path) }
+                        ?: emptySet()
                 }
             )
             val keyboard = rememberKeyboardCollection(listState) {
@@ -574,7 +619,10 @@ fun CacheManagerSection() {
                             // selects every matching entry in its tree;
                             // unchecking removes exactly those again.
                             Checkbox(
-                                checked = folder.id in selectedFolders,
+                                checked = folder.id in selectedFolders ||
+                                    folderTreePaths[folder.id]
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?.let { selected.containsAll(it) } == true,
                                 onCheckedChange = { toggleFolderTree() }
                             )
                             Icon(
@@ -600,10 +648,7 @@ fun CacheManagerSection() {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                Formatters.bytes(folder.totalBytes),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            ToolSizeText(folder.totalBytes)
                         }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     }
@@ -661,10 +706,7 @@ fun CacheManagerSection() {
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            Formatters.bytes(entry.sizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(entry.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
@@ -781,31 +823,27 @@ fun StorageExplorerSection() {
 
     val current = snapshot
     val currentPath = pathStack.lastOrNull()
-    val visibleEntries = remember(current, query, filter, sort, rootId, currentPath) {
-        val all = current?.entries.orEmpty()
-        val filtered = all.filter { entry ->
-            (rootId == null || entry.rootId == rootId) &&
-                // Browsing a folder shows its direct children; searching
-                // still looks everywhere under the chosen location.
-                (currentPath == null || query.isNotBlank() ||
-                    entry.parentPath == currentPath) &&
-                (filter == "ALL" ||
-                    (filter == "CACHE" && entry.category == "Cache") ||
-                    (filter == "DELETABLE" && entry.canDelete)) &&
-                (query.isBlank() ||
-                    entry.name.contains(query, ignoreCase = true) ||
-                    entry.path.contains(query, ignoreCase = true))
-        }
-        when (sort) {
-            "SMALLEST" -> filtered.sortedBy { it.sizeBytes }
-            "NEWEST" -> filtered.sortedByDescending { it.lastModifiedAt }
-            "OLDEST" -> filtered.sortedBy { it.lastModifiedAt }
-            "NAME_ASC" -> filtered.sortedBy { it.name.lowercase() }
-            "NAME_DESC" -> filtered.sortedByDescending { it.name.lowercase() }
-            else -> filtered.sortedByDescending { it.sizeBytes }
-        }.take(500)
+    // B4: Locations respond to the same chips/sort/search as Items.
+    // Before, only the items below the fold changed and the list on
+    // screen stayed identical — "just for show".
+    val visibleRoots = remember(current, query, filter, sort) {
+        storageRootsVisible(current?.roots.orEmpty(), filter, sort, query)
     }
-
+    val visiblePage = remember(current, query, filter, sort, rootId, currentPath) {
+        storageEntriesVisible(
+            current?.entries.orEmpty(), rootId, currentPath, filter, sort, query
+        )
+    }
+    val visibleEntries = visiblePage.first
+    val matchingEntries = visiblePage.second
+    // What a band (or checkbox) over a location row selects: every
+    // deletable item the scan found under that location.
+    val rootDeletablePaths = remember(current) {
+        current?.entries.orEmpty()
+            .filter { it.canDelete }
+            .groupBy { it.rootId }
+            .mapValues { (_, rows) -> rows.map { it.path }.toSet() }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         current?.let {
             ToolSummaryLine(
@@ -814,7 +852,10 @@ fun StorageExplorerSection() {
                         Res.string.settings_tools_storage_total,
                         Formatters.bytes(it.totalBytes)
                     ),
-                    visibleEntries.size.toString() + " items shown"
+                    visibleRoots.size.toString() + " of " +
+                        it.roots.size + " locations · " +
+                        visibleEntries.size + " of " + matchingEntries +
+                        " items shown"
                 ) + it.warnings + listOfNotNull(progress)).joinToString(" · ")
             )
         }
@@ -858,15 +899,21 @@ fun StorageExplorerSection() {
         }
         ToolActionRow {
             if (selected.isNotEmpty()) {
+                val selectedBytes = current?.entries.orEmpty()
+                    .filter { !it.isDirectory && it.path in selected }
+                    .distinctBy { it.path }
+                    .sumOf { it.sizeBytes }
                 Text(
-                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    stringResource(Res.string.settings_tools_selected_count, selected.size) +
+                        " · " + Formatters.bytes(selectedBytes) + " in selected files",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedButton(onClick = { confirmDelete = true }) {
                     Text(stringResource(Res.string.settings_tools_delete_selected))
                 }
                 TextButton(onClick = {
-                    val all = visibleEntries.filter { it.canDelete }.map { it.path }.toSet()
+                    val all = visibleEntries.filter { it.canDelete }.map { it.path }.toSet() +
+                        visibleRoots.flatMap { rootDeletablePaths[it.id].orEmpty() }
                     selected = invertSelection(selected.intersect(all), all)
                 }) {
                     Text(stringResource(Res.string.files_invert_selection))
@@ -876,7 +923,9 @@ fun StorageExplorerSection() {
                 }
             } else {
             OutlinedButton(onClick = {
-                selected = selected + visibleEntries.filter { it.canDelete }.map { it.path }
+                selected = selected +
+                    visibleEntries.filter { it.canDelete }.map { it.path } +
+                    visibleRoots.flatMap { rootDeletablePaths[it.id].orEmpty() }
             }) { Text(stringResource(Res.string.settings_tools_select_visible)) }
             OutlinedButton(onClick = { confirmTelegram = true }) {
                 Text(stringResource(Res.string.settings_tools_clear_telegram_cache))
@@ -901,7 +950,8 @@ fun StorageExplorerSection() {
         if (loading && current == null) {
             ToolLoading()
         } else {
-            val entryStart = 1 + current?.roots.orEmpty().size + 1 +
+            val entryStart = 1 + visibleRoots.size +
+                (if (visibleRoots.isEmpty()) 1 else 0) + 1 +
                 if (visibleEntries.isEmpty()) 1 else 0
             val listState = rememberLazyListState()
             val listSelection = rememberListSelection(
@@ -913,10 +963,17 @@ fun StorageExplorerSection() {
                         ?.takeIf { it.canDelete }?.path
                 },
                 allIds = {
-                    visibleEntries.filter { it.canDelete }.map { it.path }.toSet()
+                    visibleEntries.filter { it.canDelete }.map { it.path }.toSet() +
+                        visibleRoots.flatMap { rootDeletablePaths[it.id].orEmpty() }
                 },
-                bandItemAt = { index ->
-                    index in 1..current?.roots.orEmpty().size
+                bandItemAt = { index -> index in 1..visibleRoots.size },
+                idsAt = { index ->
+                    visibleRoots.getOrNull(index - 1)
+                        ?.let { rootDeletablePaths[it.id].orEmpty() }
+                        ?: visibleEntries.getOrNull(index - entryStart)
+                            ?.takeIf { it.canDelete }
+                            ?.let { setOf(it.path) }
+                        ?: emptySet()
                 }
             )
             val keyboard = rememberKeyboardCollection(listState) {
@@ -937,7 +994,14 @@ fun StorageExplorerSection() {
                         stringResource(Res.string.settings_tools_storage_locations)
                     )
                 }
-                items(current?.roots.orEmpty(), key = { it.id }) { root ->
+                if (visibleRoots.isEmpty()) {
+                    item {
+                        ToolEmpty(
+                            "No locations match — clear the search or pick All files."
+                        )
+                    }
+                }
+                items(visibleRoots, key = { it.id }) { root ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -950,9 +1014,24 @@ fun StorageExplorerSection() {
                                     pathStack = emptyList()
                                 }
                             }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        // Checking a location selects its deletable
+                        // items — the same set a band over it picks.
+                        val deletableHere = rootDeletablePaths[root.id].orEmpty()
+                        Checkbox(
+                            checked = deletableHere.isNotEmpty() &&
+                                selected.containsAll(deletableHere),
+                            enabled = deletableHere.isNotEmpty(),
+                            onCheckedChange = { checked ->
+                                selected = if (checked) {
+                                    selected + deletableHere
+                                } else {
+                                    selected - deletableHere
+                                }
+                            }
+                        )
                         Icon(
                             Icons.Filled.Folder,
                             contentDescription = null,
@@ -981,10 +1060,7 @@ fun StorageExplorerSection() {
                                 )
                             }
                         }
-                        Text(
-                            Formatters.bytes(root.sizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(root.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
@@ -1062,10 +1138,25 @@ fun StorageExplorerSection() {
                                 stringResource(
                                     Res.string.settings_tools_modified,
                                     Formatters.date(entry.lastModifiedAt)
-                                ),
+                                ) + if (!entry.canDelete) {
+                                    " · Cannot delete here"
+                                } else {
+                                    ""
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (!entry.canDelete) {
+                                entry.protectionReason?.let { reason ->
+                                    Text(
+                                        reason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(entry.path))
@@ -1082,10 +1173,7 @@ fun StorageExplorerSection() {
                                 Text(stringResource(Res.string.settings_tools_reveal_copy))
                             }
                         }
-                        Text(
-                            Formatters.bytes(entry.sizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(entry.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
@@ -1146,9 +1234,22 @@ fun LocalCopiesSection() {
     }
 
     if (confirmFree) {
+        val chosen = localCopies.filter { it.id in selected }
+        val onPc = chosen.filter { it.localPath?.let { path -> File(path).exists() } == true }
+        val gone = chosen.size - onPc.size
+        val onPcBytes = onPc.sumOf { file ->
+            file.localPath?.let { File(it).length() } ?: 0L
+        }
         ConfirmDialog(
             title = stringResource(Res.string.settings_tools_free_selected_title),
-            message = stringResource(Res.string.settings_tools_free_selected_message),
+            message = stringResource(Res.string.settings_tools_free_selected_message) +
+                "\n\n" + onPc.size + " cop" + (if (onPc.size == 1) "y" else "ies") +
+                " on this PC (" + Formatters.bytes(onPcBytes) + ") will be removed." +
+                if (gone > 0) {
+                    " " + gone + " already gone — only the record is cleaned up."
+                } else {
+                    ""
+                },
             confirmLabel = stringResource(Res.string.common_free_space),
             destructive = true,
             onConfirm = {
@@ -1169,6 +1270,17 @@ fun LocalCopiesSection() {
                 visible.size,
                 Formatters.bytes(existingBytes)
             )
+        )
+        // B6: say plainly what this page is and what removing does,
+        // before he has to guess and be scared of it.
+        Text(
+            text = "These files are safely backed up in Telegram. " +
+                "This page only manages the extra copies stored on this PC — " +
+                "removing a copy here never touches your Telegram file, " +
+                "and you can download it again any time.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
         ToolSearchField(
             query,
@@ -1203,8 +1315,17 @@ fun LocalCopiesSection() {
                 selected = selected + visible.map { it.id }
             }) { Text(stringResource(Res.string.common_select_all)) }
             if (selected.isNotEmpty()) {
+                val selectedBytes = localCopies
+                    .filter { it.id in selected }
+                    .sumOf { file ->
+                        file.localPath?.let { path ->
+                            val onDisk = File(path)
+                            if (onDisk.exists()) onDisk.length() else 0L
+                        } ?: 0L
+                    }
                 Text(
-                    stringResource(Res.string.settings_tools_selected_count, selected.size),
+                    stringResource(Res.string.settings_tools_selected_count, selected.size) +
+                        " · " + Formatters.bytes(selectedBytes) + " on this PC",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedButton(onClick = { confirmFree = true }) {
@@ -1280,10 +1401,10 @@ fun LocalCopiesSection() {
                             )
                             Text(
                                 if (exists) {
-                                    path
+                                    "Copy on this PC · Telegram copy is safe · " + path
                                 } else {
-                                    stringResource(Res.string.settings_tools_local_missing) +
-                                        " · " + path
+                                    "Copy already gone from this PC — " +
+                                        "removing only cleans the record · " + path
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1296,10 +1417,7 @@ fun LocalCopiesSection() {
                                 Text(stringResource(Res.string.settings_tools_reveal_copy))
                             }
                         }
-                        Text(
-                            Formatters.bytes(file.sizeBytes),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        ToolSizeText(file.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 }
