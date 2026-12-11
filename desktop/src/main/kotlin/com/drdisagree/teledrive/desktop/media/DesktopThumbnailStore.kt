@@ -448,5 +448,6 @@ class DesktopThumbnailStore(
         const val FRAME_TAIL_BYTES = 2L * 1024 * 1024
         const val FRAME_CHUNK_BYTES = 1024L * 1024
         const val FRAME_RETRY_COOLDOWN_MS = 10L * 60 * 1000
+        const val REMOTE_IMAGE_LIMIT_BYTES = 20L * 1024 * 1024
     }
 }
