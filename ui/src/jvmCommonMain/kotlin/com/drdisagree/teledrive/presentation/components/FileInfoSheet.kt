@@ -56,6 +56,7 @@ import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
 import java.util.Locale
 
 /**
@@ -154,12 +155,23 @@ private fun FileInfoContent(
             stringResource(Res.string.info_encrypted),
             stringResource(if (file.isEncrypted) Res.string.info_yes else Res.string.info_no)
         )
-        file.localPath?.let {
-            InfoRow(
-                stringResource(Res.string.info_path),
-                it,
-                monospace = true
-            )
+        file.localPath?.let { localPath ->
+            InfoRow("Local location", localPath, monospace = true)
+            val revealer = LocalFileRevealer.current
+            if (revealer != null) {
+                TextButton(onClick = { revealer.reveal(localPath) }) {
+                    Text("Open local file location")
+                }
+            }
+        }
+        // ID rows (old app): the exact identifiers support/debug needs.
+        InfoRow("File ID", file.id, monospace = true)
+        file.chatId?.let { InfoRow("Storage chat ID", it.toString(), monospace = true) }
+        file.messageId?.let {
+            InfoRow("Telegram message ID", it.toString(), monospace = true)
+        }
+        file.remoteFileId?.let {
+            InfoRow("Remote file ID", it, monospace = true)
         }
 
         HorizontalDivider(Modifier.padding(vertical = 12.dp))

@@ -60,7 +60,7 @@ class PreviewContentResolver(
         emit(PreviewContent.Loading)
         val localPath = file.localPath?.takeIf { File(it).exists() }
         if (localPath != null) {
-            emit(fromLocal(file, localPath))
+            emit(fromLocal(file, localPath, policy))
             return@flow
         }
 
@@ -138,7 +138,7 @@ class PreviewContentResolver(
         if (cached == null) {
             emit(PreviewContent.Failed(Res.string.preview_fetch_failed))
         } else {
-            emit(fromLocal(file, cached.absolutePath))
+            emit(fromLocal(file, cached.absolutePath, policy))
             if (file.isEncrypted && MimeTypes.isImage(file.mimeType)) {
                 runCatching { thumbnailStore.storeFromDecrypted(file.id, cached) }
             }
@@ -163,11 +163,17 @@ class PreviewContentResolver(
         }
     }
 
-    private fun fromLocal(file: DriveFile, path: String): PreviewContent {
+    private fun fromLocal(file: DriveFile, path: String, policy: PreviewFetchPolicy): PreviewContent {
         // Documents route before archives: a .cbz is a zip on disk but a
         // comic in the document family, never the zip-listing branch.
         MimeTypes.documentKindOf(file.mimeType, file.name)?.let { kind ->
             return PreviewContent.Document(path, kind)
+        }
+        // Desktop (openDirectly): HTML is a page for a browser engine,
+        // whole file, scripts and styling intact. Other surfaces keep
+        // the historical text rendering below.
+        if (policy.openDirectly && isHtmlFile(file.mimeType, file.name)) {
+            return PreviewContent.HtmlDocument(path)
         }
         return when {
         MimeTypes.isImage(file.mimeType) -> PreviewContent.Image(File(path))
@@ -175,7 +181,7 @@ class PreviewContentResolver(
         MimeTypes.isAudio(file.mimeType) -> PreviewContent.LocalMedia(path, isAudio = true)
         MimeTypes.isPdf(file.mimeType) -> PreviewContent.Pdf(path)
         MimeTypes.isText(file.mimeType) -> readText(path)
-        MimeTypes.isArchive(file.mimeType) -> readArchive(file, path)
+        isArchiveFile(file.mimeType, file.name) -> readArchive(file, path)
         MimeTypes.isApk(file.mimeType, file.name) -> readApk(path)
         else -> PreviewContent.Unsupported(Res.string.preview_no_preview_for_type)
         }
@@ -291,6 +297,10 @@ class PreviewContentResolver(
     }
 
     companion object {
+        internal fun isHtmlFile(mimeType: String, fileName: String?): Boolean =
+            mimeType == "text/html" ||
+                fileName?.lowercase()?.let { it.endsWith(".html") || it.endsWith(".htm") } == true
+
         private const val TAG = "PreviewContent"
         private const val TEXT_LIMIT = 256 * 1024
     }

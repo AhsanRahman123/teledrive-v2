@@ -92,6 +92,7 @@ import com.drdisagree.teledrive.desktop.documents.BookViewer
 import com.drdisagree.teledrive.desktop.documents.ComicViewer
 import com.drdisagree.teledrive.desktop.documents.DocumentUnavailableState
 import com.drdisagree.teledrive.desktop.documents.PdfViewer
+import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
@@ -154,9 +155,10 @@ import com.drdisagree.teledrive.presentation.components.TooltipIconButton
  * says so plainly instead of starting a large transfer unasked.
  */
 private val DIRECT_LOOK_POLICY = PreviewFetchPolicy(
-    autoFetchLimitBytes = 64L * 1024 * 1024,
+    autoFetchLimitBytes = Long.MAX_VALUE,
     streamMediaWithoutPreference = true,
-    autoFetchArchives = true
+    autoFetchArchives = true,
+    openDirectly = true
 )
 
 /** Owns the open DirectLook request for the desktop shell. */
@@ -487,7 +489,7 @@ private fun DirectLookPane(
     LaunchedEffect(entryFile?.id) {
         entryContent = null
         val target = entryFile ?: return@LaunchedEffect
-        resolver.resolve(target).collect { entryContent = it }
+        resolver.resolve(target, DIRECT_LOOK_POLICY).collect { entryContent = it }
     }
     val effectiveContent: PreviewContent =
         if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
@@ -787,6 +789,15 @@ private fun DirectLookPane(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+
+            is PreviewContent.HtmlDocument -> HtmlViewer(
+                file = effectiveFile,
+                path = current.path,
+                textScale = zoomFactor,
+                onTextScaleChange = {},
+                onOpenUrl = { url -> urlOpener.open(url) },
+                modifier = Modifier.fillMaxSize()
+            )
 
             is PreviewContent.PlainText -> SelectionContainer {
                 Column(

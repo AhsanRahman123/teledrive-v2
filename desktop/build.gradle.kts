@@ -71,6 +71,17 @@ dependencies {
     implementation(libs.zstd.jni)
     implementation(libs.zip4j)
     implementation(libs.metadata.extractor)
+    // HTML viewer: JavaFX WebView with the host OS classifier (the
+    // Windows CI build gets win natives, Linux dev gets linux).
+    val javafxClassifier = when {
+        System.getProperty("os.name").lowercase().contains("win") -> "win"
+        System.getProperty("os.name").lowercase().contains("mac") -> "mac"
+        else -> "linux"
+    }
+    implementation(libs.javafx.base) { artifact { classifier = javafxClassifier } }
+    implementation(libs.javafx.graphics) { artifact { classifier = javafxClassifier } }
+    implementation(libs.javafx.web) { artifact { classifier = javafxClassifier } }
+    implementation(libs.javafx.swing) { artifact { classifier = javafxClassifier } }
     implementation(libs.coil.svg)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)

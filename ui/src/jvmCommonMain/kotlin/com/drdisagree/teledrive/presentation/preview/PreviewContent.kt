@@ -31,6 +31,10 @@ sealed interface PreviewContent {
 
     data class PlainText(val text: String, val truncated: Boolean) : PreviewContent
 
+    /** A real HTML page on disk, rendered by a browser engine (desktop),
+     *  never flattened to text and never truncated to a text cap. */
+    data class HtmlDocument(val path: String) : PreviewContent
+
     data class Archive(val entries: List<ArchiveEntry>, val format: String) : PreviewContent
 
     /** An APK: its true icon (adaptive layers composited on desktop)

@@ -95,6 +95,65 @@ data class PdfTextPage(
         return result
     }
 
+    /**
+     * Index of the glyph nearest to display point ([x], [y]) — the
+     * text-flow anchor. Line first (nearest line centre), then the
+     * nearest glyph on that line, so dragging below the last line or
+     * past a line end still lands on real text, glued to glyphs at
+     * every zoom because bounds are already display-space.
+     */
+    fun charIndexAt(x: Float, y: Float): Int? {
+        if (chars.isEmpty()) return null
+        val lines = chars.groupBy { it.line }
+        val nearestLine = lines.minByOrNull { (_, lineChars) ->
+            val centreY = lineChars.map { it.bounds.centerY }.average()
+            kotlin.math.abs(centreY - y)
+        }?.value ?: return null
+        return nearestLine.minByOrNull { char ->
+            when {
+                x < char.bounds.left -> char.bounds.left - x
+                x > char.bounds.right -> x - char.bounds.right
+                else -> 0f
+            }
+        }?.index
+    }
+
+    /** Text-flow range between two glyph indices, either direction. */
+    fun flowRange(anchor: Int, focus: Int): IntRange? {
+        if (chars.isEmpty()) return null
+        val a = anchor.coerceIn(0, chars.lastIndex)
+        val b = focus.coerceIn(0, chars.lastIndex)
+        return min(a, b)..max(a, b)
+    }
+
+    /** The whole word containing [index] (stops at space/punctuation). */
+    fun wordRangeAt(index: Int): IntRange? {
+        if (chars.isEmpty() || index !in chars.indices) return null
+        if (!isWordChar(text[index])) return index..index
+        var start = index
+        while (start > 0 && isWordChar(text[start - 1]) &&
+            chars[start - 1].line == chars[index].line
+        ) start--
+        var end = index
+        while (end < text.lastIndex && isWordChar(text[end + 1]) &&
+            chars[end + 1].line == chars[index].line
+        ) end++
+        return start..end
+    }
+
+    /**
+     * Double-click-drag: from the anchor word to the word under
+     * [focus], extending one whole word at a time.
+     */
+    fun wordFlowRange(anchorWord: IntRange, focus: Int): IntRange? {
+        val focusWord = wordRangeAt(focus) ?: return anchorWord
+        return min(anchorWord.first, focusWord.first)..
+            max(anchorWord.last, focusWord.last)
+    }
+
+    private fun isWordChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() || ch == '_' || ch == '\'' || ch == '-'
+
     /** The char range whose boxes' centres fall inside [rect], or null. */
     fun charsInRect(rect: PdfRectF): IntRange? {
         val inside = chars.filter { rect.containsPoint(it.bounds.centerX, it.bounds.centerY) }

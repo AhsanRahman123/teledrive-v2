@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OfflinePin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -150,6 +152,8 @@ import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
+import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
+import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
@@ -314,6 +318,47 @@ fun DesktopPreviewScreen(
                 },
                 actions = {
                     file?.let { currentFile ->
+                        val topSharer = LocalFileSharer.current
+                        val topClipboard = LocalClipboardManager.current
+                        val topScope = rememberCoroutineScope()
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.common_share),
+                            onClick = {
+                                val local = currentFile.localPath
+                                    ?.takeIf { File(it).exists() }
+                                if (local != null) {
+                                    topSharer.share(
+                                        listOf(local), currentFile.mimeType,
+                                        currentFile.name
+                                    )
+                                    topScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            getString(Res.string.files_share_copied)
+                                        )
+                                    }
+                                } else {
+                                    val link = TelegramMessageLink.of(currentFile)
+                                    if (link != null) {
+                                        topClipboard.setText(AnnotatedString(link))
+                                    }
+                                    topScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            getString(
+                                                if (link != null) {
+                                                    Res.string.files_link_copied
+                                                } else {
+                                                    Res.string.files_share_needs_local
+                                                }
+                                            )
+                                        )
+                                    }
+                                }
+                            }) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = stringResource(Res.string.common_share)
+                            )
+                        }
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.preview_file_info),
                             onClick = { viewModel.showInfo(currentFile) }) {
@@ -375,6 +420,38 @@ fun DesktopPreviewScreen(
                         else -> false
                     }
                 }
+                .onKeyEvent { event ->
+                    // Esc layering, innermost first: PDF find/selection
+                    // and image fullscreen consume Esc in their preview
+                    // handlers; only an unconsumed Esc reaches here and
+                    // leaves the viewer.
+                    if (event.type != KeyEventType.KeyDown) {
+                        false
+                    } else when (event.key) {
+                        Key.Escape -> {
+                            onBack()
+                            true
+                        }
+                        // Old app: W/E previous/next file, Delete trash.
+                        // Bubble phase: a focused text field (PDF find)
+                        // consumes these first, so typing never navigates.
+                        Key.W -> {
+                            if (index > 0) index--
+                            true
+                        }
+                        Key.E -> {
+                            if (index < state.files.lastIndex) index++
+                            true
+                        }
+                        Key.Delete -> {
+                            if (file != null && trashTarget == null) {
+                                trashTarget = file
+                            }
+                            file != null
+                        }
+                        else -> false
+                    }
+                }
         ) {
             when {
                 !state.ready || file == null -> LoadingState()
@@ -417,7 +494,7 @@ fun DesktopPreviewScreen(
             ) {
                 PreviewTopBar()
             }
-            if (state.files.size > 1 && playerChromeVisible) {
+            if (state.files.size > 1) {
                 PreviewPagerButton(
                     icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = stringResource(Res.string.preview_previous),
@@ -730,7 +807,7 @@ private fun PreviewPane(
     onOpenImage: (String) -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
-    val content by viewModel.contentFor(file).collectAsState()
+    val content by viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER).collectAsState()
     val urlOpener = LocalUrlOpener.current
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
@@ -775,7 +852,7 @@ private fun PreviewPane(
     LaunchedEffect(entryFile?.id) {
         entryContent = null
         val target = entryFile ?: return@LaunchedEffect
-        contentResolver.resolve(target).collect { entryContent = it }
+        contentResolver.resolve(target, PreviewFetchPolicy.DESKTOP_VIEWER).collect { entryContent = it }
     }
     val effectiveContent: PreviewContent =
         if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
@@ -802,11 +879,11 @@ private fun PreviewPane(
     // Telegram opens from its central directory over the ranged byte
     // source — listing first, entry bytes on open, never the whole
     // file just to look inside.
+    val remoteArchiveFormat = ArchiveFormats.detectName(effectiveFile.name)
     val isRemoteZip = entryFile == null && effectiveArchivePath == null &&
         effectiveFile.hasRemoteCopy && effectiveFile.remoteFileId != null &&
         MimeTypes.documentKindOf(effectiveFile.mimeType, effectiveFile.name) == null &&
-        (effectiveFile.name.endsWith(".zip", ignoreCase = true) ||
-            effectiveFile.mimeType == "application/zip")
+        (remoteArchiveFormat != null || MimeTypes.isArchive(effectiveFile.mimeType))
     val filePartDao = koinInject<FilePartDao>()
     val telegramClientForArchive = koinInject<TelegramClient>()
     val streamCryptoForArchive = koinInject<StreamCrypto>()
@@ -850,6 +927,16 @@ private fun PreviewPane(
                     tempRoot = tempRoot,
                     queue = extractionQueue,
                     scope = paneScope,
+                    remoteFormat = remoteArchiveFormat ?: when (effectiveFile.mimeType) {
+                        "application/x-7z-compressed" ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.SEVEN_ZIP
+                        "application/vnd.rar", "application/x-rar-compressed" ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.RAR
+                        "application/x-tar" ->
+                            com.drdisagree.teledrive.desktop.archive.ArchiveFormat.TAR
+                        else -> com.drdisagree.teledrive.desktop.archive.ArchiveFormat.ZIP
+                    },
+                    remoteSizeBytes = effectiveFile.sizeBytes,
                     remoteSourceFactory = {
                         when {
                             parts.isNotEmpty() -> PartedMediaByteSource(
@@ -1077,11 +1164,16 @@ private fun PreviewPane(
                     LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 Text(
-                    text = stringResource(
-                        Res.string.preview_progress_bytes,
-                        Formatters.bytes(current.transferred),
-                        Formatters.bytes(current.total)
-                    ),
+                    text = if (current.total > 0) {
+                        stringResource(
+                            Res.string.preview_progress_bytes,
+                            Formatters.bytes(current.transferred),
+                            Formatters.bytes(current.total)
+                        ) + " · " +
+                            "${(current.transferred.coerceIn(0, current.total) * 100 / current.total)}%"
+                    } else {
+                        Formatters.bytes(current.transferred) + " so far"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1097,6 +1189,7 @@ private fun PreviewPane(
                 scopeImages = if (entryFile == null) imageScope else listOf(effectiveFile),
                 slideshow = slideshow ?: remember { SlideshowState() },
                 onOpenImage = if (entryFile == null) onOpenImage else { _ -> },
+                onControlsVisibilityChange = onPlayerControlsVisibilityChange,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -1247,6 +1340,15 @@ private fun PreviewPane(
                     snackbarHostState = snackbarHostState
                 )
             }
+
+            is PreviewContent.HtmlDocument -> HtmlViewer(
+                file = effectiveFile,
+                path = current.path,
+                textScale = textScale,
+                onTextScaleChange = viewModel::setTextScale,
+                onOpenUrl = { url -> urlOpener.open(url) },
+                modifier = Modifier.fillMaxSize()
+            )
 
             is PreviewContent.PlainText -> SelectionContainer {
                 Column(
@@ -1647,6 +1749,7 @@ internal fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
     is PreviewContent.Pdf -> ViewerKind.DOCUMENT
     is PreviewContent.Document -> ViewerKind.DOCUMENT
     is PreviewContent.PlainText -> ViewerKind.TEXT
+    is PreviewContent.HtmlDocument -> ViewerKind.TEXT
     is PreviewContent.Archive -> ViewerKind.ARCHIVE
     is PreviewContent.Apk -> ViewerKind.IMAGE
     else -> null

@@ -47,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
@@ -116,6 +117,7 @@ import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.PickResult
 import java.io.File
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import org.jetbrains.compose.resources.stringResource
@@ -166,6 +168,43 @@ internal fun ArchiveBrowserPane(
         when (val load = state.loadState) {
             ArchiveLoadState.Loading -> LoadingState()
 
+            is ArchiveLoadState.Fetching -> Column(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Opening $archiveName",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(bottom = 16.dp)
+                )
+                if (load.totalBytes > 0) {
+                    LinearProgressIndicator(
+                        progress = {
+                            (load.transferredBytes.toFloat() / load.totalBytes)
+                                .coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "${Formatters.bytes(load.transferredBytes)} of " +
+                            "${Formatters.bytes(load.totalBytes)} · " +
+                            "${(load.transferredBytes * 100 / load.totalBytes)}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "${Formatters.bytes(load.transferredBytes)} so far",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp)
+                    )
+                }
+            }
+
             is ArchiveLoadState.NeedsPassword -> ArchivePasswordPrompt(
                 wrongPassword = load.wrongPassword,
                 onSubmit = { state.submitInitialPassword(it) }
@@ -177,6 +216,11 @@ internal fun ArchiveBrowserPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 ErrorState(message = load.message)
+                Text(
+                    text = archiveExplanation(load.message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (load.unsupported && !state.isRemote) {
                     Button(onClick = {
                         runCatching { java.awt.Desktop.getDesktop().open(File(state.archivePath)) }
@@ -218,7 +262,8 @@ internal fun ArchiveBrowserPane(
                 )
                 if (state.isRemote) {
                     Text(
-                        text = stringResource(DesktopRes.string.archive_remote_browsing_note),
+                        text = state.remoteExplanation
+                            ?: stringResource(DesktopRes.string.archive_remote_browsing_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -642,6 +687,12 @@ private fun ArchiveRowsBody(
 ) {
     val folderPicker = LocalFolderPicker.current
     val rows = state.rows()
+    // Hoisted so the Top/Bottom buttons below scroll whichever layout
+    // is showing; each layout also keeps its scroll place when the
+    // user switches away and back.
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val archiveScope = rememberCoroutineScope()
     val anchor = rememberSelectionAnchor()
     val bandSelection = rememberLocalBandSelection(state.selection) {
         state.setSelection(it)
@@ -707,10 +758,12 @@ private fun ArchiveRowsBody(
         }
     }
 
+    Box(modifier = modifier) {
     when (state.layout) {
         ViewMode.GRID -> {
-            val gridState = rememberLazyGridState()
-            DesktopVerticalScrollContainer(state = gridState, modifier = modifier) {
+            DesktopVerticalScrollContainer(
+                state = gridState, modifier = Modifier.fillMaxSize()
+            ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     // GridCells.Adaptive(150.dp) with 16.dp content
                     // padding and 8.dp spacing: derive the column count
@@ -762,7 +815,6 @@ private fun ArchiveRowsBody(
 
         ViewMode.LIST, ViewMode.DETAILS -> {
             val headerOffset = if (state.layout == ViewMode.DETAILS) 1 else 0
-            val listState = rememberLazyListState()
             val keyboard = rememberKeyboardCollection(listState) {
                 (it - headerOffset) in rows.indices
             }
@@ -785,7 +837,9 @@ private fun ArchiveRowsBody(
                 onBandEnd = bandSelection::end,
                 onEmptyClick = state::clearSelection
             )
-            DesktopVerticalScrollContainer(state = listState, modifier = modifier) {
+            DesktopVerticalScrollContainer(
+                state = listState, modifier = Modifier.fillMaxSize()
+            ) {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
@@ -843,6 +897,44 @@ private fun ArchiveRowsBody(
                 }
             }
         }
+    }
+    // Top/Bottom (viewers slice), composed over every layout beside
+    // the scroll container's own go-to-first/last edge controls.
+    // totalItemsCount covers the DETAILS header row, so Bottom lands
+    // on the last row there too. End padding clears the scrollbar.
+    Column(
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TextButton(onClick = {
+            archiveScope.launch {
+                when (state.layout) {
+                    ViewMode.GRID ->
+                        if (gridState.layoutInfo.totalItemsCount > 0) {
+                            gridState.animateScrollToItem(0)
+                        }
+                    ViewMode.LIST, ViewMode.DETAILS ->
+                        if (listState.layoutInfo.totalItemsCount > 0) {
+                            listState.animateScrollToItem(0)
+                        }
+                }
+            }
+        }) { Text("Top") }
+        TextButton(onClick = {
+            archiveScope.launch {
+                when (state.layout) {
+                    ViewMode.GRID -> {
+                        val last = gridState.layoutInfo.totalItemsCount - 1
+                        if (last >= 0) gridState.animateScrollToItem(last)
+                    }
+                    ViewMode.LIST, ViewMode.DETAILS -> {
+                        val last = listState.layoutInfo.totalItemsCount - 1
+                        if (last >= 0) listState.animateScrollToItem(last)
+                    }
+                }
+            }
+        }) { Text("Bottom") }
+    }
     }
 }
 
