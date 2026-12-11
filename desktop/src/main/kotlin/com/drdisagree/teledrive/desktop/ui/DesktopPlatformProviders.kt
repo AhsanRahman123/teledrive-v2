@@ -58,7 +58,6 @@ import java.awt.Frame
 import java.io.File
 import java.net.URI
 import javax.swing.JFileChooser
-import kotlin.concurrent.thread
 
 @Composable
 fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
@@ -86,13 +85,22 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             runCatching { Desktop.getDesktop().browse(URI(url)) }
         }
     }
+    // Native dialogs run on the AWT event thread, parented to the
+    // showing app window, one at a time. They used to run on a raw
+    // background thread with a null parent: Swing/AWT dialogs off
+    // the EDT can fail to appear at all, and a null-parent dialog
+    // can open behind the main window — the "Upload files
+    // (Windows) sometimes does nothing" of field test problem 10.
     val nativeFolderPicker = remember {
         FolderPicker { onPicked ->
-            thread {
+            showNativeDialogOnce {
                 val chooser = JFileChooser().apply {
                     fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
                 }
-                val result = if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) {
+                val result = if (
+                    chooser.showOpenDialog(showingAppWindow()) ==
+                    JFileChooser.APPROVE_OPTION
+                ) {
                     PickResult.Picked(chooser.selectedFile.absolutePath)
                 } else {
                     PickResult.Canceled
@@ -103,8 +111,8 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
     val nativeFilePicker = remember {
         FilePicker { onPicked ->
-            thread {
-                val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
+            showNativeDialogOnce {
+                val dialog = FileDialog(showingAppFrame(), "", FileDialog.LOAD)
                 dialog.isVisible = true
                 val file = dialog.file
                 val result = if (file == null) {
@@ -118,8 +126,8 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
     val nativeMultiFilePicker = remember {
         MultiFilePicker { onPicked ->
-            thread {
-                val dialog = FileDialog(null as Frame?, "", FileDialog.LOAD)
+            showNativeDialogOnce {
+                val dialog = FileDialog(showingAppFrame(), "", FileDialog.LOAD)
                 dialog.isMultipleMode = true
                 dialog.isVisible = true
                 onPicked(dialog.files.orEmpty().map { it.absolutePath })
@@ -246,6 +254,32 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         )
     }
 }
+
+private val nativeDialogOpen = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/**
+ * Runs [block] (a modal native dialog) on the AWT event thread.
+ * A second request while one is open is dropped instead of
+ * stacking another dialog behind the first.
+ */
+private fun showNativeDialogOnce(block: () -> Unit) {
+    if (!nativeDialogOpen.compareAndSet(false, true)) return
+    javax.swing.SwingUtilities.invokeLater {
+        try {
+            block()
+        } finally {
+            nativeDialogOpen.set(false)
+        }
+    }
+}
+
+private fun showingAppWindow(): java.awt.Window? =
+    java.awt.Window.getWindows().firstOrNull { it.isShowing && it.isDisplayable }
+
+private fun showingAppFrame(): Frame? =
+    showingAppWindow() as? Frame
+        ?: java.awt.Window.getWindows().filterIsInstance<Frame>()
+            .firstOrNull { it.isShowing }
 
 private fun pickerStartDirectory(): File =
     System.getProperty("user.home")?.let { File(it) }?.takeIf { it.isDirectory }

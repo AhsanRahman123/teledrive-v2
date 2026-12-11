@@ -1,9 +1,11 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +35,17 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.ViewList
@@ -76,6 +85,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
@@ -86,7 +96,18 @@ import androidx.compose.ui.window.DialogProperties
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_cancel
+import com.drdisagree.teledrive.resources.common_close
+import com.drdisagree.teledrive.resources.common_create
+import com.drdisagree.teledrive.resources.common_folder_name
 import com.drdisagree.teledrive.resources.common_loading
+import com.drdisagree.teledrive.resources.common_refresh
+import com.drdisagree.teledrive.resources.files_new_folder
+import com.drdisagree.teledrive.resources.picker_folder_create_failed
+import com.drdisagree.teledrive.resources.picker_go_bottom
+import com.drdisagree.teledrive.resources.picker_go_top
+import com.drdisagree.teledrive.resources.picker_no_matching_files
+import com.drdisagree.teledrive.resources.picker_scroll_chips_left
+import com.drdisagree.teledrive.resources.picker_scroll_chips_right
 import com.drdisagree.teledrive.resources.picker_choose_files
 import com.drdisagree.teledrive.resources.picker_deselect_all
 import com.drdisagree.teledrive.resources.picker_files_mode_title
@@ -123,6 +144,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 
 /** What the built-in desktop picker is choosing (parity item 30). */
 internal enum class DesktopPickerMode { FILES, FOLDER }
@@ -173,6 +195,96 @@ private fun pickerEntryIcon(file: File): ImageVector = when (pickerFilterOf(file
 }
 
 /**
+ * Colour per kind (field test problem 23, Arke-style): the same
+ * palette the file list uses, so a kind reads the same everywhere.
+ */
+internal fun pickerEntryColor(file: File): androidx.compose.ui.graphics.Color =
+    when (pickerFilterOf(file)) {
+        DesktopPickerFilter.FOLDERS -> androidx.compose.ui.graphics.Color(0xFFF4A62A)
+        DesktopPickerFilter.IMAGES -> androidx.compose.ui.graphics.Color(0xFF4F86F7)
+        DesktopPickerFilter.VIDEOS -> androidx.compose.ui.graphics.Color(0xFF9B5DE5)
+        DesktopPickerFilter.AUDIO -> androidx.compose.ui.graphics.Color(0xFF00A896)
+        DesktopPickerFilter.DOCUMENTS -> androidx.compose.ui.graphics.Color(0xFFD97706)
+        DesktopPickerFilter.ARCHIVES -> androidx.compose.ui.graphics.Color(0xFFF2617A)
+        else -> androidx.compose.ui.graphics.Color(0xFF8A93A6)
+    }
+
+/**
+ * What the picker list shows for one folder. A type chip
+ * (Images/Videos/...) puts matching FILES first and keeps folders
+ * below for navigation — folders-first sorting buried the matching
+ * files under every subfolder, so the chips looked like they only
+ * showed folders (field test problem 10).
+ */
+internal fun pickerVisibleEntries(
+    entries: List<File>,
+    search: String,
+    filter: DesktopPickerFilter,
+    sort: DesktopPickerSort,
+    sortAscending: Boolean
+): List<File> {
+    val base = entries.filter { file ->
+        (search.isBlank() || file.name.contains(search, ignoreCase = true)) &&
+            when (filter) {
+                DesktopPickerFilter.ALL -> true
+                DesktopPickerFilter.FILES -> file.isFile
+                DesktopPickerFilter.FOLDERS -> file.isDirectory
+                else -> file.isDirectory || pickerFilterOf(file) == filter
+            }
+    }
+    val comparator = when (sort) {
+        DesktopPickerSort.NAME -> compareBy<File> { it.name.lowercase() }
+        DesktopPickerSort.SIZE -> compareBy<File> { if (it.isDirectory) -1L else it.length() }
+        DesktopPickerSort.MODIFIED -> compareBy<File> { it.lastModified() }
+        DesktopPickerSort.TYPE -> compareBy<File> {
+            if (it.isDirectory) "" else it.extension.lowercase()
+        }.thenBy { it.name.lowercase() }
+    }
+    val ordered = if (sortAscending) comparator else comparator.reversed()
+    val typeChipActive = filter !in setOf(
+        DesktopPickerFilter.ALL,
+        DesktopPickerFilter.FILES,
+        DesktopPickerFilter.FOLDERS
+    )
+    return base.sortedWith(
+        if (typeChipActive) {
+            // Matching files first, folders after for navigation.
+            compareBy<File> { it.isDirectory }.then(ordered)
+        } else {
+            compareByDescending<File> { it.isDirectory }.then(ordered)
+        }
+    )
+}
+
+/** Honest per-chip counts for the open folder (files of that kind). */
+internal fun pickerFilterCounts(entries: List<File>): Map<DesktopPickerFilter, Int> {
+    val counts = mutableMapOf<DesktopPickerFilter, Int>()
+    counts[DesktopPickerFilter.ALL] = entries.size
+    counts[DesktopPickerFilter.FILES] = entries.count { it.isFile }
+    counts[DesktopPickerFilter.FOLDERS] = entries.count { it.isDirectory }
+    for (filter in listOf(
+        DesktopPickerFilter.IMAGES,
+        DesktopPickerFilter.VIDEOS,
+        DesktopPickerFilter.AUDIO,
+        DesktopPickerFilter.DOCUMENTS,
+        DesktopPickerFilter.ARCHIVES,
+        DesktopPickerFilter.OTHER
+    )) {
+        counts[filter] = entries.count { it.isFile && pickerFilterOf(it) == filter }
+    }
+    return counts
+}
+
+/** A valid new-folder name, trimmed, or null when it cannot be used. */
+internal fun pickerNewFolderName(raw: String): String? {
+    val name = raw.trim()
+    if (name.isEmpty() || name == "." || name == "..") return null
+    if (name.any { it in "\\/:*?\"<>|" }) return null
+    if (name.endsWith(".") || name.endsWith(" ")) return null
+    return name
+}
+
+/**
  * Built-in upload picker (parity item 30): browse any drive, search the
  * open folder, filter by kind, sort, toggle hidden files and grid/list,
  * tick files (or take the open folder), and confirm. It remembers the
@@ -207,46 +319,49 @@ internal fun DesktopUploadPickerDialog(
     var typeAhead by remember { mutableStateOf("") }
     var typeAheadAt by remember { mutableStateOf(0L) }
     var containerWidthPx by remember { mutableStateOf(0) }
+    var namingNewFolder by remember { mutableStateOf(false) }
+    var refreshTick by remember { mutableStateOf(0) }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val listFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { listFocusRequester.requestFocus() }
 
+    suspend fun loadEntries(dir: File): List<File> = withContext(Dispatchers.IO) {
+        dir.listFiles()
+            ?.filter { showHidden || (!it.isHidden && !it.name.startsWith(".")) }
+            ?.filter { mode == DesktopPickerMode.FILES || it.isDirectory }
+            .orEmpty()
+    }
+
+    var loadedDir by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(currentDir, showHidden, refreshTick) {
+        if (loadedDir != currentDir) entries = null
+        entries = loadEntries(currentDir)
+        loadedDir = currentDir
+    }
+
+    // Auto-refresh (field test problem 7): a folder created in
+    // Explorer/Arke while this picker is open appears on its own —
+    // the open folder is re-listed on a short poll and the list
+    // updates only when something actually changed.
     LaunchedEffect(currentDir, showHidden) {
-        entries = null
-        entries = withContext(Dispatchers.IO) {
-            currentDir.listFiles()
-                ?.filter { showHidden || (!it.isHidden && !it.name.startsWith(".")) }
-                ?.filter { mode == DesktopPickerMode.FILES || it.isDirectory }
-                .orEmpty()
+        while (true) {
+            kotlinx.coroutines.delay(PICKER_REFRESH_POLL_MS)
+            val fresh = loadEntries(currentDir)
+            val signature = { list: List<File> ->
+                list.map { it.absolutePath to (it.length() to it.lastModified()) }.toSet()
+            }
+            if (entries == null || signature(fresh) != signature(entries.orEmpty())) {
+                entries = fresh
+            }
         }
     }
 
     val visible = remember(entries, search, filter, sort, sortAscending) {
-        val base = entries.orEmpty().filter { file ->
-            (search.isBlank() || file.name.contains(search, ignoreCase = true)) &&
-                when (filter) {
-                    DesktopPickerFilter.ALL -> true
-                    DesktopPickerFilter.FILES -> file.isFile
-                    else -> file.isDirectory || pickerFilterOf(file) == filter
-                }
-        }
-        val comparator = when (sort) {
-            DesktopPickerSort.NAME -> compareBy<File> { it.name.lowercase() }
-            DesktopPickerSort.SIZE -> compareBy<File> { if (it.isDirectory) -1L else it.length() }
-            DesktopPickerSort.MODIFIED -> compareBy<File> { it.lastModified() }
-            DesktopPickerSort.TYPE -> compareBy<File> {
-                if (it.isDirectory) "" else it.extension.lowercase()
-            }.thenBy { it.name.lowercase() }
-        }
-        val sorted = base.sortedWith(
-            compareByDescending<File> { it.isDirectory }.then(
-                if (sortAscending) comparator else comparator.reversed()
-            )
-        )
-        sorted
+        pickerVisibleEntries(entries.orEmpty(), search, filter, sort, sortAscending)
     }
+    val filterCounts = remember(entries) { pickerFilterCounts(entries.orEmpty()) }
     val visibleFiles = visible.filter { it.isFile }
     val allVisibleSelected = visibleFiles.isNotEmpty() &&
         visibleFiles.all { it.absolutePath in selected }
@@ -308,23 +423,77 @@ internal fun DesktopUploadPickerDialog(
     AlertDialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.width(760.dp).heightIn(max = 720.dp),
-        title = {
-            Text(
-                stringResource(
-                    if (mode == DesktopPickerMode.FOLDER) {
-                        Res.string.picker_folder_mode_title
-                    } else {
-                        Res.string.picker_files_mode_title
+        modifier = Modifier.width(760.dp).heightIn(max = 720.dp)
+            .onPreviewKeyEvent { event ->
+                // Esc closes and Ctrl+N creates a folder wherever
+                // focus sits inside the picker (field test 7/10:
+                // Ctrl+N was dead, no visible escape).
+                when {
+                    event.type == KeyEventType.KeyDown &&
+                        event.key == Key.Escape && !namingNewFolder -> {
+                        onCancel()
+                        true
                     }
+
+                    event.type == KeyEventType.KeyDown &&
+                        (event.isCtrlPressed || event.isMetaPressed) &&
+                        event.key == Key.N -> {
+                        namingNewFolder = true
+                        true
+                    }
+
+                    else -> false
+                }
+            },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(
+                        if (mode == DesktopPickerMode.FOLDER) {
+                            Res.string.picker_folder_mode_title
+                        } else {
+                            Res.string.picker_files_mode_title
+                        }
+                    ),
+                    modifier = Modifier.weight(1f)
                 )
-            )
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.files_new_folder),
+                    onClick = { namingNewFolder = true }
+                ) {
+                    Icon(
+                        Icons.Filled.CreateNewFolder,
+                        contentDescription = stringResource(Res.string.files_new_folder)
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.common_refresh),
+                    onClick = { refreshTick++ }
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(Res.string.common_refresh)
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = stringResource(Res.string.common_close),
+                    onClick = onCancel
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(Res.string.common_close)
+                    )
+                }
+            }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Drive row: every filesystem root stays reachable.
+                val driveScrollState = rememberScrollState()
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.horizontalScroll(driveScrollState)
+                        .wheelHorizontalScroll(driveScrollState, scope)
+                        .padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     File.listRoots().forEach { root ->
@@ -475,27 +644,95 @@ internal fun DesktopUploadPickerDialog(
                 )
                 if (mode == DesktopPickerMode.FILES) {
                     Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            DesktopPickerFilter.ALL to Res.string.picker_filter_all,
-                            DesktopPickerFilter.FILES to Res.string.picker_filter_files,
-                            DesktopPickerFilter.FOLDERS to Res.string.picker_filter_folders,
-                            DesktopPickerFilter.IMAGES to Res.string.picker_filter_images,
-                            DesktopPickerFilter.VIDEOS to Res.string.picker_filter_videos,
-                            DesktopPickerFilter.AUDIO to Res.string.picker_filter_audio,
-                            DesktopPickerFilter.DOCUMENTS to Res.string.picker_filter_documents,
-                            DesktopPickerFilter.ARCHIVES to Res.string.picker_filter_archives,
-                            DesktopPickerFilter.OTHER to Res.string.picker_filter_other
-                        ).forEach { (value, label) ->
-                            FilterChip(
-                                selected = filter == value,
-                                onClick = { filter = value },
-                                label = { Text(stringResource(label)) }
+                    // Chips with honest counts, side arrows, and
+                    // mouse-wheel horizontal scrolling; the row is
+                    // padded inside so chips are not clipped at the
+                    // dialog edges (field test problem 10).
+                    val chipsScrollState = rememberScrollState()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.picker_scroll_chips_left),
+                            onClick = {
+                                scope.launch {
+                                    chipsScrollState.animateScrollTo(
+                                        (chipsScrollState.value - CHIP_SCROLL_STEP_PX)
+                                            .coerceAtLeast(0)
+                                    )
+                                }
+                            },
+                            enabled = chipsScrollState.canScrollBackward
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowLeft,
+                                contentDescription = stringResource(
+                                    Res.string.picker_scroll_chips_left
+                                )
                             )
                         }
+                        Row(
+                            modifier = Modifier.weight(1f)
+                                .horizontalScroll(chipsScrollState)
+                                .wheelHorizontalScroll(chipsScrollState, scope)
+                                .padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                DesktopPickerFilter.ALL to Res.string.picker_filter_all,
+                                DesktopPickerFilter.FILES to Res.string.picker_filter_files,
+                                DesktopPickerFilter.FOLDERS to Res.string.picker_filter_folders,
+                                DesktopPickerFilter.IMAGES to Res.string.picker_filter_images,
+                                DesktopPickerFilter.VIDEOS to Res.string.picker_filter_videos,
+                                DesktopPickerFilter.AUDIO to Res.string.picker_filter_audio,
+                                DesktopPickerFilter.DOCUMENTS to
+                                    Res.string.picker_filter_documents,
+                                DesktopPickerFilter.ARCHIVES to
+                                    Res.string.picker_filter_archives,
+                                DesktopPickerFilter.OTHER to Res.string.picker_filter_other
+                            ).forEach { (value, label) ->
+                                FilterChip(
+                                    selected = filter == value,
+                                    onClick = { filter = value },
+                                    label = {
+                                        Text(
+                                            stringResource(label) +
+                                                " (${filterCounts[value] ?: 0})"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.picker_scroll_chips_right),
+                            onClick = {
+                                scope.launch {
+                                    chipsScrollState.animateScrollTo(
+                                        (chipsScrollState.value + CHIP_SCROLL_STEP_PX)
+                                            .coerceAtMost(chipsScrollState.maxValue)
+                                    )
+                                }
+                            },
+                            enabled = chipsScrollState.canScrollForward
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowRight,
+                                contentDescription = stringResource(
+                                    Res.string.picker_scroll_chips_right
+                                )
+                            )
+                        }
+                    }
+                    val typeChipActive = filter !in setOf(
+                        DesktopPickerFilter.ALL,
+                        DesktopPickerFilter.FILES,
+                        DesktopPickerFilter.FOLDERS
+                    )
+                    if (typeChipActive && visible.none { it.isFile }) {
+                        Text(
+                            stringResource(Res.string.picker_no_matching_files),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -624,6 +861,7 @@ internal fun DesktopUploadPickerDialog(
 
                         gridView -> LazyVerticalGrid(
                             state = gridState,
+                            modifier = Modifier.middleMouseAutoscroll(gridState),
                             columns = GridCells.Adaptive(minSize = 120.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -654,7 +892,7 @@ internal fun DesktopUploadPickerDialog(
                                         pickerEntryIcon(file),
                                         contentDescription = null,
                                         modifier = Modifier.size(36.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = pickerEntryColor(file)
                                     )
                                     Text(
                                         text = file.name,
@@ -672,7 +910,10 @@ internal fun DesktopUploadPickerDialog(
                             }
                         }
 
-                        else -> LazyColumn(state = listState) {
+                        else -> LazyColumn(
+                            state = listState,
+                            modifier = Modifier.middleMouseAutoscroll(listState)
+                        ) {
                             itemsIndexed(
                                 visible,
                                 key = { _, file -> file.absolutePath }
@@ -705,7 +946,7 @@ internal fun DesktopUploadPickerDialog(
                                     Icon(
                                         pickerEntryIcon(file),
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = pickerEntryColor(file)
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -729,6 +970,53 @@ internal fun DesktopUploadPickerDialog(
                             }
                         }
                     }
+                // Go-to-top / go-to-bottom arrows at the side of the
+                // list (field test problem 10).
+                if (visible.size > 1) {
+                    Column(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.picker_go_top),
+                            onClick = {
+                                focusedIndex = 0
+                                scope.launch {
+                                    if (gridView) {
+                                        gridState.animateScrollToItem(0)
+                                    } else {
+                                        listState.animateScrollToItem(0)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = stringResource(Res.string.picker_go_top)
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(Res.string.picker_go_bottom),
+                            onClick = {
+                                focusedIndex = visible.lastIndex
+                                scope.launch {
+                                    if (gridView) {
+                                        gridState.animateScrollToItem(visible.lastIndex)
+                                    } else {
+                                        listState.animateScrollToItem(visible.lastIndex)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowDown,
+                                contentDescription = stringResource(
+                                    Res.string.picker_go_bottom
+                                )
+                            )
+                        }
+                    }
+                }
                 }
                 if (mode == DesktopPickerMode.FILES && selected.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
@@ -769,9 +1057,110 @@ internal fun DesktopUploadPickerDialog(
             }
         }
     )
+
+    if (namingNewFolder) {
+        var newFolderName by remember { mutableStateOf("") }
+        var createError by remember { mutableStateOf(false) }
+        val validName = pickerNewFolderName(newFolderName)
+        AlertDialog(
+            onDismissRequest = { namingNewFolder = false },
+            title = { Text(stringResource(Res.string.files_new_folder)) },
+            text = {
+                Column {
+                    Text(
+                        text = currentDir.absolutePath,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = {
+                            newFolderName = it
+                            createError = false
+                        },
+                        label = { Text(stringResource(Res.string.common_folder_name)) },
+                        isError = createError,
+                        supportingText = if (createError) {
+                            { Text(stringResource(Res.string.picker_folder_create_failed)) }
+                        } else {
+                            null
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = validName != null,
+                    onClick = {
+                        val name = validName ?: return@TextButton
+                        scope.launch {
+                            val created = withContext(Dispatchers.IO) {
+                                val target = File(currentDir, name)
+                                if (target.exists()) {
+                                    null
+                                } else if (target.mkdirs()) {
+                                    target
+                                } else {
+                                    null
+                                }
+                            }
+                            if (created != null) {
+                                namingNewFolder = false
+                                refreshTick++
+                                // Land inside the new folder in folder
+                                // mode (that is what it was made for);
+                                // in files mode stay and show it.
+                                if (mode == DesktopPickerMode.FOLDER) {
+                                    openDir(created)
+                                }
+                            } else {
+                                createError = true
+                            }
+                        }
+                    }
+                ) { Text(stringResource(Res.string.common_create)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { namingNewFolder = false }) {
+                    Text(stringResource(Res.string.common_cancel))
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Mouse-wheel over a horizontal row scrolls it sideways (field
+ * test problem 10: the wheel did nothing on the chips row).
+ */
+private fun Modifier.wheelHorizontalScroll(
+    state: ScrollState,
+    scope: kotlinx.coroutines.CoroutineScope
+): Modifier = pointerInput(state) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.type == PointerEventType.Scroll) {
+                val delta = event.changes.firstOrNull()?.scrollDelta ?: continue
+                val amount = (delta.y + delta.x) * WHEEL_SCROLL_PX
+                if (amount != 0f) {
+                    event.changes.forEach { it.consume() }
+                    scope.launch { state.scrollBy(amount) }
+                }
+            }
+        }
+    }
 }
 
 private const val TYPE_AHEAD_RESET_MS = 900L
+private const val PICKER_REFRESH_POLL_MS = 1_500L
+private const val CHIP_SCROLL_STEP_PX = 240
+private const val WHEEL_SCROLL_PX = 64f
 private const val PAGE_ROWS = 8
 
 /** Rough grid column width in px, for arrow-key row jumps. */
