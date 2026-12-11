@@ -90,6 +90,7 @@ internal class AudioPlaybackService internal constructor(
     private var engine: MpvEngine? = null
     private var order: PlaybackOrder = PlaybackOrder(0)
     private var pendingNextIndex: Int? = null
+    private var pendingNextMrl: String? = null
     private var watchersStarted = false
     private var sleepJob: Job? = null
     private var unregisterMediaKeys: (() -> Unit)? = null
@@ -111,6 +112,11 @@ internal class AudioPlaybackService internal constructor(
      * reload, not true gapless). Local files answer their path either
      * way, so local queues are truly gapless.
      */
+    /** Address of the track now loaded, for stream-head cover art. */
+    @Volatile
+    var currentMrl: String? = null
+        private set
+
     @Volatile
     var mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
 
@@ -398,6 +404,7 @@ internal class AudioPlaybackService internal constructor(
         unregisterMediaKeys?.invoke()
         unregisterMediaKeys = null
         ensureEngine()?.stopPlayback()
+        currentMrl = null
         pendingNextIndex = null
         _session.value = AudioSessionState(
             shuffle = _session.value.shuffle,
@@ -481,6 +488,8 @@ internal class AudioPlaybackService internal constructor(
         val nextMrl = nextIndex?.let { next ->
             state.queue.getOrNull(next)?.let { resolver(it.fileId, true) }
         }
+        currentMrl = mrl
+        pendingNextMrl = nextMrl
         pendingNextIndex = if (nextMrl != null) nextIndex else null
         if (nextMrl != null) {
             engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
@@ -499,6 +508,7 @@ internal class AudioPlaybackService internal constructor(
         val resolver = mrlResolver ?: return
         val nextIndex = computeNext(state.currentIndex) ?: return
         val nextMrl = state.queue.getOrNull(nextIndex)?.let { resolver(it.fileId, true) } ?: return
+        pendingNextMrl = nextMrl
         pendingNextIndex = nextIndex
         engine.playlistAppend(nextMrl)
     }
@@ -513,6 +523,8 @@ internal class AudioPlaybackService internal constructor(
         val next = pendingNextIndex ?: return
         val state = _session.value
         _session.value = state.copy(currentIndex = next, finished = false)
+        currentMrl = pendingNextMrl
+        pendingNextMrl = null
         pendingNextIndex = null
         val engine = engine ?: return
         engine.playlistRemove(0)
@@ -521,6 +533,7 @@ internal class AudioPlaybackService internal constructor(
             val resolver = mrlResolver ?: return@launch
             val nextItem = following?.let { _session.value.queue.getOrNull(it) } ?: return@launch
             val mrl = resolver(nextItem.fileId, true) ?: return@launch
+            pendingNextMrl = mrl
             pendingNextIndex = following
             engine.playlistAppend(mrl)
         }

@@ -27,6 +27,10 @@ import java.io.RandomAccessFile
 import java.util.concurrent.ConcurrentHashMap
 import javax.imageio.ImageIO
 import com.drdisagree.teledrive.core.media.ApkIconExtractor
+import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtLookup
+import com.drdisagree.teledrive.desktop.media.player.audio.TrackMetadata
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -114,14 +118,25 @@ class DesktopThumbnailStore(
             toJpeg(local)
         } else {
             val iconFileId = entity.iconFileId
-            val remote = if (iconFileId != null) {
+            val telegram = if (iconFileId != null) {
                 fetchIconBytes(entity, iconFileId) ?: fetchRemoteThumbnail(entity)
             } else {
                 fetchRemoteThumbnail(entity)
             }
             // A document-uploaded movie has no Telegram thumbnail (#17):
-            // grab a frame from the remote bytes themselves.
-            remote ?: frameFromRemote(entity)?.let { toJpeg(it) }
+            // grab a frame from the remote bytes themselves. A
+            // remote/streamed song with no Telegram cover gets a
+            // validated online cover instead of the placeholder
+            // everywhere (field-test #19); either result is cached by
+            // the save() below like every other thumbnail.
+            telegram ?: frameFromRemote(entity)?.let { toJpeg(it) }
+                ?: if (MimeTypes.isAudio(entity.mimeType)) {
+                    withContext(Dispatchers.IO) {
+                        CoverArtLookup.fetch(TrackMetadata.fromFileName(entity.name))
+                    }
+                } else {
+                    null
+                }
         } ?: return null
         return save(fileId, jpegBytes)
     }

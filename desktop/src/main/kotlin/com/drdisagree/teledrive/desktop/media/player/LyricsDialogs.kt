@@ -52,6 +52,7 @@ import com.drdisagree.teledrive.desktop.resources.player_source_automatic
 import com.drdisagree.teledrive.desktop.resources.player_source_automatic_detail
 import com.drdisagree.teledrive.desktop.resources.player_source_disabled
 import com.drdisagree.teledrive.desktop.resources.player_source_not_in_build
+import com.drdisagree.teledrive.desktop.resources.player_source_rejected
 import com.drdisagree.teledrive.desktop.resources.player_stamp_line
 import com.drdisagree.teledrive.desktop.resources.player_stamp_word
 import com.drdisagree.teledrive.desktop.resources.player_wrong_song
@@ -131,6 +132,7 @@ internal fun LyricsSourcePickerDialog(
                     LyricsSourceStatus.NOT_FOUND -> stringResource(Res.string.player_kind_not_found)
                     LyricsSourceStatus.UNAVAILABLE -> stringResource(Res.string.player_source_not_in_build)
                     LyricsSourceStatus.DISABLED -> stringResource(Res.string.player_source_disabled)
+                    LyricsSourceStatus.REJECTED -> stringResource(Res.string.player_source_rejected)
                     null -> "…"
                 }
                 PickerRow(

@@ -1,0 +1,207 @@
+package com.drdisagree.teledrive.desktop.media.player.audio
+
+import java.text.Normalizer
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Match validation for lyrics (field-test problems #3/#18).
+ *
+ * The old behaviour took the first search hit from a source and cached
+ * it forever — that is how Halsey's "Gasoline" ended up showing
+ * Chinese credit lines. A result is now accepted only when the
+ * evidence agrees with the playing song:
+ *
+ *  - the declared title must actually resemble the song's title,
+ *  - the declared artist must resemble the song's artist when both
+ *    are known,
+ *  - the declared duration must be close to the track's length when
+ *    both are known (wrong cut = seconds of drift),
+ *  - the body must look like lyrics, not a credit roll: a document
+ *    whose lines are mostly 作词/作曲/编曲-style credits, or whose
+ *    script plainly contradicts a Latin-script title+artist while
+ *    the artist also disagrees, is a wrong match.
+ *
+ * Validation is pure and pinned by tests, including the Halsey
+ * fixture. A rejected document is never cached; a cached document
+ * that fails validation is evicted and re-matched (see
+ * [LyricsService.resolve]).
+ */
+object LyricsMatch {
+
+    data class Verdict(val accepted: Boolean, val reason: String = "")
+
+    private val ACCEPT = Verdict(true)
+
+    fun validate(meta: TrackMetadata, document: LyricsDocument): Verdict {
+        if (document.lines.isEmpty() && !document.instrumental) {
+            return Verdict(false, "empty")
+        }
+        // Credits-only bodies are the Halsey failure shape, whatever
+        // the declared title says.
+        if (isCreditRoll(document)) return Verdict(false, "credits-only")
+        if (document.title.isNotBlank() && meta.title.isNotBlank()) {
+            if (similarity(meta.title, document.title) < TITLE_FLOOR) {
+                return Verdict(false, "title mismatch")
+            }
+        }
+        val artistKnown = meta.artist.isNotBlank() && document.artist.isNotBlank()
+        if (artistKnown && similarity(meta.artist, document.artist) < ARTIST_FLOOR) {
+            return Verdict(false, "artist mismatch")
+        }
+        if (!durationAgrees(meta.durationMs, document.declaredLengthMs)) {
+            return Verdict(false, "duration mismatch")
+        }
+        // Script contradiction with no artist evidence to save it:
+        // a Latin title+artist whose "lyrics" are overwhelmingly CJK
+        // and carry credit markers is the wrong song. A genuinely
+        // CJK song has CJK in its own title/artist and passes.
+        if (!artistKnown && scriptContradicts(meta, document)) {
+            return Verdict(false, "script mismatch")
+        }
+        return ACCEPT
+    }
+
+    /** Score for ranking search hits; -1 when the hit must be dropped. */
+    fun hitScore(meta: TrackMetadata, hit: LyricsSearchHit): Double {
+        if (hit.title.isNotBlank() && meta.title.isNotBlank() &&
+            similarity(meta.title, hit.title) < TITLE_FLOOR
+        ) return -1.0
+        val artistScore = when {
+            meta.artist.isBlank() || hit.artist.isBlank() -> 0.5
+            else -> similarity(meta.artist, hit.artist)
+        }
+        if (meta.artist.isNotBlank() && hit.artist.isNotBlank() &&
+            artistScore < ARTIST_FLOOR
+        ) return -1.0
+        if (!durationAgrees(meta.durationMs, hit.durationMs)) return -1.0
+        val titleScore = if (hit.title.isBlank() || meta.title.isBlank()) 0.5
+        else similarity(meta.title, hit.title)
+        val durationScore = when {
+            meta.durationMs <= 0 || hit.durationMs <= 0 -> 0.5
+            else -> 1.0 - (abs(meta.durationMs - hit.durationMs).toDouble() /
+                max(meta.durationMs, hit.durationMs)).coerceIn(0.0, 1.0)
+        }
+        return titleScore * 0.5 + artistScore * 0.3 + durationScore * 0.2
+    }
+
+    /** Plausible hits only, best first. */
+    fun rankHits(meta: TrackMetadata, hits: List<LyricsSearchHit>): List<LyricsSearchHit> =
+        hits.map { it to hitScore(meta, it) }
+            .filter { it.second >= 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+
+    /** Exact-length matching with a small tolerance for encoder padding. */
+    fun durationAgrees(trackMs: Long, declaredMs: Long): Boolean {
+        if (trackMs <= 0 || declaredMs <= 0) return true
+        val diff = abs(trackMs - declaredMs)
+        return diff <= max(DURATION_TOLERANCE_MS, trackMs / 10)
+    }
+
+    // -- Body shape ----------------------------------------------------
+
+    private val CREDIT_MARKERS = listOf(
+        "作词", "作曲", "编曲", "制作人", "制作", "混音", "录音", "监制",
+        "出品", "发行", "词曲", "演唱", "和声", "吉他", "贝斯", "鼓",
+        "lyrics by", "music by", "composed by", "produced by",
+        "arranged by", "written by", "mixing", "mastering"
+    )
+
+    private fun isCreditLine(text: String): Boolean {
+        val lower = text.lowercase()
+        return CREDIT_MARKERS.any { lower.startsWith(it) || lower.contains("$it:") ||
+            lower.contains("$it：") }
+    }
+
+    /** Most lines are credits (or there are only credits) — not lyrics. */
+    fun isCreditRoll(document: LyricsDocument): Boolean {
+        val lines = document.lines.map { it.text.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return false
+        val credits = lines.count { isCreditLine(it) }
+        return credits >= 3 && credits * 2 >= lines.size
+    }
+
+    private fun scriptContradicts(meta: TrackMetadata, document: LyricsDocument): Boolean {
+        val metaText = meta.title + meta.artist
+        if (metaText.any { it.isCjk() }) return false
+        if (!metaText.any { it.isLetter() }) return false
+        val body = document.lines.joinToString("") { it.text }
+        val letters = body.filter { it.isLetter() }
+        if (letters.length < 20) return false
+        val cjk = letters.count { it.isCjk() }
+        if (cjk.toDouble() / letters.length < 0.6) return false
+        // Only condemn when credit markers are present too, so a
+        // Latin-titled song genuinely sung in Chinese survives.
+        return document.lines.any { isCreditLine(it.text) }
+    }
+
+    private fun Char.isCjk(): Boolean =
+        this in '\u4E00'..'\u9FFF' || this in '\u3400'..'\u4DBF' ||
+            this in '\u3040'..'\u30FF' || this in '\uAC00'..'\uD7AF'
+
+    // -- Name similarity -----------------------------------------------
+
+    private val QUALIFIERS = Regex(
+        """(?i)[\(\[][^)\]]*(official|audio|video|lyrics?|remaster(ed)?|hd|hq|4k|mv|visualizer|explicit|clean|radio edit|single version|album version)[^)\]]*[\)\]]"""
+    )
+    private val FEATURING = Regex("""(?i)\s+(feat\.?|ft\.?|featuring)\b.*$""")
+
+    /** Lowercase, accent-folded, qualifier-free, punctuation-free form. */
+    fun normalize(value: String): String {
+        var text = value.lowercase()
+        text = QUALIFIERS.replace(text, " ")
+        text = FEATURING.replace(text, " ")
+        text = Normalizer.normalize(text, Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        text = text.replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+        return text.replace(Regex("\\s+"), " ")
+    }
+
+    /**
+     * 0..1 resemblance: exact/containment first, then token overlap,
+     * then edit distance for short names ("Halsey" vs "Halsey " etc).
+     */
+    fun similarity(first: String, second: String): Double {
+        val a = normalize(first)
+        val b = normalize(second)
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        if (a == b) return 1.0
+        if (a.contains(b) || b.contains(a)) {
+            // Containment counts, scaled by how much is extra — but a
+            // short name inside a long one ("Gas" in "Gasoline") is weak.
+            val shorter = minOf(a.length, b.length).toDouble()
+            val longer = max(a.length, b.length).toDouble()
+            if (shorter >= 4) return 0.7 + 0.3 * (shorter / longer)
+        }
+        val tokensA = a.split(' ').toSet()
+        val tokensB = b.split(' ').toSet()
+        val union = (tokensA union tokensB).size
+        val jaccard = if (union == 0) 0.0
+        else (tokensA intersect tokensB).size.toDouble() / union
+        val edit = 1.0 - levenshtein(a, b).toDouble() / max(a.length, b.length)
+        return max(jaccard, edit)
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var previous = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val current = IntArray(b.length + 1)
+            current[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                current[j] = minOf(
+                    previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost
+                )
+            }
+            previous = current
+        }
+        return previous[b.length]
+    }
+
+    private const val TITLE_FLOOR = 0.5
+    private const val ARTIST_FLOOR = 0.34
+    private const val DURATION_TOLERANCE_MS = 15_000L
+}

@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.desktop.media
 
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
 
 /**
  * Embedded cover art from a local audio file, read straight from the
@@ -33,6 +35,35 @@ object EmbeddedCoverArt {
             }
         }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ART_BYTES }
     }
+
+    /**
+     * Embedded art from the head of a streamed song (field-test #19):
+     * one ranged request for the first bytes, where ID3/FLAC headers
+     * live, instead of downloading the song. MP4 covr can sit at the
+     * tail, so streamed M4A falls through to the online lookup.
+     */
+    fun extractFromStreamHead(url: String): ByteArray? {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val head = runCatching {
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("Range", "bytes=0-${MAX_HEADER_BYTES - 1}")
+            if (connection.responseCode !in 200..299) return@runCatching null
+            connection.inputStream.use { it.readNBytes(MAX_HEADER_BYTES) }
+        }.getOrNull() ?: return null
+        return extractFromBytes(head)
+    }
+
+    /** Embedded art from an in-memory file head (ID3 APIC / FLAC PICTURE). */
+    fun extractFromBytes(head: ByteArray): ByteArray? = runCatching {
+        when {
+            head.startsWithAscii("ID3") -> id3Apic(head)
+            head.startsWithAscii("fLaC") -> flacPicture(head)
+            else -> null
+        }
+    }.getOrNull()?.takeIf { it.isNotEmpty() && it.size <= MAX_ART_BYTES }
 
     // -- ID3v2 APIC ----------------------------------------------------
 

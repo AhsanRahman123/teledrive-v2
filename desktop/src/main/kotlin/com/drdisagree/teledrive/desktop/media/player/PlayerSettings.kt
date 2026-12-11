@@ -51,6 +51,29 @@ internal object PlayerSettings {
             }
         }
 
+    /**
+     * Audio face controls (old-app parity): auto-hide while playing,
+     * and the master show/hide the H key and a left-click toggle.
+     * Both are two-way doors — each switch undoes itself.
+     */
+    var audioAutoHideControls: Boolean
+        get() = preferences.getBoolean("audio_auto_hide_controls", false)
+        set(value) {
+            runCatching {
+                preferences.putBoolean("audio_auto_hide_controls", value)
+                preferences.flush()
+            }
+        }
+
+    var audioShowControls: Boolean
+        get() = preferences.getBoolean("audio_show_controls", true)
+        set(value) {
+            runCatching {
+                preferences.putBoolean("audio_show_controls", value)
+                preferences.flush()
+            }
+        }
+
     const val DEFAULT_VIDEO_VOLUME = 100
     const val MAX_VIDEO_VOLUME = 150
     const val DEFAULT_AUTO_HIDE_SECONDS = 3

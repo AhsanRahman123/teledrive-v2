@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -49,13 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.media.ThumbnailStore
+import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
-import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 /**
  * The shell's mini player (spec §7.4): while a song is playing in the
@@ -77,10 +77,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         if (!volumeDragging) volumeUi = engineState.volume
     }
     val thumbnailStore = koinInject<ThumbnailStore>()
+    val storagePaths = koinInject<AppStoragePaths>()
     val coverBytes by produceState<ByteArray?>(null, current?.fileId) {
         value = current?.fileId?.let { fileId ->
             withContext(Dispatchers.IO) {
-                runCatching { thumbnailStore.thumbnailBytes(fileId) }.getOrNull()
+                CoverArtStore(storagePaths.filesDir).load(fileId)
+                    ?: runCatching { thumbnailStore.thumbnailBytes(fileId) }.getOrNull()
             }
         }
     }
@@ -89,14 +91,14 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (coverBytes != null) {
@@ -123,7 +125,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${Formatters.duration(engineState.positionMs)} / " +
+                    text = (engineState.mediaArtist.takeIf { it.isNotBlank() }
+                        ?.plus(" · ") ?: "") +
+                        "${Formatters.duration(engineState.positionMs)} / " +
                             Formatters.duration(
                                 engineState.durationMs.takeIf { it > 0 } ?: current.durationMs
                             ),
@@ -131,20 +135,18 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TooltipIconButton(
+            SlimIconButton(
                 tooltip = stringResource(Res.string.player_previous),
                 onClick = { service.previous() }) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
             }
-            TooltipIconButton(
+            PlayCircleButton(
+                playing = engineState.playing,
+                accent = MaterialTheme.colorScheme.primary,
                 tooltip = stringResource(Res.string.player_play_pause),
-                onClick = { service.togglePlay() }) {
-                Icon(
-                    imageVector = if (engineState.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(Res.string.player_play_pause)
-                )
-            }
-            TooltipIconButton(
+                onClick = { service.togglePlay() }
+            )
+            SlimIconButton(
                 tooltip = stringResource(Res.string.player_next),
                 onClick = { service.next() }) {
                 Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
@@ -158,19 +160,19 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 },
                 onValueChangeFinished = { volumeDragging = false },
                 valueRange = 0f..200f,
-                modifier = Modifier.width(110.dp)
+                modifier = Modifier.width(80.dp).height(20.dp)
             )
             Text(
                 text = "$volumeUi%",
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.width(40.dp)
             )
-            TooltipIconButton(
+            SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {
                 Icon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player))
             }
-            TooltipIconButton(
+            SlimIconButton(
                 tooltip = stringResource(Res.string.player_stop_playback),
                 onClick = { service.stop() }) {
                 Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback))
@@ -195,7 +197,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     startIndex = session.currentIndex,
                     modifier = Modifier.fillMaxSize()
                 )
-                TooltipIconButton(
+                SlimIconButton(
                     tooltip = stringResource(Res.string.player_close_player),
                     onClick = { expanded = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
