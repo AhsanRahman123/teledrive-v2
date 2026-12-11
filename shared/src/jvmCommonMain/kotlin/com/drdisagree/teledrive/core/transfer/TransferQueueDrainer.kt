@@ -157,7 +157,7 @@ class TransferQueueDrainer(
     private suspend fun claimNextQueued(
         includeBackups: Boolean,
         prefs: UserPreferences
-    ): String? = claimLock.withLock {
+    ): String? = claimLock.withLock<String?> {
         // The claim itself is a compare-and-set: a pause pressed between
         // reading the queue and claiming must win, not be overwritten back
         // to RUNNING. A lost claim simply looks for the next row.
