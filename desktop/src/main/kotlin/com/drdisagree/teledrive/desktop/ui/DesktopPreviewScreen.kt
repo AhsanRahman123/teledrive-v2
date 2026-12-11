@@ -488,7 +488,8 @@ fun DesktopPreviewScreen(
                         // opens, never replacing one already up.
                         onTrashFile = { target ->
                             if (trashTarget == null) trashTarget = target
-                        }
+                        },
+                        onBack = onBack
                     )
                 }
             }
@@ -812,7 +813,10 @@ private fun PreviewPane(
     slideshow: SlideshowState? = null,
     onOpenImage: (String) -> Unit = {},
     onTrashFile: (DriveFile) -> Unit = {},
-    onPlayerControlsVisibilityChange: (Boolean) -> Unit
+    onPlayerControlsVisibilityChange: (Boolean) -> Unit,
+    // Esc forwarded from inside a heavyweight viewer (HTML page owns
+    // the key); the pane pops an archive entry first, then this.
+    onBack: () -> Unit = {}
 ) {
     val content by viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER).collectAsState()
     val urlOpener = LocalUrlOpener.current
@@ -1167,7 +1171,12 @@ private fun PreviewPane(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 20.dp)
                 )
-                if (current.total > 0) {
+                // Honest progress: a percent only while bytes are
+                // truly moving against a known total. Once they land
+                // (finishing: copy/decrypt/cache, then render) the bar
+                // goes indeterminate and the stage is named — never a
+                // percent pinned at 99/100 while work remains.
+                if (current.total > 0 && !current.finishing) {
                     LinearWavyProgressIndicator(
                         progress = {
                             (current.transferred.toFloat() / current.total).coerceIn(0f, 1f)
@@ -1178,15 +1187,21 @@ private fun PreviewPane(
                     LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 Text(
-                    text = if (current.total > 0) {
-                        stringResource(
-                            Res.string.preview_progress_bytes,
-                            Formatters.bytes(current.transferred),
-                            Formatters.bytes(current.total)
-                        ) + " · " +
-                            "${(current.transferred.coerceIn(0, current.total) * 100 / current.total)}%"
-                    } else {
-                        Formatters.bytes(current.transferred) + " so far"
+                    text = when {
+                        current.finishing && current.total > 0 ->
+                            stringResource(
+                                Res.string.preview_progress_bytes,
+                                Formatters.bytes(current.transferred),
+                                Formatters.bytes(current.total)
+                            ) + " · finishing…"
+                        current.total > 0 ->
+                            stringResource(
+                                Res.string.preview_progress_bytes,
+                                Formatters.bytes(current.transferred),
+                                Formatters.bytes(current.total)
+                            ) + " · " +
+                                "${(current.transferred.coerceIn(0, current.total) * 100 / current.total)}%"
+                        else -> Formatters.bytes(current.transferred) + " so far"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1363,7 +1378,17 @@ private fun PreviewPane(
                 textScale = textScale,
                 onTextScaleChange = viewModel::setTextScale,
                 onOpenUrl = { url -> urlOpener.open(url) },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                // Esc inside the page (WebView owns the key) behaves
+                // like Esc outside it: pop an archive entry first,
+                // otherwise leave the viewer.
+                onEscape = {
+                    if (entryStack.isNotEmpty()) {
+                        entryStack = entryStack.dropLast(1)
+                    } else {
+                        onBack()
+                    }
+                }
             )
 
             is PreviewContent.PlainText -> SelectionContainer {

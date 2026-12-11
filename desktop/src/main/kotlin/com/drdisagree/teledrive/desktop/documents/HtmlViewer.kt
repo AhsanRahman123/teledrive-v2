@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -33,8 +35,12 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javafx.application.Platform
+import javafx.concurrent.Worker
 import javafx.embed.swing.JFXPanel
 import javafx.scene.Scene
+import javafx.scene.input.KeyCode
+import javafx.scene.input.KeyEvent
+import javafx.scene.input.ScrollEvent
 import javafx.scene.web.WebView
 import javax.swing.JPanel
 
@@ -80,10 +86,20 @@ fun HtmlViewer(
     textScale: Float,
     onTextScaleChange: (Float) -> Unit,
     onOpenUrl: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Esc pressed while the page itself has focus never reaches the
+    // Compose key handlers (the heavyweight WebView owns the key), so
+    // the engine forwards it here; the host leaves the viewer exactly
+    // as its own Esc would. Default keeps non-window hosts compiling.
+    onEscape: () -> Unit = {}
 ) {
     val interopHost = LocalSwingInteropHost.current
     var engineError by remember(path) { mutableStateOf<String?>(null) }
+    // Named stage while WebKit parses/renders (a 16.7 MB bookmarks
+    // file takes real seconds): true file size, no invented percent —
+    // the engine gives no trustworthy total for a local page, so none
+    // is shown (honest-progress rule; the old build pinned at 99%).
+    var rendering by remember(path) { mutableStateOf(true) }
     var zoom by remember(path) { mutableStateOf(textScale.coerceIn(0.5f, 3f)) }
     val clipboard = LocalClipboardManager.current
     val holder = remember(path) { HtmlEngineHolder() }
@@ -104,6 +120,15 @@ fun HtmlViewer(
                 modifier = Modifier.weight(1f),
                 maxLines = 1
             )
+            if (rendering && engineError == null && interopHost) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    text = "Rendering page… (${formatHtmlSize(file.sizeBytes)})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
             TextButton(onClick = {
                 zoom = (zoom / 1.1f).coerceIn(0.5f, 3f)
                 holder.setZoom(zoom)
@@ -130,7 +155,10 @@ fun HtmlViewer(
                     }
                 }
             }) { Text("Copy selection") }
-            TextButton(onClick = { holder.reload() }) { Text("Reload") }
+            TextButton(onClick = {
+                rendering = true
+                holder.reload()
+            }) { Text("Reload") }
         }
         val error = engineError
         if (error != null || !interopHost) {
@@ -157,9 +185,17 @@ fun HtmlViewer(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(onClick = {
-                    runCatching { Desktop.getDesktop().open(File(path)) }
-                }) { Text("Open in browser") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (error != null) {
+                        OutlinedButton(onClick = {
+                            engineError = null
+                            rendering = true
+                        }) { Text("Try again") }
+                    }
+                    Button(onClick = {
+                        runCatching { Desktop.getDesktop().open(File(path)) }
+                    }) { Text("Open in browser") }
+                }
             }
         } else {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -167,11 +203,24 @@ fun HtmlViewer(
                     factory = {
                         val panel = JPanel(BorderLayout())
                         runCatching {
-                            holder.attach(panel, File(path), zoom, onOpenUrl) { failure ->
+                            holder.attach(
+                                panel = panel,
+                                file = File(path),
+                                zoom = zoom,
+                                onOpenUrl = onOpenUrl,
+                                onRenderingChange = { active -> rendering = active },
+                                onZoomChange = { next ->
+                                    zoom = next
+                                    onTextScaleChange(next)
+                                },
+                                onEscape = onEscape
+                            ) { failure ->
+                                rendering = false
                                 engineError = failure.message
                                     ?: failure.javaClass.simpleName
                             }
                         }.onFailure { failure ->
+                            rendering = false
                             engineError = failure.message ?: failure.javaClass.simpleName
                         }
                         panel
@@ -183,18 +232,31 @@ fun HtmlViewer(
     }
 }
 
+/** True size for the rendering stage label; never a percent. */
+internal fun formatHtmlSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
 /** Owns one WebView; all engine calls hop to the JavaFX thread. */
 internal class HtmlEngineHolder {
     private var webView: WebView? = null
     private var fileUri: String? = null
+    @Volatile
+    private var disposed = false
 
     fun attach(
         panel: JPanel,
         file: File,
         zoom: Float,
         onOpenUrl: (String) -> Unit,
+        onRenderingChange: (Boolean) -> Unit = {},
+        onZoomChange: (Float) -> Unit = {},
+        onEscape: () -> Unit = {},
         onError: (Throwable) -> Unit
     ) {
+        disposed = false
         ensureToolkit()
         val fxPanel = JFXPanel()
         panel.add(fxPanel, BorderLayout.CENTER)
@@ -208,8 +270,79 @@ internal class HtmlEngineHolder {
             val view = WebView()
             webView = view
             view.zoom = zoom.toDouble()
+            // Browser behaviour, explicitly on: right-click menu with
+            // Copy / Select All (this menu is javafx-controls — the
+            // module whose absence killed the engine in 2.1.0), text
+            // selection and Ctrl+C / Ctrl+A are the engine's own.
+            view.isContextMenuEnabled = true
+            view.isFocusTraversable = true
             val engine = view.engine
             engine.isJavaScriptEnabled = true
+            // Named rendering stage + named failure: the load worker
+            // is the truth about parsing/rendering. No percent is
+            // derived from it (no trustworthy total for a local page).
+            engine.loadWorker.stateProperty().addListener { _, _, state ->
+                when (state) {
+                    Worker.State.RUNNING, Worker.State.SCHEDULED ->
+                        onRenderingChange(true)
+                    Worker.State.SUCCEEDED, Worker.State.CANCELLED ->
+                        onRenderingChange(false)
+                    Worker.State.FAILED -> {
+                        onRenderingChange(false)
+                        val failure = engine.loadWorker.exception
+                        // A load interrupted by our own external-link
+                        // reload reports FAILED for the http(s) page;
+                        // only a failure of the file itself is an error.
+                        val location = engine.location
+                        if (!disposed && (location == null || location == uri)) {
+                            onError(
+                                failure ?: IllegalStateException("The page could not be loaded")
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            // Zoom the browser way while the page has focus: Ctrl+wheel,
+            // Ctrl + / − / 0. The toolbar buttons stay the visible path;
+            // both write the same zoom state (two-way doors).
+            fun applyZoom(next: Float) {
+                val clamped = next.coerceIn(0.5f, 3f)
+                view.zoom = clamped.toDouble()
+                onZoomChange(clamped)
+            }
+            view.addEventFilter(ScrollEvent.SCROLL) { event ->
+                if (event.isControlDown) {
+                    applyZoom(
+                        (view.zoom.toFloat() * if (event.deltaY > 0) 1.1f else 1f / 1.1f)
+                    )
+                    event.consume()
+                }
+            }
+            view.addEventFilter(KeyEvent.KEY_PRESSED) { event ->
+                when {
+                    event.code == KeyCode.ESCAPE -> {
+                        onEscape()
+                        event.consume()
+                    }
+                    event.isControlDown && event.code in
+                        setOf(KeyCode.PLUS, KeyCode.EQUALS, KeyCode.ADD) -> {
+                        applyZoom(view.zoom.toFloat() * 1.1f)
+                        event.consume()
+                    }
+                    event.isControlDown && event.code in
+                        setOf(KeyCode.MINUS, KeyCode.SUBTRACT) -> {
+                        applyZoom(view.zoom.toFloat() / 1.1f)
+                        event.consume()
+                    }
+                    event.isControlDown && event.code in
+                        setOf(KeyCode.DIGIT0, KeyCode.NUMPAD0) -> {
+                        applyZoom(1f)
+                        event.consume()
+                    }
+                    else -> Unit
+                }
+            }
             // External links go to his real browser; the viewer stays
             // on the file (two-way door: Reload always returns).
             engine.locationProperty().addListener { _, _, location ->
@@ -221,6 +354,10 @@ internal class HtmlEngineHolder {
                 }
             }
             fxPanel.scene = Scene(view)
+            // Click inside works like a browser: the page takes focus
+            // on open (selection, Ctrl+C, Esc all live there), and
+            // clicking the toolbar takes it back.
+            view.requestFocus()
             engine.load(uri)
         }
     }
@@ -244,6 +381,7 @@ internal class HtmlEngineHolder {
     }
 
     fun dispose() {
+        disposed = true
         runFx {
             runCatching { webView?.engine?.load(null) }
             webView = null
@@ -271,25 +409,45 @@ internal class HtmlEngineHolder {
         @Volatile
         private var toolkitStarted = false
 
-        /** Starts the JavaFX toolkit once; safe to call from any thread. */
+        /**
+         * Starts the JavaFX toolkit once; safe to call from any thread.
+         * Throws when the toolkit truly cannot start, so the caller
+         * lands in the named fallback instead of claiming success and
+         * dying later on the FX thread (the old code counted any
+         * startup failure as "already started").
+         */
         fun ensureToolkit() {
             if (toolkitStarted) return
             synchronized(this) {
                 if (toolkitStarted) return
                 val latch = CountDownLatch(1)
+                var startupFailure: Throwable? = null
                 runCatching {
                     Platform.startup { latch.countDown() }
-                }.onFailure {
-                    // Already started by an earlier viewer.
-                    latch.countDown()
+                }.onFailure { failure ->
+                    // Only "already initialized" means an earlier
+                    // viewer won the race; anything else (missing
+                    // module, no display) is a real failure.
+                    if (failure is IllegalStateException &&
+                        failure.message?.contains("already", ignoreCase = true) == true
+                    ) {
+                        latch.countDown()
+                    } else {
+                        startupFailure = failure
+                        latch.countDown()
+                    }
                 }
-                // Only claim success when the toolkit actually came
-                // up; a timed-out start must reach the fallback
-                // state, not a WebView that never appears.
-                if (latch.await(10, TimeUnit.SECONDS)) {
-                    runCatching { Platform.setImplicitExit(false) }
-                    toolkitStarted = true
+                val cameUp = latch.await(10, TimeUnit.SECONDS)
+                startupFailure?.let { failure ->
+                    throw IllegalStateException(
+                        failure.message ?: failure.javaClass.simpleName, failure
+                    )
                 }
+                if (!cameUp) {
+                    throw IllegalStateException("JavaFX toolkit did not start in time")
+                }
+                runCatching { Platform.setImplicitExit(false) }
+                toolkitStarted = true
             }
         }
     }
@@ -303,7 +461,22 @@ internal class HtmlEngineHolder {
  * (headless CI without a display), so tests can skip honestly.
  */
 internal object HtmlEngineProbe {
-    fun counterTextAfterScript(html: String): String? = runCatching {
+    fun counterTextAfterScript(html: String): String? {
+        // A missing JavaFX module is a packaging bug, never a reason
+        // to skip: let it throw so the fixture fails red. (In 2.1.0
+        // this probe swallowed the missing javafx-controls module as
+        // "toolkit unavailable" and CI stayed green.) Only a toolkit
+        // that cannot start for environmental reasons (headless, no
+        // display) returns null below.
+        listOf(
+            "javafx.scene.control.Control",
+            "javafx.scene.media.MediaPlayer",
+            "javafx.scene.web.WebView",
+            "javafx.embed.swing.JFXPanel"
+        ).forEach { name ->
+            Class.forName(name, false, HtmlEngineProbe::class.java.classLoader)
+        }
+        return runCatching {
         HtmlEngineHolder.ensureToolkit()
         val latch = CountDownLatch(1)
         var result: String? = null
@@ -325,6 +498,7 @@ internal object HtmlEngineProbe {
             }
             engine.loadContent(html)
         }
-        if (latch.await(20, TimeUnit.SECONDS)) result else null
-    }.getOrNull()
+            if (latch.await(20, TimeUnit.SECONDS)) result else null
+        }.getOrNull()
+    }
 }

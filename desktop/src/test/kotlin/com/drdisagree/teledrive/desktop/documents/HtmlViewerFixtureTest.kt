@@ -31,6 +31,14 @@ class HtmlViewerFixtureTest {
     }
 
     @Test
+    fun renderingStageShowsTrueSizeNeverPercent() {
+        // bookmarks.html from the field test: 16.7 MB, named stage,
+        // no invented percent while WebKit renders it.
+        assertEquals("16.7 MB", formatHtmlSize(17_500_000L))
+        assertEquals("512 B", formatHtmlSize(512L))
+    }
+
+    @Test
     fun archiveExplanationsNameTheCause() {
         assertTrue(archiveExplanation("password required").contains("encrypted"))
         assertTrue(archiveExplanation("corrupt archive").contains("damaged"))

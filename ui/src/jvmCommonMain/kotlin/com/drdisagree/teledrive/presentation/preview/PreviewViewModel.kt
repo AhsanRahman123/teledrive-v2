@@ -239,7 +239,9 @@ class PreviewViewModel(
                         flowOf(
                             PreviewContent.DownloadProgress(
                                 transferred = incoming.transferredBytes,
-                                total = incoming.sizeBytes
+                                total = incoming.sizeBytes,
+                                finishing = incoming.sizeBytes > 0 &&
+                                    incoming.transferredBytes >= incoming.sizeBytes
                             )
                         )
                     } else {
