@@ -482,7 +482,13 @@ fun DesktopPreviewScreen(
                             index = state.files.indexOfFirst { it.id == targetId }
                                 .coerceAtLeast(0)
                         },
-                        onPlayerControlsVisibilityChange = { playerChromeVisible = it }
+                        onPlayerControlsVisibilityChange = { playerChromeVisible = it },
+                        // The video player's Delete key lands here: the
+                        // same trash confirm the preview's own Delete
+                        // opens, never replacing one already up.
+                        onTrashFile = { target ->
+                            if (trashTarget == null) trashTarget = target
+                        }
                     )
                 }
             }
@@ -805,6 +811,7 @@ private fun PreviewPane(
     imageScope: List<DriveFile> = emptyList(),
     slideshow: SlideshowState? = null,
     onOpenImage: (String) -> Unit = {},
+    onTrashFile: (DriveFile) -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit
 ) {
     val content by viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER).collectAsState()
@@ -848,6 +855,13 @@ private fun PreviewPane(
     var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
     val entryFile = entryStack.lastOrNull()
     val effectiveFile = entryFile ?: file
+    // Delete inside the video player trashes this pane's file through
+    // the preview's trash confirm (old-app parity). Only the current
+    // pane may trash, and an archive entry is a synthetic file with
+    // nothing to trash, so it gets no handler and the key falls
+    // through to the preview's own Delete handling.
+    val onDeleteVideo: (() -> Unit)? =
+        if (isCurrent && entryFile == null) ({ onTrashFile(file) }) else null
     var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
     LaunchedEffect(entryFile?.id) {
         entryContent = null
@@ -1236,7 +1250,8 @@ private fun PreviewPane(
                         java.io.File(current.path).takeIf { it.isFile }
                     } else {
                         null
-                    }
+                    },
+                    onDelete = onDeleteVideo
                 )
             } else {
                 OpenExternallyState(
@@ -1330,7 +1345,8 @@ private fun PreviewPane(
                     onControlsVisibilityChange = onPlayerControlsVisibilityChange,
                     queueItems = if (current.isAudio) audioQueueItems else emptyList(),
                     startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null
+                    mrlResolver = if (current.isAudio) audioResolver else null,
+                    onDelete = onDeleteVideo
                 )
             } else {
                 StreamState(
@@ -1630,7 +1646,8 @@ internal fun InlineStreamPlayer(
     onControlsVisibilityChange: (Boolean) -> Unit,
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     val streamServer = koinInject<MediaStreamServer>()
     val telegramClient = koinInject<TelegramClient>()
@@ -1666,7 +1683,8 @@ internal fun InlineStreamPlayer(
         fileId = file.id,
         queueItems = queueItems,
         startIndex = startIndex,
-        mrlResolver = playerResolver
+        mrlResolver = playerResolver,
+        onDelete = onDelete
     )
 }
 
