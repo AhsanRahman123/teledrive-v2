@@ -246,7 +246,7 @@ fun BookViewer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.width(280.dp).reportTextInputFocus()) {
+            Column(modifier = Modifier.width(280.dp)) {
                 Text(
                     text = parsed.title ?: file.name,
                     style = MaterialTheme.typography.titleSmall,
