@@ -5,7 +5,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -127,7 +127,7 @@ class TelegramMediaByteSource(
             // after a short interval to re-check stall/closed state.
             withTimeoutOrNull(RECHECK_INTERVAL_MS.milliseconds) {
                 telegramClient.fileUpdates(fileId)
-                    .first { covers(it, position, toRead) }
+                    .firstOrNull { covers(it, position, toRead) }
             }
         }
         return ByteArray(0)
