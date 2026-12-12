@@ -297,6 +297,34 @@ fun DesktopPreviewScreen(
             }
         }
     }
+    // Document neighbours prefetch like image neighbours: switching
+    // to the next HTML/PDF must not sit on a Preparing/fetch screen
+    // for a file that could already be in the preview cache.
+    LaunchedEffect(file?.id, state.files) {
+        val current = file ?: return@LaunchedEffect
+        if (!isDocumentPreviewFile(current)) return@LaunchedEffect
+        for (neighbour in listOfNotNull(
+            state.files.getOrNull(index + 1),
+            state.files.getOrNull(index - 1)
+        )) {
+            if (!isDocumentPreviewFile(neighbour)) continue
+            if (neighbour.localPath?.let { File(it).exists() } == true) continue
+            if (!neighbour.hasRemoteCopy) continue
+            if (neighbour.sizeBytes !in 1..NEIGHBOUR_PREFETCH_MAX_BYTES) continue
+            runCatching {
+                viewModel.contentFor(neighbour, PreviewFetchPolicy.DESKTOP_VIEWER)
+                    .first {
+                        it is PreviewContent.HtmlDocument ||
+                            it is PreviewContent.Pdf ||
+                            it is PreviewContent.PlainText ||
+                            it is PreviewContent.Document ||
+                            it is PreviewContent.Failed ||
+                            it is PreviewContent.RequiresDownload ||
+                            it is PreviewContent.Unsupported
+                    }
+            }
+        }
+    }
     val infoTarget by viewModel.infoTarget.collectAsState()
     val previewBackgroundMode by viewModel.previewBackgroundMode.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
@@ -310,6 +338,20 @@ fun DesktopPreviewScreen(
     // pane registers its entry navigation here; null = file paging.
     var entryNavigation by remember { mutableStateOf<EntryNavigation?>(null) }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
+    // Any Compose menu/dialog above the viewer: the HTML heavyweight
+    // surface stands down while one is up (see HtmlViewer).
+    val overlayOpen = showOverflow || infoTarget != null ||
+        renameTarget != null || trashTarget != null ||
+        copyTarget != null || moveTarget != null
+    fun switchFile(direction: Int) {
+        val nav = entryNavigation
+        if (nav != null) {
+            if (direction < 0 && nav.canPrevious) nav.onPrevious()
+            if (direction > 0 && nav.canNext) nav.onNext()
+        } else {
+            index = (index + direction).coerceIn(0, state.files.lastIndex.coerceAtLeast(0))
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -370,6 +412,40 @@ fun DesktopPreviewScreen(
                 },
                 actions = {
                     file?.let { currentFile ->
+                        // HTML switching lives in the header, before
+                        // Share / File info / More, with a little
+                        // spacing (his design, 2.1.2: side arrows
+                        // clash with the page content itself).
+                        if (isHtmlPreviewFile(currentFile) &&
+                            (entryNavigation != null || state.files.size > 1)
+                        ) {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.preview_previous),
+                                onClick = { switchFile(-1) },
+                                enabled = entryNavigation?.canPrevious ?: (index > 0)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = stringResource(
+                                        Res.string.preview_previous
+                                    )
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.preview_next),
+                                onClick = { switchFile(1) },
+                                enabled = entryNavigation?.canNext
+                                    ?: (index < state.files.lastIndex)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = stringResource(
+                                        Res.string.preview_next
+                                    )
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                        }
                         val topSharer = LocalFileSharer.current
                         val topClipboard = LocalClipboardManager.current
                         val topScope = rememberCoroutineScope()
@@ -456,6 +532,11 @@ fun DesktopPreviewScreen(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    // Typing in find/search/page boxes: arrows move
+                    // the text cursor, never switch files.
+                    if (ViewerTextInputFocus.isTextInputFocused) {
+                        return@onPreviewKeyEvent false
+                    }
                     when (event.key) {
                         Key.DirectionLeft -> {
                             slideshow.onUserInteraction()
@@ -483,6 +564,12 @@ fun DesktopPreviewScreen(
                     }
                 }
                 .onKeyEvent { event ->
+                    // W/E/Delete/Esc never fire while typing in a
+                    // search/find box (2.1.2 PDF verdict); the box's
+                    // own handlers (Esc closes find) already ran.
+                    if (ViewerTextInputFocus.isTextInputFocused) {
+                        return@onKeyEvent false
+                    }
                     // Esc layering, innermost first: PDF find/selection
                     // and image fullscreen consume Esc in their preview
                     // handlers; only an unconsumed Esc reaches here and
@@ -531,14 +618,20 @@ fun DesktopPreviewScreen(
                     targetState = index to file,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        val forward = targetState.first >= initialState.first
-                        val enter = slideInHorizontally { width ->
-                            if (forward) width else -width
-                        } + fadeIn()
-                        val exit = slideOutHorizontally { width ->
-                            if (forward) -width else width
-                        } + fadeOut()
-                        enter togetherWith exit
+                        if (isDocumentPreviewFile(targetState.second) ||
+                            isDocumentPreviewFile(initialState.second)
+                        ) {
+                            fadeIn() togetherWith fadeOut()
+                        } else {
+                            val forward = targetState.first >= initialState.first
+                            val enter = slideInHorizontally { width ->
+                                if (forward) width else -width
+                            } + fadeIn()
+                            val exit = slideOutHorizontally { width ->
+                                if (forward) -width else width
+                            } + fadeOut()
+                            enter togetherWith exit
+                        }
                     },
                     contentKey = { it.second.id }
                 ) { (_, pageFile) ->
@@ -579,7 +672,9 @@ fun DesktopPreviewScreen(
                         },
                         onBack = onBack,
                         onEntryNavigationChanged = { entryNavigation = it },
-                        onExitArchive = onBack
+                        onExitArchive = onBack,
+                        overlayOpen = overlayOpen,
+                        onSwitchFile = { direction -> switchFile(direction) }
                     )
                     }
                 }
@@ -602,7 +697,10 @@ fun DesktopPreviewScreen(
             // When an archive entry is open the same side pager
             // switches sibling ENTRIES; otherwise it pages files.
             val nav = entryNavigation
-            if (nav != null || state.files.size > 1) {
+            // HTML pages get header arrows instead of side arrows.
+            if ((nav != null || state.files.size > 1) &&
+                file?.let { !isHtmlPreviewFile(it) } != false
+            ) {
                 AnimatedVisibility(
                     visible = playerChromeVisible,
                     enter = fadeIn(),
@@ -954,7 +1052,9 @@ private fun PreviewPane(
     onPlayerControlsVisibilityChange: (Boolean) -> Unit,
     // Esc forwarded from inside a heavyweight viewer (HTML page owns
     // the key); the pane pops an archive entry first, then this.
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    overlayOpen: Boolean = false,
+    onSwitchFile: (Int) -> Unit = {}
 ) {
     var retryTick by remember(file.id) { mutableIntStateOf(0) }
     val content by remember(file.id, retryTick) {
@@ -1847,6 +1947,8 @@ private fun PreviewPane(
                 onTextScaleChange = viewModel::setTextScale,
                 onOpenUrl = { url -> urlOpener.open(url) },
                 modifier = Modifier.fillMaxSize(),
+                overlayOpen = overlayOpen,
+                onSwitchFile = onSwitchFile,
                 // Esc inside the page (WebView owns the key) behaves
                 // like Esc outside it: pop an archive entry first,
                 // otherwise leave the viewer.
@@ -1895,6 +1997,8 @@ private fun PreviewPane(
                                 onTextScaleChange = viewModel::setTextScale,
                                 onOpenUrl = { url -> urlOpener.open(url) },
                                 modifier = Modifier.fillMaxSize(),
+                                overlayOpen = overlayOpen,
+                                onSwitchFile = onSwitchFile,
                                 onEscape = {
                                     if (entryStack.isNotEmpty()) {
                                         entryStack = entryStack.dropLast(1)
@@ -2347,3 +2451,21 @@ private fun openExternally(path: String): Boolean = runCatching {
 
 /** Neighbour-image prefetch cap: two neighbours, this size at most each. */
 private const val NEIGHBOUR_PREFETCH_MAX_BYTES: Long = 20L * 1024 * 1024
+
+/** HTML by mime or extension — the header-arrow / no-side-arrow rule keys on this. */
+internal fun isHtmlPreviewFile(file: DriveFile?): Boolean =
+    file != null && (file.mimeType == "text/html" ||
+        file.name.endsWith(".html", ignoreCase = true) ||
+        file.name.endsWith(".htm", ignoreCase = true))
+
+/**
+ * Documents (HTML/PDF/text/books) switch with a plain fade: sliding
+ * a heavyweight WebView or a full page bitmap across the window
+ * repainted the whole surface every frame and ghosted the outgoing
+ * page over the incoming one (2.1.2 HTML/PDF verdicts).
+ */
+internal fun isDocumentPreviewFile(file: DriveFile?): Boolean =
+    file != null && (isHtmlPreviewFile(file) ||
+        MimeTypes.isPdf(file.mimeType) ||
+        MimeTypes.isText(file.mimeType) ||
+        MimeTypes.documentKindOf(file.mimeType, file.name) != null)

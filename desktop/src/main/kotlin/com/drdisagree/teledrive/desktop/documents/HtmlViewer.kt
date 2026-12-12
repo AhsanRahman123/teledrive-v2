@@ -18,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,11 +27,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.domain.model.DriveFile
+import kotlinx.coroutines.delay
 import java.awt.BorderLayout
 import java.awt.Desktop
 import java.io.File
@@ -93,7 +103,17 @@ fun HtmlViewer(
     // Compose key handlers (the heavyweight WebView owns the key), so
     // the engine forwards it here; the host leaves the viewer exactly
     // as its own Esc would. Default keeps non-window hosts compiling.
-    onEscape: () -> Unit = {}
+    onEscape: () -> Unit = {},
+    // W/E pressed while the page owns focus: forwarded so file
+    // switching works at every zoom, not only after clicking a
+    // toolbar button moved focus back to Compose (2.1.2 verdict).
+    onSwitchFile: (Int) -> Unit = {},
+    // A Compose menu/dialog is open above the viewer. The WebView is
+    // a heavyweight AWT surface and paints over lightweight Compose
+    // popups — the overflow menu showed only its first item and the
+    // file-info card was cut off behind the page. While an overlay
+    // is up the surface stands down so the overlay is whole.
+    overlayOpen: Boolean = false
 ) {
     val interopHost = LocalSwingInteropHost.current
     var engineError by remember(path) { mutableStateOf<String?>(null) }
@@ -114,14 +134,32 @@ fun HtmlViewer(
     // silently doing nothing when nothing is selected.
     var copyResult by remember(path) { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
-    val holder = remember(path) { HtmlEngineHolder() }
+    val holder = remember(path) { HtmlEngineCache.acquire(path) }
     // The SwingPanel factory runs once, so callbacks handed to the
     // engine must read current state, not the values at first attach.
     val currentFindOpen by rememberUpdatedState(findOpen)
     val currentOnEscape by rememberUpdatedState(onEscape)
+    val currentOnSwitchFile by rememberUpdatedState(onSwitchFile)
+    val findFocusRequester = remember { FocusRequester() }
+
+    // Zoom persists debounced: writing settings on every click/wheel
+    // notch made the whole app recompose mid-zoom (dropped steps).
+    var lastPersistedZoom by remember(path) { mutableStateOf(zoom) }
+    LaunchedEffect(zoom) {
+        if (zoom == lastPersistedZoom) return@LaunchedEffect
+        delay(600)
+        lastPersistedZoom = zoom
+        onTextScaleChange(zoom)
+    }
+    LaunchedEffect(findOpen) {
+        if (findOpen) runCatching { findFocusRequester.requestFocus() }
+    }
 
     DisposableEffect(path) {
-        onDispose { holder.dispose() }
+        // The engine is cached (bounded) so switching back to this
+        // file does not re-parse the whole page behind a Preparing
+        // screen; eviction is what disposes it.
+        onDispose { HtmlEngineCache.release(path, holder) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -153,7 +191,6 @@ fun HtmlViewer(
                 TextButton(onClick = {
                     zoom = (zoom / 1.1f).coerceIn(0.5f, 3f)
                     holder.setZoom(zoom)
-                    onTextScaleChange(zoom)
                 }) { Text("Zoom −") }
                 Text(
                     text = "${(zoom * 100).toInt()}%",
@@ -162,12 +199,10 @@ fun HtmlViewer(
                 TextButton(onClick = {
                     zoom = (zoom * 1.1f).coerceIn(0.5f, 3f)
                     holder.setZoom(zoom)
-                    onTextScaleChange(zoom)
                 }) { Text("Zoom +") }
                 TextButton(onClick = {
                     zoom = 1f
                     holder.setZoom(zoom)
-                    onTextScaleChange(zoom)
                 }) { Text("100%") }
                 TextButton(onClick = {
                     findOpen = !findOpen
@@ -213,7 +248,22 @@ fun HtmlViewer(
                     },
                     label = { Text("Find in page") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).focusRequester(findFocusRequester)
+                        .reportTextInputFocus()
+                        .onPreviewKeyEvent { event ->
+                            // Esc closes find (browser behaviour); the
+                            // shell's Esc must not leave the viewer
+                            // while typing here.
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.key == Key.Escape
+                            ) {
+                                findOpen = false
+                                findResult = null
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
                 TextButton(onClick = {
                     holder.find(findQuery, backwards = true) { found ->
@@ -288,10 +338,7 @@ fun HtmlViewer(
                                 zoom = zoom,
                                 onOpenUrl = onOpenUrl,
                                 onRenderingChange = { active -> rendering = active },
-                                onZoomChange = { next ->
-                                    zoom = next
-                                    onTextScaleChange(next)
-                                },
+                                onZoomChange = { next -> zoom = next },
                                 // Esc closes find first when it is
                                 // open; only then does it leave the
                                 // viewer (browser behaviour).
@@ -303,7 +350,10 @@ fun HtmlViewer(
                                         currentOnEscape()
                                     }
                                 },
-                                onFindRequest = { findOpen = true }
+                                onFindRequest = { findOpen = true },
+                                onSwitchFile = { direction ->
+                                    currentOnSwitchFile(direction)
+                                }
                             ) { failure ->
                                 rendering = false
                                 engineError = failure.message
@@ -314,6 +364,16 @@ fun HtmlViewer(
                             engineError = failure.message ?: failure.javaClass.simpleName
                         }
                         panel
+                    },
+                    update = { panel ->
+                        panel.isVisible = !overlayOpen
+                        if (!overlayOpen) {
+                            // Coming back from under a menu/dialog:
+                            // repaint the whole surface, no stale
+                            // half-covered frame left behind.
+                            panel.revalidate()
+                            panel.repaint()
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -329,6 +389,139 @@ internal fun formatHtmlSize(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+/**
+ * Coalesces rapid zoom steps: while one apply is pending, newer
+ * steps only replace the target — the pending apply picks up the
+ * latest value. Steps are never dropped (the old queue replayed
+ * every intermediate full-page re-layout) and never stale.
+ */
+internal class ZoomCoalescer {
+    private var pending = false
+    private var latest: Float? = null
+
+    /** True when the caller must schedule the apply runnable. */
+    @Synchronized
+    fun offer(zoom: Float): Boolean {
+        latest = zoom
+        if (pending) return false
+        pending = true
+        return true
+    }
+
+    @Synchronized
+    fun drain(): Float? {
+        val value = latest
+        latest = null
+        pending = false
+        return value
+    }
+}
+
+/**
+ * W/E file switching from inside the page. Null while typing in a
+ * page field (search boxes in his HTML files are real inputs) or
+ * with a modifier held — those keys belong to the page.
+ */
+internal fun htmlSwitchDirection(
+    key: String,
+    ctrl: Boolean,
+    alt: Boolean,
+    editable: Boolean
+): Int? {
+    if (ctrl || alt || editable) return null
+    return when (key.uppercase()) {
+        "W" -> -1
+        "E" -> 1
+        else -> null
+    }
+}
+
+/**
+ * Browser zoom, done as CSS zoom so layout reflows: gaps scale,
+ * sticky headers stay glued, selection stays on its own line. The
+ * old WebView.zoom transform scaled a stale layout — bookmark links
+ * cramped together with their gaps gone, and stayed cramped after
+ * zooming back (2.1.2 verdict). Scroll stays proportional.
+ */
+internal fun htmlZoomScript(zoom: Float): String {
+    val z = "%.4f".format(java.util.Locale.ROOT, zoom.coerceIn(0.5f, 3f))
+    return "(function(){var d=document.documentElement;" +
+        "var old=parseFloat(d.style.zoom)||1;var next=$z;" +
+        "if(Math.abs(old-next)<0.0001)return;" +
+        "var x=window.scrollX/old,y=window.scrollY/old;" +
+        "document.documentElement.style.zoom=next;" +
+        "window.scrollTo(x*next,y*next);})()"
+}
+
+/**
+ * Drag-select / right-click on a card face must not fire the card's
+ * click (2.1.2 App Atlas verdict: selecting a line then
+ * right-clicking opened the detail modal instead of copying).
+ * A drag past a few px, or a right-click with a selection up,
+ * suppresses the following click/contextmenu handlers on the page —
+ * never the native context menu itself, so Copy still appears.
+ * Plain clicks are untouched.
+ */
+internal fun htmlSelectionGuardScript(): String = """
+(function(){
+if(window.__prantoSelectionGuard)return;
+window.__prantoSelectionGuard=true;
+var downX=0,downY=0,downButton=0,suppressClickUntil=0;
+document.addEventListener('mousedown',function(e){
+  downX=e.clientX;downY=e.clientY;downButton=e.button;
+},true);
+document.addEventListener('mouseup',function(e){
+  var dx=e.clientX-downX,dy=e.clientY-downY;
+  if(dx*dx+dy*dy>25)suppressClickUntil=Date.now()+400;
+  if(e.button===2&&window.getSelection&&String(window.getSelection()).length>0){
+    e.stopPropagation();
+  }
+},true);
+document.addEventListener('click',function(e){
+  if(Date.now()<suppressClickUntil){
+    suppressClickUntil=0;
+    e.stopPropagation();e.preventDefault();
+  }
+},true);
+document.addEventListener('contextmenu',function(e){
+  if(window.getSelection&&String(window.getSelection()).length>0){
+    e.stopPropagation();
+  }
+},true);
+})()
+""".trimIndent()
+
+private const val HTML_EDITABLE_SCRIPT =
+    "(function(){var a=document.activeElement;" +
+        "return !!(a&&(a.isContentEditable||" +
+        "/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))})()"
+
+/**
+ * Bounded cache of live HTML engines, keyed by file path. Switching
+ * to the next file and back used to destroy the WebView and
+ * re-parse the whole page behind a Preparing screen every time;
+ * now the last [MAX_CACHED] pages stay alive and reattach as-is
+ * (scroll, selection and script state intact). Eviction disposes.
+ */
+internal object HtmlEngineCache {
+    private const val MAX_CACHED = 2
+    private val holders = LinkedHashMap<String, HtmlEngineHolder>(4, 0.75f, true)
+
+    @Synchronized
+    fun acquire(path: String): HtmlEngineHolder =
+        holders.getOrPut(path) { HtmlEngineHolder() }
+
+    @Synchronized
+    fun release(path: String, holder: HtmlEngineHolder) {
+        if (holders[path] !== holder) return
+        while (holders.size > MAX_CACHED) {
+            val eldest = holders.entries.firstOrNull { it.key != path } ?: break
+            holders.remove(eldest.key)
+            eldest.value.dispose()
+        }
+    }
+}
+
 /** Owns one WebView; all engine calls hop to the JavaFX thread. */
 internal class HtmlEngineHolder {
     private var webView: WebView? = null
@@ -336,6 +529,20 @@ internal class HtmlEngineHolder {
     private var fileUri: String? = null
     @Volatile
     private var disposed = false
+    @Volatile
+    private var currentZoom = 1f
+    private val zoomCoalescer = ZoomCoalescer()
+
+    // Callbacks are fields, not attach-time captures: a cached
+    // engine reattaches to a new composition and must report to it,
+    // not to the disposed one.
+    @Volatile private var onOpenUrlCb: (String) -> Unit = {}
+    @Volatile private var onRenderingChangeCb: (Boolean) -> Unit = {}
+    @Volatile private var onZoomChangeCb: (Float) -> Unit = {}
+    @Volatile private var onEscapeCb: () -> Unit = {}
+    @Volatile private var onFindRequestCb: () -> Unit = {}
+    @Volatile private var onSwitchFileCb: (Int) -> Unit = {}
+    @Volatile private var onErrorCb: (Throwable) -> Unit = {}
 
     fun attach(
         panel: JPanel,
@@ -346,15 +553,45 @@ internal class HtmlEngineHolder {
         onZoomChange: (Float) -> Unit = {},
         onEscape: () -> Unit = {},
         onFindRequest: () -> Unit = {},
+        onSwitchFile: (Int) -> Unit = {},
         onError: (Throwable) -> Unit
     ) {
         disposed = false
+        onOpenUrlCb = onOpenUrl
+        onRenderingChangeCb = onRenderingChange
+        onZoomChangeCb = onZoomChange
+        onEscapeCb = onEscape
+        onFindRequestCb = onFindRequest
+        onSwitchFileCb = onSwitchFile
+        onErrorCb = onError
         ensureToolkit()
-        val fxPanel = JFXPanel()
-        this.fxPanel = fxPanel
-        panel.add(fxPanel, BorderLayout.CENTER)
         val uri = file.toURI().toString()
+        currentZoom = zoom.coerceIn(0.5f, 3f)
+        val existingPanel = fxPanel
+        if (existingPanel != null && webView != null && fileUri == uri) {
+            // Cached engine: reparent the live surface, no reload,
+            // no Preparing screen. AWT reparenting is EDT work; the
+            // SwingPanel factory already runs there.
+            existingPanel.parent?.remove(existingPanel)
+            panel.add(existingPanel, BorderLayout.CENTER)
+            panel.revalidate()
+            panel.repaint()
+            onRenderingChange(false)
+            runFx {
+                webView?.requestFocus()
+                applyZoomScript()
+            }
+            return
+        }
         fileUri = uri
+        val fxPanel = JFXPanel()
+        // No Swing double-buffer copy of a full-window surface on
+        // every pulse: JFXPanel already blits its own image.
+        fxPanel.isDoubleBuffered = false
+        fxPanel.isOpaque = true
+        this.fxPanel = fxPanel
+        panel.isDoubleBuffered = false
+        panel.add(fxPanel, BorderLayout.CENTER)
         // WebView creation happens on the JavaFX thread, after the
         // caller's runCatching has returned: report its failure
         // through onError so a broken JavaFX install lands in the
@@ -362,7 +599,9 @@ internal class HtmlEngineHolder {
         runFx(onError) {
             val view = WebView()
             webView = view
-            view.zoom = zoom.toDouble()
+            // Zoom is CSS zoom (see htmlZoomScript); the view
+            // transform stays at 1 so layout is never stale-scaled.
+            view.zoom = 1.0
             // Browser behaviour, explicitly on: right-click menu with
             // Copy / Select All (this menu is javafx-controls — the
             // module whose absence killed the engine in 2.1.0), text
@@ -377,18 +616,24 @@ internal class HtmlEngineHolder {
             engine.loadWorker.stateProperty().addListener { _, _, state ->
                 when (state) {
                     Worker.State.RUNNING, Worker.State.SCHEDULED ->
-                        onRenderingChange(true)
-                    Worker.State.SUCCEEDED, Worker.State.CANCELLED ->
-                        onRenderingChange(false)
+                        onRenderingChangeCb(true)
+                    Worker.State.SUCCEEDED -> {
+                        onRenderingChangeCb(false)
+                        runCatching {
+                            engine.executeScript(htmlSelectionGuardScript())
+                            applyZoomScript()
+                        }
+                    }
+                    Worker.State.CANCELLED -> onRenderingChangeCb(false)
                     Worker.State.FAILED -> {
-                        onRenderingChange(false)
+                        onRenderingChangeCb(false)
                         val failure = engine.loadWorker.exception
                         // A load interrupted by our own external-link
                         // reload reports FAILED for the http(s) page;
                         // only a failure of the file itself is an error.
                         val location = engine.location
                         if (!disposed && (location == null || location == uri)) {
-                            onError(
+                            onErrorCb(
                                 failure ?: IllegalStateException("The page could not be loaded")
                             )
                         }
@@ -401,41 +646,60 @@ internal class HtmlEngineHolder {
             // both write the same zoom state (two-way doors).
             fun applyZoom(next: Float) {
                 val clamped = next.coerceIn(0.5f, 3f)
-                view.zoom = clamped.toDouble()
-                onZoomChange(clamped)
+                currentZoom = clamped
+                onZoomChangeCb(clamped)
+                scheduleZoomScript()
             }
             view.addEventFilter(ScrollEvent.SCROLL) { event ->
                 if (event.isControlDown) {
                     applyZoom(
-                        (view.zoom.toFloat() * if (event.deltaY > 0) 1.1f else 1f / 1.1f)
+                        currentZoom * if (event.deltaY > 0) 1.1f else 1f / 1.1f
                     )
                     event.consume()
                 }
             }
             view.addEventFilter(KeyEvent.KEY_PRESSED) { event ->
+                val switch = htmlSwitchDirection(
+                    key = event.code.name,
+                    ctrl = event.isControlDown || event.isMetaDown,
+                    alt = event.isAltDown,
+                    editable = false
+                )
                 when {
                     event.code == KeyCode.ESCAPE -> {
-                        onEscape()
+                        onEscapeCb()
                         event.consume()
                     }
                     event.isControlDown && event.code == KeyCode.F -> {
-                        onFindRequest()
+                        onFindRequestCb()
                         event.consume()
                     }
                     event.isControlDown && event.code in
                         setOf(KeyCode.PLUS, KeyCode.EQUALS, KeyCode.ADD) -> {
-                        applyZoom(view.zoom.toFloat() * 1.1f)
+                        applyZoom(currentZoom * 1.1f)
                         event.consume()
                     }
                     event.isControlDown && event.code in
                         setOf(KeyCode.MINUS, KeyCode.SUBTRACT) -> {
-                        applyZoom(view.zoom.toFloat() / 1.1f)
+                        applyZoom(currentZoom / 1.1f)
                         event.consume()
                     }
                     event.isControlDown && event.code in
                         setOf(KeyCode.DIGIT0, KeyCode.NUMPAD0) -> {
                         applyZoom(1f)
                         event.consume()
+                    }
+                    switch != null -> {
+                        // Typing in the page's own search box must
+                        // never switch files; anywhere else W/E is
+                        // the viewer's, at every zoom level.
+                        val editable = runCatching {
+                            engine.executeScript(HTML_EDITABLE_SCRIPT) as? Boolean
+                        }.getOrNull() ?: false
+                        if (!editable) {
+                            onSwitchFileCb(switch)
+                            event.consume()
+                        }
                     }
                     else -> Unit
                 }
@@ -446,7 +710,7 @@ internal class HtmlEngineHolder {
                 if (location != null &&
                     (location.startsWith("http://") || location.startsWith("https://"))
                 ) {
-                    onOpenUrl(location)
+                    onOpenUrlCb(location)
                     runFx { engine.load(uri) }
                 }
             }
@@ -459,8 +723,25 @@ internal class HtmlEngineHolder {
         }
     }
 
+    private fun applyZoomScript() {
+        runCatching {
+            webView?.engine?.executeScript(htmlZoomScript(currentZoom))
+        }
+    }
+
+    private fun scheduleZoomScript() {
+        if (!zoomCoalescer.offer(currentZoom)) return
+        runFx {
+            zoomCoalescer.drain()?.let { target ->
+                currentZoom = target
+                applyZoomScript()
+            }
+        }
+    }
+
     fun setZoom(zoom: Float) {
-        runFx { webView?.zoom = zoom.toDouble() }
+        currentZoom = zoom.coerceIn(0.5f, 3f)
+        scheduleZoomScript()
     }
 
     fun reload() {
@@ -545,6 +826,26 @@ internal class HtmlEngineHolder {
             if (toolkitStarted) return
             synchronized(this) {
                 if (toolkitStarted) return
+                // Embedded-surface rendering (2.1.2 "0.01% FPS"): a
+                // JFXPanel blits a CPU image into Swing every pulse.
+                // With the default hardware pipeline (d3d) each frame
+                // is rendered on the GPU and then read back to CPU
+                // memory for that blit — a full-window readback per
+                // frame, which is the lag. The software pipeline
+                // renders straight into the blit image and is the
+                // fast path for an embedded panel; a standalone
+                // JavaFX window would be the hardware path, and this
+                // viewer is not one. Set before startup, only when
+                // nobody else chose a pipeline.
+                if (System.getProperty("prism.order") == null) {
+                    System.setProperty("prism.order", "sw")
+                }
+                if (System.getProperty("prism.lcdtext") == null) {
+                    System.setProperty("prism.lcdtext", "false")
+                }
+                if (System.getProperty("quantum.multithreaded") == null) {
+                    System.setProperty("quantum.multithreaded", "true")
+                }
                 val latch = CountDownLatch(1)
                 var startupFailure: Throwable? = null
                 runCatching {

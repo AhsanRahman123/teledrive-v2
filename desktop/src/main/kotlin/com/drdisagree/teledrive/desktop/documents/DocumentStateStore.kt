@@ -74,7 +74,9 @@ data class DocumentViewState(
     val continuous: Boolean = true,
     /** PdfSpreadMode name; facing/book must survive reopening. */
     val spreadMode: String = PdfSpreadMode.SINGLE.name,
-    val fitMode: String = PdfFitMode.WIDTH.name,
+    // Actual size is the default (2.1.2 verdict: Fit caused the
+    // issues; a saved per-file choice still wins on reopen).
+    val fitMode: String = PdfFitMode.ACTUAL.name,
     val invertColours: Boolean = false,
     val favorites: List<DocumentFavorite> = emptyList(),
     val annotations: List<SerializablePdfAnnotation> = emptyList()

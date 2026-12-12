@@ -121,6 +121,11 @@ interface LibPdfium : StdCallLibrary {
     fun FPDFAnnot_SetAttachmentPoints(annot: Pointer, quadIndex: Long, quadPoints: FsQuadPointsF): Int
     fun FPDFAnnot_AppendAttachmentPoints(annot: Pointer, quadPoints: FsQuadPointsF): Int
     fun FPDFPage_GenerateContent(page: Pointer): Int
+    fun FPDFPage_GetAnnotCount(page: Pointer): Int
+    fun FPDFPage_GetAnnot(page: Pointer, index: Int): Pointer?
+    fun FPDFPage_RemoveAnnot(page: Pointer, index: Int): Int
+    fun FPDFAnnot_GetSubtype(annot: Pointer): Int
+    fun FPDFAnnot_GetRect(annot: Pointer, rect: FsRectF): Int
 
     // ---- Save (fpdf_save.h) ----
 
