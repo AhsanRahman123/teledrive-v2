@@ -74,8 +74,13 @@ data class UserPreferences(
     val showTransferWidget: Boolean = true,
     /** Strip or draggable bubble (old-app carry-over, restored). */
     val transferWidgetStyle: TransferWidgetStyle = TransferWidgetStyle.STRIP,
-    /** Widget colour preset index; 0 follows the app theme. */
+    /**
+     * Widget colour preset index; 0 follows the appearance accent,
+     * -1 is the user's custom colour below.
+     */
     val transferWidgetColor: Int = 0,
+    /** Custom widget colour as ARGB; used when transferWidgetColor is -1. */
+    val transferWidgetCustomColorArgb: Int = 0,
     /** Bubble position as "xFraction,yFraction" of the window; empty = default corner. */
     val transferWidgetPosition: String = "",
 

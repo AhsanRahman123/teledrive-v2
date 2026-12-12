@@ -18,12 +18,17 @@ class ProgressTicker(
     private var lastTick = 0L
     private var speed = 0L
     private var primed = false
+    private var idleIntervals = 0
+
+    /** Last measured speed; 0 once movement has truly stopped. */
+    val currentSpeed: Long get() = speed
 
     fun start(bytes: Long, now: Long) {
         lastBytes = bytes
         lastTick = now
         speed = 0
         primed = false
+        idleIntervals = 0
     }
 
     fun tick(bytes: Long, now: Long): Long? {
@@ -38,10 +43,14 @@ class ProgressTicker(
 
         val moved = bytes - lastBytes
         val measured = if (moved > 0) moved * 1000 / elapsed else 0
-        speed = if (speed <= 0) {
-            measured
-        } else {
-            (measured * smoothing + speed * (1 - smoothing)).toLong()
+        // No movement for two whole intervals means the speed is
+        // zero, not a smoothed ghost of the last burst (2.1.2 field
+        // test: 11 MB/s shown over a frozen byte count).
+        idleIntervals = if (moved > 0) 0 else idleIntervals + 1
+        speed = when {
+            idleIntervals >= 2 -> 0
+            speed <= 0 -> measured
+            else -> (measured * smoothing + speed * (1 - smoothing)).toLong()
         }
         lastBytes = bytes
         lastTick = now

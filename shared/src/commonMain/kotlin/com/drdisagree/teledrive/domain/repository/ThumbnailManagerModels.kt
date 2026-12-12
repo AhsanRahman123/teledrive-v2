@@ -84,7 +84,9 @@ data class ThumbnailManagerSummary(
     val unfiledBytes: Long = 0L,
     val unfiledCachedFiles: Int = 0,
     val orphanedBytes: Long = 0L,
-    val orphanedCachedFiles: Int = 0
+    val orphanedCachedFiles: Int = 0,
+    /** Eligible files with no cached thumbnail, whole drive. */
+    val missingFiles: Int = 0
 )
 
 data class ThumbnailFolderUsage(

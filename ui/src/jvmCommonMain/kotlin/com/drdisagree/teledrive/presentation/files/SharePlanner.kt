@@ -29,7 +29,9 @@ fun planShare(files: List<DriveFile>): SharePlan {
     val local = mutableListOf<String>()
     val links = mutableListOf<String>()
     val leftOut = mutableListOf<String>()
-    for (file in files) {
+    // Mixed folder+file selections can name a file twice (once
+    // directly, once inside its folder): share it once.
+    for (file in files.distinctBy { it.id }) {
         val path = file.localPath?.takeIf { File(it).isFile }
         val link = TelegramMessageLink.of(file.chatId, file.messageId)
         when {
@@ -42,6 +44,7 @@ fun planShare(files: List<DriveFile>): SharePlan {
         localPaths = local,
         links = links,
         leftOutNames = leftOut,
-        mimeType = files.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+        mimeType = files.distinctBy { it.id }
+            .map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
     )
 }

@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.presentation.settings
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import com.drdisagree.teledrive.resources.settings_transfer_widget_colour_theme
+import com.drdisagree.teledrive.resources.settings_transfer_widget_color_accent
+import com.drdisagree.teledrive.resources.settings_transfer_widget_color_custom
 import com.drdisagree.teledrive.resources.settings_transfer_widget_colour
 import com.drdisagree.teledrive.resources.settings_transfer_widget_bubble
 import com.drdisagree.teledrive.resources.settings_transfer_widget_strip
@@ -382,6 +384,7 @@ import com.drdisagree.teledrive.presentation.common.UiText
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ChoiceDialog
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
@@ -484,6 +487,7 @@ fun SettingsSectionScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .middleMouseAutoscroll(scrollState)
                 .verticalScroll(scrollState)
         ) {
             Spacer(Modifier.height(8.dp))
@@ -1434,8 +1438,8 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showDarkStyleDialog by remember { mutableStateOf(false) }
-    var showMaterialDialog by remember { mutableStateOf(false) }
     var showAccentDialog by remember { mutableStateOf(false) }
+    var showWidgetColorDialog by remember { mutableStateOf(false) }
     var showPreviewBackgroundDialog by remember { mutableStateOf(false) }
 
     if (showThemeDialog) {
@@ -1467,23 +1471,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
         )
     }
 
-    if (showMaterialDialog) {
-        ChoiceDialog(
-            title = stringResource(Res.string.settings_window_material),
-            options = listOf(
-                WindowMaterial.NONE to stringResource(Res.string.settings_material_none),
-                WindowMaterial.MICA to stringResource(Res.string.settings_material_mica),
-                WindowMaterial.ACRYLIC to stringResource(Res.string.settings_material_acrylic)
-            ),
-            selected = prefs.windowMaterial,
-            onSelect = { choice ->
-                showMaterialDialog = false
-                viewModel.update { it.copy(windowMaterial = choice) }
-            },
-            onDismiss = { showMaterialDialog = false }
-        )
-    }
-
     if (showAccentDialog) {
         CustomAccentDialog(
             initialArgb = prefs.accentColorArgb,
@@ -1492,6 +1479,23 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 viewModel.update { it.copy(accentColorArgb = argb, followSystemAccent = false) }
             },
             onDismiss = { showAccentDialog = false }
+        )
+    }
+
+    if (showWidgetColorDialog) {
+        CustomAccentDialog(
+            initialArgb = prefs.transferWidgetCustomColorArgb
+                .takeIf { it != 0 } ?: prefs.accentColorArgb,
+            onConfirm = { argb ->
+                showWidgetColorDialog = false
+                viewModel.update {
+                    it.copy(
+                        transferWidgetColor = -1,
+                        transferWidgetCustomColorArgb = argb
+                    )
+                }
+            },
+            onDismiss = { showWidgetColorDialog = false }
         )
     }
 
@@ -1704,30 +1708,49 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
             )
         }
         add(visible = capabilities.supportsWindowMaterials) {
-            val materialName = stringResource(
-                when (prefs.windowMaterial) {
-                    WindowMaterial.NONE -> Res.string.settings_material_none
-                    WindowMaterial.MICA -> Res.string.settings_material_mica
-                    WindowMaterial.ACRYLIC -> Res.string.settings_material_acrylic
-                }
-            )
-            SettingsClickRow(
-                title = stringResource(Res.string.settings_window_material),
-                subtitle = if (capabilities.windowMaterialsAvailable) {
-                    stringResource(
-                        Res.string.settings_window_material_current,
-                        materialName
-                    ) + " · " +
+            // Visible selector, not a hidden dialog (2.1.2: the row
+            // looked like plain text and the material did nothing).
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    text = stringResource(Res.string.settings_window_material),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = if (capabilities.windowMaterialsAvailable) {
                         stringResource(Res.string.settings_window_material_subtitle)
-                } else {
-                    stringResource(Res.string.settings_window_material_unavailable)
-                },
-                onClick = {
-                    if (capabilities.windowMaterialsAvailable) {
-                        showMaterialDialog = true
+                    } else {
+                        stringResource(
+                            Res.string.settings_window_material_unavailable
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        WindowMaterial.NONE to
+                            stringResource(Res.string.settings_material_none),
+                        WindowMaterial.MICA to
+                            stringResource(Res.string.settings_material_mica),
+                        WindowMaterial.ACRYLIC to
+                            stringResource(Res.string.settings_material_acrylic)
+                    ).forEach { (material, label) ->
+                        FilterChip(
+                            selected = prefs.windowMaterial == material,
+                            enabled = capabilities.windowMaterialsAvailable,
+                            onClick = {
+                                viewModel.update {
+                                    it.copy(windowMaterial = material)
+                                }
+                            },
+                            label = { Text(label) }
+                        )
                     }
                 }
-            )
+            }
         }
         add(visible = capabilities.supportsInterfaceScale) {
             InterfaceScaleRow(
@@ -1778,6 +1801,170 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     }
                 }
             )
+        }
+    }
+
+    // Transfer widget look lives in Appearance (2.1.2: "Why is it
+    // in the advanced section? It should be in appearance").
+    SettingsSectionTitle(
+        stringResource(Res.string.settings_transfer_widget_style)
+    )
+    SettingsGroup {
+        add {
+            SettingsSwitchRow(
+                title = stringResource(Res.string.settings_show_transfer_bubble),
+                subtitle = stringResource(Res.string.settings_show_transfer_bubble_subtitle),
+                checked = prefs.showTransferWidget,
+                onChange = { value ->
+                    viewModel.update { it.copy(showTransferWidget = value) }
+                }
+            )
+        }
+        add(visible = prefs.showTransferWidget) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text(
+                    text = stringResource(Res.string.settings_transfer_widget_style),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = prefs.transferWidgetStyle ==
+                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP,
+                        onClick = {
+                            viewModel.update {
+                                it.copy(
+                                    transferWidgetStyle = com.drdisagree.teledrive
+                                        .domain.model.TransferWidgetStyle.STRIP
+                                )
+                            }
+                        },
+                        label = {
+                            Text(stringResource(Res.string.settings_transfer_widget_strip))
+                        }
+                    )
+                    FilterChip(
+                        selected = prefs.transferWidgetStyle ==
+                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE,
+                        onClick = {
+                            viewModel.update {
+                                it.copy(
+                                    transferWidgetStyle = com.drdisagree.teledrive
+                                        .domain.model.TransferWidgetStyle.BUBBLE
+                                )
+                            }
+                        },
+                        label = {
+                            Text(stringResource(Res.string.settings_transfer_widget_bubble))
+                        }
+                    )
+                }
+                Text(
+                    text = stringResource(Res.string.settings_transfer_widget_preview),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Text(
+                    text = stringResource(Res.string.settings_transfer_widget_colour),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    for (index in 0 until
+                        com.drdisagree.teledrive.presentation.transfers
+                            .TRANSFER_WIDGET_COLOR_COUNT) {
+                        val swatch = com.drdisagree.teledrive.presentation.transfers
+                            .transferWidgetColor(index)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .then(
+                                    if (prefs.transferWidgetColor == index) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable {
+                                    viewModel.update {
+                                        it.copy(transferWidgetColor = index)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {}
+                        if (index == 0) {
+                            Text(
+                                text = stringResource(
+                                    Res.string.settings_transfer_widget_color_accent
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                        }
+                    }
+                    // Custom colour, like the accent picker.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (prefs.transferWidgetCustomColorArgb != 0) {
+                                        androidx.compose.ui.graphics.Color(
+                                            prefs.transferWidgetCustomColorArgb
+                                        )
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    }
+                                )
+                                .then(
+                                    if (prefs.transferWidgetColor == -1) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        )
+                                    }
+                                )
+                                .clickable { showWidgetColorDialog = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "+",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                Res.string.settings_transfer_widget_color_custom
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2589,115 +2776,6 @@ private fun AdvancedSection(
                 subtitle = stringResource(Res.string.settings_proxy_subtitle),
                 onClick = onOpenProxy
             )
-        }
-        add {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.settings_show_transfer_bubble),
-                subtitle = stringResource(Res.string.settings_show_transfer_bubble_subtitle),
-                checked = prefs.showTransferWidget,
-                onChange = { value ->
-                    viewModel.update { it.copy(showTransferWidget = value) }
-                }
-            )
-        }
-        add(visible = prefs.showTransferWidget) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
-                    text = stringResource(Res.string.settings_transfer_widget_style),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = prefs.transferWidgetStyle ==
-                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP,
-                        onClick = {
-                            viewModel.update {
-                                it.copy(
-                                    transferWidgetStyle = com.drdisagree.teledrive
-                                        .domain.model.TransferWidgetStyle.STRIP
-                                )
-                            }
-                        },
-                        label = {
-                            Text(stringResource(Res.string.settings_transfer_widget_strip))
-                        }
-                    )
-                    FilterChip(
-                        selected = prefs.transferWidgetStyle ==
-                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE,
-                        onClick = {
-                            viewModel.update {
-                                it.copy(
-                                    transferWidgetStyle = com.drdisagree.teledrive
-                                        .domain.model.TransferWidgetStyle.BUBBLE
-                                )
-                            }
-                        },
-                        label = {
-                            Text(stringResource(Res.string.settings_transfer_widget_bubble))
-                        }
-                    )
-                }
-                Text(
-                    text = stringResource(Res.string.settings_transfer_widget_preview),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                Text(
-                    text = stringResource(Res.string.settings_transfer_widget_colour),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(top = 10.dp)
-                )
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (index in 0 until
-                        com.drdisagree.teledrive.presentation.transfers
-                            .TRANSFER_WIDGET_COLOR_COUNT) {
-                        val swatch = com.drdisagree.teledrive.presentation.transfers
-                            .transferWidgetColor(index)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .then(
-                                    if (prefs.transferWidgetColor == index) {
-                                        Modifier.border(
-                                            2.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    viewModel.update {
-                                        it.copy(transferWidgetColor = index)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {}
-                        if (index == 0) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.settings_transfer_widget_colour_theme
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        }
-                        }
-                    }
-                }
-            }
         }
         add {
             SettingsSliderRow(

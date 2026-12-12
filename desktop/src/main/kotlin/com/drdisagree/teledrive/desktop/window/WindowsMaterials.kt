@@ -24,12 +24,16 @@ internal enum class WindowMaterialResult {
  * Field test problem 8: cycling None/Mica/Acrylic changed nothing
  * visible. Two causes: the HRESULT was never checked, and the frame
  * was never extended into the client area, so DWM had no surface to
- * paint the backdrop on beyond the title bar. Applying now sets the
+ * paint the backdrop on beyond the title bar. Applying sets the
  * backdrop AND extends the frame over the whole client area
- * (margins of -1); choosing None restores both. The app's own
- * surfaces stay opaque, so the material shows on the frame/title
- * bar and wherever the shell background is translucent — it is not
- * a full-window glass effect, and Settings says so.
+ * (margins of -1); choosing None restores both.
+ *
+ * 2.1.3: that alone still showed nothing, because the Compose
+ * window was decorated and opaque and every app surface painted
+ * opaque over the backdrop. Material mode now also makes the
+ * window transparent + undecorated with its own title bar (Main),
+ * and the theme/shell surfaces carry alpha, so the backdrop is
+ * visible across the whole window.
  */
 internal object WindowsMaterials {
 
@@ -38,11 +42,6 @@ internal object WindowsMaterials {
     // DWMWA_SYSTEMBACKDROP_TYPE
     private const val DWMWA_SYSTEMBACKDROP_TYPE = 38
 
-    // DWMSBT values
-    private const val BACKDROP_NONE = 1
-    private const val BACKDROP_MICA = 2
-    private const val BACKDROP_ACRYLIC = 3
-
     /** True when this machine can show Mica/Acrylic at all. */
     fun isSupported(): Boolean = isWindows11OrLater()
 
@@ -50,11 +49,7 @@ internal object WindowsMaterials {
         if (!isWindows11OrLater()) return WindowMaterialResult.UNSUPPORTED_WINDOWS
         return runCatching {
             val hwnd = WinDef.HWND(Native.getWindowPointer(window))
-            val value = when (material) {
-                WindowMaterial.NONE -> BACKDROP_NONE
-                WindowMaterial.MICA -> BACKDROP_MICA
-                WindowMaterial.ACRYLIC -> BACKDROP_ACRYLIC
-            }
+            val value = dwmBackdropValue(material)
             val backdropHr = DwmApi.INSTANCE.DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,

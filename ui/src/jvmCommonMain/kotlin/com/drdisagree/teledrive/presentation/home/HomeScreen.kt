@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -67,13 +69,11 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -120,6 +120,7 @@ import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.ConnectionDot
 import com.drdisagree.teledrive.presentation.components.ConnectionIndicator
@@ -386,7 +387,8 @@ fun HomeScreen(
         ) {
         LazyColumn(
             state = homeListState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize()
+                .middleMouseAutoscroll(homeListState),
             contentPadding = padding.add(
                 horizontal = 16.dp,
                 top = 8.dp,
@@ -396,7 +398,7 @@ fun HomeScreen(
         ) {
             if (state.missingPermissions.isNotEmpty()) {
                 item(key = "permissions") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         PermissionWarningCard(
                             missing = state.missingPermissions,
                             onGrant = {
@@ -410,7 +412,7 @@ fun HomeScreen(
             }
             if (capabilities.supportsAutoBackup) {
                 item(key = "backup") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         BackupCard(
                             state = state,
                             scanning = scanning,
@@ -426,7 +428,7 @@ fun HomeScreen(
             }
             if (syncCardState.visible) {
                 item(key = "pending-sync") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         when (val display = syncCardState.display) {
                             SyncCardDisplay.Active -> PendingSyncCard(
                                 pending = shownSync,
@@ -444,7 +446,7 @@ fun HomeScreen(
                 }
             }
             item(key = "categories") {
-                Column(Modifier.animateItem()) {
+                Column(Modifier) {
                     SectionHeader(stringResource(Res.string.home_section_categories))
                     Spacer(Modifier.height(8.dp))
                     CategoryTiles(
@@ -455,7 +457,7 @@ fun HomeScreen(
             }
             if (state.favoriteFolders.isNotEmpty()) {
                 item(key = "favorites") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         SectionHeader(stringResource(Res.string.home_section_favorites))
                         Spacer(Modifier.height(8.dp))
                         // Part 10.2 mechanics on the Home tiles: the user's
@@ -655,7 +657,7 @@ fun HomeScreen(
             }
             if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
                 item(key = "recent") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         SectionHeader(stringResource(Res.string.home_section_recent))
                         Spacer(Modifier.height(8.dp))
                         val recentState = rememberLazyListState()
@@ -813,7 +815,7 @@ fun HomeScreen(
             }
             if (state.storage.isNotEmpty()) {
                 item(key = "storage") {
-                    Column(Modifier.animateItem()) {
+                    Column(Modifier) {
                         SectionHeader(stringResource(Res.string.home_section_storage))
                         Spacer(Modifier.height(8.dp))
                         StorageCard(slices = state.storage)
@@ -821,7 +823,7 @@ fun HomeScreen(
                 }
             }
             item(key = "collections") {
-                Column(Modifier.animateItem()) {
+                Column(Modifier) {
                     CollectionLinks(
                         showArchived = state.showArchivedSection,
                         showHidden = state.showHiddenSection,

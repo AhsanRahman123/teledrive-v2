@@ -74,7 +74,8 @@ class AppViewModel(
             dynamicColor = prefs.dynamicColor,
             compactLayout = prefs.layoutDensity == LayoutDensity.COMPACT,
             locked = locked,
-            appLockPinHash = prefs.appLockPinHash
+            appLockPinHash = prefs.appLockPinHash,
+            windowMaterial = prefs.windowMaterial
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 

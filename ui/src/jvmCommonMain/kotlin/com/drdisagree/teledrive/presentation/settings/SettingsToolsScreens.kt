@@ -23,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -39,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +64,8 @@ import com.drdisagree.teledrive.domain.repository.StorageExplorerRepository
 import com.drdisagree.teledrive.domain.repository.StorageExplorerSnapshot
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.invertSelection
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
@@ -138,6 +143,12 @@ import com.drdisagree.teledrive.resources.settings_tools_storage_filter_deletabl
 import com.drdisagree.teledrive.resources.settings_tools_storage_items
 import com.drdisagree.teledrive.resources.settings_tools_storage_locations
 import com.drdisagree.teledrive.resources.settings_tools_storage_total
+import com.drdisagree.teledrive.resources.settings_tools_storage_explainer
+import com.drdisagree.teledrive.resources.settings_tools_local_explainer
+import com.drdisagree.teledrive.resources.settings_tools_all_files
+import com.drdisagree.teledrive.resources.settings_tools_protected
+import com.drdisagree.teledrive.resources.settings_tools_contains_below
+import com.drdisagree.teledrive.resources.settings_tools_showing_of
 import com.drdisagree.teledrive.resources.settings_tools_up
 import java.io.File
 import kotlinx.coroutines.Job
@@ -277,6 +288,42 @@ internal fun ToolEmpty(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
     )
+}
+
+/**
+ * Loads the next page as the list nears its end (2.1.2: banding
+ * deep into a manager hit the 100-row page wall and selected
+ * nothing past it; only a Load more button existed). The button
+ * stays as a fallback.
+ */
+@Composable
+internal fun AutoLoadMore(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    enabled: Boolean,
+    onLoadMore: () -> Unit
+) {
+    LaunchedEffect(listState, enabled) {
+        if (!enabled) return@LaunchedEffect
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible >= info.totalItemsCount - 12
+        }.collect { nearEnd -> if (nearEnd) onLoadMore() }
+    }
+}
+
+/** Up, as an arrow icon with its word (2.1.2: "make it an icon"). */
+@Composable
+internal fun ToolUpButton(onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick) {
+        Icon(
+            Icons.Filled.KeyboardArrowUp,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(stringResource(Res.string.settings_tools_up))
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -490,23 +537,54 @@ fun CacheManagerSection() {
         }
         ToolActionRow {
             if (stack.isNotEmpty()) {
-                OutlinedButton(onClick = { stack = stack.dropLast(1) }) {
-                    Text(stringResource(Res.string.settings_tools_up))
-                }
+                ToolUpButton { stack = stack.dropLast(1) }
             }
+            // Breadcrumb crumbs jump straight to that level; Back
+            // and Up go exactly one level.
             Text(
-                text = stack.joinToString(" / ") { it.second }
-                    .ifBlank { rootLabel },
+                text = rootLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (stack.isEmpty()) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.clickable { stack = emptyList() }
             )
+            stack.forEachIndexed { index, crumb ->
+                Text(
+                    text = "/ " + crumb.second,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (index == stack.lastIndex) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable {
+                        stack = stack.take(index + 1)
+                    }
+                )
+            }
             if (selected.isNotEmpty()) {
                 Text(
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                managerSelectionBreakdown(
+                    selectedTotal = selected.size,
+                    selectedVisibleRows = entries.count { it.path in selected },
+                    selectedInsideFolders = selected.size -
+                        entries.count { it.path in selected }
+                )?.let { breakdown ->
+                    Text(
+                        breakdown,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedButton(onClick = { confirmRemove = true }) {
                     Text(stringResource(Res.string.settings_tools_remove_selected))
                 }
@@ -555,7 +633,14 @@ fun CacheManagerSection() {
             val listSelection = rememberListSelection(
                 listState = listState,
                 selected = selected,
-                onChange = { selected = it },
+                onChange = { next ->
+                    selected = next
+                    // Band and checkboxes must agree (2.1.2: 195
+                    // selected, no folder ticked).
+                    selectedFolders = folderTreePaths
+                        .filterValues { it.isNotEmpty() && next.containsAll(it) }
+                        .keys
+                },
                 idAt = { index -> entries.getOrNull(index - entryStart)?.path },
                 allIds = {
                     entries.map { it.path }.toSet() +
@@ -574,9 +659,17 @@ fun CacheManagerSection() {
             val keyboard = rememberKeyboardCollection(listState) {
                 entries.getOrNull(it - entryStart) != null
             }
+            AutoLoadMore(listState, entries.size >= pageLimit) {
+                pageLimit += TOOL_PAGE_SIZE
+            }
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .middleMouseAutoscroll(listState)
                     .keyboardCollection(
                         keyboard,
                         entryStart + entries.size + 2,
@@ -604,6 +697,7 @@ fun CacheManagerSection() {
                                 }
                             }
                         }
+                        Column {
                         Row(
                             modifier = Modifier
                                 .selectionClick(
@@ -651,6 +745,7 @@ fun CacheManagerSection() {
                             ToolSizeText(folder.totalBytes)
                         }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
                     }
                 }
                 item {
@@ -664,6 +759,7 @@ fun CacheManagerSection() {
                     }
                 }
                 itemsIndexed(entries, key = { _, entry -> entry.path }) { index, entry ->
+                    Column {
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, entryStart + index)
@@ -709,6 +805,7 @@ fun CacheManagerSection() {
                         ToolSizeText(entry.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 if (entries.size >= pageLimit) {
                     item {
@@ -725,6 +822,7 @@ fun CacheManagerSection() {
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
         }
     }
@@ -744,6 +842,7 @@ fun StorageExplorerSection() {
     var filter by remember { mutableStateOf("ALL") }
     var sort by remember { mutableStateOf("LARGEST") }
     var rootId by remember { mutableStateOf<String?>(null) }
+    var storageLimit by remember { mutableStateOf(500) }
     // Real navigation (#24): a stack of directory paths inside the chosen
     // root; empty = the locations overview. Clicking a location or a
     // folder walks in, Up walks back out, files open.
@@ -829,9 +928,12 @@ fun StorageExplorerSection() {
     val visibleRoots = remember(current, query, filter, sort) {
         storageRootsVisible(current?.roots.orEmpty(), filter, sort, query)
     }
-    val visiblePage = remember(current, query, filter, sort, rootId, currentPath) {
+    val visiblePage = remember(
+        current, query, filter, sort, rootId, currentPath, storageLimit
+    ) {
         storageEntriesVisible(
-            current?.entries.orEmpty(), rootId, currentPath, filter, sort, query
+            current?.entries.orEmpty(), rootId, currentPath, filter, sort,
+            query, storageLimit
         )
     }
     val visibleEntries = visiblePage.first
@@ -859,6 +961,12 @@ fun StorageExplorerSection() {
                 ) + it.warnings + listOfNotNull(progress)).joinToString(" · ")
             )
         }
+        Text(
+            text = stringResource(Res.string.settings_tools_storage_explainer),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
         ToolSearchField(
             query,
             { query = it },
@@ -866,7 +974,7 @@ fun StorageExplorerSection() {
         )
         ToolActionRow {
             listOf(
-                "ALL" to stringResource(Res.string.settings_tools_storage_filter_all),
+                "ALL" to stringResource(Res.string.settings_tools_all_files),
                 "CACHE" to stringResource(Res.string.settings_tools_storage_filter_cache),
                 "DELETABLE" to stringResource(Res.string.settings_tools_storage_filter_deletable)
             ).forEach { (value, label) ->
@@ -908,6 +1016,21 @@ fun StorageExplorerSection() {
                         " · " + Formatters.bytes(selectedBytes) + " in selected files",
                     style = MaterialTheme.typography.bodyMedium
                 )
+                managerSelectionBreakdown(
+                    selectedTotal = selected.size,
+                    selectedVisibleRows = visibleEntries.count {
+                        it.canDelete && it.path in selected
+                    },
+                    selectedInsideFolders = selected.size - visibleEntries.count {
+                        it.canDelete && it.path in selected
+                    }
+                )?.let { breakdown ->
+                    Text(
+                        breakdown,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedButton(onClick = { confirmDelete = true }) {
                     Text(stringResource(Res.string.settings_tools_delete_selected))
                 }
@@ -934,17 +1057,31 @@ fun StorageExplorerSection() {
         }
         if (currentPath != null) {
             ToolActionRow {
-                OutlinedButton(onClick = {
-                    pathStack = pathStack.dropLast(1)
-                    if (pathStack.isEmpty()) rootId = null
-                }) { Text(stringResource(Res.string.settings_tools_up)) }
-                Text(
-                    text = currentPath,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                ToolUpButton {
+                    // One level up, computed before assigning:
+                    // reading pathStack after the assignment saw
+                    // the old stack and cleared the root wrongly.
+                    val newStack = pathStack.dropLast(1)
+                    pathStack = newStack
+                    if (newStack.isEmpty()) rootId = null
+                }
+                pathStack.forEachIndexed { index, segment ->
+                    Text(
+                        text = (if (index == 0) "" else "/ ") +
+                            File(segment).name.ifBlank { segment },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (index == pathStack.lastIndex) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable {
+                            pathStack = pathStack.take(index + 1)
+                        }
+                    )
+                }
             }
         }
         if (loading && current == null) {
@@ -979,9 +1116,17 @@ fun StorageExplorerSection() {
             val keyboard = rememberKeyboardCollection(listState) {
                 visibleEntries.getOrNull(it - entryStart)?.canDelete == true
             }
+            AutoLoadMore(listState, visibleEntries.size < matchingEntries) {
+                storageLimit += 500
+            }
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .middleMouseAutoscroll(listState)
                     .keyboardCollection(
                         keyboard,
                         entryStart + visibleEntries.size + 1,
@@ -1002,6 +1147,7 @@ fun StorageExplorerSection() {
                     }
                 }
                 items(visibleRoots, key = { it.id }) { root ->
+                    Column {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1020,18 +1166,30 @@ fun StorageExplorerSection() {
                         // Checking a location selects its deletable
                         // items — the same set a band over it picks.
                         val deletableHere = rootDeletablePaths[root.id].orEmpty()
-                        Checkbox(
-                            checked = deletableHere.isNotEmpty() &&
-                                selected.containsAll(deletableHere),
-                            enabled = deletableHere.isNotEmpty(),
-                            onCheckedChange = { checked ->
-                                selected = if (checked) {
-                                    selected + deletableHere
-                                } else {
-                                    selected - deletableHere
+                        if (deletableHere.isEmpty()) {
+                            // Nothing deletable directly here: a lock
+                            // with the reason below, not a dead
+                            // checkbox (2.1.2 managers test).
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = stringResource(
+                                    Res.string.settings_tools_protected
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp).size(20.dp)
+                            )
+                        } else {
+                            Checkbox(
+                                checked = selected.containsAll(deletableHere),
+                                onCheckedChange = { checked ->
+                                    selected = if (checked) {
+                                        selected + deletableHere
+                                    } else {
+                                        selected - deletableHere
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         Icon(
                             Icons.Filled.Folder,
                             contentDescription = null,
@@ -1052,6 +1210,15 @@ fun StorageExplorerSection() {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (root.id == "APP_DATA") {
+                                Text(
+                                    stringResource(
+                                        Res.string.settings_tools_contains_below
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             root.protectionReason?.let { reason ->
                                 Text(
                                     reason,
@@ -1063,6 +1230,7 @@ fun StorageExplorerSection() {
                         ToolSizeText(root.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 item {
                     SettingsSectionTitle(
@@ -1076,6 +1244,7 @@ fun StorageExplorerSection() {
                     visibleEntries,
                     key = { _, entry -> entry.rootId + "|" + entry.path }
                 ) { index, entry ->
+                    Column {
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, entryStart + index)
@@ -1098,17 +1267,27 @@ fun StorageExplorerSection() {
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Checkbox(
-                            checked = entry.path in selected,
-                            enabled = entry.canDelete,
-                            onCheckedChange = { checked ->
-                                selected = if (checked) {
-                                    selected + entry.path
-                                } else {
-                                    selected - entry.path
+                        if (!entry.canDelete) {
+                            Icon(
+                                Icons.Filled.Lock,
+                                contentDescription = stringResource(
+                                    Res.string.settings_tools_protected
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(12.dp).size(20.dp)
+                            )
+                        } else {
+                            Checkbox(
+                                checked = entry.path in selected,
+                                onCheckedChange = { checked ->
+                                    selected = if (checked) {
+                                        selected + entry.path
+                                    } else {
+                                        selected - entry.path
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         Icon(
                             if (entry.isDirectory) {
                                 Icons.Filled.Folder
@@ -1139,7 +1318,9 @@ fun StorageExplorerSection() {
                                     Res.string.settings_tools_modified,
                                     Formatters.date(entry.lastModifiedAt)
                                 ) + if (!entry.canDelete) {
-                                    " · Cannot delete here"
+                                    " · " + stringResource(
+                                        Res.string.settings_tools_protected
+                                    )
                                 } else {
                                     ""
                                 },
@@ -1176,8 +1357,10 @@ fun StorageExplorerSection() {
                         ToolSizeText(entry.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
         }
     }
@@ -1274,10 +1457,7 @@ fun LocalCopiesSection() {
         // B6: say plainly what this page is and what removing does,
         // before he has to guess and be scared of it.
         Text(
-            text = "These files are safely backed up in Telegram. " +
-                "This page only manages the extra copies stored on this PC — " +
-                "removing a copy here never touches your Telegram file, " +
-                "and you can download it again any time.",
+            text = stringResource(Res.string.settings_tools_local_explainer),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -1354,9 +1534,14 @@ fun LocalCopiesSection() {
                 allIds = { visible.map { it.id }.toSet() }
             )
             val keyboard = rememberKeyboardCollection(listState)
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .middleMouseAutoscroll(listState)
                     .keyboardCollection(
                         keyboard,
                         visible.size + 1,
@@ -1367,6 +1552,7 @@ fun LocalCopiesSection() {
                 itemsIndexed(visible, key = { _, file -> file.id }) { index, file ->
                     val path = file.localPath.orEmpty()
                     val exists = remember(path) { File(path).exists() }
+                    Column {
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, index)
@@ -1420,8 +1606,10 @@ fun LocalCopiesSection() {
                         ToolSizeText(file.sizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
         }
     }

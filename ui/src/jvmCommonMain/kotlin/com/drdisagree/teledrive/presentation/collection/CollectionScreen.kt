@@ -1,11 +1,8 @@
 package com.drdisagree.teledrive.presentation.collection
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,39 +20,29 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -77,10 +64,8 @@ import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.FolderGridItem
 import com.drdisagree.teledrive.presentation.components.FolderRow
-import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
-import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
 import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
@@ -108,7 +93,6 @@ import com.drdisagree.teledrive.resources.files_view_details
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
-import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.isRowMoveZone
 import com.drdisagree.teledrive.presentation.components.isTileMoveZone
@@ -122,7 +106,6 @@ import com.drdisagree.teledrive.resources.collection_empty_title
 import com.drdisagree.teledrive.resources.collection_offline_download_missing
 import com.drdisagree.teledrive.resources.app_search_files
 import com.drdisagree.teledrive.resources.collection_remove_from
-import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.preview_share_chooser_title
@@ -148,7 +131,6 @@ import com.drdisagree.teledrive.resources.common_restore_trash_emptied
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.common_selection_count
-import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.files_view_grid
 import com.drdisagree.teledrive.resources.files_view_list
 import org.jetbrains.compose.resources.stringResource
@@ -267,7 +249,7 @@ fun CollectionScreen(
                             }
                         )
                     }
-                    if (selection.isNotEmpty()) {
+                    if (selection.isNotEmpty() || folderSelection.isNotEmpty()) {
                         add(
                             MenuAction(
                                 label = stringResource(Res.string.common_share),
@@ -747,7 +729,7 @@ fun CollectionScreen(
                         onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(gridKeyboard, index)
-                            .animateItem()
+
                             .selectionClick(
                                 onToggle = { selectionAnchor.toggle(index, toggleAt) },
                                 onRange = {
@@ -779,7 +761,7 @@ fun CollectionScreen(
                         onLongClick = { viewModel.toggleSelection(file.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(gridKeyboard, visibleFolders.size + index)
-                            .animateItem()
+
                             .selectionClick(
                                 onToggle = {
                                     selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
@@ -850,7 +832,7 @@ fun CollectionScreen(
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
-                        .animateItem()
+
                         .selectionClick(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
@@ -877,7 +859,7 @@ fun CollectionScreen(
                         onToggleSelection = { viewModel.toggleSelection(file.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, visibleFolders.size + index)
-                            .animateItem()
+
                             .selectionClick(
                                 onToggle = {
                                     selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
@@ -922,7 +904,7 @@ fun CollectionScreen(
                     },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, visibleFolders.size + index)
-                        .animateItem()
+
                         .selectionClick(
                             onToggle = {
                                 selectionAnchor.toggle(visibleFolders.size + index, toggleAt)

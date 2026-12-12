@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.search
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,10 +41,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -62,7 +62,6 @@ import com.drdisagree.teledrive.presentation.components.FolderRow
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
-import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
 import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
@@ -564,7 +563,7 @@ fun SearchScreen(
                         item(key = "folders_header") {
                             SearchSectionHeader(
                                 title = stringResource(Res.string.search_section_folders),
-                                modifier = Modifier.animateItem()
+                                modifier = Modifier
                             )
                         }
                         itemsIndexed(state.folders, key = { _, it -> "folder_${it.id}" }) { index, folder ->
@@ -573,14 +572,14 @@ fun SearchScreen(
                                 onClick = { onOpenFolder(folder.id, null) },
                                 modifier = Modifier
                                     .keyboardCollectionItem(keyboard, folderStart + index, index)
-                                    .animateItem()
+
                             )
                         }
                         if (state.results.isNotEmpty()) {
                             item(key = "files_header") {
                                 SearchSectionHeader(
                                     title = stringResource(Res.string.search_section_files),
-                                    modifier = Modifier.animateItem()
+                                    modifier = Modifier
                                 )
                             }
                         }
@@ -609,7 +608,7 @@ fun SearchScreen(
                                     fileStart + index,
                                     state.folders.size + index
                                 )
-                                .animateItem()
+
                                 .selectionClick(
                                     onToggle = {
                                         selectionAnchor.toggle(fileStart + index, toggleAt)

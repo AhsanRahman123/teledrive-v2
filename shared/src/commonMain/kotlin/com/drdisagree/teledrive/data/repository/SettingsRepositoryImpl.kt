@@ -14,7 +14,6 @@ import kotlin.io.encoding.Base64
 import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
 import com.drdisagree.teledrive.domain.model.AppLanguage
-import com.drdisagree.teledrive.domain.model.TransferWidgetStyle
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
@@ -204,6 +203,9 @@ class SettingsRepositoryImpl(
             ),
             transferWidgetColor = this[PreferenceKeys.TRANSFER_WIDGET_COLOR]
                 ?: defaults.transferWidgetColor,
+            transferWidgetCustomColorArgb =
+                this[PreferenceKeys.TRANSFER_WIDGET_CUSTOM_COLOR]
+                    ?: defaults.transferWidgetCustomColorArgb,
             transferWidgetPosition = this[PreferenceKeys.TRANSFER_WIDGET_POSITION]
                 ?: defaults.transferWidgetPosition,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
@@ -307,6 +309,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.SHOW_TRANSFER_WIDGET] = prefs.showTransferWidget
         this[PreferenceKeys.TRANSFER_WIDGET_STYLE] = prefs.transferWidgetStyle.name
         this[PreferenceKeys.TRANSFER_WIDGET_COLOR] = prefs.transferWidgetColor
+        this[PreferenceKeys.TRANSFER_WIDGET_CUSTOM_COLOR] =
+            prefs.transferWidgetCustomColorArgb
         this[PreferenceKeys.TRANSFER_WIDGET_POSITION] = prefs.transferWidgetPosition
         // Keep the legacy key in step (the larger direction) so an older
         // build reading this store still gets a sane combined limit.

@@ -53,6 +53,7 @@ import com.drdisagree.teledrive.domain.model.DriveChannel
 import com.drdisagree.teledrive.presentation.collection.CollectionType
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.DragPayload
 import com.drdisagree.teledrive.presentation.components.ItemDragState
 import com.drdisagree.teledrive.presentation.components.TooltipAnchor
@@ -102,6 +103,45 @@ import org.jetbrains.compose.resources.stringResource
 val LocalShellMaterialActive =
     androidx.compose.runtime.staticCompositionLocalOf { false }
 
+/** The chosen window material, for shell chrome translucency. */
+val LocalShellMaterial =
+    androidx.compose.runtime.staticCompositionLocalOf {
+        com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
+    }
+
+/**
+ * How translucent each shell layer is per material. The backdrop
+ * only shows where the app itself lets it through: before 2.1.3
+ * the root and every screen painted opaque over the DWM backdrop,
+ * so Mica/Acrylic changed nothing visible anywhere. Content stays
+ * mostly solid so text remains readable; chrome lets the most
+ * through. Pure; pinned by tests.
+ */
+data class ShellMaterialAlphas(
+    val root: Float,
+    val sidebar: Float,
+    val chrome: Float,
+    val content: Float,
+    val container: Float
+)
+
+fun shellMaterialAlphas(
+    material: com.drdisagree.teledrive.domain.model.WindowMaterial
+): ShellMaterialAlphas = when (material) {
+    com.drdisagree.teledrive.domain.model.WindowMaterial.NONE ->
+        ShellMaterialAlphas(1f, 1f, 1f, 1f, 1f)
+    com.drdisagree.teledrive.domain.model.WindowMaterial.MICA ->
+        ShellMaterialAlphas(
+            root = 0.72f, sidebar = 0.45f, chrome = 0.5f,
+            content = 0.84f, container = 0.82f
+        )
+    com.drdisagree.teledrive.domain.model.WindowMaterial.ACRYLIC ->
+        ShellMaterialAlphas(
+            root = 0.55f, sidebar = 0.32f, chrome = 0.38f,
+            content = 0.74f, container = 0.7f
+        )
+}
+
 @Composable
 internal fun ShellSidebar(
     expanded: Boolean,
@@ -116,13 +156,10 @@ internal fun ShellSidebar(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    val materialActive = LocalShellMaterialActive.current
+    val alphas = shellMaterialAlphas(LocalShellMaterial.current)
     Surface(
-        color = if (materialActive) {
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
+        color = MaterialTheme.colorScheme.surfaceContainer
+            .copy(alpha = alphas.sidebar),
         modifier = modifier
             .width(if (expanded) 232.dp else 64.dp)
             .fillMaxHeight()
@@ -132,6 +169,7 @@ internal fun ShellSidebar(
                 Column(
                     modifier = Modifier
                         .fillMaxHeight()
+                        .middleMouseAutoscroll(scrollState)
                         .verticalScroll(scrollState)
                         .padding(horizontal = 8.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)

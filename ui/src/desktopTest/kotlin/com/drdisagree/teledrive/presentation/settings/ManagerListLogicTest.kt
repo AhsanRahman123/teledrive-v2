@@ -144,6 +144,29 @@ class ManagerListLogicTest {
     }
 
     @Test
+    fun `selection count is explained when folders are ticked`() {
+        // 2.1.2: "134 selected" while visible rows were unchecked.
+        assertEquals(
+            "2 rows you ticked here + 132 items inside the folders " +
+                "and locations you ticked",
+            managerSelectionBreakdown(134, selectedVisibleRows = 2, selectedInsideFolders = 132)
+        )
+        assertNull(managerSelectionBreakdown(3, 3, 0))
+        assertNull(managerSelectionBreakdown(0, 0, 0))
+    }
+
+    @Test
+    fun `queue labels are plain and honest`() {
+        assertNull(queueAttemptsLabel(0))
+        assertEquals("Attempts: 2", queueAttemptsLabel(2))
+        // A folder really can be named %NEW%; say where the file
+        // lives instead of showing a bare mystery label.
+        assertEquals("in %NEW%", queueFolderLabel("%NEW%"))
+        assertNull(queueFolderLabel(""))
+        assertNull(queueFolderLabel(null))
+    }
+
+    @Test
     fun `rate only when measured`() {
         assertNull(thumbnailsPerMinute(done = 0, elapsedMs = 60_000))
         assertNull(thumbnailsPerMinute(done = 5, elapsedMs = 0))

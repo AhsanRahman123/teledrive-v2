@@ -1,15 +1,15 @@
 package com.drdisagree.teledrive.presentation.proxy
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -71,10 +71,8 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +94,8 @@ import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.common.imeTargetBottomInset
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
@@ -208,10 +208,15 @@ fun ProxyScreen(
             onDelete = { index -> state.proxies.getOrNull(index - proxyStart)?.let { pendingDelete = it } },
             onBack = onBack
         )
+        DesktopVerticalScrollContainer(
+            state = listState,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .middleMouseAutoscroll(listState)
                 .keyboardCollection(keyboard, state.proxies.size, shortcuts),
             contentPadding = padding.add(top = 8.dp, bottom = 96.dp)
         ) {
@@ -220,7 +225,7 @@ fun ProxyScreen(
                     enabled = state.enabled,
                     hasProxies = state.proxies.isNotEmpty(),
                     onChange = viewModel::setEnabled,
-                    modifier = Modifier.animateItem()
+                    modifier = Modifier
                 )
             }
             if (state.loading) {
@@ -233,7 +238,7 @@ fun ProxyScreen(
                         title = stringResource(Res.string.proxy_none_saved),
                         description = stringResource(Res.string.proxy_none_saved_summary),
                         modifier = Modifier
-                            .animateItem()
+
                             .padding(top = 24.dp)
                     )
                 }
@@ -244,7 +249,7 @@ fun ProxyScreen(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .animateItem()
+
                             .padding(start = 24.dp, top = 24.dp, bottom = 8.dp)
                             .semantics { heading() }
                     )
@@ -257,7 +262,7 @@ fun ProxyScreen(
                         actionsFocusable = keyboard.current == proxyStart + index,
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, proxyStart + index, index)
-                            .animateItem(),
+                            ,
                         onSelect = { viewModel.select(proxy.id) },
                         onTest = { viewModel.test(proxy) },
                         onEdit = {
@@ -268,6 +273,7 @@ fun ProxyScreen(
                     )
                 }
             }
+        }
         }
     }
 

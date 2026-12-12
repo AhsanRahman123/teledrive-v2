@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
@@ -95,6 +96,8 @@ import com.drdisagree.teledrive.resources.settings_search_no_results
 import com.drdisagree.teledrive.resources.settings_changed_mark
 import com.drdisagree.teledrive.resources.settings_stream_downloading
 import com.drdisagree.teledrive.resources.settings_theme
+import com.drdisagree.teledrive.resources.settings_show_transfer_bubble
+import com.drdisagree.teledrive.resources.settings_transfer_widget_colour
 import com.drdisagree.teledrive.resources.settings_window_material
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -143,6 +146,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .middleMouseAutoscroll(scrollState)
                 .verticalScroll(scrollState)
         ) {
             Spacer(Modifier.height(8.dp))
@@ -257,6 +261,8 @@ private fun settingsSearchIndex(): List<SettingsSearchEntry> {
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_language),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_accent),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_window_material),
+            SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_show_transfer_bubble),
+            SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_transfer_widget_colour),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_interface_scale),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_dynamic_color),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_grid_view),

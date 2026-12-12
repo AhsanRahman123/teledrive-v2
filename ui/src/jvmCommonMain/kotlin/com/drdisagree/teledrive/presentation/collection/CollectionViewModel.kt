@@ -27,6 +27,7 @@ import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
 import com.drdisagree.teledrive.resources.files_copied_to_clipboard
 import com.drdisagree.teledrive.resources.files_queued_for_download
+import com.drdisagree.teledrive.resources.files_share_empty_folder
 import com.drdisagree.teledrive.resources.files_share_needs_local
 import com.drdisagree.teledrive.resources.files_share_partial
 import com.drdisagree.teledrive.resources.files_share_links_copied
@@ -433,10 +434,22 @@ class CollectionViewModel(
 
     /** Share works here too (two videos in Videos did nothing). */
     fun shareSelected() {
-        val ids = _selection.value.toList()
-        if (ids.isEmpty()) return
+        val fileIds = _selection.value.toList()
+        val folderIds = _folderSelection.value.toList()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
+            // Folders expand to every file in their tree; mixed
+            // selections dedupe (2.1.2 folder sharing).
+            val ids = (fileIds +
+                folderIds.flatMap { fileRepository.fileIdsInTree(it) })
+                .distinct()
+            if (ids.isEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_share_empty_folder)
+                )
+                return@launch
+            }
             val plan = planShare(fileRepository.getFiles(ids))
             when {
                 plan.isEmpty ->
