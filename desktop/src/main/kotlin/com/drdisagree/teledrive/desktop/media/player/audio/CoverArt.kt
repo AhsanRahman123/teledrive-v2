@@ -254,6 +254,27 @@ class CoverArtStore(root: File) {
 
     private val dir = File(root, "cover-art").apply { mkdirs() }
 
+    init {
+        // One-time reset (2.1.3): before the identity fix, art
+        // fetched for one song could be cached under another
+        // song's id, and a cached image carries no identity to
+        // validate against. Drop the pre-fix cache once; each
+        // song re-checks a single time and then settles.
+        val marker = File(dir, ".identity-v2")
+        if (!marker.isFile) {
+            runCatching {
+                dir.listFiles()?.forEach { file ->
+                    if (file.name.endsWith(".img") ||
+                        file.name.endsWith(".none")
+                    ) {
+                        file.delete()
+                    }
+                }
+                marker.writeText("2")
+            }
+        }
+    }
+
     private fun safe(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     fun load(fileId: String): ByteArray? = runCatching {

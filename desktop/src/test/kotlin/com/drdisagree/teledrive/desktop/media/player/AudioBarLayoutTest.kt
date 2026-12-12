@@ -7,14 +7,17 @@ import org.junit.Test
 
 /**
  * Field-test problem 20 (2026-12-11): the audio bottom bar
- * overlapped and cut controls. The Limusic face rules are
- * arithmetic before they are pixels: a 72 dp bar, one 36 dp
- * play circle, 18 dp glyphs in 32 dp targets, three fixed
+ * overlapped and cut controls. 2.1.3: controls were compact
+ * and misaligned and the volume control squeezed past its
+ * 200% readout — properly aligned, good space, no compacting.
+ * The rules are arithmetic before they are pixels: an 88 dp
+ * bar, one 44 dp play circle, 20 dp glyphs in 40 dp targets,
+ * a 120 dp volume slider with a 48 dp readout, three fixed
  * zones, and a set overflow order — checked here at his
  * 1920-wide window, at the 480 px minimum window, and at the
  * 320 dp effective width a 480 px window becomes at 150%
  * interface scale. The centre transport must never be squeezed
- * below its full width at any of them.
+ * below the width of the buttons it actually shows.
  */
 class AudioBarLayoutTest {
 
@@ -28,7 +31,7 @@ class AudioBarLayoutTest {
         assertTrue(layout.showEffects)
         assertTrue(layout.showPanelChevron)
         assertTrue(layout.showSeekTotalTime)
-        assertEquals(280, layout.leftZoneWidthDp)
+        assertEquals(300, layout.leftZoneWidthDp)
         assertTrue(layout.centreWidthDp >= AudioBarLayout.TRANSPORT_WIDTH_DP)
     }
 
@@ -39,18 +42,18 @@ class AudioBarLayoutTest {
             val layout = AudioBarLayout.forWidth(width.toFloat())
             assertTrue(
                 "width $width centre ${layout.centreWidthDp}",
-                layout.centreWidthDp >= AudioBarLayout.TRANSPORT_WIDTH_DP
+                layout.centreWidthDp >= layout.transportWidthDp
             )
         }
     }
 
     @Test
     fun `overflow order drops effects then volume slider then shuffle-repeat`() {
-        assertFalse(AudioBarLayout.forWidth(1099f).showEffects)
-        assertTrue(AudioBarLayout.forWidth(1099f).showVolumeSlider)
-        assertFalse(AudioBarLayout.forWidth(949f).showVolumeSlider)
-        assertTrue(AudioBarLayout.forWidth(949f).showShuffleRepeat)
-        assertFalse(AudioBarLayout.forWidth(699f).showShuffleRepeat)
+        assertFalse(AudioBarLayout.forWidth(1249f).showEffects)
+        assertTrue(AudioBarLayout.forWidth(1249f).showVolumeSlider)
+        assertFalse(AudioBarLayout.forWidth(1079f).showVolumeSlider)
+        assertTrue(AudioBarLayout.forWidth(1079f).showShuffleRepeat)
+        assertFalse(AudioBarLayout.forWidth(759f).showShuffleRepeat)
     }
 
     @Test
@@ -62,20 +65,24 @@ class AudioBarLayoutTest {
         assertFalse(layout.showLeftTitle)
         assertFalse(layout.showPanelChevron)
         assertFalse(layout.showSeekTotalTime)
-        assertTrue(layout.showCoverThumb)
-        assertTrue(layout.centreWidthDp >= AudioBarLayout.TRANSPORT_WIDTH_DP)
+        assertFalse(layout.showCoverThumb)
+        assertTrue(layout.centreWidthDp >= layout.transportWidthDp)
 
         val scaled = AudioBarLayout.forWidth(320f)
         assertFalse(scaled.showCoverThumb)
+        assertFalse(scaled.showQueueButton)
+        assertFalse(scaled.showVolumeIcon)
         assertEquals(AudioBarLayout.ICON_TARGET_DP, scaled.leftZoneWidthDp)
-        assertTrue(scaled.centreWidthDp >= AudioBarLayout.TRANSPORT_WIDTH_DP)
+        assertTrue(scaled.centreWidthDp >= scaled.transportWidthDp)
     }
 
     @Test
-    fun `bar dimensions are the Limusic face rules`() {
-        assertEquals(72, AudioBarLayout.BAR_HEIGHT_DP)
-        assertEquals(36, AudioBarLayout.PLAY_BUTTON_DP)
-        assertEquals(18, AudioBarLayout.ICON_GLYPH_DP)
-        assertEquals(32, AudioBarLayout.ICON_TARGET_DP)
+    fun `bar dimensions give controls room and the 200 percent readout fits`() {
+        assertEquals(88, AudioBarLayout.BAR_HEIGHT_DP)
+        assertEquals(44, AudioBarLayout.PLAY_BUTTON_DP)
+        assertEquals(20, AudioBarLayout.ICON_GLYPH_DP)
+        assertEquals(40, AudioBarLayout.ICON_TARGET_DP)
+        assertEquals(120, AudioBarLayout.VOLUME_SLIDER_DP)
+        assertEquals(48, AudioBarLayout.VOLUME_READOUT_DP)
     }
 }

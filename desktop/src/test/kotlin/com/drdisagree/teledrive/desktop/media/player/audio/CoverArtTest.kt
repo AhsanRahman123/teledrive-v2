@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player.audio
 
+import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -50,6 +51,20 @@ class CoverArtTest {
         store.save("song1", bytes)
         assertArrayEquals(bytes, store.load("song1"))
         assertFalse("saving art clears the miss marker", store.recentlyMissed("song1"))
+    }
+
+    @Test
+    fun `pre-fix cached art is dropped once and new art is kept`() {
+        val root = Files.createTempDirectory("cover-reset-test").toFile()
+        // Art cached under the wrong song by the pre-2.1.3 build.
+        val dir = File(root, "cover-art").apply { mkdirs() }
+        File(dir, "song1.img").writeBytes(byteArrayOf(9, 9, 9))
+        val store = CoverArtStore(root)
+        assertNull("wrong-song cache must not survive", store.load("song1"))
+        val bytes = byteArrayOf(1, 2, 3)
+        store.save("song1", bytes)
+        // A later open keeps the new cache: the reset is once.
+        assertArrayEquals(bytes, CoverArtStore(root).load("song1"))
     }
 
     @Test

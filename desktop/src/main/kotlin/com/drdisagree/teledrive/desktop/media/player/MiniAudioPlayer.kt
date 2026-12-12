@@ -83,6 +83,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val thumbnailStore = koinInject<ThumbnailStore>()
     val storagePaths = koinInject<AppStoragePaths>()
     val coverBytes by produceState<ByteArray?>(null, current?.fileId) {
+        // Never keep the previous song's art under the new title
+        // while this song's art loads.
+        value = null
         value = current?.fileId?.let { fileId ->
             withContext(Dispatchers.IO) {
                 CoverArtStore(storagePaths.filesDir).load(fileId)
@@ -117,8 +120,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(coverTint ?: MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .background(
+                    (coverTint
+                        ?: MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .copy(alpha = 0.72f)
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -148,12 +155,29 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                // Engine tags/position/duration only dress this
+                // song when the engine has loaded this song.
+                val engineOwnsSong =
+                    session.engineFileId == current.fileId
                 Text(
-                    text = (engineState.mediaArtist.takeIf { it.isNotBlank() }
-                        ?.plus(" · ") ?: "") +
-                        "${Formatters.duration(engineState.positionMs)} / " +
+                    text = ((if (engineOwnsSong) {
+                        engineState.mediaArtist
+                    } else {
+                        ""
+                    }).takeIf { it.isNotBlank() }?.plus(" · ") ?: "") +
+                        "${Formatters.duration(
+                            if (engineOwnsSong) {
+                                engineState.positionMs
+                            } else {
+                                0L
+                            }
+                        )} / " +
                             Formatters.duration(
-                                engineState.durationMs.takeIf { it > 0 } ?: current.durationMs
+                                (if (engineOwnsSong) {
+                                    engineState.durationMs
+                                } else {
+                                    0L
+                                }).takeIf { it > 0 } ?: current.durationMs
                             ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -184,12 +208,19 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 },
                 onValueChangeFinished = { volumeDragging = false },
                 valueRange = 0f..200f,
-                modifier = Modifier.width(80.dp).height(20.dp)
+                colors = androidx.compose.material3.SliderDefaults.colors(
+                    thumbColor = coverAccent,
+                    activeTrackColor = coverAccent,
+                    inactiveTrackColor = MaterialTheme.colorScheme
+                        .onSurface.copy(alpha = 0.18f)
+                ),
+                modifier = Modifier.width(120.dp).height(24.dp)
             )
             Text(
                 text = "$volumeUi%",
                 style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.width(40.dp)
+                modifier = Modifier.width(48.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),

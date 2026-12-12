@@ -20,6 +20,28 @@ class LyricsStore(root: File) {
     private val cacheDir = File(dir, "cache").apply { mkdirs() }
     private val propsFile = File(dir, "lyrics.properties")
 
+    init {
+        // One-time reset (2.1.3): before the identity fix, lyrics
+        // fetched for one song could be cached under another
+        // song's id, and a document with blank title/artist
+        // passes validation for any song. Drop the pre-fix
+        // fetched cache once; the user's own synced lyrics and
+        // per-song settings are kept.
+        val marker = File(cacheDir, ".identity-v2")
+        if (!marker.isFile) {
+            runCatching {
+                cacheDir.listFiles()?.forEach { file ->
+                    if (file.name.endsWith(".lrc") ||
+                        file.name.endsWith(".none")
+                    ) {
+                        file.delete()
+                    }
+                }
+                marker.writeText("2")
+            }
+        }
+    }
+
     private fun safe(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     // -- The user's own synced/edited lyrics for a song. --

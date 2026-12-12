@@ -110,11 +110,11 @@ class AudioPlayerRenderTest {
             val next = bounds("Next")
             val lyrics = bounds("Lyrics")
 
-            // Play is the one 36 dp filled circle (density 1 in
-            // the offscreen scene).
+            // Play is the one 44 dp filled circle (density 1 in
+            // the offscreen scene; 2.1.3 roomier controls).
             assertTrue(
                 "play size ${play.width}x${play.height} at ${width}x$height",
-                abs(play.width - 36f) <= 2f && abs(play.height - 36f) <= 2f
+                abs(play.width - 44f) <= 2f && abs(play.height - 44f) <= 2f
             )
             // One transport row: centres aligned, ordered, disjoint.
             assertTrue(abs(previous.center.y - play.center.y) <= 2f)
@@ -127,8 +127,8 @@ class AudioPlayerRenderTest {
                 assertTrue("right ${rect.right} > $width", rect.right <= width + 1f)
                 assertTrue("bottom ${rect.bottom} > $height", rect.bottom <= height + 1f)
                 assertTrue(
-                    "bar top ${rect.top} above ${height - 72}",
-                    rect.top >= height - 72f - 1f
+                    "bar top ${rect.top} above ${height - 88}",
+                    rect.top >= height - 88f - 1f
                 )
             }
             // Lyrics utility does not overlap the transport.

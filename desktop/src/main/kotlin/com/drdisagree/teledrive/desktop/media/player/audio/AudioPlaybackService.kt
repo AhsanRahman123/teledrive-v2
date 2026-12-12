@@ -51,10 +51,28 @@ internal data class AudioSessionState(
     /** Sleep timer (parity 165): minutes or end-of-track. */
     val sleepTimer: SleepTimer = SleepTimer.Off,
     /** Set when playback resumed mid-track (parity 145), for the restart offer. */
-    val resumedPositionMs: Long? = null
+    val resumedPositionMs: Long? = null,
+    /**
+     * Song identity generation (2.1.3): bumped in the same state
+     * write as every current-song change. Async work carries a
+     * [SongToken] of (generation, fileId) and discards its result
+     * when the token no longer matches — a slow stream resolve,
+     * cover fetch or lyrics search for the previous song can
+     * never dress or cache under the song now playing.
+     */
+    val generation: Long = 0L,
+    /**
+     * The file the engine has actually loaded. Engine tags,
+     * duration and position belong to this file, which lags the
+     * current song while its address resolves; they may only be
+     * shown for the current song when the two agree. Null while
+     * a load is in flight.
+     */
+    val engineFileId: String? = null
 ) {
     val currentItem: AudioQueueItem? get() = queue.getOrNull(currentIndex)
     val hasSession: Boolean get() = queue.isNotEmpty() && currentIndex >= 0
+    val token: SongToken? get() = currentItem?.let { SongToken(generation, it.fileId) }
 }
 
 /**
@@ -88,6 +106,16 @@ internal class AudioPlaybackService internal constructor(
     val engineState: StateFlow<MpvPlaybackState> = _engineState.asStateFlow()
 
     private var engine: MpvEngine? = null
+    /** Guards every identity transition (queue/current/generation/
+     *  pending-next) so UI clicks, the gapless watcher and the
+     *  ended callback can never interleave into two songs. */
+    private val identityLock = Any()
+    /** The song the player surface last explicitly opened; a
+     *  remount carrying the same open must not reset playback. */
+    private var lastOpenedId: String? = null
+    /** The queue came from an explicit play (a saved playlist),
+     *  not from the folder the surface is showing. */
+    private var explicitQueue = false
     private var order: PlaybackOrder = PlaybackOrder(0)
     private var pendingNextIndex: Int? = null
     private var pendingNextMrl: String? = null
@@ -115,6 +143,12 @@ internal class AudioPlaybackService internal constructor(
     /** Address of the track now loaded, for stream-head cover art. */
     @Volatile
     var currentMrl: String? = null
+        private set
+
+    /** Which song [currentMrl] addresses; cover art from the
+     *  stream head is only read when this is the current song. */
+    @Volatile
+    var currentMrlFileId: String? = null
         private set
 
     @Volatile
@@ -177,7 +211,12 @@ internal class AudioPlaybackService internal constructor(
      * the engine knows the duration.
      */
     private fun onEngineStateForResume(state: MpvPlaybackState) {
-        val item = _session.value.currentItem ?: return
+        val session = _session.value
+        val item = session.currentItem ?: return
+        // The engine may still be playing the previous song while
+        // the next address resolves: its position is not this
+        // song's position and must never be saved under it.
+        if (session.engineFileId != item.fileId) return
         val pending = pendingResume
         if (pending != null && pending.first == item.fileId) {
             if (state.durationMs > 0) {
@@ -231,7 +270,9 @@ internal class AudioPlaybackService internal constructor(
                 ensureEngine()?.setLoopFile(
                     _session.value.repeatMode == RepeatMode.ONE
                 )
-                scope.launch { refreshNext() }
+                _session.value.token?.let { token ->
+                    scope.launch { refreshNext(token) }
+                }
             }
             is SleepTimer.Minutes -> {
                 sleepJob = scope.launch {
@@ -255,18 +296,92 @@ internal class AudioPlaybackService internal constructor(
 
     // -- Queue control. --
 
+    /**
+     * A player surface (re)mounted carrying [openedFileId] and the
+     * folder queue. This is the only entry a surface may use: it
+     * decides under the identity lock whether this is an explicit
+     * open of a different song or merely a remount / recomposition
+     * / folder refresh, which must never switch or restart the
+     * playing song (2.1.3: clicking Lyrics switched the song, and
+     * next/previous were dragged back to the opened song).
+     */
+    fun ensureQueue(
+        items: List<AudioQueueItem>,
+        startIndex: Int,
+        openedFileId: String
+    ) {
+        if (items.isEmpty()) return
+        synchronized(identityLock) {
+            val state = _session.value
+            when (val decision = AudioQueueReconcile.decide(
+                sessionQueueIds = state.queue.map { it.fileId },
+                sessionCurrentId = state.currentItem?.fileId,
+                lastOpenedId = lastOpenedId,
+                incomingQueueIds = items.map { it.fileId },
+                openedId = openedFileId,
+                startIndex = startIndex,
+                sessionQueueIsExplicit = explicitQueue
+            )) {
+                AudioQueueReconcile.Decision.KeepCurrent -> {
+                    if (openedFileId == state.currentItem?.fileId) {
+                        lastOpenedId = openedFileId
+                    }
+                }
+                is AudioQueueReconcile.Decision.KeepCurrentWithQueue -> {
+                    // Same song, refreshed folder: adopt the queue,
+                    // remap the index, keep the generation — art,
+                    // lyrics and the engine load stay valid. Only
+                    // the preloaded next entry may be wrong now.
+                    order = PlaybackOrder(items.size).also {
+                        it.shuffle = state.shuffle
+                        it.repeatMode = state.repeatMode
+                    }
+                    _session.value = state.copy(
+                        queue = items,
+                        currentIndex = decision.newCurrentIndex
+                    )
+                    if (openedFileId == state.currentItem?.fileId) {
+                        lastOpenedId = openedFileId
+                    }
+                    resyncNextLocked()
+                }
+                is AudioQueueReconcile.Decision.StartAt -> {
+                    lastOpenedId = openedFileId
+                    explicitQueue = false
+                    startQueueLocked(items, decision.index)
+                }
+            }
+        }
+    }
+
+    /** Explicit play of a whole queue (a saved playlist). */
     fun playQueue(items: List<AudioQueueItem>, startIndex: Int) {
         if (items.isEmpty()) return
-        val start = startIndex.coerceIn(0, items.lastIndex)
+        synchronized(identityLock) {
+            explicitQueue = true
+            startQueueLocked(
+                items, startIndex.coerceIn(0, items.lastIndex)
+            )
+        }
+    }
+
+    /** Caller holds [identityLock]. */
+    private fun startQueueLocked(items: List<AudioQueueItem>, start: Int) {
         val previous = _session.value
         order = PlaybackOrder(items.size).also {
             it.shuffle = previous.shuffle
             it.repeatMode = previous.repeatMode
         }
+        pendingNextIndex = null
+        pendingNextMrl = null
+        val generation = previous.generation + 1
         _session.value = previous.copy(
             queue = items,
             currentIndex = start,
-            finished = false
+            finished = false,
+            generation = generation,
+            engineFileId = null,
+            resumedPositionMs = null
         )
         if (unregisterMediaKeys == null) {
             unregisterMediaKeys = MediaKeyHub.register(
@@ -279,28 +394,77 @@ internal class AudioPlaybackService internal constructor(
                 )
             )
         }
-        scope.launch { loadWindow(start) }
+        val token = SongToken(generation, items[start].fileId)
+        scope.launch { loadWindow(start, token) }
+    }
+
+    /**
+     * Moves the identity to [index] in one state write: index,
+     * generation and engine ownership change together, so the
+     * title, queue highlight, art and lyrics can never straddle
+     * two songs. Caller holds [identityLock]; returns the token
+     * async work for the new song must carry.
+     */
+    private fun advanceIdentityLocked(
+        index: Int,
+        engineFileId: String? = null
+    ): SongToken {
+        val state = _session.value
+        val generation = state.generation + 1
+        _session.value = state.copy(
+            currentIndex = index,
+            finished = false,
+            generation = generation,
+            engineFileId = engineFileId,
+            resumedPositionMs = null
+        )
+        return SongToken(generation, state.queue[index].fileId)
     }
 
     /** Keeps the session (same queue) but restarts at [index] — a
      *  click on a queue row. */
     fun jumpTo(index: Int) {
-        val state = _session.value
-        if (index !in state.queue.indices) return
-        order.resetShuffleHistory()
-        _session.value = state.copy(currentIndex = index, finished = false)
-        scope.launch { loadWindow(index) }
+        synchronized(identityLock) {
+            val state = _session.value
+            if (index !in state.queue.indices) return
+            order.resetShuffleHistory()
+            pendingNextIndex = null
+            pendingNextMrl = null
+            val token = advanceIdentityLocked(index)
+            scope.launch { loadWindow(index, token) }
+        }
     }
 
     fun next() {
-        val state = _session.value
-        if (!state.hasSession) return
-        val target = order.onNext(state.currentIndex) ?: return
-        if (target == pendingNextIndex) {
-            // Already loaded behind the current track: just advance.
-            ensureEngine()?.playlistPlayIndex(1)
-        } else {
-            jumpTo(target)
+        synchronized(identityLock) {
+            val state = _session.value
+            if (!state.hasSession) return
+            val target = order.onNext(state.currentIndex) ?: return
+            if (target == pendingNextIndex) {
+                // Already loaded behind the current track. The
+                // identity moves NOW, in the same write as the
+                // generation — never left for the playlist-position
+                // watcher, whose distinct-until-changed stream can
+                // miss the move and leave the title on the old song
+                // while the audio moved on (2.1.3). The watcher
+                // then finds no pending entry and stands down.
+                val targetItem = state.queue[target]
+                currentMrl = pendingNextMrl
+                currentMrlFileId = targetItem.fileId
+                pendingNextIndex = null
+                pendingNextMrl = null
+                val token = advanceIdentityLocked(
+                    target, engineFileId = targetItem.fileId
+                )
+                ensureEngine()?.playlistPlayIndex(1)
+                shiftWindowLocked(target, token)
+            } else {
+                order.resetShuffleHistory()
+                pendingNextIndex = null
+                pendingNextMrl = null
+                val token = advanceIdentityLocked(target)
+                scope.launch { loadWindow(target, token) }
+            }
         }
     }
 
@@ -308,12 +472,18 @@ internal class AudioPlaybackService internal constructor(
         val state = _session.value
         if (!state.hasSession) return
         // Past the first few seconds, "previous" restarts the song —
-        // the standard player behaviour.
-        if (_engineState.value.positionMs > 3_000) {
+        // the standard player behaviour. Only when the engine is
+        // really on this song: its position is otherwise the
+        // previous song's.
+        if (state.engineFileId == state.currentItem?.fileId &&
+            _engineState.value.positionMs > 3_000
+        ) {
             ensureEngine()?.seekTo(0)
             return
         }
-        val target = order.onPrevious(state.currentIndex) ?: run {
+        val target = synchronized(identityLock) {
+            order.onPrevious(_session.value.currentIndex)
+        } ?: run {
             ensureEngine()?.seekTo(0)
             return
         }
@@ -321,88 +491,117 @@ internal class AudioPlaybackService internal constructor(
     }
 
     fun moveItem(from: Int, to: Int) {
-        val state = _session.value
-        if (from !in state.queue.indices || to !in state.queue.indices || from == to) return
-        val queue = state.queue.toMutableList()
-        val item = queue.removeAt(from)
-        queue.add(to, item)
-        val newCurrent = when {
-            state.currentIndex == from -> to
-            from < state.currentIndex && to >= state.currentIndex -> state.currentIndex - 1
-            from > state.currentIndex && to <= state.currentIndex -> state.currentIndex + 1
-            else -> state.currentIndex
+        synchronized(identityLock) {
+            val state = _session.value
+            if (from !in state.queue.indices ||
+                to !in state.queue.indices || from == to
+            ) return
+            val queue = state.queue.toMutableList()
+            val item = queue.removeAt(from)
+            queue.add(to, item)
+            val newCurrent = when {
+                state.currentIndex == from -> to
+                from < state.currentIndex && to >= state.currentIndex ->
+                    state.currentIndex - 1
+                from > state.currentIndex && to <= state.currentIndex ->
+                    state.currentIndex + 1
+                else -> state.currentIndex
+            }
+            order = PlaybackOrder(queue.size).also {
+                it.shuffle = state.shuffle
+                it.repeatMode = state.repeatMode
+            }
+            // Same song: generation and engine ownership stand.
+            _session.value = state.copy(
+                queue = queue, currentIndex = newCurrent
+            )
+            // Reordering never restarts the playing track: only the
+            // preloaded next entry is rebuilt.
+            resyncNextLocked()
         }
-        order = PlaybackOrder(queue.size).also {
-            it.shuffle = state.shuffle
-            it.repeatMode = state.repeatMode
-        }
-        _session.value = state.copy(queue = queue, currentIndex = newCurrent)
-        // Reordering never restarts the playing track: only the
-        // preloaded next entry is rebuilt.
-        resyncNext()
     }
 
     fun removeItem(index: Int) {
-        val state = _session.value
-        if (index !in state.queue.indices) return
-        val queue = state.queue.filterIndexed { i, _ -> i != index }
-        if (queue.isEmpty()) {
-            stop()
-            return
-        }
-        val newCurrent = when {
-            index < state.currentIndex -> state.currentIndex - 1
-            index == state.currentIndex -> minOf(index, queue.lastIndex)
-            else -> state.currentIndex
-        }
-        order = PlaybackOrder(queue.size).also {
-            it.shuffle = state.shuffle
-            it.repeatMode = state.repeatMode
-        }
-        _session.value = state.copy(queue = queue, currentIndex = newCurrent)
-        if (index == state.currentIndex) {
-            scope.launch { loadWindow(newCurrent) }
-        } else {
-            resyncNext()
+        synchronized(identityLock) {
+            val state = _session.value
+            if (index !in state.queue.indices) return
+            val queue = state.queue.filterIndexed { i, _ -> i != index }
+            if (queue.isEmpty()) {
+                stop()
+                return
+            }
+            val newCurrent = when {
+                index < state.currentIndex -> state.currentIndex - 1
+                index == state.currentIndex -> minOf(index, queue.lastIndex)
+                else -> state.currentIndex
+            }
+            order = PlaybackOrder(queue.size).also {
+                it.shuffle = state.shuffle
+                it.repeatMode = state.repeatMode
+            }
+            if (index == state.currentIndex) {
+                pendingNextIndex = null
+                pendingNextMrl = null
+                _session.value = state.copy(queue = queue)
+                val token = advanceIdentityLocked(newCurrent)
+                scope.launch { loadWindow(newCurrent, token) }
+            } else {
+                _session.value = state.copy(
+                    queue = queue, currentIndex = newCurrent
+                )
+                resyncNextLocked()
+            }
         }
     }
 
     /** Drops the preloaded next entry (it may no longer be the right
-     *  one after a queue edit) and preloads the correct one. */
-    private fun resyncNext() {
+     *  one after a queue edit) and preloads the correct one.
+     *  Caller holds [identityLock]. */
+    private fun resyncNextLocked() {
+        pendingNextIndex = null
+        pendingNextMrl = null
         val engine = engine ?: return
-        if (_engineState.value.playlistCount > 1 && _engineState.value.playlistPos == 0) {
+        if (_engineState.value.playlistCount > 1 &&
+            _engineState.value.playlistPos == 0
+        ) {
             engine.playlistRemove(1)
-            pendingNextIndex = null
         }
-        scope.launch { refreshNext() }
+        val token = _session.value.token ?: return
+        scope.launch { refreshNext(token) }
     }
 
     fun appendItem(item: AudioQueueItem) {
-        val state = _session.value
-        val queue = state.queue + item
-        order = PlaybackOrder(queue.size).also {
-            it.shuffle = state.shuffle
-            it.repeatMode = state.repeatMode
+        synchronized(identityLock) {
+            val state = _session.value
+            val queue = state.queue + item
+            order = PlaybackOrder(queue.size).also {
+                it.shuffle = state.shuffle
+                it.repeatMode = state.repeatMode
+            }
+            _session.value = state.copy(queue = queue)
+            val token = _session.value.token ?: return
+            scope.launch { refreshNext(token) }
         }
-        _session.value = state.copy(queue = queue)
-        scope.launch { refreshNext() }
     }
 
     fun setShuffle(shuffle: Boolean) {
-        order.shuffle = shuffle
-        _session.value = _session.value.copy(shuffle = shuffle)
-        scope.launch { refreshNext() }
+        synchronized(identityLock) {
+            order.shuffle = shuffle
+            _session.value = _session.value.copy(shuffle = shuffle)
+            resyncNextLocked()
+        }
     }
 
     fun setRepeatMode(mode: RepeatMode) {
-        order.repeatMode = mode
-        _session.value = _session.value.copy(repeatMode = mode)
-        ensureEngine()?.setLoopFile(
-            mode == RepeatMode.ONE &&
-                _session.value.sleepTimer != SleepTimer.EndOfTrack
-        )
-        scope.launch { refreshNext() }
+        synchronized(identityLock) {
+            order.repeatMode = mode
+            _session.value = _session.value.copy(repeatMode = mode)
+            ensureEngine()?.setLoopFile(
+                mode == RepeatMode.ONE &&
+                    _session.value.sleepTimer != SleepTimer.EndOfTrack
+            )
+            resyncNextLocked()
+        }
     }
 
     fun cycleRepeatMode() {
@@ -416,23 +615,37 @@ internal class AudioPlaybackService internal constructor(
 
     /** Explicit close: stops the engine and clears the session. */
     fun stop() {
-        val item = _session.value.currentItem
-        val state = _engineState.value
-        if (item != null && state.positionMs > 0) {
-            PlaybackPositions.save(item.fileId, state.positionMs, state.durationMs)
+        synchronized(identityLock) {
+            val session = _session.value
+            val item = session.currentItem
+            val state = _engineState.value
+            // Only the engine's own song's position is saved.
+            if (item != null && session.engineFileId == item.fileId &&
+                state.positionMs > 0
+            ) {
+                PlaybackPositions.save(
+                    item.fileId, state.positionMs, state.durationMs
+                )
+            }
+            sleepJob?.cancel()
+            sleepJob = null
+            pendingResume = null
+            unregisterMediaKeys?.invoke()
+            unregisterMediaKeys = null
+            ensureEngine()?.stopPlayback()
+            currentMrl = null
+            currentMrlFileId = null
+            pendingNextIndex = null
+            pendingNextMrl = null
+            lastOpenedId = null
+            explicitQueue = false
+            _session.value = AudioSessionState(
+                shuffle = session.shuffle,
+                repeatMode = session.repeatMode,
+                // Invalidate every token still in flight.
+                generation = session.generation + 1
+            )
         }
-        sleepJob?.cancel()
-        sleepJob = null
-        pendingResume = null
-        unregisterMediaKeys?.invoke()
-        unregisterMediaKeys = null
-        ensureEngine()?.stopPlayback()
-        currentMrl = null
-        pendingNextIndex = null
-        _session.value = AudioSessionState(
-            shuffle = _session.value.shuffle,
-            repeatMode = _session.value.repeatMode
-        )
     }
 
     fun isPlayingFile(fileId: String): Boolean =
@@ -444,8 +657,11 @@ internal class AudioPlaybackService internal constructor(
         val engine = ensureEngine() ?: return
         if (_session.value.finished) {
             val index = _session.value.currentIndex
-            _session.value = _session.value.copy(finished = false)
-            scope.launch { loadWindow(index) }
+            _session.value = _session.value.copy(
+                finished = false, engineFileId = null
+            )
+            val token = _session.value.token ?: return
+            scope.launch { loadWindow(index, token) }
         } else {
             engine.setPaused(_engineState.value.playing)
         }
@@ -480,60 +696,109 @@ internal class AudioPlaybackService internal constructor(
 
     // -- The gapless window. --
 
-    private suspend fun loadWindow(index: Int) {
+    private fun isCurrent(token: SongToken): Boolean {
+        val state = _session.value
+        return token.isCurrent(state.generation, state.currentItem?.fileId)
+    }
+
+    /**
+     * Loads [index] and preloads its next entry. Every suspension
+     * is followed by a token check: if the user has already moved
+     * to another song, this load is discarded whole — the engine
+     * is never handed the previous song's address after the new
+     * song's, which is how audio, tags and art used to belong to
+     * a different song than the title (2.1.3).
+     */
+    private suspend fun loadWindow(index: Int, token: SongToken) {
         val engine = ensureEngine() ?: return
         val resolver = mrlResolver ?: run {
             SafeLog.w(TAG, "No MRL resolver registered; cannot play index $index")
             return
         }
-        val state = _session.value
-        val item = state.queue.getOrNull(index) ?: return
-        val mrl = resolver(item.fileId, false) ?: run {
-            // Unresolvable track: skip forward rather than wedging.
-            val fallback = order.onNext(index)
-            if (fallback != null && fallback != index) {
-                _session.value = _session.value.copy(currentIndex = fallback)
-                loadWindow(fallback)
+        val item = synchronized(identityLock) {
+            if (!isCurrent(token)) return
+            _session.value.queue.getOrNull(index)
+        } ?: return
+        val mrl = resolver(item.fileId, false)
+        if (mrl == null) {
+            // Unresolvable track: skip forward rather than wedging,
+            // but only if this song is still the current one.
+            val fallbackToken = synchronized(identityLock) {
+                if (!isCurrent(token)) return
+                val fallback = order.onNext(index)
+                if (fallback == null || fallback == index) return
+                pendingNextIndex = null
+                pendingNextMrl = null
+                fallback to advanceIdentityLocked(fallback)
             }
+            loadWindow(fallbackToken.first, fallbackToken.second)
             return
         }
+        if (!isCurrent(token)) return
+        val state = _session.value
         engine.setLoopFile(
             state.repeatMode == RepeatMode.ONE &&
                 state.sleepTimer != SleepTimer.EndOfTrack
         )
-        // Resume where this file was left (parity 145); the seek
-        // lands once the engine reports the duration.
-        pendingResume = PlaybackPositions.load(item.fileId)?.let { item.fileId to it }
-        if (_session.value.resumedPositionMs != null) {
-            _session.value = _session.value.copy(resumedPositionMs = null)
+        val nextIndex = synchronized(identityLock) {
+            if (!isCurrent(token)) return
+            computeNext(index)
         }
-        val nextIndex = computeNext(index)
         val nextMrl = nextIndex?.let { next ->
             state.queue.getOrNull(next)?.let { resolver(it.fileId, true) }
         }
-        currentMrl = mrl
-        pendingNextMrl = nextMrl
-        pendingNextIndex = if (nextMrl != null) nextIndex else null
-        if (nextMrl != null) {
-            engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
-        } else {
-            engine.load(mrl)
+        synchronized(identityLock) {
+            if (!isCurrent(token)) return
+            // Resume where this file was left (parity 145); the seek
+            // lands once the engine reports the duration.
+            pendingResume = PlaybackPositions.load(item.fileId)
+                ?.let { item.fileId to it }
+            currentMrl = mrl
+            currentMrlFileId = item.fileId
+            pendingNextMrl = nextMrl
+            pendingNextIndex = if (nextMrl != null) nextIndex else null
+            _session.value = _session.value.copy(engineFileId = item.fileId)
+            if (nextMrl != null) {
+                engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
+            } else {
+                engine.load(mrl)
+            }
         }
         applyEffects()
     }
 
-    /** Recomputes only the preloaded next entry after a queue edit. */
-    private suspend fun refreshNext() {
+    /** Recomputes only the preloaded next entry after a queue edit.
+     *  A refill resolved for a song that is no longer current is
+     *  discarded, never appended behind the new song. */
+    private suspend fun refreshNext(token: SongToken) {
         val engine = engine ?: return
-        val state = _session.value
-        if (!state.hasSession || state.repeatMode == RepeatMode.ONE) return
-        if (_engineState.value.playlistCount > 1) return // window already full
+        val nextIndex = synchronized(identityLock) {
+            val state = _session.value
+            if (!isCurrent(token) || !state.hasSession ||
+                state.repeatMode == RepeatMode.ONE ||
+                pendingNextIndex != null
+            ) return
+            // No playlist-count guard: after a window shift the
+            // count still reads 2 until the removal lands, and
+            // the engine executor applies remove-then-append in
+            // submission order. The pending entry + token are
+            // the real guards against a double refill.
+            computeNext(state.currentIndex)
+        } ?: return
         val resolver = mrlResolver ?: return
-        val nextIndex = computeNext(state.currentIndex) ?: return
-        val nextMrl = state.queue.getOrNull(nextIndex)?.let { resolver(it.fileId, true) } ?: return
-        pendingNextMrl = nextMrl
-        pendingNextIndex = nextIndex
-        engine.playlistAppend(nextMrl)
+        val nextItem = _session.value.queue.getOrNull(nextIndex) ?: return
+        val nextMrl = resolver(nextItem.fileId, true) ?: return
+        synchronized(identityLock) {
+            if (!isCurrent(token) || pendingNextIndex != null) return
+            // The queue may have been edited while resolving: the
+            // entry at nextIndex must still be the resolved song.
+            if (_session.value.queue.getOrNull(nextIndex)?.fileId !=
+                nextItem.fileId
+            ) return
+            pendingNextMrl = nextMrl
+            pendingNextIndex = nextIndex
+            engine.playlistAppend(nextMrl)
+        }
     }
 
     private fun computeNext(index: Int): Int? {
@@ -542,24 +807,37 @@ internal class AudioPlaybackService internal constructor(
         return order.onEnded(index)
     }
 
+    /**
+     * The engine advanced into the preloaded entry by itself
+     * (gapless) or a manual next already moved the identity and
+     * this is the watcher's echo. Only a still-pending entry is
+     * a real advance; the echo finds none and stands down.
+     */
     private fun onGaplessAdvance() {
-        val next = pendingNextIndex ?: return
-        val state = _session.value
-        _session.value = state.copy(currentIndex = next, finished = false)
-        currentMrl = pendingNextMrl
-        pendingNextMrl = null
-        pendingNextIndex = null
+        synchronized(identityLock) {
+            val next = pendingNextIndex ?: return
+            val state = _session.value
+            val targetItem = state.queue.getOrNull(next) ?: return
+            currentMrl = pendingNextMrl
+            currentMrlFileId = targetItem.fileId
+            pendingNextMrl = null
+            pendingNextIndex = null
+            val token = advanceIdentityLocked(
+                next, engineFileId = targetItem.fileId
+            )
+            shiftWindowLocked(next, token)
+        }
+    }
+
+    /**
+     * After an advance into the preloaded entry: drop the finished
+     * head and refill the tail for the new current song.
+     * Caller holds [identityLock].
+     */
+    private fun shiftWindowLocked(index: Int, token: SongToken) {
         val engine = engine ?: return
         engine.playlistRemove(0)
-        scope.launch {
-            val following = computeNext(next)
-            val resolver = mrlResolver ?: return@launch
-            val nextItem = following?.let { _session.value.queue.getOrNull(it) } ?: return@launch
-            val mrl = resolver(nextItem.fileId, true) ?: return@launch
-            pendingNextMrl = mrl
-            pendingNextIndex = following
-            engine.playlistAppend(mrl)
-        }
+        scope.launch { refreshNext(token) }
     }
 
     private fun onEngineEnded() {
@@ -569,35 +847,50 @@ internal class AudioPlaybackService internal constructor(
         // beat: only a track that is still ended then has truly run
         // out — a streamed track with no preload, whose next track is
         // loaded now (Repeat all / auto-next still hold, just without
-        // the gapless blend).
-        if (pendingNextIndex != null) return
+        // the gapless blend). The token pins the re-check to the
+        // song that ended: a user skip in the meantime wins.
+        val endedToken = synchronized(identityLock) {
+            if (pendingNextIndex != null) return
+            _session.value.token
+        } ?: return
         scope.launch {
             delay(ENDED_RECHECK_MS)
-            val state = _session.value
-            if (!state.hasSession || state.finished) return@launch
-            if (pendingNextIndex != null) return@launch
-            if (!_engineState.value.ended) return@launch
-            if (state.sleepTimer == SleepTimer.EndOfTrack) {
-                _session.value = state.copy(
-                    finished = true,
-                    sleepTimer = SleepTimer.Off
-                )
-                return@launch
+            val load = synchronized(identityLock) {
+                val state = _session.value
+                if (!isCurrent(endedToken) || !state.hasSession ||
+                    state.finished
+                ) return@launch
+                if (pendingNextIndex != null) return@launch
+                if (!_engineState.value.ended) return@launch
+                if (state.sleepTimer == SleepTimer.EndOfTrack) {
+                    _session.value = state.copy(
+                        finished = true,
+                        sleepTimer = SleepTimer.Off
+                    )
+                    return@launch
+                }
+                val next = order.onEnded(state.currentIndex)
+                if (next == null) {
+                    _session.value = state.copy(finished = true)
+                    return@launch
+                }
+                pendingNextIndex = null
+                pendingNextMrl = null
+                next to advanceIdentityLocked(next)
             }
-            val next = order.onEnded(state.currentIndex)
-            if (next == null) {
-                _session.value = state.copy(finished = true)
-            } else {
-                _session.value = state.copy(currentIndex = next, finished = false)
-                loadWindow(next)
-            }
+            loadWindow(load.first, load.second)
         }
     }
 
     private fun onEngineRecovered() {
         // The watchdog reloaded the current file as a single load; the
         // preloaded next entry is gone, so refill the window.
-        scope.launch { refreshNext() }
+        synchronized(identityLock) {
+            pendingNextIndex = null
+            pendingNextMrl = null
+            val token = _session.value.token ?: return
+            scope.launch { refreshNext(token) }
+        }
     }
 
     companion object {

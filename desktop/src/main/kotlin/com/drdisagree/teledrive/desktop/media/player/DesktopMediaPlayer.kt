@@ -79,8 +79,9 @@ fun DesktopMediaPlayer(
         fileId.isNotBlank()
     ) {
         val service = AudioPlaybackService.instance
-        remember(mrlResolver, mrl, fileId) {
-            service.mrlResolver = mrlResolver ?: { id, _ -> if (id == fileId) mrl else null }
+        androidx.compose.runtime.SideEffect {
+            service.mrlResolver =
+                mrlResolver ?: { id, _ -> if (id == fileId) mrl else null }
         }
         MpvAudioPlayer(
             fileId = fileId,

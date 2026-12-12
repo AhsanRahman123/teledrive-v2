@@ -5,6 +5,10 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -70,7 +74,14 @@ interface LyricsClient {
         // outrank the right cut (All Falls Down).
         var looseFallback: LyricsDocument? = null
         for (hit in LyricsMatch.rankHits(meta, hits)) {
-            val document = runCatching { fetchHit(hit) }.getOrNull() ?: continue
+            currentCoroutineContext().ensureActive()
+            val document = try {
+                fetchHit(hit)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                null
+            } ?: continue
             val stamped = document.copy(
                 title = document.title.ifBlank { hit.title },
                 artist = document.artist.ifBlank { hit.artist },
@@ -96,7 +107,14 @@ interface LyricsClient {
     /** Search every query shape until one returns hits. */
     suspend fun searchVariants(meta: TrackMetadata): List<LyricsSearchHit> {
         for (query in meta.queryVariants()) {
-            val hits = runCatching { search(query) }.getOrDefault(emptyList())
+            currentCoroutineContext().ensureActive()
+            val hits = try {
+                search(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                emptyList()
+            }
             if (hits.isNotEmpty()) return hits
         }
         return emptyList()
@@ -667,83 +685,175 @@ class LyricsService(
         ).joinToString("|")
         val order = store.sourceOrder()
         val disabled = store.disabledSources()
+        val override = store.sourceOverride(fileId)
         val perSource = linkedMapOf<String, LyricsDocument?>()
         val statuses = linkedMapOf<String, LyricsSourceStatus>()
+
+        // Cache first, cache authoritative (2.1.3: searching ran
+        // through every source on every replay, and a stale
+        // search could evict the lyrics already showing). Every
+        // cached document is read before any network call; a
+        // synced cached document — or the user's own source pick
+        // — answers the whole resolve with zero fetches.
+        val cached = linkedMapOf<String, LyricsDocument>()
         for (sourceId in order) {
+            currentCoroutineContext().ensureActive()
+            if (sourceId in disabled) {
+                statuses[sourceId] = LyricsSourceStatus.DISABLED
+                continue
+            }
             val client = clients[sourceId]
-            when {
-                sourceId in disabled -> statuses[sourceId] = LyricsSourceStatus.DISABLED
-                client == null || !client.available ->
-                    statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
-                else -> {
-                    // A cached document that fails validation is a
-                    // wrong match from an older build: evict it and
-                    // re-match instead of serving it forever (#18).
-                    // The user's own per-song source pick is exempt —
-                    // their choice outranks the validator.
-                    val userPicked = store.sourceOverride(fileId) == sourceId
-                    var rejected = false
-                    var document = store.loadCached(fileId, sourceId)
-                    if (document != null && !userPicked &&
-                        !LyricsMatch.validate(meta, document).accepted
-                    ) {
-                        store.evictCached(fileId, sourceId)
-                        document = null
-                        rejected = true
-                    }
-                    if (document == null && !forceRetry && !userPicked &&
-                        store.recentlyMissed(fileId, sourceId, identity)
-                    ) {
-                        // Searched this identity recently, found
-                        // nothing: answer from the negative cache
-                        // instead of eight network calls per replay.
-                        perSource[sourceId] = null
-                        statuses[sourceId] = LyricsSourceStatus.NOT_FOUND
-                        continue
-                    }
-                    if (document == null) {
-                        onProgress(sourceId)
-                        val fetched = runCatching { client.fetch(meta) }.getOrNull()
-                        document = when {
-                            fetched == null -> null
-                            userPicked ||
-                                LyricsMatch.validate(meta, fetched).accepted ->
-                                fetched.also { store.saveCached(fileId, it) }
-                            // Same song, cut a few seconds off: show
-                            // it (the nudge exists for this) but do
-                            // not cache it, so an exact cut found
-                            // later still wins.
-                            LyricsMatch.validate(
-                                meta, fetched, strictDuration = false
-                            ).accepted -> fetched
-                            else -> {
-                                rejected = true
-                                null
-                            }
-                        }
-                    }
-                    if (document == null) {
-                        store.markMissed(fileId, sourceId, identity)
-                    }
-                    perSource[sourceId] = document
-                    statuses[sourceId] = when {
-                        document != null -> LyricsSourceStatus.FOUND
-                        rejected -> LyricsSourceStatus.REJECTED
-                        else -> LyricsSourceStatus.NOT_FOUND
-                    }
-                }
+            if (client == null || !client.available) {
+                statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
+                continue
+            }
+            val document = store.loadCached(fileId, sourceId) ?: continue
+            val userPicked = override == sourceId
+            if (userPicked ||
+                LyricsMatch.validate(meta, document).accepted ||
+                LyricsMatch.validate(
+                    meta, document, strictDuration = false
+                ).accepted
+            ) {
+                cached[sourceId] = document
+                perSource[sourceId] = document
+                statuses[sourceId] = LyricsSourceStatus.FOUND
+            } else {
+                // A cached document that fails validation against
+                // this song's own identity is a wrong match from
+                // an older build: evict it and re-match instead of
+                // serving it forever (#18). Cancellation is checked
+                // first: a search the user already left must not
+                // evict anything.
+                currentCoroutineContext().ensureActive()
+                store.evictCached(fileId, sourceId)
+                statuses[sourceId] = LyricsSourceStatus.REJECTED
             }
         }
-        val override = store.sourceOverride(fileId)
+        if (!forceRetry && cached.isNotEmpty()) {
+            val chosen = when {
+                override != null && cached[override] != null ->
+                    cached[override]
+                else -> LyricsSelector.choose(
+                    order.map { cached[it] },
+                    preferWord = store.preferWordByWord(),
+                    meta = meta
+                )
+            }
+            if (chosen != null) {
+                return LyricsResolution(
+                    document = chosen,
+                    perSource = perSource,
+                    statuses = statuses
+                )
+            }
+        }
+
+        // Network, in the user's source order, bounded: the first
+        // synced document stops the search outright; plain text
+        // is kept as the fallback while the remaining sources are
+        // asked for a synced one; each source gets a hard time
+        // budget so no source can spin the panel forever. A
+        // source that times out is unavailable, not a miss — it
+        // was never truly searched, so it is not negative-cached.
+        var plainFallback: LyricsDocument? = cached.values.firstOrNull {
+            !it.isSynced && !it.instrumental
+        }
+        for (sourceId in order) {
+            currentCoroutineContext().ensureActive()
+            if (sourceId in disabled) continue
+            val client = clients[sourceId]
+            if (client == null || !client.available) continue
+            if (!forceRetry && cached[sourceId] != null) continue
+            val userPicked = override == sourceId
+            if (!forceRetry && !userPicked &&
+                store.recentlyMissed(fileId, sourceId, identity)
+            ) {
+                perSource[sourceId] = null
+                statuses[sourceId] = LyricsSourceStatus.NOT_FOUND
+                continue
+            }
+            onProgress(sourceId)
+            var timedOut = false
+            val fetched = try {
+                // Boxed so a timeout (null box) is not confused
+                // with a source honestly answering "not found".
+                val box = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
+                    listOf(client.fetch(meta))
+                }
+                if (box == null) timedOut = true
+                box?.firstOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                null
+            }
+            // The song may have changed while this source was
+            // answering: a cancelled resolve writes nothing.
+            currentCoroutineContext().ensureActive()
+            var rejected = false
+            val document = when {
+                fetched == null -> null
+                userPicked ||
+                    LyricsMatch.validate(meta, fetched).accepted ->
+                    fetched.also { store.saveCached(fileId, it) }
+                // Same song, cut a few seconds off: show it (the
+                // nudge exists for this) but do not cache it, so an
+                // exact cut found later still wins.
+                LyricsMatch.validate(
+                    meta, fetched, strictDuration = false
+                ).accepted -> fetched
+                else -> {
+                    rejected = true
+                    null
+                }
+            }
+            if (document == null) {
+                if (timedOut) {
+                    statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
+                } else {
+                    store.markMissed(fileId, sourceId, identity)
+                    statuses[sourceId] = if (rejected) {
+                        LyricsSourceStatus.REJECTED
+                    } else {
+                        LyricsSourceStatus.NOT_FOUND
+                    }
+                }
+                perSource[sourceId] = null
+                continue
+            }
+            perSource[sourceId] = document
+            statuses[sourceId] = LyricsSourceStatus.FOUND
+            if (userPicked) {
+                return LyricsResolution(
+                    document = document,
+                    perSource = perSource,
+                    statuses = statuses
+                )
+            }
+            if (document.isSynced || document.instrumental) {
+                // Found: stop searching. The remaining sources are
+                // not asked, so the panel settles on these lyrics.
+                return LyricsResolution(
+                    document = document,
+                    perSource = perSource,
+                    statuses = statuses
+                )
+            }
+            if (plainFallback == null) plainFallback = document
+        }
         val chosen = when {
-            override != null && perSource[override] != null -> perSource[override]
+            override != null && perSource[override] != null ->
+                perSource[override]
             else -> LyricsSelector.choose(
-                order.map { perSource[it] },
+                order.map { perSource[it] ?: cached[it] },
                 preferWord = store.preferWordByWord(),
                 meta = meta
-            )
+            ) ?: plainFallback
         }
-        return LyricsResolution(document = chosen, perSource = perSource, statuses = statuses)
+        return LyricsResolution(
+            document = chosen, perSource = perSource, statuses = statuses
+        )
     }
 
     /** Wrong-song re-match: search by a typed title across the sources
@@ -755,17 +865,33 @@ class LyricsService(
             if (sourceId in disabled) continue
             val client = clients[sourceId] ?: continue
             if (!client.available) continue
-            hits += runCatching { client.search(query) }.getOrDefault(emptyList())
+            hits += try {
+                client.search(query)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                emptyList()
+            }
         }
         return hits
     }
 
     suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
         val client = clients[hit.sourceId] ?: return null
-        return runCatching { client.fetchHit(hit) }.getOrNull()
+        return try {
+            client.fetchHit(hit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            null
+        }
     }
 
     companion object {
+        /** Hard budget per source: eight sources can no longer
+         *  spin the lyrics panel for minutes. */
+        const val SOURCE_TIMEOUT_MS = 25_000L
+
         fun defaultClients(): Map<String, LyricsClient> = mapOf(
             LyricsSourceIds.LIMUSIC to UnavailableLyricsClient(LyricsSourceIds.LIMUSIC),
             LyricsSourceIds.UNISON to UnisonClient(),

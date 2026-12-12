@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.verticalScroll
@@ -122,6 +124,9 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtLookup
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverSearchStage
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
+import com.drdisagree.teledrive.desktop.media.player.audio.EngineIdentity
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocumentMerge
+import com.drdisagree.teledrive.desktop.media.player.audio.SongToken
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricLine
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocument
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsKind
@@ -186,6 +191,16 @@ import com.drdisagree.teledrive.desktop.resources.player_repeat
 import com.drdisagree.teledrive.desktop.resources.player_restart
 import com.drdisagree.teledrive.desktop.resources.player_resumed_at
 import com.drdisagree.teledrive.desktop.resources.player_save
+import com.drdisagree.teledrive.desktop.resources.player_up_next_count
+import com.drdisagree.teledrive.desktop.resources.player_now_playing_row
+import com.drdisagree.teledrive.desktop.resources.player_save_playlist_explain
+import com.drdisagree.teledrive.desktop.resources.player_playlist_name_hint
+import com.drdisagree.teledrive.desktop.resources.player_playlist_exists
+import com.drdisagree.teledrive.desktop.resources.player_playlist_saved
+import com.drdisagree.teledrive.desktop.resources.player_playlist_play
+import com.drdisagree.teledrive.desktop.resources.player_playlist_song_count
+import com.drdisagree.teledrive.desktop.resources.player_playlist_deleted
+import com.drdisagree.teledrive.desktop.resources.player_undo
 import com.drdisagree.teledrive.desktop.resources.player_save_queue
 import com.drdisagree.teledrive.desktop.resources.player_save_sound_as
 import com.drdisagree.teledrive.desktop.resources.player_shuffle
@@ -205,6 +220,7 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -279,35 +295,63 @@ internal fun MpvAudioPlayer(
             localPaths[fileId]?.let(::File)?.takeIf { it.isFile }
         }
     }
+    // The surface only ever *ensures* its queue: the service
+    // decides whether this mount is an explicit open of a
+    // different song or a remount/recomposition/folder refresh,
+    // which must never switch or restart the playing song
+    // (2.1.3: clicking Lyrics switched the song).
     LaunchedEffect(queueItems.map { it.fileId }, fileId) {
-        val current = session.currentItem
-        val sameQueue = session.queue.map { it.fileId } == queueItems.map { it.fileId }
-        if (!sameQueue || current?.fileId != fileId) {
-            service.playQueue(queueItems, startIndex)
-        }
+        service.ensureQueue(queueItems, startIndex, fileId)
     }
 
     val currentItem = session.currentItem
     val currentFileId = currentItem?.fileId ?: fileId
     val currentTitle = currentItem?.title ?: title
+    // The one identity every async result must still match.
+    val songToken = SongToken(session.generation, currentFileId)
 
     // Track identity beyond the filename: embedded tags from the
-    // engine win where they exist (#3). Lyrics and cover lookup key
-    // on this merged identity, never on the filename alone.
+    // engine win where they exist (#3) — but only when the engine
+    // has actually loaded THIS song. While the next song's
+    // address resolves, the engine still reports the previous
+    // song's tags; merging those dressed the new title with the
+    // old song's art and lyrics and cached them under the new
+    // song (2.1.3 mismatch chaos). Until the engine owns this
+    // song, the queue item's own name/duration are the truth.
+    val engineOwnsSong = EngineIdentity.tagsBelong(
+        session.engineFileId, currentFileId
+    )
+    val displayDurationMs = EngineIdentity.displayDurationMs(
+        engineFileId = session.engineFileId,
+        currentFileId = currentFileId,
+        engineDurationMs = engineState.durationMs,
+        queueDurationMs = currentItem?.durationMs ?: 0L
+    )
+    val displayEnginePositionMs = EngineIdentity.displayPositionMs(
+        engineFileId = session.engineFileId,
+        currentFileId = currentFileId,
+        enginePositionMs = engineState.positionMs
+    )
     val fileNameMeta = remember(currentTitle, currentItem?.durationMs) {
         TrackMetadata.fromFileName(currentTitle, durationMs = currentItem?.durationMs ?: 0L)
     }
     val meta = remember(
-        fileNameMeta, engineState.mediaTitle, engineState.mediaArtist,
-        engineState.mediaAlbum, engineState.durationMs
+        fileNameMeta, engineOwnsSong, engineState.mediaTitle,
+        engineState.mediaArtist, engineState.mediaAlbum, displayDurationMs
     ) {
-        TrackMetadata.merge(
-            fileNameMeta,
-            engineState.mediaTitle, engineState.mediaArtist, engineState.mediaAlbum
-        ).copy(
+        val merged = if (engineOwnsSong) {
+            TrackMetadata.merge(
+                fileNameMeta,
+                engineState.mediaTitle, engineState.mediaArtist,
+                engineState.mediaAlbum
+            )
+        } else {
+            fileNameMeta
+        }
+        merged.copy(
             durationMs = when {
                 fileNameMeta.durationMs > 0 -> fileNameMeta.durationMs
-                else -> engineState.durationMs
+                else -> displayDurationMs
             }
         )
     }
@@ -315,93 +359,186 @@ internal fun MpvAudioPlayer(
     // Cover art (#19): cached art, Telegram/local thumbnail, embedded
     // art from the stream head, then a validated online lookup. The
     // face says which state it is in; the placeholder is last resort.
+    // Each identity is searched at most once per song visit and
+    // every write is token-checked: art found for a song the user
+    // already left is discarded, never shown or cached under the
+    // song now playing, and found art is never re-checked or
+    // blanked by a metadata refinement (2.1.3).
     var coverBytes by remember(currentFileId) { mutableStateOf<ByteArray?>(null) }
     var coverStatus by remember(currentFileId) { mutableStateOf(CoverStatus.LOADING) }
     var coverStage by remember(currentFileId) {
         mutableStateOf<CoverSearchStage?>(null)
     }
     var coverRetryTick by remember(currentFileId) { mutableIntStateOf(0) }
-    val durationKnown = meta.durationMs > 0
+    var coverHandledRetryTick by remember(currentFileId) {
+        mutableIntStateOf(0)
+    }
+    val coverSearchedIdentities = remember(currentFileId) {
+        mutableSetOf<String>()
+    }
+    var coverStreamHeadTried by remember(currentFileId) {
+        mutableStateOf(false)
+    }
+    val coverIdentity = listOf(
+        LyricsMatch.normalize(meta.title),
+        LyricsMatch.normalize(meta.artist),
+        (meta.durationMs / 1000).toString()
+    ).joinToString("|")
     LaunchedEffect(
-        currentFileId, meta.title, meta.artist, durationKnown, coverRetryTick
+        songToken, coverIdentity, coverRetryTick, engineOwnsSong
     ) {
-        if (coverBytes != null) return@LaunchedEffect
+        if (coverBytes != null) {
+            coverStatus = CoverStatus.FOUND
+            return@LaunchedEffect
+        }
+        if (coverRetryTick == coverHandledRetryTick &&
+            coverIdentity in coverSearchedIdentities &&
+            // Embedded art in the stream head can only be read
+            // once the engine owns this song: that one re-check
+            // is allowed, then the state settles for good.
+            (!engineOwnsSong || coverStreamHeadTried)
+        ) {
+            // Already searched this exact identity: keep the
+            // settled state instead of flashing "checking" again.
+            return@LaunchedEffect
+        }
+        coverSearchedIdentities += coverIdentity
+        coverHandledRetryTick = coverRetryTick
         coverStatus = CoverStatus.LOADING
         coverStage = null
-        val identity = listOf(
-            LyricsMatch.normalize(meta.title),
-            LyricsMatch.normalize(meta.artist),
-            (meta.durationMs / 1000).toString()
-        ).joinToString("|")
+        val token = songToken
+        val localPath = currentItem?.localPath
+        // The stream head is only read when it addresses this song.
+        val streamMrl = service.currentMrl
+            ?.takeIf { service.currentMrlFileId == currentFileId }
+        if (streamMrl != null) coverStreamHeadTried = true
+        var searchedOnline = false
         val found = withContext(Dispatchers.IO) {
             coverArtStore.load(currentFileId)
-                ?: runCatching { thumbnailStore.thumbnailBytes(currentFileId) }.getOrNull()
-                ?: currentItem?.localPath?.let { EmbeddedCoverArt.extract(File(it)) }
-                ?: service.currentMrl?.let { EmbeddedCoverArt.extractFromStreamHead(it) }
-                ?: if (coverArtStore.recentlyMissed(currentFileId, identity)) {
+                ?: runCatching {
+                    thumbnailStore.thumbnailBytes(currentFileId)
+                }.getOrNull()
+                ?: localPath?.let { EmbeddedCoverArt.extract(File(it)) }
+                ?: streamMrl?.let {
+                    EmbeddedCoverArt.extractFromStreamHead(it)
+                }
+                ?: if (coverArtStore.recentlyMissed(
+                        currentFileId, coverIdentity
+                    )
+                ) {
                     null
                 } else {
-                    CoverArtLookup.fetch(meta) { stage -> coverStage = stage }
-                        .also { bytes ->
-                            // Remember the miss against the identity
-                            // actually searched; a better identity
-                            // (tags arriving) searches again, and
-                            // "Search again" clears it outright.
-                            if (bytes == null) {
-                                coverArtStore.markMissed(currentFileId, identity)
-                            }
+                    searchedOnline = true
+                    CoverArtLookup.fetch(meta) { stage ->
+                        if (service.session.value.token == token) {
+                            coverStage = stage
                         }
+                    }
                 }
         }
+        // Stale result for a song already left: discard whole.
+        if (service.session.value.token != token) return@LaunchedEffect
         if (found != null) {
             coverBytes = found
             coverStatus = CoverStatus.FOUND
-            withContext(Dispatchers.IO) { coverArtStore.save(currentFileId, found) }
+            withContext(Dispatchers.IO) {
+                coverArtStore.save(currentFileId, found)
+            }
         } else {
             coverStatus = CoverStatus.NONE
+            if (searchedOnline) {
+                withContext(Dispatchers.IO) {
+                    coverArtStore.markMissed(currentFileId, coverIdentity)
+                }
+            }
         }
     }
-    var coverColor by remember(currentFileId) { mutableStateOf<Color?>(null) }
-    LaunchedEffect(coverBytes) {
-        coverColor = withContext(Dispatchers.Default) { CoverColour.dominant(coverBytes) }
+    // The album colour is retained across a song change until the
+    // new art's colour is ready: the glassy background must never
+    // flash back to a black/grey panel between songs (2.1.3).
+    var coverColor by remember { mutableStateOf<Color?>(null) }
+    LaunchedEffect(songToken, coverBytes) {
+        val bytes = coverBytes ?: return@LaunchedEffect
+        val token = songToken
+        val colour = withContext(Dispatchers.Default) {
+            CoverColour.dominant(bytes)
+        }
+        if (service.session.value.token == token && colour != null) {
+            coverColor = colour
+        }
     }
 
-    // Lyrics for the playing song. When embedded tags arrive after
-    // the filename-only pass, resolve again with the true identity;
-    // validation evicts any wrong match the first pass cached.
+    // Lyrics for the playing song. One search per identity;
+    // synced lyrics already showing are never re-searched or
+    // replaced by a worse verdict; a result for a song already
+    // left is discarded whole (2.1.3: endless searching, and
+    // found lyrics lost to "No lyrics found").
     var resolution by remember(currentFileId) { mutableStateOf<LyricsResolution?>(null) }
     var chosenDocument by remember(currentFileId) { mutableStateOf<LyricsDocument?>(null) }
     var lyricsSearchingSource by remember(currentFileId) {
         mutableStateOf<String?>(null)
     }
     var lyricsRetryTick by remember(currentFileId) { mutableIntStateOf(0) }
+    var lyricsHandledRetryTick by remember(currentFileId) {
+        mutableIntStateOf(0)
+    }
+    val lyricsSearchedIdentities = remember(currentFileId) {
+        mutableSetOf<String>()
+    }
     var nudgeMs by remember(currentFileId) {
         mutableLongStateOf(lyricsStore.timingOffsetMs(currentFileId))
     }
-    LaunchedEffect(
-        currentFileId, meta.title, meta.artist, durationKnown, lyricsRetryTick
-    ) {
-        val forceRetry = lyricsRetryTick > 0
-        val resolved = withContext(Dispatchers.IO) {
-            runCatching {
+    val lyricsIdentity = listOf(
+        LyricsMatch.normalize(meta.title),
+        LyricsMatch.normalize(meta.artist),
+        (meta.durationMs / 1000).toString()
+    ).joinToString("|")
+    LaunchedEffect(songToken, lyricsIdentity, lyricsRetryTick) {
+        val forceRetry = lyricsRetryTick != lyricsHandledRetryTick
+        if (!LyricsDocumentMerge.shouldSearch(
+                existing = chosenDocument,
+                searchedIdentities = lyricsSearchedIdentities,
+                identity = lyricsIdentity,
+                forceRetry = forceRetry
+            )
+        ) {
+            lyricsSearchingSource = null
+            return@LaunchedEffect
+        }
+        lyricsSearchedIdentities += lyricsIdentity
+        lyricsHandledRetryTick = lyricsRetryTick
+        val token = songToken
+        val resolved = try {
+            withContext(Dispatchers.IO) {
                 lyricsService.resolve(
                     currentFileId, meta,
                     forceRetry = forceRetry,
-                    onProgress = { sourceId -> lyricsSearchingSource = sourceId }
+                    onProgress = { sourceId ->
+                        if (service.session.value.token == token) {
+                            lyricsSearchingSource = sourceId
+                        }
+                    }
                 )
-            }.getOrNull()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            null
         }
+        if (service.session.value.token != token) return@LaunchedEffect
         lyricsSearchingSource = null
-        resolution = resolved
-        // Keep showing the previous document while a re-match runs;
-        // only replace it with the new verdict.
-        if (resolved != null) chosenDocument = resolved.document
+        if (resolved != null) {
+            resolution = resolved
+            chosenDocument = LyricsDocumentMerge.keepBest(
+                chosenDocument, resolved.document
+            )
+        }
     }
     val rawDocument = chosenDocument
-    val displayDocument = remember(rawDocument, engineState.durationMs) {
+    val displayDocument = remember(rawDocument, displayDurationMs) {
         rawDocument?.let { doc ->
             if (doc.kind == LyricsKind.LINE) {
-                estimateWordTimings(doc, engineState.durationMs)
+                estimateWordTimings(doc, displayDurationMs)
             } else {
                 doc
             }
@@ -413,12 +550,12 @@ internal fun MpvAudioPlayer(
     // quarter-second late and the word sweep jump in steps.
     // Interpolate between polls on the frame clock while playing.
     var displayPositionMs by remember(currentFileId) {
-        mutableLongStateOf(engineState.positionMs)
+        mutableLongStateOf(displayEnginePositionMs)
     }
     LaunchedEffect(
-        engineState.positionMs, engineState.playing, engineState.rate
+        displayEnginePositionMs, engineState.playing, engineState.rate
     ) {
-        val anchorPosition = engineState.positionMs
+        val anchorPosition = displayEnginePositionMs
         displayPositionMs = anchorPosition
         if (!engineState.playing) return@LaunchedEffect
         val anchorFrame = withFrameMillis { it }
@@ -487,8 +624,12 @@ internal fun MpvAudioPlayer(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        coverTint ?: MaterialTheme.colorScheme.surfaceVariant,
-                        MaterialTheme.colorScheme.surface
+                        (coverTint
+                            ?: MaterialTheme.colorScheme.surfaceVariant)
+                            .copy(alpha = 0.92f),
+                        (coverTint
+                            ?: MaterialTheme.colorScheme.surface)
+                            .copy(alpha = 0.78f)
                     )
                 )
             )
@@ -532,9 +673,14 @@ internal fun MpvAudioPlayer(
                 modifier = Modifier.fillMaxSize().blur(64.dp),
                 contentScale = ContentScale.Crop
             )
+            // A light glass wash over the blurred album art —
+            // enough for readable text, never a black shadow.
             Box(
                 Modifier.fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f))
+                    .background(
+                        (coverTint ?: MaterialTheme.colorScheme.surface)
+                            .copy(alpha = 0.38f)
+                    )
             )
         }
         val panelWidth = when {
@@ -583,7 +729,12 @@ internal fun MpvAudioPlayer(
                         Box(
                             modifier = Modifier.size(artSize)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .background(
+                                    (coverTint
+                                        ?: MaterialTheme.colorScheme
+                                            .surfaceContainerHigh)
+                                        .copy(alpha = 0.55f)
+                                )
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onTap = { toggleSideColumn() },
@@ -715,7 +866,7 @@ internal fun MpvAudioPlayer(
                         accent = coverAccent,
                         background = (coverTint
                             ?: MaterialTheme.colorScheme.surface)
-                            .copy(alpha = 0.88f),
+                            .copy(alpha = 0.52f),
                         onPanel = { openPanel(it) },
                         onClose = {
                             panelClosedByUser = true
@@ -774,7 +925,10 @@ internal fun MpvAudioPlayer(
             session.resumedPositionMs?.let { resumedAt ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                        .background(
+                            (coverTint ?: MaterialTheme.colorScheme.surface)
+                                .copy(alpha = 0.55f)
+                        )
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
@@ -807,9 +961,9 @@ internal fun MpvAudioPlayer(
                         .height(AudioBarLayout.BAR_HEIGHT_DP.dp)
                         .background(
                             (coverTint ?: MaterialTheme.colorScheme.surface)
-                                .copy(alpha = 0.92f)
+                                .copy(alpha = 0.52f)
                         )
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Left zone: thumb + title/artist (truncates) + overflow.
@@ -820,7 +974,12 @@ internal fun MpvAudioPlayer(
                         if (barLayout.showCoverThumb) Box(
                             modifier = Modifier.size(AudioBarLayout.COVER_THUMB_DP.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                .background(
+                                    (coverTint
+                                        ?: MaterialTheme.colorScheme
+                                            .surfaceContainerHigh)
+                                        .copy(alpha = 0.55f)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (coverBytes != null) {
@@ -895,7 +1054,7 @@ internal fun MpvAudioPlayer(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (barLayout.showShuffleRepeat) {
                                 SlimIconButton(
@@ -919,7 +1078,7 @@ internal fun MpvAudioPlayer(
                                     contentDescription = stringResource(Res.string.player_previous)
                                 )
                             }
-                            if (session.podcastMode) {
+                            if (session.podcastMode && widthDp >= 560.dp) {
                                 SlimIconButton(
                                     tooltip = stringResource(Res.string.player_back),
                                     onClick = { service.seekBy(-seekStepMs) }
@@ -933,7 +1092,7 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_play_pause),
                                 onClick = togglePlay
                             )
-                            if (session.podcastMode) {
+                            if (session.podcastMode && widthDp >= 560.dp) {
                                 SlimIconButton(
                                     tooltip = stringResource(Res.string.player_forward),
                                     onClick = { service.seekBy(seekStepMs) }
@@ -979,32 +1138,35 @@ internal fun MpvAudioPlayer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = Formatters.duration(scrubMs ?: engineState.positionMs),
+                                text = Formatters.duration(scrubMs ?: displayEnginePositionMs),
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(38.dp),
+                                modifier = Modifier.width(44.dp),
                                 textAlign = TextAlign.End
                             )
                             Slider(
-                                value = (scrubMs ?: engineState.positionMs).toFloat(),
+                                value = (scrubMs ?: displayEnginePositionMs).toFloat(),
                                 onValueChange = { value ->
                                     // Seek acts while dragging, paused or not.
                                     scrubMs = value.toLong()
                                     service.seekTo(value.toLong())
                                 },
                                 onValueChangeFinished = { scrubMs = null },
-                                valueRange = 0f..engineState.durationMs
+                                valueRange = 0f..displayDurationMs
                                     .coerceAtLeast(1).toFloat(),
-                                colors = SliderDefaults.colors(
+colors = SliderDefaults.colors(
                                     thumbColor = coverAccent,
-                                    activeTrackColor = coverAccent
+                                    activeTrackColor = coverAccent,
+                                    inactiveTrackColor =
+                                        MaterialTheme.colorScheme.onSurface
+                                            .copy(alpha = 0.18f)
                                 ),
-                                modifier = Modifier.weight(1f).height(20.dp)
-                                    .padding(horizontal = 6.dp)
+                                modifier = Modifier.weight(1f).height(24.dp)
+                                    .padding(horizontal = 8.dp)
                             )
                             if (barLayout.showSeekTotalTime) {
                                 Text(
-                                    text = Formatters.duration(engineState.durationMs),
+                                    text = Formatters.duration(displayDurationMs),
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.width(38.dp)
@@ -1018,9 +1180,9 @@ internal fun MpvAudioPlayer(
                     // then the volume slider collapses to its icon.
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SlimIconButton(
+                        if (barLayout.showVolumeIcon) SlimIconButton(
                             tooltip = stringResource(Res.string.player_volume),
                             onClick = { service.setMuted(!engineState.muted) }
                         ) {
@@ -1045,9 +1207,14 @@ internal fun MpvAudioPlayer(
                                 valueRange = 0f..200f,
                                 colors = SliderDefaults.colors(
                                     thumbColor = coverAccent,
-                                    activeTrackColor = coverAccent
+                                    activeTrackColor = coverAccent,
+                                    inactiveTrackColor =
+                                        MaterialTheme.colorScheme.onSurface
+                                            .copy(alpha = 0.18f)
                                 ),
-                                modifier = Modifier.width(72.dp).height(20.dp)
+                                modifier = Modifier.width(
+                                    AudioBarLayout.VOLUME_SLIDER_DP.dp
+                                ).height(24.dp)
                             )
                             Text(
                                 text = "$volumeUi%",
@@ -1056,7 +1223,10 @@ internal fun MpvAudioPlayer(
                                 else FontWeight.Normal,
                                 color = if (volumeDragging) coverAccent
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(40.dp)
+                                modifier = Modifier.width(
+                                    AudioBarLayout.VOLUME_READOUT_DP.dp
+                                ),
+                                textAlign = TextAlign.Center
                             )
                         }
                         if (barLayout.showEffects) {
@@ -1128,7 +1298,7 @@ internal fun MpvAudioPlayer(
                 accent = coverAccent,
                 background = (coverTint
                     ?: MaterialTheme.colorScheme.surface)
-                    .copy(alpha = 0.92f),
+                    .copy(alpha = 0.62f),
                 onPanel = { openPanel(it) },
                 onClose = {
                     panelClosedByUser = true
@@ -1245,6 +1415,7 @@ internal fun SlimIconButton(
     tooltip: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1254,20 +1425,25 @@ internal fun SlimIconButton(
             modifier = Modifier.size(AudioBarLayout.ICON_TARGET_DP.dp)
                 .clip(CircleShape)
                 .background(
-                    if (hovered) MaterialTheme.colorScheme.surfaceContainerHigh
-                    else Color.Transparent
+                    if (hovered) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+                    } else {
+                        Color.Transparent
+                    }
                 )
                 .hoverable(interaction)
                 .clickable(
                     interactionSource = interaction,
                     indication = null,
+                    enabled = enabled,
                     role = Role.Button,
                     onClick = onClick
                 ),
             contentAlignment = Alignment.Center
         ) {
             Box(
-                Modifier.size(AudioBarLayout.ICON_GLYPH_DP.dp),
+                Modifier.size(AudioBarLayout.ICON_GLYPH_DP.dp)
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.35f },
                 contentAlignment = Alignment.Center
             ) {
                 content()
@@ -1296,7 +1472,7 @@ internal fun PlayCircleButton(
                 imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = tooltip,
                 tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -1327,7 +1503,9 @@ private fun AudioSideColumn(
             // Queue | Lyrics pill: one column, one panel at a time.
             Row(
                 modifier = Modifier.clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                    )
                     .padding(3.dp)
             ) {
                 listOf(
@@ -1573,17 +1751,46 @@ private fun LyricsPanel(
                 document == null || document.lines.isEmpty() -> Column(
                     modifier = Modifier.padding(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(Res.string.player_no_lyrics_yet),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(onClick = onRetrySearch) {
-                        Text(stringResource(Res.string.player_search_again))
+                    if (searchingSource != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(
+                                    Res.string.player_searching_lyrics_source,
+                                    LyricsSourceIds.label(searchingSource)
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = stringResource(
+                                Res.string.player_no_lyrics_yet
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                        TextButton(onClick = onRetrySearch) {
+                            Text(
+                                stringResource(
+                                    Res.string.player_search_again
+                                )
+                            )
+                        }
                     }
                 }
                 else -> {
-                    val listState = rememberLazyListState()
+                    val listState = remember(
+                        document.sourceId,
+                        document.lines.firstOrNull()?.text,
+                        document.lines.size
+                    ) { LazyListState() }
                     var lastUserScrollAt by remember { mutableLongStateOf(0L) }
                     // animateScrollToItem also reports
                     // isScrollInProgress; counting our own glide
@@ -1630,7 +1837,12 @@ private fun LyricsPanel(
                         }
                     }
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        itemsIndexed(document.lines) { index, line ->
+                        itemsIndexed(
+                            document.lines,
+                            key = { index, line ->
+                                "$index-${line.startMs}-${line.text}"
+                            }
+                        ) { index, line ->
                             LyricsLineRow(
                                 line = line,
                                 accent = accent,
@@ -1739,11 +1951,6 @@ private fun LyricsLineRow(
             .clickable(onClick = onClick)
             .graphicsLayer {
                 alpha = 0.75f + 0.25f * emphasis
-                val scale = 1f + 0.02f * emphasis
-                scaleX = scale
-                scaleY = scale
-                transformOrigin =
-                    androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
             }
             .padding(horizontal = 8.dp, vertical = 7.dp)
     ) {
@@ -1822,15 +2029,50 @@ private fun QueuePanel(
     val session by service.session.collectAsState()
     var playlistName by remember { mutableStateOf("") }
     var playlistNames by remember { mutableStateOf(playlistStore.names()) }
-    var showPlaylists by remember { mutableStateOf(false) }
+    // Plain confirmation of what just happened, in place — the
+    // old flow answered a save with an unexplained popup menu
+    // (2.1.3: "save queue what is that I don't understand").
+    var savedMessage by remember { mutableStateOf<String?>(null) }
+    var deletedPlaylist by remember {
+        mutableStateOf<Pair<String, List<AudioQueueItem>>?>(null)
+    }
+    val queueListState = rememberLazyListState()
+    // Open scrolled to the song actually playing; the highlight
+    // and the title are the same identity by construction.
+    LaunchedEffect(session.currentIndex, session.queue.size) {
+        if (session.currentIndex > 0 &&
+            !queueListState.isScrollInProgress
+        ) {
+            queueListState.scrollToItem(session.currentIndex)
+        }
+    }
     Column(modifier = modifier.padding(horizontal = 4.dp)) {
-        LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            itemsIndexed(session.queue) { index, item ->
+        Text(
+            text = stringResource(
+                Res.string.player_up_next_count, session.queue.size
+            ),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        LazyColumn(
+            state = queueListState,
+            modifier = Modifier.fillMaxWidth().weight(1f)
+        ) {
+            // Keyed rows: unkeyed rows are reused by position, so
+            // scrolling painted one song's row over another's
+            // (the queue ghosting in the 2.1.3 recording).
+            itemsIndexed(
+                session.queue,
+                key = { index, item -> "$index-${item.fileId}" }
+            ) { index, item ->
+                val isCurrent = index == session.currentIndex &&
+                    item.fileId == session.currentItem?.fileId
                 Row(
                     modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (index == session.currentIndex) {
+                            if (isCurrent) {
                                 accent.copy(alpha = 0.18f)
                             } else {
                                 Color.Transparent
@@ -1844,24 +2086,50 @@ private fun QueuePanel(
                         Text(
                             text = item.title,
                             style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isCurrent) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (item.durationMs > 0) {
+                        val detail = listOfNotNull(
+                            if (isCurrent) {
+                                stringResource(
+                                    Res.string.player_now_playing_row
+                                )
+                            } else {
+                                null
+                            },
+                            if (item.durationMs > 0) {
+                                Formatters.duration(item.durationMs)
+                            } else {
+                                null
+                            }
+                        ).joinToString(" · ")
+                        if (detail.isNotEmpty()) {
                             Text(
-                                text = Formatters.duration(item.durationMs),
+                                text = detail,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isCurrent) {
+                                    accent
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                }
                             )
                         }
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_move_up),
+                        enabled = index > 0,
                         onClick = { service.moveItem(index, index - 1) }) {
                         Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_move_up))
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_move_down),
+                        enabled = index < session.queue.lastIndex,
                         onClick = { service.moveItem(index, index + 1) }) {
                         Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_move_down))
                     }
@@ -1873,52 +2141,158 @@ private fun QueuePanel(
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
+        // Save-as-playlist, in plain words: what it does, the one
+        // step (type a name), and what happened after saving.
+        Text(
+            text = stringResource(
+                Res.string.player_save_playlist_explain,
+                session.queue.size
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = playlistName,
-                onValueChange = { playlistName = it },
+                onValueChange = {
+                    playlistName = it
+                    savedMessage = null
+                },
                 label = { Text(stringResource(Res.string.player_playlist_name)) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
             Button(
+                enabled = playlistName.isNotBlank() &&
+                    session.queue.isNotEmpty(),
                 onClick = {
-                    if (playlistName.isNotBlank() && session.queue.isNotEmpty()) {
-                        playlistStore.save(playlistName, session.queue)
-                        playlistNames = playlistStore.names()
-                        playlistName = ""
-                    }
+                    val name = playlistName.trim()
+                    playlistStore.save(name, session.queue)
+                    playlistNames = playlistStore.names()
+                    savedMessage = name
+                    deletedPlaylist = null
+                    playlistName = ""
                 }
             ) { Text(stringResource(Res.string.player_save_queue)) }
         }
-        Box {
-            TextButton(onClick = { showPlaylists = true }) { Text(stringResource(Res.string.player_playlists)) }
-            DropdownMenu(expanded = showPlaylists, onDismissRequest = { showPlaylists = false }) {
-                if (playlistNames.isEmpty()) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.player_no_playlists)) },
-                        onClick = { showPlaylists = false }
+        val trimmedName = playlistName.trim()
+        when {
+            savedMessage != null -> Text(
+                text = stringResource(
+                    Res.string.player_playlist_saved,
+                    savedMessage.orEmpty(), session.queue.size
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = accent,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            trimmedName.isNotEmpty() && trimmedName in playlistNames ->
+                Text(
+                    text = stringResource(
+                        Res.string.player_playlist_exists, trimmedName
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        horizontal = 8.dp, vertical = 4.dp
                     )
-                }
-                playlistNames.forEach { name ->
-                    DropdownMenuItem(
-                        text = { Text(name) },
-                        onClick = {
-                            showPlaylists = false
-                            val items = playlistStore.load(name)
-                            if (items.isNotEmpty()) service.playQueue(items, 0)
+                )
+            trimmedName.isEmpty() -> Text(
+                text = stringResource(Res.string.player_playlist_name_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(Res.string.player_playlists),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        deletedPlaylist?.let { (name, items) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        Res.string.player_playlist_deleted, name
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    playlistStore.save(name, items)
+                    playlistNames = playlistStore.names()
+                    deletedPlaylist = null
+                }) { Text(stringResource(Res.string.player_undo)) }
+            }
+        }
+        if (playlistNames.isEmpty() && deletedPlaylist == null) {
+            Text(
+                text = stringResource(Res.string.player_no_playlists),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        // Playlists are listed in place with plain Play / Delete
+        // actions — no popup menu to decode.
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .heightIn(max = 180.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            playlistNames.forEach { name ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(
+                                Res.string.player_playlist_song_count,
+                                remember(name, playlistNames) {
+                                    playlistStore.load(name).size
+                                }
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = {
+                        val items = playlistStore.load(name)
+                        if (items.isNotEmpty()) {
+                            service.playQueue(items, 0)
                         }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.player_delete_named, name)) },
-                        onClick = {
-                            showPlaylists = false
-                            playlistStore.delete(name)
-                            playlistNames = playlistStore.names()
-                        }
-                    )
+                    }) {
+                        Text(stringResource(Res.string.player_playlist_play))
+                    }
+                    TextButton(onClick = {
+                        deletedPlaylist = name to playlistStore.load(name)
+                        playlistStore.delete(name)
+                        playlistNames = playlistStore.names()
+                        savedMessage = null
+                    }) {
+                        Text(
+                            stringResource(
+                                Res.string.player_delete_named, name
+                            )
+                        )
+                    }
                 }
             }
         }

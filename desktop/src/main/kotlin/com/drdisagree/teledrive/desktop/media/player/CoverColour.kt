@@ -67,7 +67,7 @@ internal object CoverColour {
      * colour; it just never gets to fight the words.
      */
     fun backgroundTint(cover: Color, surface: Color, onSurface: Color): Color {
-        var fraction = 0.45f // how much cover colour to start with
+        var fraction = 0.65f // album colour first; the contrast loop below only pulls it back as far as readable text requires (2.1.3 glassy direction)
         while (fraction > 0.05f) {
             val blended = blend(surface, cover, fraction)
             if (contrastRatio(blended, onSurface) >= MIN_CONTRAST) return blended
