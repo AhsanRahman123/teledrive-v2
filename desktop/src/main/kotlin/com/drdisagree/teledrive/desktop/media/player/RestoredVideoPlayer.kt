@@ -84,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -109,6 +110,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
@@ -208,7 +210,13 @@ internal fun RestoredVideoPlayer(
     seekIntervalSeconds: Int = PlayerSettings.DEFAULT_SEEK_INTERVAL_SECONDS,
     onSeekIntervalChange: (Int) -> Unit = {},
     seekPreviewFile: File? = null,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    /**
+     * True download progress for a streamed file, polled while
+     * Preparing/buffering so the state names its reason, fetched
+     * bytes and speed instead of spinning alone (2.1.2 verdict).
+     */
+    streamProgress: (suspend () -> StreamProgress?)? = null
 ) {
     // Subtitle appearance (PC-19, report 20): appearance is LibVLC
     // instance configuration — the only channel that demonstrably reaches
@@ -234,6 +242,19 @@ internal fun RestoredVideoPlayer(
     var finished by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
     var bufferCachePercent by remember { mutableStateOf<Float?>(null) }
+    // Preparing readout + watchdog + decoder fallback (2.1.3): when
+    // this media started preparing, the last true download progress,
+    // and whether the one software-decode restart has been spent.
+    var preparingSinceMs by remember(mrl) { mutableLongStateOf(System.currentTimeMillis()) }
+    var preparingElapsedMs by remember(mrl) { mutableLongStateOf(0L) }
+    var streamProgressSnapshot by remember(mrl) { mutableStateOf<StreamProgress?>(null) }
+    var streamSpeedBps by remember(mrl) { mutableLongStateOf(0L) }
+    var softwareDecode by remember(mrl) { mutableStateOf(false) }
+    var decoderRestartSpent by remember(mrl) { mutableStateOf(false) }
+    var restartTick by remember(mrl) { mutableIntStateOf(0) }
+    var restartPositionMs by remember(mrl) { mutableLongStateOf(0L) }
+    var firstFrameWidth by remember(mrl) { mutableIntStateOf(0) }
+    var firstFrameHeight by remember(mrl) { mutableIntStateOf(0) }
     var timeMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var muted by remember { mutableStateOf(false) }
@@ -298,14 +319,53 @@ internal fun RestoredVideoPlayer(
     val frameUpdates = remember(isAudio) {
         Channel<Pair<Long, VideoFramePixels>>(capacity = Channel.CONFLATED)
     }
+    // Consecutive corrupt/shrunken frames before the decoder fallback
+    // restart is spent; a single odd frame during a seek is not a
+    // verdict on the decoder.
+    val frameStreaks = remember(mrl) { intArrayOf(0, 0) }
     LaunchedEffect(frameUpdates) {
         for ((generation, nextFrame) in frameUpdates) {
+            if (generation != eventGate.generation()) continue
+            if (!isAudio && !softwareDecode && !decoderRestartSpent) {
+                val green = isGreenCorruptionFrame(
+                    nextFrame.pixels, nextFrame.width,
+                    nextFrame.height, nextFrame.rowBytes
+                )
+                val shrunken = firstFrameWidth > 0 && isShrunkenFrame(
+                    firstFrameWidth, firstFrameHeight,
+                    nextFrame.width, nextFrame.height
+                )
+                frameStreaks[0] = if (green) frameStreaks[0] + 1 else 0
+                frameStreaks[1] = if (shrunken) frameStreaks[1] + 1 else 0
+                if (green) {
+                    // Never publish the green frame: keep the last
+                    // good picture while the fallback restart runs.
+                    if (frameStreaks[0] >= CORRUPT_FRAME_LIMIT) {
+                        decoderRestartSpent = true
+                        softwareDecode = true
+                        restartPositionMs = timeMs
+                        restartTick++
+                    }
+                    continue
+                }
+                if (frameStreaks[1] >= SHRUNKEN_FRAME_LIMIT) {
+                    decoderRestartSpent = true
+                    softwareDecode = true
+                    restartPositionMs = timeMs
+                    restartTick++
+                    frameStreaks[1] = 0
+                }
+            }
             // Bitmap installation can be expensive for full-resolution frames. Keep that work
             // off the UI dispatcher; only publish a frame if it still belongs to this MRL.
             val image = withContext(Dispatchers.Default) {
                 nextFrame.toImageBitmap()
             } ?: continue
             if (generation == eventGate.generation()) {
+                if (firstFrameWidth == 0) {
+                    firstFrameWidth = nextFrame.width
+                    firstFrameHeight = nextFrame.height
+                }
                 frame = image
                 hasCurrentMediaFrame = true
                 buffering = false
@@ -583,7 +643,7 @@ internal fun RestoredVideoPlayer(
     }
 
     val fullscreenController = LocalFullscreenController.current
-    LaunchedEffect(player, mrl, sessionStarted) {
+    LaunchedEffect(player, mrl, sessionStarted, restartTick) {
         if (!sessionStarted) return@LaunchedEffect
         // Reuse the session's current player for every MRL of this viewer.
         // Recreating native VLC and its render/event channels for every MRL
@@ -593,6 +653,15 @@ internal fun RestoredVideoPlayer(
         // state. The subtitle appearance does NOT ride on this start: it is
         // instance configuration, already built into the current player's
         // instance (see PlayerSession).
+        //
+        // The start itself is non-blocking (media().play, not
+        // media().start): start() waits for the playing report on the
+        // session's one command thread, so on a slow stream every
+        // transport, seek and volume command queued behind it for
+        // seconds — the dead buttons he recorded on small MP4s.
+        // play() returns at once; the event gate, the Preparing
+        // readout and the watchdog own the wait from here.
+        val isRestart = restartTick > 0
         val mediaGeneration = eventGate.beginMedia()
         hasCurrentMediaFrame = false
         while (frameUpdates.tryReceive().isSuccess) Unit
@@ -603,15 +672,33 @@ internal fun RestoredVideoPlayer(
         finished = false
         buffering = true
         bufferCachePercent = null
-        timeMs = 0L
-        durationMs = 0L
-        val savedResume = VideoResumeStore.loadPosition(mediaId)
-        resumeSavedPosition = if (savedResume > 0L) savedResume else null
-        resumeTarget = null
-        resumeSettled = savedResume <= 0L
-        resumeSeekRetried = false
-        lastObservedTimeMs = 0L
+        preparingSinceMs = System.currentTimeMillis()
+        preparingElapsedMs = 0L
+        if (isRestart) {
+            // Decoder-fallback restart: same media, same position,
+            // resume already settled — only the decoder changes.
+            timeMs = restartPositionMs
+            resumeSavedPosition = null
+            resumeTarget = null
+            resumeSettled = true
+            firstFrameWidth = 0
+            firstFrameHeight = 0
+        } else {
+            timeMs = 0L
+            durationMs = 0L
+            val savedResume = VideoResumeStore.loadPosition(mediaId)
+            resumeSavedPosition = if (savedResume > 0L) savedResume else null
+            resumeTarget = null
+            resumeSettled = savedResume <= 0L
+            resumeSeekRetried = false
+            lastObservedTimeMs = 0L
+        }
         trackTick++
+        val options = videoStartOptions(
+            mrl = mrl,
+            softwareDecode = softwareDecode,
+            startTimeMs = if (isRestart) restartPositionMs else 0L
+        )
         player.submit {
             // A newer selection can arrive while this command is waiting in the session's
             // serial executor. Never start an obsolete MRL after a newer generation was
@@ -621,8 +708,6 @@ internal fun RestoredVideoPlayer(
             if (eventGate.generation() == mediaGeneration) {
                 val nativePlayer = player.currentPlayerOrNull()
                 if (nativePlayer != null) {
-                    // Stop the outgoing source before attaching another item. MediaApi.start()
-                    // waits until the incoming source reports playing or an error.
                     runCatching { nativePlayer.controls().stop() }
                 }
                 if (eventGate.generation() == mediaGeneration && nativePlayer != null) {
@@ -631,23 +716,21 @@ internal fun RestoredVideoPlayer(
                     // this source's render callbacks into the generation-tagged frame channel.
                     eventGate.setAcceptsFrames(true)
                     val started = runCatching {
-                        nativePlayer.media().start(mrl)
+                        nativePlayer.media().play(mrl, *options.toTypedArray())
                     }.getOrDefault(false)
                     val stillCurrent = eventGate.generation() == mediaGeneration
                     if (!started || !stillCurrent) {
                         if (!stillCurrent) {
-                            // The generation moved on while start() was waiting. Clean up
-                            // ONLY when this task's player still owns the gate: if an
-                            // appearance swap flipped the facade to a candidate meanwhile,
-                            // the gate (and its open state) belongs to the candidate now and
-                            // a stale task must never close it — that was the PC-11 trap.
-                            // A newer MRL start on this same player manages the gate itself.
+                            // The generation moved on. Clean up ONLY when
+                            // this task's player still owns the gate: if an
+                            // appearance swap flipped the facade to a
+                            // candidate meanwhile, the gate belongs to the
+                            // candidate now and a stale task must never
+                            // close it — that was the PC-11 trap.
                             if (eventGate.isCurrent(nativePlayer)) {
                                 eventGate.closeEvents()
                                 eventGate.setAcceptsFrames(false)
                                 eventGate.clearExpected(mediaGeneration)
-                                // Stop this stale source before the next queued command
-                                // attaches its media.
                                 runCatching { nativePlayer.controls().stop() }
                             }
                         } else {
@@ -662,9 +745,62 @@ internal fun RestoredVideoPlayer(
                                 buffering = false
                             }
                         }
+                    } else {
+                        // Volume lands with the start, on the audio
+                        // thread, not seconds later behind commands.
+                        player.submitAudio {
+                            runCatching {
+                                nativePlayer.audio().setVolume(
+                                    latestVolume.value.coerceIn(0, MAX_VOLUME)
+                                )
+                                nativePlayer.audio().isMute = latestMuted.value
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // Preparing readout + watchdog: while no frame has arrived, poll
+    // the stream's true progress (fetched bytes, speed) for the
+    // named Preparing state, and spend the one software-decode
+    // restart if the start is genuinely stuck — the small MP4 that
+    // would not start until poked. Commands stay live throughout
+    // because nothing here blocks the command thread.
+    LaunchedEffect(mrl, buffering, hasCurrentMediaFrame, restartTick) {
+        if (!buffering || hasCurrentMediaFrame || isAudio) return@LaunchedEffect
+        var lastBytes = -1L
+        var lastAt = 0L
+        while (isActive && buffering && !hasCurrentMediaFrame) {
+            val now = System.currentTimeMillis()
+            preparingElapsedMs = now - preparingSinceMs
+            val progress = streamProgress?.let { runCatching { it() }.getOrNull() }
+            if (progress != null) {
+                if (lastBytes >= 0L) {
+                    streamSpeedBps = streamSpeedBytesPerSecond(
+                        lastBytes, lastAt, progress.downloadedBytes, now
+                    )
+                }
+                lastBytes = progress.downloadedBytes
+                lastAt = now
+                streamProgressSnapshot = progress
+            }
+            if (preparingWatchdogAction(
+                    elapsedMs = preparingElapsedMs,
+                    hasFrame = hasCurrentMediaFrame,
+                    playing = playing,
+                    finished = finished,
+                    alreadyRestarted = decoderRestartSpent
+                ) == PreparingWatchdogAction.RESTART_SOFTWARE_DECODE
+            ) {
+                decoderRestartSpent = true
+                softwareDecode = true
+                restartPositionMs = timeMs
+                restartTick++
+                break
+            }
+            delay(500L)
         }
     }
 
@@ -790,8 +926,12 @@ internal fun RestoredVideoPlayer(
     val togglePlayback: () -> Unit = {
         when {
             finished -> {
+                // Replay means restarting the media, not poking
+                // play() on a finished/errored player that has no
+                // media loaded any more (dead transport, 2.1.2).
                 finished = false
-                player.submit { runCatching { player.controls().play() } }
+                restartPositionMs = 0L
+                restartTick++
             }
             playing -> player.submit { runCatching { player.controls().pause() } }
             else -> player.submit { runCatching { player.controls().play() } }
@@ -799,7 +939,10 @@ internal fun RestoredVideoPlayer(
     }
     val audioDispatcher = remember(player) {
         LatestAudioStateDispatcher(
-            enqueue = { task -> player.submit { task() } },
+            // The audio thread, never the command queue: volume must
+            // land instantly even while a start/seek occupies the
+            // commands (2.1.2: brightness instant, volume seconds late).
+            enqueue = { task -> player.submitAudio { task() } },
             apply = { requestedVolume, requestedMuted ->
                 runCatching {
                     player.audio().setVolume(requestedVolume)
@@ -1593,13 +1736,20 @@ internal fun RestoredVideoPlayer(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    bufferCachePercent?.let { percent ->
-                        Text(
-                            text = "Buffering — cache ${percent.roundToInt()}% full",
-                            color = Color.White.copy(alpha = 0.75f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
+                    // Never spinner-only: the reason, the true
+                    // fetched bytes/percent, the speed, and how
+                    // long it has been preparing.
+                    Text(
+                        text = preparingStatusText(
+                            progress = streamProgressSnapshot,
+                            bufferCachePercent = bufferCachePercent,
+                            speedBytesPerSecond = streamSpeedBps,
+                            elapsedMs = preparingElapsedMs
+                        ),
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
                     onClose?.let { close ->
                         TextButton(onClick = close) {
                             Text("Cancel", color = Color.White)
@@ -1607,8 +1757,46 @@ internal fun RestoredVideoPlayer(
                     }
                 }
             } else {
-                CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
+                    Text(
+                        text = preparingStatusText(
+                            progress = streamProgressSnapshot,
+                            bufferCachePercent = bufferCachePercent,
+                            speedBytesPerSecond = streamSpeedBps,
+                            elapsedMs = preparingElapsedMs
+                        ),
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
+        }
+
+        // The black overlay/shadow he likes, as a settings option:
+        // a gradient scrim behind the controls, switchable off and
+        // back on from the player settings sheet.
+        if (controlPreferences.showBlackOverlay &&
+            (controlsVisible || seekFeedbackVisible)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(190.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.55f)
+                            )
+                        )
+                    )
+            )
         }
 
         AnimatedVisibility(
@@ -1809,6 +1997,9 @@ private fun PlayerControlsBar(
     var showQueueMenu by remember { mutableStateOf(false) }
     var showSleepMenu by remember { mutableStateOf(false) }
     var showCustomSleepDialog by remember { mutableStateOf(false) }
+    var showCustomSeekDialog by remember { mutableStateOf(false) }
+    var customSeekText by remember { mutableStateOf("") }
+    var customSeekError by remember { mutableStateOf(false) }
     var customSleepHours by remember { mutableStateOf("0") }
     var customSleepMinutes by remember { mutableStateOf("30") }
     var scrubTarget by remember { mutableStateOf<Float?>(null) }
@@ -1880,11 +2071,68 @@ private fun PlayerControlsBar(
         )
     }
 
+    if (showCustomSeekDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomSeekDialog = false },
+            title = { Text("Custom seek interval") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Seconds for the −/+ buttons and arrow keys " +
+                            "(${PlayerSettings.MIN_SEEK_INTERVAL_SECONDS}–" +
+                            "${PlayerSettings.MAX_SEEK_INTERVAL_SECONDS}, " +
+                            "or minutes:seconds like 1:30)."
+                    )
+                    OutlinedTextField(
+                        value = customSeekText,
+                        onValueChange = {
+                            customSeekText = it.filter { ch ->
+                                ch.isDigit() || ch == ':'
+                            }.take(6)
+                            customSeekError = false
+                        },
+                        label = { Text("Seek interval") },
+                        singleLine = true,
+                        isError = customSeekError,
+                        supportingText = if (customSeekError) {
+                            { Text("Enter seconds, for example 7 or 1:30") }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val parsed = parseCustomSeekIntervalSeconds(customSeekText)
+                        if (parsed == null) {
+                            customSeekError = true
+                        } else {
+                            onSeekIntervalChange(parsed)
+                            showCustomSeekDialog = false
+                            onInteraction()
+                        }
+                    }
+                ) { Text("Set interval") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomSeekDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(
-                Color.Black.copy(alpha = 0.72f),
+                if (controlPreferences.showBlackOverlay) {
+                    Color.Black.copy(alpha = 0.72f)
+                } else {
+                    Color.Transparent
+                },
                 RoundedCornerShape(16.dp)
             )
             .padding(horizontal = 12.dp, vertical = 4.dp)
@@ -2055,6 +2303,7 @@ private fun PlayerControlsBar(
             showQueueMenu,
             showSleepMenu,
             showCustomSleepDialog,
+            showCustomSeekDialog,
             volumeSliderActive,
             brightnessSliderActive,
             subtitleSettingsOpen,
@@ -2064,6 +2313,7 @@ private fun PlayerControlsBar(
             onControlsKeepVisible(
                 showSliderSettings || showRateMenu || showAudioMenu || showSubtitleMenu ||
                     showQueueMenu || showSleepMenu || showCustomSleepDialog ||
+                    showCustomSeekDialog ||
                     volumeSliderActive || brightnessSliderActive || subtitleSettingsOpen ||
                     showScaleMenu || showMoreMenu
             )
@@ -2153,7 +2403,8 @@ private fun PlayerControlsBar(
                     onInteraction()
                     onVolumeChange(value.roundToInt())
                 },
-                onActiveChange = { volumeSliderActive = it }
+                onActiveChange = { volumeSliderActive = it },
+                valueLabel = "Volume"
             )
 
             if (!isAudio && brightnessAvailable) {
@@ -2175,7 +2426,8 @@ private fun PlayerControlsBar(
                     },
                     onDraggingChange = onBrightnessDragging,
                     onActiveChange = { brightnessSliderActive = it },
-                    expandOnClick = true
+                    expandOnClick = true,
+                    valueLabel = "Brightness"
                 )
             }
 
@@ -2283,6 +2535,23 @@ private fun PlayerControlsBar(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("Black overlay behind controls") },
+                        leadingIcon = {
+                            Checkbox(
+                                checked = controlPreferences.showBlackOverlay,
+                                onCheckedChange = null
+                            )
+                        },
+                        onClick = {
+                            onControlPreferencesChange(
+                                controlPreferences.copy(
+                                    showBlackOverlay = !controlPreferences.showBlackOverlay
+                                )
+                            )
+                            onInteraction()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Seek interval (−/+ buttons and arrow keys)") },
                         enabled = false,
                         onClick = {}
@@ -2302,6 +2571,35 @@ private fun PlayerControlsBar(
                             }
                         )
                     }
+                    // His custom value (2.1.2): any interval, shown
+                    // selected when it is not one of the presets.
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (seekIntervalSeconds in
+                                    PlayerSettings.SEEK_INTERVAL_CHOICES
+                                ) {
+                                    "Custom…"
+                                } else {
+                                    "Custom: $seekIntervalSeconds seconds"
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            RadioButton(
+                                selected = seekIntervalSeconds !in
+                                    PlayerSettings.SEEK_INTERVAL_CHOICES,
+                                onClick = null
+                            )
+                        },
+                        onClick = {
+                            customSeekText = seekIntervalSeconds.toString()
+                            customSeekError = false
+                            showSliderSettings = false
+                            showCustomSeekDialog = true
+                            onInteraction()
+                        }
+                    )
                     DropdownMenuItem(
                         text = { Text("Background playback") },
                         leadingIcon = {
@@ -2794,7 +3092,7 @@ private fun PlayerControlsBar(
     }
 }
 
-internal data class PlayerQueueItem(
+data class PlayerQueueItem(
     val id: String,
     val name: String
 )
@@ -2815,6 +3113,12 @@ private val PLAYBACK_RATE_PRESETS = listOf(
 )
 
 private const val PLAYER_NATIVE_CALL_TIMEOUT_MS = 2_500L
+
+/** Consecutive green frames before the software-decode restart. */
+private const val CORRUPT_FRAME_LIMIT = 3
+
+/** Consecutive shrunken frames before the software-decode restart. */
+private const val SHRUNKEN_FRAME_LIMIT = 5
 private const val MOVE_THRESHOLD_PX = 4f
 private const val SHORT_KEY_SEEK_STEP_MS = 5_000L
 private const val SEEK_DRAG_THROTTLE_MS = 80L

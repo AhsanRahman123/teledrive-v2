@@ -108,3 +108,68 @@ internal fun copyVideoFramePixels(
 }
 
 private const val BYTES_PER_PIXEL = 4
+
+/**
+ * Detects the full-green corruption frame he recorded on small MP4s
+ * (2.1.2, 4:44): decoded data with missing/zeroed references renders
+ * as green macroblocks — green channel high, red and blue near zero,
+ * across essentially the whole picture. A real scene is never that
+ * uniform, so a high sampled fraction is a decoder/stream fault, and
+ * the player answers it by restarting the media with software
+ * decoding (see RestoredVideoPlayer) instead of showing it.
+ *
+ * Pixels are BGRA rows of [rowBytes]. Sampling keeps this cheap
+ * enough to run on every frame.
+ */
+internal fun isGreenCorruptionFrame(
+    pixels: ByteArray,
+    width: Int,
+    height: Int,
+    rowBytes: Int
+): Boolean {
+    if (width <= 0 || height <= 0 || rowBytes < width * BYTES_PER_PIXEL) return false
+    if (pixels.size < rowBytes.toLong() * height) return false
+    val stepX = maxOf(1, width / 64)
+    val stepY = maxOf(1, height / 64)
+    var sampled = 0
+    var green = 0
+    var y = 0
+    while (y < height) {
+        var x = 0
+        val rowStart = y * rowBytes
+        while (x < width) {
+            val at = rowStart + x * BYTES_PER_PIXEL
+            val blue = pixels[at].toInt() and 0xFF
+            val greenChannel = pixels[at + 1].toInt() and 0xFF
+            val red = pixels[at + 2].toInt() and 0xFF
+            sampled++
+            if (greenChannel >= 96 && red <= 64 && blue <= 64 &&
+                greenChannel >= red * 2 && greenChannel >= blue * 2
+            ) {
+                green++
+            }
+            x += stepX
+        }
+        y += stepY
+    }
+    return sampled > 0 && green * 100 >= sampled * 72
+}
+
+/**
+ * True when a frame arrives materially smaller than the size this
+ * media first rendered at — the "low resolution after glitch
+ * recovery" he recorded. The player restarts once with software
+ * decoding at the same position; if the source truly is that small,
+ * the restarted frames agree and are accepted.
+ */
+internal fun isShrunkenFrame(
+    firstWidth: Int,
+    firstHeight: Int,
+    width: Int,
+    height: Int
+): Boolean {
+    if (firstWidth <= 0 || firstHeight <= 0 || width <= 0 || height <= 0) return false
+    // Both dimensions: a rotation-metadata swap trades width for
+    // height and must never count as shrinkage.
+    return width * 4 < firstWidth * 3 && height * 4 < firstHeight * 3
+}

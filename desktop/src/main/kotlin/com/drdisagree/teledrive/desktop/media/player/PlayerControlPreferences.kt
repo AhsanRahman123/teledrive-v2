@@ -19,7 +19,13 @@ internal data class PlayerControlPreferences(
     val showPlayerControls: Boolean = true,
     val hideDelayMillis: Long = 3_000L,
     val rememberVolume: Boolean = true,
-    val volume: Int = 100
+    val volume: Int = 100,
+    /**
+     * The black gradient/shadow behind the controls. He likes it
+     * (2.1.2: "It's black. It's good") and asked for it as a settings
+     * option — on by default, switchable off and back on.
+     */
+    val showBlackOverlay: Boolean = true
 ) {
     fun normalized(): PlayerControlPreferences = copy(
         hideDelayMillis = hideDelayMillis.coerceIn(MIN_HIDE_DELAY_MS, MAX_HIDE_DELAY_MS),
@@ -82,7 +88,8 @@ internal object PlayerControlPreferencesStore {
             showPlayerControls = bool(KEY_SHOW_PLAYER_CONTROLS, true),
             hideDelayMillis = long(KEY_HIDE_DELAY, 3_000L),
             rememberVolume = bool(KEY_REMEMBER_VOLUME, true),
-            volume = int(KEY_VOLUME, 100)
+            volume = int(KEY_VOLUME, 100),
+            showBlackOverlay = bool(KEY_BLACK_OVERLAY, true)
         ).normalized()
     }.getOrDefault(PlayerControlPreferences())
 
@@ -111,6 +118,7 @@ internal object PlayerControlPreferencesStore {
             target.putLong(KEY_HIDE_DELAY, normalized.hideDelayMillis)
             target.putBoolean(KEY_REMEMBER_VOLUME, normalized.rememberVolume)
             target.putInt(KEY_VOLUME, normalized.volume)
+            target.putBoolean(KEY_BLACK_OVERLAY, normalized.showBlackOverlay)
             target.flush()
         }
     }
@@ -122,4 +130,5 @@ internal object PlayerControlPreferencesStore {
     private const val KEY_HIDE_DELAY = "slider_hide_delay_ms"
     private const val KEY_REMEMBER_VOLUME = "remember_volume_across_media"
     private const val KEY_VOLUME = "last_player_volume"
+    private const val KEY_BLACK_OVERLAY = "show_black_overlay"
 }

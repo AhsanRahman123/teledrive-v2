@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.mpv.PlaybackOrder
@@ -73,7 +74,22 @@ fun DesktopMediaPlayer(
     videoStartIndex: Int = 0,
     seekPreviewFile: File? = null,
     onDelete: (() -> Unit)? = null,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    /**
+     * Folder-level video navigation from the preview shell. When
+     * supplied, transport next/previous walk the folder's videos —
+     * streamed and local alike — instead of the local-file playlist
+     * that left those buttons blank/inactive for streamed video.
+     */
+    onPreviousVideo: (() -> Unit)? = null,
+    onNextVideo: (() -> Unit)? = null,
+    hasPreviousVideo: Boolean = false,
+    hasNextVideo: Boolean = false,
+    videoQueueItems: List<PlayerQueueItem> = emptyList(),
+    currentVideoQueueItemId: String? = null,
+    onSelectVideoQueueItem: ((String) -> Unit)? = null,
+    /** True stream progress for the Preparing readout. */
+    streamProgress: (suspend () -> StreamProgress?)? = null
 ) {
     if (isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available &&
         fileId.isNotBlank()
@@ -102,9 +118,15 @@ fun DesktopMediaPlayer(
     }
 
     // -- Video (and audio fallback when libmpv is unavailable). --
-    var vlcReady by remember { mutableStateOf<Boolean?>(null) }
+    // Engine readiness is cached process-wide: reopening or switching
+    // videos must not flash the Preparing state again while a known
+    // answer is re-checked (Preparing repeating on every switch).
+    var vlcReady by remember { mutableStateOf(cachedVlcReady) }
     LaunchedEffect(Unit) {
-        vlcReady = withContext(Dispatchers.IO) { VlcPlayback.available }
+        if (vlcReady == null) {
+            vlcReady = withContext(Dispatchers.IO) { VlcPlayback.available }
+                .also { cachedVlcReady = it }
+        }
     }
     when (vlcReady) {
         null -> {
@@ -129,6 +151,12 @@ fun DesktopMediaPlayer(
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Starting the video engine…",
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
                     )
                     onClose?.let { close ->
                         TextButton(onClick = close) {
@@ -225,16 +253,34 @@ fun DesktopMediaPlayer(
         onPreferredAudioLanguage = onPreferredAudioLanguage,
         onPreferredSubtitleLanguage = onPreferredSubtitleLanguage,
         onPrevious = {
-            order.onPrevious(currentIndex)?.let { currentIndex = it }
+            if (onPreviousVideo != null) {
+                onPreviousVideo()
+            } else {
+                order.onPrevious(currentIndex)?.let { currentIndex = it }
+            }
         },
         onNext = {
-            order.onNext(currentIndex)?.let { currentIndex = it }
+            if (onNextVideo != null) {
+                onNextVideo()
+            } else {
+                order.onNext(currentIndex)?.let { currentIndex = it }
+            }
         },
-        hasPrevious = order.onPrevious(currentIndex) != null,
-        hasNext = order.onNextPeek(currentIndex) != null,
+        hasPrevious = if (onPreviousVideo != null) {
+            hasPreviousVideo
+        } else {
+            order.onPrevious(currentIndex) != null
+        },
+        hasNext = if (onNextVideo != null) {
+            hasNextVideo
+        } else {
+            order.onNextPeek(currentIndex) != null
+        },
         repeatAll = repeatAll,
         shuffle = shuffle,
-        queueItems = if (playlist.size > 1) {
+        queueItems = if (videoQueueItems.isNotEmpty()) {
+            videoQueueItems
+        } else if (playlist.size > 1) {
             playlist.mapIndexed { index, path ->
                 PlayerQueueItem(
                     id = index.toString(),
@@ -248,7 +294,7 @@ fun DesktopMediaPlayer(
         } else {
             emptyList()
         },
-        currentQueueItemId = currentIndex.toString(),
+        currentQueueItemId = currentVideoQueueItemId ?: currentIndex.toString(),
         sleepTimerLabel = sleepLabel,
         sleepStopRequest = sleepStopRequest,
         sleepAtTrackEnd = sleepAtTrackEnd,
@@ -261,9 +307,13 @@ fun DesktopMediaPlayer(
             order.shuffle = shuffle
         },
         onSelectQueueItem = { id ->
-            id.toIntOrNull()?.takeIf { it in playlist.indices }?.let { index ->
-                order.onManualJump(index)
-                currentIndex = index
+            if (onSelectVideoQueueItem != null) {
+                onSelectVideoQueueItem(id)
+            } else {
+                id.toIntOrNull()?.takeIf { it in playlist.indices }?.let { index ->
+                    order.onManualJump(index)
+                    currentIndex = index
+                }
             }
         },
         onSetSleepTimer = { durationMs ->
@@ -287,7 +337,11 @@ fun DesktopMediaPlayer(
                     sleepLabel = "Sleep timer"
                 }
                 repeatAll || PlayerSettings.autoNext ->
-                    order.onEnded(currentIndex)?.let { currentIndex = it }
+                    if (onNextVideo != null) {
+                        if (hasNextVideo) onNextVideo()
+                    } else {
+                        order.onEnded(currentIndex)?.let { currentIndex = it }
+                    }
                 else -> Unit
             }
         },
@@ -303,6 +357,11 @@ fun DesktopMediaPlayer(
         },
         seekPreviewFile = File(currentMrl).takeIf { it.isFile }
             ?: seekPreviewFile?.takeIf { it.absolutePath == currentMrl },
-        onClose = onClose
+        onClose = onClose,
+        streamProgress = streamProgress
     )
 }
+
+/** Process-wide libVLC readiness; see the Preparing-flash note above. */
+@Volatile
+private var cachedVlcReady: Boolean? = null
