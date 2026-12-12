@@ -101,6 +101,7 @@ import com.drdisagree.teledrive.resources.files_queued_partial
 import com.drdisagree.teledrive.resources.files_kept_offline_copies
 import com.drdisagree.teledrive.resources.files_removed_local_copies
 import com.drdisagree.teledrive.resources.files_root_name
+import com.drdisagree.teledrive.resources.files_share_empty_folder
 import com.drdisagree.teledrive.resources.files_share_needs_local
 import com.drdisagree.teledrive.resources.files_share_link_copied
 import com.drdisagree.teledrive.resources.files_sync_result
@@ -1862,10 +1863,22 @@ class FilesViewModel(
     }
 
     fun shareSelected() {
-        val ids = selection.value.toList()
-        if (ids.isEmpty()) return
+        val fileIds = selection.value.toList()
+        val folderIds = folderSelection.value.toList()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
+            // Folders expand to every file in their tree; mixed
+            // selections dedupe (2.1.2 folder sharing).
+            val ids = (fileIds +
+                folderIds.flatMap { fileRepository.fileIdsInTree(it) })
+                .distinct()
+            if (ids.isEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_share_empty_folder)
+                )
+                return@launch
+            }
             val files = fileRepository.getFiles(ids)
             val plan = planShare(files)
             when {

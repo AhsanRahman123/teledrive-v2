@@ -46,4 +46,22 @@ class ProgressTickerTest {
         }
         assertTrue(speed in 0..50_000)
     }
+
+    @Test
+    fun `speed hard-zeros after two idle intervals, never a ghost`() {
+        // 2.1.2 upload: bytes froze for minutes while 11 MB/s
+        // stayed on screen.
+        val ticker = ProgressTicker()
+        ticker.start(0, 0)
+        ticker.tick(0, 100)
+        val live = ticker.tick(12_000_000, 1_100)
+        assertTrue(live != null && live > 0)
+        ticker.tick(12_000_000, 2_100)
+        val stopped = ticker.tick(12_000_000, 3_100)
+        assertEquals(0L, stopped)
+        assertEquals(0L, ticker.currentSpeed)
+        // Movement again measures from the frozen point.
+        val resumed = ticker.tick(15_000_000, 4_100)
+        assertTrue(resumed != null && resumed > 0)
+    }
 }

@@ -49,7 +49,10 @@ internal fun storageEntriesVisible(
     limit: Int = 500
 ): Pair<List<StorageExplorerEntry>, Int> {
     val filtered = entries.filter { entry ->
-        (rootId == null || entry.rootId == rootId) &&
+        // Browsing inside a folder matches by path, not root:
+        // entries are deduped to their most specific root, so a
+        // child of App data may carry the App cache root id.
+        (rootId == null || currentPath != null || entry.rootId == rootId) &&
             // Browsing a folder shows its direct children; searching
             // still looks everywhere under the chosen location.
             (currentPath == null || query.isNotBlank() ||
@@ -113,3 +116,31 @@ internal fun queueRowState(
 /** Measured rate only; null until something has actually finished. */
 internal fun thumbnailsPerMinute(done: Int, elapsedMs: Long): Double? =
     if (done <= 0 || elapsedMs <= 0) null else done * 60_000.0 / elapsedMs
+
+/**
+ * The managers' selection count, explained (2.1.2: "134 selected"
+ * while the visible rows were unchecked, because checked folders
+ * and locations count everything deletable inside them). Returns
+ * null when the plain count already says it all.
+ */
+fun managerSelectionBreakdown(
+    selectedTotal: Int,
+    selectedVisibleRows: Int,
+    selectedInsideFolders: Int
+): String? {
+    if (selectedTotal <= 0) return null
+    if (selectedInsideFolders <= 0) return null
+    val rowWord = if (selectedVisibleRows == 1) "row" else "rows"
+    val insideWord = if (selectedInsideFolders == 1) "item" else "items"
+    return "$selectedVisibleRows $rowWord you ticked here + " +
+        "$selectedInsideFolders $insideWord inside the folders and " +
+        "locations you ticked"
+}
+
+/** Queue row folder label: plain words, folder name kept as-is. */
+fun queueFolderLabel(folderPath: String?): String? =
+    folderPath?.takeIf { it.isNotBlank() }?.let { "in $it" }
+
+/** Attempts are only worth a label once something was attempted. */
+fun queueAttemptsLabel(attempts: Int): String? =
+    if (attempts > 0) "Attempts: $attempts" else null

@@ -231,11 +231,14 @@ class TransferExecutor(
                     is TelegramUploadEvent.Started -> Unit
                     is TelegramUploadEvent.Progress -> {
                         val now = System.currentTimeMillis()
-                        ticker.tick(event.transferredBytes, now)?.let { speed ->
-                            transferDao.updateProgress(
-                                transfer.id, event.transferredBytes, speed, now
-                            )
-                        }
+                        // Always write: bytes and the heartbeat must move even
+                        // inside the ticker's first interval, or the row looks
+                        // frozen and then jumps (2.1.2 upload stalls).
+                        val speed = ticker.tick(event.transferredBytes, now)
+                            ?: ticker.currentSpeed
+                        transferDao.updateProgress(
+                            transfer.id, event.transferredBytes, speed, now
+                        )
                         checkControl(transfer.id)
                     }
 
@@ -344,11 +347,14 @@ class TransferExecutor(
                     when (event) {
                         is PartUploadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            ticker.tick(event.transferredBytes, now)?.let { speed ->
-                                transferDao.updateProgress(
-                                    transfer.id, event.transferredBytes, speed, now
-                                )
-                            }
+                            // Always write: bytes and the heartbeat must move even
+                            // inside the ticker's first interval, or the row looks
+                            // frozen and then jumps (2.1.2 upload stalls).
+                            val speed = ticker.tick(event.transferredBytes, now)
+                                ?: ticker.currentSpeed
+                            transferDao.updateProgress(
+                                transfer.id, event.transferredBytes, speed, now
+                            )
                             checkControl(transfer.id)
                         }
 
@@ -491,11 +497,14 @@ class TransferExecutor(
                     when (event) {
                         is TelegramDownloadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            ticker.tick(event.transferredBytes, now)?.let { speed ->
-                                transferDao.updateProgress(
-                                    transfer.id, event.transferredBytes, speed, now
-                                )
-                            }
+                            // Always write: bytes and the heartbeat must move even
+                            // inside the ticker's first interval, or the row looks
+                            // frozen and then jumps (2.1.2 upload stalls).
+                            val speed = ticker.tick(event.transferredBytes, now)
+                                ?: ticker.currentSpeed
+                            transferDao.updateProgress(
+                                transfer.id, event.transferredBytes, speed, now
+                            )
                             checkControl(transfer.id)
                         }
 
@@ -551,11 +560,14 @@ class TransferExecutor(
                         is PartDownloadEvent.Progress -> {
                             val now = System.currentTimeMillis()
                             transferDao.setStage(transfer.id, null, now)
-                            ticker.tick(event.transferredBytes, now)?.let { speed ->
-                                transferDao.updateProgress(
-                                    transfer.id, event.transferredBytes, speed, now
-                                )
-                            }
+                            // Always write: bytes and the heartbeat must move even
+                            // inside the ticker's first interval, or the row looks
+                            // frozen and then jumps (2.1.2 upload stalls).
+                            val speed = ticker.tick(event.transferredBytes, now)
+                                ?: ticker.currentSpeed
+                            transferDao.updateProgress(
+                                transfer.id, event.transferredBytes, speed, now
+                            )
                             checkControl(transfer.id)
                         }
 

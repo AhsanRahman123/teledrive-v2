@@ -585,7 +585,13 @@ private fun dragSelect(
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.fastFirstOrNull { it.id == press.id }
                             ?: break
-                        if (!change.pressed) break
+                        if (!change.pressed) {
+                            // A band drag must not end as a row click:
+                            // the release toggled the start row back
+                            // off (managers: "sticky" selection).
+                            if (dragged) change.consume()
+                            break
+                        }
                         // Mouse band starts almost immediately: the
                         // touch slop made split-pane drag-selection
                         // feel stuck/not moving (field test A22).
@@ -721,7 +727,10 @@ fun Modifier.columnRubberBand(
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.fastFirstOrNull { it.id == press.id }
                         ?: break
-                    if (!change.pressed) break
+                    if (!change.pressed) {
+                        if (dragged) change.consume()
+                        break
+                    }
                     if (!dragged &&
                         (change.position - press.position).getDistance() >
                         MOUSE_BAND_SLOP_PX

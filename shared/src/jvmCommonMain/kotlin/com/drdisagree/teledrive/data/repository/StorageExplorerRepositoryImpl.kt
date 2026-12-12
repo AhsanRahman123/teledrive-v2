@@ -110,7 +110,14 @@ class StorageExplorerRepositoryImpl(
                 directoryCount = appData?.directoryCount
                     ?: roots.sumOf { it.directoryCount },
                 roots = roots,
-                entries = entries,
+                // Overlapping roots (App data contains App files,
+                // App cache, Telegram files; App cache contains the
+                // thumbnail cache) each walked the same paths, so
+                // All files showed temp/documents rows repeated
+                // once per root (2.1.2 managers test). One row per
+                // path: the most specific root wins, deletable
+                // beats protected.
+                entries = dedupeStorageEntries(entries, roots),
                 warnings = warnings.distinct()
             )
         } finally {
@@ -287,3 +294,33 @@ class StorageExplorerRepositoryImpl(
         const val CATEGORY_DOWNLOADS = "Downloads"
     }
 }
+
+
+/**
+ * One entry per path across overlapping roots. Preference: a
+ * deletable row over a protected one, then the longest (most
+ * specific) root path, then first seen. Pure; pinned by tests.
+ */
+internal fun dedupeStorageEntries(
+    entries: List<StorageExplorerEntry>,
+    roots: List<StorageExplorerRoot>
+): List<StorageExplorerEntry> {
+    val rootPathLength = roots.associate { it.id to it.path.length }
+    val best = LinkedHashMap<String, StorageExplorerEntry>()
+    for (entry in entries) {
+        val existing = best[entry.path]
+        if (existing == null || storageEntryRank(entry, rootPathLength) >
+            storageEntryRank(existing, rootPathLength)
+        ) {
+            best[entry.path] = entry
+        }
+    }
+    return best.values.toList()
+}
+
+private fun storageEntryRank(
+    entry: StorageExplorerEntry,
+    rootPathLength: Map<String, Int>
+): Long =
+    (if (entry.canDelete) 1L shl 40 else 0L) +
+        (rootPathLength[entry.rootId] ?: 0)

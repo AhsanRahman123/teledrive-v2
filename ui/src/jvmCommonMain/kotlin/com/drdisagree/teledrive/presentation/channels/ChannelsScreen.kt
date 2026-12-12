@@ -1,10 +1,9 @@
 package com.drdisagree.teledrive.presentation.channels
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -58,10 +58,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +68,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.DriveChannel
@@ -245,6 +242,7 @@ fun ChannelsScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .middleMouseAutoscroll(listState)
                 .keyboardCollection(keyboard, channels.size + 1, shortcuts),
             contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -276,14 +274,6 @@ fun ChannelsScreen(
                     actionsFocusable = keyboard.current == index + 1,
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index + 1)
-                        .animateItem(
-                        fadeInSpec = tween(ROW_FADE_MS),
-                        fadeOutSpec = tween(ROW_FADE_MS),
-                        placementSpec = spring(
-                            stiffness = Spring.StiffnessMediumLow,
-                            visibilityThreshold = IntOffset.VisibilityThreshold
-                        )
-                    )
                 )
             }
         }
@@ -291,6 +281,12 @@ fun ChannelsScreen(
                 state = listState,
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
             )
+            com.drdisagree.teledrive.presentation.components
+                .DesktopScrollEdgeControls(
+                    state = listState,
+                    modifier = Modifier.align(Alignment.TopEnd)
+                        .padding(end = 14.dp, top = 8.dp)
+                )
         }
     }
 }

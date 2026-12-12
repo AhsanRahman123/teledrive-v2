@@ -1,7 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -35,7 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -60,7 +59,6 @@ import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ManageSearch
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -91,7 +89,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.drdisagree.teledrive.domain.model.ConflictChoice
-import com.drdisagree.teledrive.domain.model.ConflictingItem
 import com.drdisagree.teledrive.domain.model.NameConflicts
 import com.drdisagree.teledrive.domain.model.ShortcutCatalog
 import com.drdisagree.teledrive.presentation.keyboard.FileOperationBus
@@ -110,7 +107,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -121,7 +117,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -149,8 +144,6 @@ import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.ContextMenuConfig
 import com.drdisagree.teledrive.domain.model.DriveFolder
-import com.drdisagree.teledrive.domain.model.FileSortField
-import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
@@ -161,7 +154,6 @@ import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.rememberPosition
 import com.drdisagree.teledrive.presentation.common.resolve
-import com.drdisagree.teledrive.presentation.components.ActionMenu
 import com.drdisagree.teledrive.presentation.components.BlockingProgressDialog
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
@@ -172,7 +164,6 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
-import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.onDesktopEmptySpaceContextClick
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
@@ -185,7 +176,6 @@ import com.drdisagree.teledrive.presentation.components.ShellStatus
 import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import androidx.compose.runtime.SideEffect
 import com.drdisagree.teledrive.presentation.components.FileGridItem
-import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
 import com.drdisagree.teledrive.presentation.components.FileDetailsItem
 import com.drdisagree.teledrive.presentation.components.FileListItem
@@ -195,12 +185,10 @@ import com.drdisagree.teledrive.presentation.components.FolderInfoSheet
 import com.drdisagree.teledrive.presentation.components.FolderPickerDialog
 import com.drdisagree.teledrive.presentation.components.FolderRow
 import com.drdisagree.teledrive.presentation.components.MenuAction
-import com.drdisagree.teledrive.presentation.components.RefreshAction
 import com.drdisagree.teledrive.presentation.components.RefreshableContent
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
-import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.platform.readClipboardImageFile
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.DragPayload
@@ -231,7 +219,6 @@ import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
-import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_add
 import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
@@ -300,8 +287,6 @@ import com.drdisagree.teledrive.resources.files_search_in_folder
 import com.drdisagree.teledrive.resources.files_share_destination_confirm
 import com.drdisagree.teledrive.resources.files_share_destination_title
 import com.drdisagree.teledrive.resources.files_show_in_file_manager
-import com.drdisagree.teledrive.resources.files_sort
-import com.drdisagree.teledrive.resources.files_change_view
 import com.drdisagree.teledrive.resources.files_invert_selection
 import com.drdisagree.teledrive.resources.files_view_details
 import com.drdisagree.teledrive.resources.files_view_grid
@@ -700,7 +685,10 @@ fun FilesScreen(
                         }
 
                         val actions = buildList {
-                            if (filesOnly) {
+                            // Share works for folders too: the view
+                            // model expands them to their files
+                            // (2.1.2: "I cannot share folders").
+                            run {
                                 add(
                                     MenuAction(
                                         label = stringResource(Res.string.common_share),
@@ -1854,7 +1842,7 @@ private fun FilesContent(
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
-                        .animateItem()
+
                         .selectionClick(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
@@ -1879,7 +1867,7 @@ private fun FilesContent(
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
-                        .animateItem()
+
                         .selectionClick(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
@@ -1922,7 +1910,7 @@ private fun FilesContent(
                     onLongClick = { viewModel.toggleSelection(file.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
-                        .animateItem()
+
                         .focusHighlight(highlighted)
                         .selectionClick(
                             onToggle = {
@@ -1961,7 +1949,7 @@ private fun FilesContent(
                     onLongClick = { viewModel.toggleSelection(file.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
-                        .animateItem()
+
                         .focusHighlight(highlighted)
                         .selectionClick(
                             onToggle = {
@@ -2000,7 +1988,7 @@ private fun FilesContent(
                     onLongClick = { viewModel.toggleSelection(file.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, state.folders.size + index)
-                        .animateItem()
+
                         .focusHighlight(highlighted)
                         .selectionClick(
                             onToggle = {

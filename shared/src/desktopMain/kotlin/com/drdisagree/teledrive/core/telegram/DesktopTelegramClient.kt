@@ -903,7 +903,34 @@ class DesktopTelegramClient(
         pendingMessageId.complete(pending.id)
         trySend(TelegramUploadEvent.Started(pending.id))
 
+        // TDLib's UpdateFile for an upload can go silent for many
+        // seconds and then jump (2.1.2 field test: frozen counts,
+        // then +30 MB at once, speed stale in between). Poll the
+        // file once a second like the download resumer does, so
+        // progress and speed are measured every second whether or
+        // not an update arrives. Monotonic: a poll can never move
+        // the count backwards.
+        val uploadFileId = pendingFile.await()
+        val poller = if (uploadFileId == null) null else launch {
+            var lastSent = 0L
+            while (!finished) {
+                delay(UPLOAD_PROGRESS_POLL_MS)
+                if (finished) break
+                val current = runCatching {
+                    send<TdApi.File>(TdApi.GetFile(uploadFileId))
+                }.getOrNull() ?: continue
+                val uploaded = current.remote?.uploadedSize ?: 0L
+                if (uploaded >= lastSent) {
+                    lastSent = uploaded
+                    val total = current.size.takeIf { it > 0 }
+                        ?: current.expectedSize
+                    trySend(TelegramUploadEvent.Progress(uploaded, total))
+                }
+            }
+        }
+
         awaitClose {
+            poller?.cancel()
             job.cancel()
             if (!finished) {
                 client?.send(
@@ -1348,6 +1375,7 @@ class DesktopTelegramClient(
         private const val CLIENT_WAIT_STEP_MS = 10L
         private const val DOWNLOAD_PRIORITY = 16
         const val DOWNLOAD_RESUME_INTERVAL_MS = 15_000L
+        private const val UPLOAD_PROGRESS_POLL_MS = 1_000L
         private const val THUMBNAIL_PRIORITY = 24
         private const val THUMBNAIL_EDGE = 320
         private const val DELETE_BATCH = 100

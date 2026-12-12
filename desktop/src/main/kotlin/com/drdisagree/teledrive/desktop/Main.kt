@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,6 +60,8 @@ import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
 import com.drdisagree.teledrive.desktop.window.WindowsCaptureBlocker
+import com.drdisagree.teledrive.desktop.window.MaterialTitleBar
+import com.drdisagree.teledrive.desktop.window.WindowResizeEdges
 import com.drdisagree.teledrive.desktop.window.WindowsMaterials
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.desktop.window.WindowsBorderlessFullscreenController
@@ -163,8 +166,24 @@ fun main() {
                 toggle = { fullscreenToggle() }
             )
         }
+        // Preferences are read before the window exists: Mica/
+        // Acrylic need a transparent, undecorated window (that is
+        // what lets the DWM backdrop show through the whole
+        // window; a decorated opaque window paints over it, which
+        // is why the material changed nothing before 2.1.3).
+        // Switching material recreates the AWT window via key();
+        // windowState carries size/position across.
+        val settingsRepository = remember { getKoin().get<SettingsRepository>() }
+        val prefs by remember { settingsRepository.preferences }
+            .collectAsState(initial = UserPreferences())
+        val materialMode = prefs.windowMaterial !=
+            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE &&
+            WindowsMaterials.isSupported()
+        key(materialMode) {
         Window(
             onCloseRequest = ::exitApplication,
+            undecorated = materialMode,
+            transparent = materialMode,
             // Desktop window identity is "Pranto Drive v2" (Phase 1 item 9's
             // separate-install rule). The shared app_name stays "TeleDrive":
             // it is also Android's label, so the v2 name is a desktop-layer
@@ -315,9 +334,6 @@ fun main() {
                     .crossfade(true)
                     .build()
             }
-            val settingsRepository = remember { getKoin().get<SettingsRepository>() }
-            val prefs by remember { settingsRepository.preferences }
-                .collectAsState(initial = UserPreferences())
             val theme = prefs.theme
             val systemDark = systemDarkTheme()
             val darkTitleBar = when (theme) {
@@ -328,8 +344,13 @@ fun main() {
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
             // Windows 11 material (Part 11.2): Mica/Acrylic on the
             // window frame, chosen in Settings > Appearance.
-            LaunchedEffect(prefs.windowMaterial) {
-                WindowsMaterials.apply(window, prefs.windowMaterial)
+            LaunchedEffect(prefs.windowMaterial, materialMode) {
+                val result = WindowsMaterials.apply(window, prefs.windowMaterial)
+                SafeLog.d(
+                    "DesktopWindow",
+                    "Window material ${prefs.windowMaterial}: $result " +
+                        "(transparent undecorated window: $materialMode)"
+                )
             }
             // Block screenshots (parity item 49): WDA_EXCLUDEFROMCAPTURE
             // on Windows; app lock implies it, matching the settings row.
@@ -369,7 +390,23 @@ fun main() {
                 // fallback instead of an interop crash.
                 LocalSwingInteropHost provides true
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+              Box(modifier = Modifier.fillMaxSize()) {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (materialMode && !fullscreenActive) {
+                        MaterialTitleBar(
+                            title = APP_TITLE,
+                            material = prefs.windowMaterial,
+                            windowState = windowState,
+                            onClose = ::exitApplication
+                        )
+                    }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                ) {
                     ProvideDesktopPlatformActions {
                         TeleDriveApp(
                             pendingShare = getKoin().get<PendingShare>(),
@@ -388,7 +425,19 @@ fun main() {
                         MiniAudioPlayer()
                     }
                 }
+                }
+                if (materialMode && !fullscreenActive &&
+                    windowState.placement != WindowPlacement.Maximized
+                ) {
+                    WindowResizeEdges(
+                        windowState = windowState,
+                        minWidthDp = MIN_WINDOW_WIDTH.toFloat(),
+                        minHeightDp = MIN_WINDOW_HEIGHT.toFloat()
+                    )
+                }
+              }
             }
+        }
         }
     }
 }

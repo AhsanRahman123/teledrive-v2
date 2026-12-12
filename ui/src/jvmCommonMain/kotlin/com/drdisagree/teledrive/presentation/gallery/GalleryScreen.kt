@@ -1,7 +1,8 @@
 package com.drdisagree.teledrive.presentation.gallery
 
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.Archive
@@ -30,7 +31,6 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VisibilityOff
-import com.drdisagree.teledrive.presentation.components.ActionMenu
 import com.drdisagree.teledrive.presentation.components.MenuAction
 import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_organize
@@ -38,7 +38,6 @@ import com.drdisagree.teledrive.resources.common_remove_from_offline
 import com.drdisagree.teledrive.resources.common_storage_actions
 import com.drdisagree.teledrive.resources.files_archive
 import com.drdisagree.teledrive.resources.files_hide
-import com.drdisagree.teledrive.resources.files_sort
 import com.drdisagree.teledrive.resources.preview_remove_favorites
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.Alignment
@@ -85,7 +84,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -106,15 +104,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Deselect
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -125,15 +120,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -150,7 +142,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.resources.Res
-import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear_selection
@@ -187,16 +178,13 @@ import com.drdisagree.teledrive.presentation.common.DayBucket
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.isInitialLoad
 import com.drdisagree.teledrive.presentation.common.observedItemCount
-import com.drdisagree.teledrive.presentation.components.RefreshAction
 import com.drdisagree.teledrive.presentation.components.RefreshableContent
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.FileGridItem
 import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.RenameDialog
-import com.drdisagree.teledrive.presentation.components.SortMenu
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
-import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
 import com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor
@@ -218,7 +206,6 @@ import com.drdisagree.teledrive.resources.files_view_list
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
-import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
 import com.drdisagree.teledrive.presentation.components.galleryColumns
@@ -346,7 +333,7 @@ private fun AlbumGrid(
                     onClick = { onOpenAlbum(album) },
                     modifier = Modifier
                         .keyboardCollectionItem(listKeyboard, index)
-                        .animateItem()
+
                 )
             }
         }
@@ -386,7 +373,7 @@ private fun AlbumGrid(
                 onClick = { onOpenAlbum(album) },
                 modifier = Modifier
                     .keyboardCollectionItem(keyboard, index)
-                    .animateItem()
+
             )
         }
     }
@@ -1349,7 +1336,7 @@ fun GalleryScreen(
                             when (val item = media[index]) {
                                 is GalleryListItem.DayHeader -> DayHeaderRow(
                                     dayStartMillis = item.dayStartMillis,
-                                    modifier = Modifier.animateItem()
+                                    modifier = Modifier
                                 )
 
                                 is GalleryListItem.Media -> {
@@ -1379,7 +1366,7 @@ fun GalleryScreen(
                                                     .keyboardCollectionItem(
                                                         listKeyboard, index
                                                     )
-                                                    .animateItem()
+
                                                     .selectionClick(
                                                         onToggle = {
                                                             selectionAnchor.toggle(
@@ -1422,7 +1409,7 @@ fun GalleryScreen(
                                         },
                                         modifier = Modifier
                                             .keyboardCollectionItem(listKeyboard, index)
-                                            .animateItem()
+
                                             .selectionClick(
                                                 onToggle = {
                                                     selectionAnchor.toggle(index, toggleAt)
@@ -1495,7 +1482,7 @@ fun GalleryScreen(
                             when (val item = media[index]) {
                                 is GalleryListItem.DayHeader -> DayHeaderRow(
                                     dayStartMillis = item.dayStartMillis,
-                                    modifier = Modifier.animateItem()
+                                    modifier = Modifier
                                 )
 
                                 is GalleryListItem.Media -> {
@@ -1524,7 +1511,7 @@ fun GalleryScreen(
                                         },
                                         modifier = Modifier
                                             .keyboardCollectionItem(gridKeyboard, index)
-                                            .animateItem()
+
                                             .selectionClick(
                                                 onToggle = {
                                                     selectionAnchor.toggle(index, toggleAt)

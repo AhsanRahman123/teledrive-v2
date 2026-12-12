@@ -1,13 +1,5 @@
 package com.drdisagree.teledrive.presentation.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,15 +9,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+/**
+ * Grouped settings-style rows.
+ *
+ * No enter/exit or corner animation here, deliberately: every row
+ * used to run AnimatedVisibility expand/shrink+fade plus two
+ * corner springs, so while scrolling Settings the rows clipped,
+ * faded and ghosted over each other (2.1.2 field tests, settings
+ * and managers alike). A row is either there at full height or
+ * not there; scrolling must never animate layout.
+ */
 @Composable
 fun GroupedList(
     modifier: Modifier = Modifier,
@@ -33,68 +31,38 @@ fun GroupedList(
     content: GroupedListScope.() -> Unit
 ) {
     val items = GroupedListScope().apply(content).items
-    if (items.isEmpty()) return
-
-    val visibleIndices = items.mapIndexedNotNull { index, item ->
-        index.takeIf { item.visible }
-    }
+    val visible = items.filter { it.visible }
+    if (visible.isEmpty()) return
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPadding)
     ) {
-        items.forEachIndexed { index, item ->
-            val position = visibleIndices.indexOf(index)
-            val shape by animateShapeCorners(
-                isFirst = position == 0,
-                isLast = position >= 0 && position == visibleIndices.lastIndex
-            )
-            AnimatedVisibility(
-                visible = item.visible,
-                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) +
-                        fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) +
-                        fadeOut()
+        visible.forEachIndexed { index, item ->
+            Surface(
+                shape = groupedShape(
+                    isFirst = index == 0,
+                    isLast = index == visible.lastIndex
+                ),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column {
-                    Surface(
-                        shape = shape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        item.content()
-                    }
-                    Spacer(Modifier.height(2.dp))
-                }
+                item.content()
             }
+            Spacer(Modifier.height(2.dp))
         }
     }
 }
 
-@Composable
-private fun animateShapeCorners(isFirst: Boolean, isLast: Boolean): State<Shape> {
-    val top by animateDpAsState(
-        targetValue = if (isFirst) OUTER_CORNER else INNER_CORNER,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "topCorner"
+/** Static group corners: outer at the ends, inner between rows. */
+fun groupedShape(isFirst: Boolean, isLast: Boolean): Shape =
+    RoundedCornerShape(
+        topStart = if (isFirst) OUTER_CORNER else INNER_CORNER,
+        topEnd = if (isFirst) OUTER_CORNER else INNER_CORNER,
+        bottomStart = if (isLast) OUTER_CORNER else INNER_CORNER,
+        bottomEnd = if (isLast) OUTER_CORNER else INNER_CORNER
     )
-    val bottom by animateDpAsState(
-        targetValue = if (isLast) OUTER_CORNER else INNER_CORNER,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "bottomCorner"
-    )
-    return remember {
-        derivedStateOf {
-            RoundedCornerShape(
-                topStart = top,
-                topEnd = top,
-                bottomStart = bottom,
-                bottomEnd = bottom
-            )
-        }
-    }
-}
 
 private val OUTER_CORNER = 24.dp
 private val INNER_CORNER = 6.dp

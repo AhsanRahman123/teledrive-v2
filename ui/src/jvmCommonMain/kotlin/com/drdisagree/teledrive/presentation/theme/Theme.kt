@@ -33,6 +33,8 @@ fun TeleDriveTheme(
     dynamicColor: Boolean,
     accentColorArgb: Int = 0,
     followSystemAccent: Boolean = false,
+    windowMaterial: com.drdisagree.teledrive.domain.model.WindowMaterial =
+        com.drdisagree.teledrive.domain.model.WindowMaterial.NONE,
     content: @Composable () -> Unit
 ) {
     val darkTheme = resolvedTheme != ResolvedTheme.LIGHT
@@ -70,6 +72,36 @@ fun TeleDriveTheme(
     }
     if (accentArgb != null && accentArgb != 0) {
         colorScheme = colorScheme.withAccent(Color(accentArgb), darkTheme)
+    }
+
+    // Window material: the DWM backdrop can only show through
+    // surfaces that are themselves translucent. Background and
+    // containers carry alpha in Mica/Acrylic so every screen (each
+    // paints the theme background) lets the backdrop through,
+    // while text-bearing cards stay near-solid.
+    val materialAlphas = com.drdisagree.teledrive.presentation
+        .shellMaterialAlphas(windowMaterial)
+    if (windowMaterial !=
+        com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
+    ) {
+        colorScheme = colorScheme.copy(
+            background = colorScheme.background.copy(
+                alpha = materialAlphas.content
+            ),
+            surface = colorScheme.surface.copy(
+                alpha = materialAlphas.content
+            ),
+            surfaceContainerLowest = colorScheme.surfaceContainerLowest
+                .copy(alpha = materialAlphas.container),
+            surfaceContainerLow = colorScheme.surfaceContainerLow
+                .copy(alpha = materialAlphas.container),
+            surfaceContainer = colorScheme.surfaceContainer
+                .copy(alpha = materialAlphas.container),
+            surfaceContainerHigh = colorScheme.surfaceContainerHigh
+                .copy(alpha = materialAlphas.container),
+            surfaceContainerHighest = colorScheme.surfaceContainerHighest
+                .copy(alpha = materialAlphas.container)
+        )
     }
 
     PlatformThemeSideEffects(darkTheme)

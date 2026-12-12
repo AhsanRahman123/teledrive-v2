@@ -1,6 +1,10 @@
 package com.drdisagree.teledrive.presentation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -46,25 +50,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -244,7 +242,17 @@ fun TeleDriveApp(
         resolvedTheme = resolvedTheme,
         dynamicColor = state.dynamicColor,
         accentColorArgb = state.accentColorArgb,
-        followSystemAccent = state.followSystemAccent
+        followSystemAccent = state.followSystemAccent,
+        // Only where the OS can really show a backdrop; elsewhere
+        // the theme stays fully opaque.
+        windowMaterial = if (
+            com.drdisagree.teledrive.presentation.platform
+                .LocalPlatformCapabilities.current.supportsWindowMaterials
+        ) {
+            state.windowMaterial
+        } else {
+            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
+        }
     ) {
         CompositionLocalProvider(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
@@ -337,7 +345,8 @@ internal fun RailShell(
     hasLastFilesPlace: Boolean = false,
     shelfCount: Int = 0,
     onOpenShelf: () -> Unit = {},
-    materialActive: Boolean = false
+    material: com.drdisagree.teledrive.domain.model.WindowMaterial =
+        com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -355,7 +364,9 @@ internal fun RailShell(
     }
     val currentRoute = shellRouteOf(backStackEntry)
     CompositionLocalProvider(
-        LocalShellMaterialActive provides materialActive,
+        LocalShellMaterialActive provides (material !=
+            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE),
+        LocalShellMaterial provides material,
         LocalItemDragState provides itemDragState,
         com.drdisagree.teledrive.presentation.components.LocalShellStatusState
             provides shellStatusState
@@ -368,7 +379,11 @@ internal fun RailShell(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                MaterialTheme.colorScheme.background.copy(
+                    alpha = shellMaterialAlphas(material).root
+                )
+            )
     ) {
         // The sidebar's width is fixed by the shell, never by its
         // content: a fillMaxWidth divider inside a wrap-content rail
@@ -605,11 +620,9 @@ private fun ShellStatusBar(
 ) {
     val status = state.current
     Surface(
-        color = if (LocalShellMaterialActive.current) {
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        }
+        color = MaterialTheme.colorScheme.surfaceContainer.copy(
+            alpha = shellMaterialAlphas(LocalShellMaterial.current).chrome
+        )
     ) {
         Row(
             modifier = Modifier
@@ -1147,8 +1160,7 @@ private fun MainScaffold(
             hasLastFilesPlace = hasLastFilesPlace,
             shelfCount = shelfFiles.size,
             onOpenShelf = { showShelfPanel = true },
-            materialActive = appPreferences.windowMaterial !=
-                com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
+            material = appPreferences.windowMaterial
         )
     } else {
         Box(
@@ -1206,6 +1218,7 @@ private fun MainScaffold(
         com.drdisagree.teledrive.presentation.transfers.TransferWidget(
             style = appPreferences.transferWidgetStyle,
             colorIndex = appPreferences.transferWidgetColor,
+            customColorArgb = appPreferences.transferWidgetCustomColorArgb,
             position = appPreferences.transferWidgetPosition,
             onPositionChange = { encoded ->
                 paletteScope.launch {
@@ -1442,7 +1455,11 @@ internal fun ShellTabStrip(
             .fillMaxWidth()
             .background(
                 if (LocalShellMaterialActive.current) {
-                    MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f)
+                    MaterialTheme.colorScheme.surfaceContainer.copy(
+                        alpha = shellMaterialAlphas(
+                            LocalShellMaterial.current
+                        ).chrome
+                    )
                 } else {
                     MaterialTheme.colorScheme.background
                 }

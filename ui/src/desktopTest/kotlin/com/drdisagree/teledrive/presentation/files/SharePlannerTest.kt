@@ -78,4 +78,12 @@ class SharePlannerTest {
             real.delete()
         }
     }
+
+    @Test
+    fun `mixed folder and file selection shares each file once`() {
+        val inside = file("inside.mp4", chatId = -1001234567890L, messageId = 9)
+        val plan = planShare(listOf(inside, inside, file("other.mp4", chatId = -1001234567890L, messageId = 10)))
+        assertEquals(2, plan.links.size)
+        assertEquals(plan.links.distinct(), plan.links)
+    }
 }

@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import androidx.compose.foundation.focusable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,10 +46,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
@@ -60,6 +60,8 @@ import com.drdisagree.teledrive.domain.model.Exclusion
 import com.drdisagree.teledrive.domain.model.ExclusionType
 import com.drdisagree.teledrive.presentation.common.add
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
@@ -170,10 +172,15 @@ fun ExclusionsScreen(
             onDelete = { index -> exclusions.getOrNull(index)?.let { exclusionToRemove = it } },
             onBack = onBack
         )
+        DesktopVerticalScrollContainer(
+            state = listState,
+            modifier = Modifier.fillMaxSize()
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .middleMouseAutoscroll(listState)
                 .keyboardCollection(keyboard, exclusions.size, shortcuts),
             contentPadding = padding.add(top = 8.dp, bottom = 96.dp)
         ) {
@@ -183,7 +190,7 @@ fun ExclusionsScreen(
                 Row(
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
-                        .animateItem()
+
                         .fillMaxWidth()
                         .semantics(mergeDescendants = true) {}
                         .indication(interactionSource, ripple())
@@ -220,6 +227,7 @@ fun ExclusionsScreen(
                     }
                 }
             }
+        }
         }
     }
 

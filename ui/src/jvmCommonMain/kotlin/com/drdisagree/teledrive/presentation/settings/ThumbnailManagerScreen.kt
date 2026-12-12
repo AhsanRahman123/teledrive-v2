@@ -50,6 +50,8 @@ import com.drdisagree.teledrive.domain.repository.ThumbnailQueueItem
 import com.drdisagree.teledrive.domain.repository.ThumbnailTargetType
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.invertSelection
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
@@ -127,6 +129,12 @@ import com.drdisagree.teledrive.resources.settings_tools_thumb_summary
 import com.drdisagree.teledrive.resources.settings_tools_thumb_unfiled
 import com.drdisagree.teledrive.resources.settings_tools_thumb_unlinked
 import com.drdisagree.teledrive.resources.settings_tools_thumb_view_queue
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_all_count
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_folder_only
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_folder_row
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_selected_count
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_all_title
+import com.drdisagree.teledrive.resources.settings_tools_thumb_generate_all_body
 import com.drdisagree.teledrive.resources.settings_tools_up
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.core.media.ThumbnailQueueProgress
@@ -213,6 +221,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
     var confirmClearFolder by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var confirmUnlinked by remember { mutableStateOf(false) }
+    var confirmGenerateAll by remember { mutableStateOf(false) }
     val folderId = stack.lastOrNull()?.first
     val rootLabel = stringResource(Res.string.common_drive_root)
 
@@ -360,6 +369,32 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
         )
     }
 
+    if (confirmGenerateAll) {
+        ConfirmDialog(
+            title = stringResource(
+                Res.string.settings_tools_thumb_generate_all_title
+            ),
+            message = stringResource(
+                Res.string.settings_tools_thumb_generate_all_body,
+                summary?.missingFiles ?: 0
+            ),
+            confirmLabel = stringResource(
+                Res.string.settings_tools_thumb_generate_all_count,
+                summary?.missingFiles ?: 0
+            ),
+            destructive = false,
+            onConfirm = {
+                confirmGenerateAll = false
+                scope.launch {
+                    val result = repository.generateAllThumbnails()
+                    reportQueued(result)
+                    reload()
+                }
+            },
+            onDismiss = { confirmGenerateAll = false }
+        )
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Slim header (#6): one summary line, search, chips+sorts,
         // one actions row that swaps to selection actions in place.
@@ -455,32 +490,61 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
         }
         ToolActionRow {
             if (stack.isNotEmpty()) {
-                OutlinedButton(onClick = { stack = stack.dropLast(1) }) {
-                    Text(stringResource(Res.string.settings_tools_up))
-                }
+                ToolUpButton { stack = stack.dropLast(1) }
             }
             Text(
-                text = stack.joinToString(" / ") { it.second }.ifBlank { rootLabel },
+                text = rootLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (stack.isEmpty()) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+                maxLines = 1,
+                modifier = Modifier.clickable { stack = emptyList() }
             )
+            stack.forEachIndexed { index, crumb ->
+                Text(
+                    text = "/ " + crumb.second,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (index == stack.lastIndex) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable {
+                        stack = stack.take(index + 1)
+                    }
+                )
+            }
             OutlinedButton(onClick = onViewQueue) {
                 Text(stringResource(Res.string.settings_tools_thumb_view_queue))
             }
-            OutlinedButton(onClick = {
-                scope.launch {
-                    val result = repository.generateAllThumbnails()
-                    reportQueued(result)
-                    reload()
-                }
-            }) { Text(stringResource(Res.string.settings_tools_thumb_generate_all)) }
+            // Scope is in the label, with the count (2.1.2: "I just
+            // wanted to generate from that particular folder").
+            OutlinedButton(onClick = { confirmGenerateAll = true }) {
+                Text(
+                    stringResource(
+                        Res.string.settings_tools_thumb_generate_all_count,
+                        summary?.missingFiles ?: 0
+                    )
+                )
+            }
             OutlinedButton(onClick = {
                 scope.launch {
                     val result = repository.generateFolderThumbnails(folderId)
                     reportQueued(result)
                     reload()
                 }
-            }) { Text(stringResource(Res.string.settings_tools_thumb_generate_folder)) }
+            }) {
+                Text(
+                    stringResource(
+                        Res.string.settings_tools_thumb_generate_folder_only
+                    )
+                )
+            }
             if (folderId != null) {
                 OutlinedButton(onClick = { confirmClearFolder = true }) {
                     Text(stringResource(Res.string.settings_tools_thumb_clear_folder))
@@ -507,13 +571,32 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     stringResource(Res.string.settings_tools_selected_count, selected.size),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                managerSelectionBreakdown(
+                    selectedTotal = selected.size,
+                    selectedVisibleRows = files.count { it.fileId in selected },
+                    selectedInsideFolders = selected.size -
+                        files.count { it.fileId in selected }
+                )?.let { breakdown ->
+                    Text(
+                        breakdown,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedButton(onClick = {
                     scope.launch {
                         val result = repository.generateThumbnails(selected.toList())
                         reportQueued(result)
                         reload()
                     }
-                }) { Text(stringResource(Res.string.settings_tools_thumb_generate)) }
+                }) {
+                    Text(
+                        stringResource(
+                            Res.string.settings_tools_thumb_generate_selected_count,
+                            selected.size
+                        )
+                    )
+                }
                 PolicyButton(current = ThumbnailPolicy.INHERIT) { policy ->
                     scope.launch {
                         repository.setThumbnailPolicies(selected.toList(), policy)
@@ -559,7 +642,12 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
             val listSelection = rememberListSelection(
                 listState = listState,
                 selected = selected,
-                onChange = { selected = it },
+                onChange = { next ->
+                    selected = next
+                    selectedFolders = folderTreeIds
+                        .filterValues { it.isNotEmpty() && next.containsAll(it) }
+                        .keys
+                },
                 idAt = { index -> files.getOrNull(index - fileStart)?.fileId },
                 allIds = {
                     files.map { it.fileId }.toSet() + folderTreeIds.values.flatten()
@@ -578,9 +666,17 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
             val keyboard = rememberKeyboardCollection(listState) {
                 files.getOrNull(it - fileStart) != null
             }
+            AutoLoadMore(listState, files.size >= pageLimit) {
+                pageLimit += TOOL_PAGE_SIZE
+            }
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .middleMouseAutoscroll(listState)
                     .keyboardCollection(
                         keyboard,
                         fileStart + files.size + 2,
@@ -608,6 +704,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                                 }
                             }
                         }
+                        Column {
                         Row(
                             modifier = Modifier
                                 .selectionClick(
@@ -656,9 +753,28 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (folder.missingFiles > 0) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        val result = repository
+                                            .generateFolderThumbnails(folder.id)
+                                        reportQueued(result)
+                                        reload()
+                                    }
+                                }) {
+                                    Text(
+                                        stringResource(
+                                            Res.string
+                                                .settings_tools_thumb_generate_folder_row,
+                                            folder.missingFiles
+                                        )
+                                    )
+                                }
+                            }
                             ToolSizeText(folder.totalBytes, label = "Thumbnails")
                         }
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
                     }
                 }
                 if (visibleFolders.isEmpty() && folders.isNotEmpty()) {
@@ -673,6 +789,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                     item { ToolEmpty(stringResource(Res.string.settings_tools_thumb_empty)) }
                 }
                 itemsIndexed(files, key = { _, file -> file.fileId }) { index, file ->
+                    Column {
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, fileStart + index)
@@ -748,6 +865,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                         ToolSizeText(file.fileSizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 if (files.size >= pageLimit) {
                     item {
@@ -765,6 +883,7 @@ private fun ThumbnailManagerContent(onViewQueue: () -> Unit) {
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
+            }
         }
     }
 }
@@ -779,6 +898,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var queueItems by remember { mutableStateOf<List<ThumbnailQueueItem>>(emptyList()) }
     var total by remember { mutableStateOf(0) }
+    var trueFailedCount by remember { mutableStateOf(0) }
     var pausedAll by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf("OLDEST_FIRST") }
     var query by remember { mutableStateOf("") }
@@ -796,6 +916,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
         reloadJob = scope.launch {
             loading = true
             total = repository.thumbnailQueueCount()
+            trueFailedCount = repository.thumbnailQueueFailedFileIds().size
             pausedAll = repository.thumbnailQueuePaused()
             queueItems = repository.thumbnailQueue(0, requestLimit, requestSort)
             loading = false
@@ -864,7 +985,6 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
         // this session, how many are left, and the measured rate.
         // The old bar showed page-size/total and never moved.
         val currentItem = queueItems.firstOrNull { it.fileId == progress.currentFileId }
-        val failedCount = queueItems.count { it.isFailed }
         val pausedCount = queueItems.count { it.isPaused }
         ToolSummaryLine(
             listOfNotNull(
@@ -889,7 +1009,11 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 progress.perMinute(nowMs)?.let { rate ->
                     "about " + rate.toInt().coerceAtLeast(1) + " per minute"
                 },
-                if (failedCount > 0) failedCount.toString() + " failed (shown)" else null,
+                if (trueFailedCount > 0) {
+                    trueFailedCount.toString() + " failed in the whole queue"
+                } else {
+                    null
+                },
                 if (pausedCount > 0) pausedCount.toString() + " paused (shown)" else null,
                 queueItems.size.toString() + " shown"
             ).joinToString(" · ")
@@ -1060,9 +1184,17 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                 allIds = { visibleQueueItems.map { it.fileId }.toSet() }
             )
             val keyboard = rememberKeyboardCollection(listState)
+            AutoLoadMore(listState, queueItems.size >= pageLimit) {
+                pageLimit += TOOL_PAGE_SIZE
+            }
+            DesktopVerticalScrollContainer(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
+                    .middleMouseAutoscroll(listState)
                     .keyboardCollection(
                         keyboard,
                         visibleQueueItems.size + 2,
@@ -1071,6 +1203,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     .then(listSelection.bandModifier)
             ) {
                 itemsIndexed(visibleQueueItems, key = { _, item -> item.fileId }) { index, item ->
+                    Column {
                     Row(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, index)
@@ -1104,13 +1237,13 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                listOf(
+                                listOfNotNull(
                                     queueRowState(item, progress.currentFileId, nowMs),
-                                    item.folderPath,
-                                    stringResource(
-                                        Res.string.settings_tools_queue_attempts,
-                                        item.attempts
-                                    ),
+                                    // The folder this file lives in,
+                                    // named as-is (a folder really can
+                                    // be called %NEW%).
+                                    queueFolderLabel(item.folderPath),
+                                    queueAttemptsLabel(item.attempts),
                                     if (item.isForced) {
                                         stringResource(
                                             Res.string.settings_tools_queue_forced
@@ -1150,6 +1283,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                         ToolSizeText(item.fileSizeBytes)
                     }
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                 }
                 if (queueItems.size >= pageLimit) {
                     item {
@@ -1166,6 +1300,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
         }
     }

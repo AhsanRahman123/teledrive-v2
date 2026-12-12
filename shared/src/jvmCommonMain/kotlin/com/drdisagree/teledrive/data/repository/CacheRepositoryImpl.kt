@@ -378,6 +378,11 @@ class CacheRepositoryImpl(
             file != null && effectiveFolderId(file) == null
         }
         val orphaned = thumbnails.filter { it.fileId !in filesById }
+        val cachedIds = thumbnails.mapTo(HashSet()) { it.fileId }
+        val missing = filesById.values.count { file ->
+            file.trashedAt == null && isThumbnailEligible(file) &&
+                file.id !in cachedIds
+        }
         return ThumbnailManagerSummary(
             totalBytes = thumbnails.sumOf { it.sizeBytes },
             cachedFiles = thumbnails.size,
@@ -385,7 +390,8 @@ class CacheRepositoryImpl(
             unfiledBytes = unfiled.sumOf { it.sizeBytes },
             unfiledCachedFiles = unfiled.size,
             orphanedBytes = orphaned.sumOf { it.sizeBytes },
-            orphanedCachedFiles = orphaned.size
+            orphanedCachedFiles = orphaned.size,
+            missingFiles = missing
         )
     }
 
