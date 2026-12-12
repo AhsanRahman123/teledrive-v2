@@ -157,7 +157,7 @@ internal fun PlayerAutoHideSlider(
                         .height(40.dp)
                         .onFocusChanged { hasFocus = it.isFocused }
                         .semantics {
-                            contentDescription =
+                            this.contentDescription =
                                 if (valueLabel.isBlank()) readout
                                 else "$valueLabel $readout"
                         }

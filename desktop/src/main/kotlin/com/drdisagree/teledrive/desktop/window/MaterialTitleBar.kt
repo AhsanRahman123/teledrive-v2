@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.WindowDraggableArea
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowScope
@@ -95,7 +96,7 @@ internal fun WindowScope.MaterialTitleBar(
             }
         }
         IconButton(onClick = {
-            window.extendedState = window.extendedState or Frame.ICONIFIED
+            (window as Frame).extendedState = (window as Frame).extendedState or Frame.ICONIFIED
         }) {
             Icon(Icons.Filled.Remove, contentDescription = "Minimize")
         }

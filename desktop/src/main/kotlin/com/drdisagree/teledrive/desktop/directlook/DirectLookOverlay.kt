@@ -684,7 +684,6 @@ private fun DirectLookPane(
                                 "application/x-tar" -> ArchiveFormat.TAR
                                 else -> ArchiveFormat.ZIP
                             },
-                        remoteSizeBytes = effectiveFile.sizeBytes,
                         remoteSourceFactory = remoteSourceFactory
                     )
                 else -> null
