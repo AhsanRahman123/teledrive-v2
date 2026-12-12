@@ -33,7 +33,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.WindowDraggableArea
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowScope
@@ -70,10 +69,24 @@ internal fun WindowScope.MaterialTitleBar(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        WindowDraggableArea(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .pointerInput(maximized) {
+                        if (!maximized) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                val pos = windowState.position
+                                if (pos is WindowPosition.Absolute) {
+                                    windowState.position = WindowPosition.Absolute(
+                                        x = pos.x + dragAmount.x.toDp(),
+                                        y = pos.y + dragAmount.y.toDp()
+                                    )
+                                }
+                            }
+                        }
+                    }
                     .pointerInput(maximized) {
                         detectTapGestures(
                             onDoubleTap = {
