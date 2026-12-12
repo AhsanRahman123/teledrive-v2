@@ -75,6 +75,18 @@ internal class PlayerSession(
     private val swapExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PlayerSession-swap").apply { isDaemon = true }
     }
+
+    // Volume/mute run on their own thread, never behind the command
+    // queue: a media start or seek can occupy that queue for seconds
+    // on a slow stream, and volume queued behind it was the "few
+    // seconds of delay" he recorded in 2.1.2 — brightness, which has
+    // its own channel, was instant. libVLC's audio calls are safe
+    // from this dedicated thread; they still never run on the UI
+    // thread, where a Windows audio-device hot-plug can hold native
+    // locks.
+    private val audioCommands = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PlayerSession-audio").apply { isDaemon = true }
+    }
     private val machine = AppearanceSwapMachine()
 
     @Volatile
@@ -133,6 +145,14 @@ internal class PlayerSession(
                 // the call sites treat native failures as best-effort.
                 runCatching { task.run() }
             }
+        }
+    }
+
+    /** Serializes [task] with audio commands only — instant volume. */
+    fun submitAudio(task: Runnable) {
+        if (released) return
+        runCatching {
+            audioCommands.execute { runCatching { task.run() } }
         }
     }
 
@@ -367,8 +387,12 @@ internal class PlayerSession(
             eventGate.detach(player)
             retirePlayer(player, dedicated)
         }
-        runCatching { swapExecutor.shutdown() }
-        runCatching { commands.shutdown() }
+        runCatching { swapExecutor.shutdownNow() }
+        runCatching { audioCommands.shutdownNow() }
+        // shutdownNow, not shutdown: a command blocked in a media
+        // start must not keep the session (and its stream) alive
+        // after the viewer has left.
+        runCatching { commands.shutdownNow() }
     }
 
     private fun createPlayer(

@@ -102,8 +102,33 @@ internal object PlayerSettings {
 
     const val DEFAULT_SEEK_INTERVAL_SECONDS = 10
     const val MIN_SEEK_INTERVAL_SECONDS = 1
-    const val MAX_SEEK_INTERVAL_SECONDS = 120
+    const val MAX_SEEK_INTERVAL_SECONDS = 600
     val SEEK_INTERVAL_CHOICES = listOf(5, 10, 15, 30, 60)
+}
+
+/**
+ * Parses his custom seek-interval value (2.1.2 ask: a custom option,
+ * not only presets). Accepts plain seconds ("7", "90") and m:ss
+ * ("1:30"); anything else, zero, or out of range answers null so the
+ * dialog can say so instead of silently clamping to a wrong step.
+ */
+internal fun parseCustomSeekIntervalSeconds(text: String): Int? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
+    val seconds = if (':' in trimmed) {
+        val parts = trimmed.split(':')
+        if (parts.size != 2) return null
+        val minutes = parts[0].toIntOrNull() ?: return null
+        val rest = parts[1].toIntOrNull() ?: return null
+        if (minutes < 0 || rest !in 0..59) return null
+        minutes * 60 + rest
+    } else {
+        trimmed.toIntOrNull() ?: return null
+    }
+    return seconds.takeIf {
+        it in PlayerSettings.MIN_SEEK_INTERVAL_SECONDS..
+            PlayerSettings.MAX_SEEK_INTERVAL_SECONDS
+    }
 }
 
 internal fun clampVideoVolume(volume: Int): Int =

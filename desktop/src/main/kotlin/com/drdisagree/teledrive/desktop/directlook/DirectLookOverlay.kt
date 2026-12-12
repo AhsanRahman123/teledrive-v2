@@ -504,7 +504,7 @@ private fun DirectLookPane(
                         is PreviewContent.StreamedMedia -> if (preload) {
                             null
                         } else {
-                            audioStreamServer.serve(target.name, target.mimeType) {
+                            audioStreamServer.serve(target.id, target.name, target.mimeType) {
                                 streamByteSource(
                                     audioTelegramClient,
                                     audioStreamCrypto,
@@ -784,7 +784,7 @@ private fun DirectLookPane(
                 // served address when this pane leaves.
                 val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
                 if (!keepAudioStream && !keepVideoStream) {
-                    acquired.onRelease { streamServer.shutdownActive() }
+                    acquired.onRelease { streamServer.shutdownStream(effectiveFile.id) }
                 }
             }
             session = acquired

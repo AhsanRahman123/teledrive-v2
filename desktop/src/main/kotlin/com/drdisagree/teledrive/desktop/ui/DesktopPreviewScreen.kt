@@ -46,6 +46,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -113,6 +114,8 @@ import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.media.player.PlayerQueueItem
+import com.drdisagree.teledrive.desktop.media.player.neighbourVideoIds
 import com.drdisagree.teledrive.desktop.ui.image.FolderImageScope
 import com.drdisagree.teledrive.desktop.ui.image.ImageViewer
 import com.drdisagree.teledrive.desktop.ui.image.SlideshowState
@@ -226,6 +229,22 @@ fun DesktopPreviewScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     LaunchedEffect(state.closed) { if (state.closed) onBack() }
+
+    // Leaving the preview ends every stream's data (2.1.2 verdict:
+    // "it is still using data, which it shouldn't") — including
+    // prefetched neighbours. Background playback is the one chosen
+    // exception: its parked player keeps its stream by design.
+    val exitStreamServer = koinInject<MediaStreamServer>()
+    val exitBackgroundPlayback by viewModel.backgroundPlayback.collectAsState()
+    val latestExitBackgroundPlayback =
+        androidx.compose.runtime.rememberUpdatedState(exitBackgroundPlayback)
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!latestExitBackgroundPlayback.value) {
+                exitStreamServer.shutdownActive()
+            }
+        }
+    }
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
@@ -1196,6 +1215,30 @@ private fun PreviewPane(
     val localVideoPaths = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
     }
+    // Transport next/previous walk the folder's videos — streamed
+    // and local alike (2.1.2: those buttons were blank/inactive for
+    // every streamed video because only the local playlist fed
+    // them). An archive entry stands alone, like its image scope.
+    val folderVideos = remember(folderFiles) {
+        folderFiles.filter { MimeTypes.isVideo(it.mimeType) }
+    }
+    val (previousVideoId, nextVideoId) = remember(folderFiles, file.id, entryFile) {
+        if (entryFile != null) {
+            null to null
+        } else {
+            neighbourVideoIds(
+                folderFiles.map { it.id to MimeTypes.isVideo(it.mimeType) },
+                file.id
+            )
+        }
+    }
+    val videoQueueItems = remember(folderVideos, entryFile) {
+        if (entryFile == null && folderVideos.size > 1) {
+            folderVideos.map { PlayerQueueItem(it.id, it.name) }
+        } else {
+            emptyList()
+        }
+    }
     // The audio queue for this folder + the resolver the background
     // audio service uses to address any queued song (see
     // AudioPlaybackService.mrlResolver). Streamed preloads answer null:
@@ -1266,7 +1309,7 @@ private fun PreviewPane(
                 // served address when this pane leaves.
                 val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
                 if (!keepAudioStream && !keepVideoStream) {
-                    acquired.onRelease { streamServer.shutdownActive() }
+                    acquired.onRelease { streamServer.shutdownStream(effectiveFile.id) }
                 }
             }
             session = acquired
@@ -1278,6 +1321,47 @@ private fun PreviewPane(
     }
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
+
+    // Neighbour prefetch (2.1.2: Preparing repeated on every switch):
+    // while a video plays, warm the next/previous videos' streams —
+    // bounded head+tail only — so switching starts from cache. The
+    // current file gets the bandwidth first (short delay), local
+    // neighbours need nothing, and leaving the preview shuts every
+    // stream down (see DesktopPreviewScreen's exit effect).
+    val prefetchTelegramClient = koinInject<TelegramClient>()
+    val prefetchStreamCrypto = koinInject<StreamCrypto>()
+    val prefetchWrappedKeys = koinInject<WrappedKeyRepository>()
+    LaunchedEffect(file.id, isCurrent, previousVideoId, nextVideoId) {
+        if (!isCurrent || entryFile != null) return@LaunchedEffect
+        if (!MimeTypes.isVideo(file.mimeType)) return@LaunchedEffect
+        delay(2_000L)
+        for (neighbourId in listOfNotNull(nextVideoId, previousVideoId)) {
+            val target = folderVideos.firstOrNull { it.id == neighbourId }
+                ?: continue
+            if (target.localPath?.let { java.io.File(it).exists() } == true) continue
+            if (streamServer.isServing(target.id)) continue
+            val resolved = runCatching {
+                viewModel.contentFor(target, PreviewFetchPolicy.DESKTOP_VIEWER)
+                    .first { candidate ->
+                        candidate is PreviewContent.StreamedMedia ||
+                            candidate is PreviewContent.LocalMedia ||
+                            candidate is PreviewContent.Failed ||
+                            candidate is PreviewContent.Unsupported ||
+                            candidate is PreviewContent.RequiresDownload
+                    }
+            }.getOrNull()
+            if (resolved is PreviewContent.StreamedMedia && !resolved.isAudio) {
+                streamServer.prefetch(target.id, target.name, target.mimeType) {
+                    streamByteSource(
+                        prefetchTelegramClient,
+                        prefetchStreamCrypto,
+                        prefetchWrappedKeys,
+                        resolved
+                    )
+                }
+            }
+        }
+    }
 
     // Entry-to-entry switching: the owner archive state knows the
     // sibling list; switching replaces the top frame, so Back still
@@ -1448,14 +1532,27 @@ private fun PreviewPane(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Preparing ${effectiveFile.name}…",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(horizontal = 32.dp)
-                )
+                ) {
+                    CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
+                    Text(
+                        text = "Preparing ${effectiveFile.name}…",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Closing the previous viewer…",
+                        color = Color.White.copy(alpha = 0.75f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         } else if (showArchiveBrowser && archiveState != null) {
             // The archive as a virtual folder; opening an entry pushes it
@@ -1598,7 +1695,26 @@ private fun PreviewPane(
                         null
                     },
                     onDelete = onDeleteVideo,
-                    onClose = onBack
+                    onClose = onBack,
+                    onPreviousVideo = if (!current.isAudio && entryFile == null) {
+                        { previousVideoId?.let(onOpenImage) }
+                    } else {
+                        null
+                    },
+                    onNextVideo = if (!current.isAudio && entryFile == null) {
+                        { nextVideoId?.let(onOpenImage) }
+                    } else {
+                        null
+                    },
+                    hasPreviousVideo = previousVideoId != null,
+                    hasNextVideo = nextVideoId != null,
+                    videoQueueItems = if (!current.isAudio) videoQueueItems else emptyList(),
+                    currentVideoQueueItemId = file.id,
+                    onSelectVideoQueueItem = if (!current.isAudio && entryFile == null) {
+                        { id -> onOpenImage(id) }
+                    } else {
+                        null
+                    }
                 )
             } else {
                 OpenExternallyState(
@@ -1694,7 +1810,26 @@ private fun PreviewPane(
                     startIndex = audioStartIndex,
                     mrlResolver = if (current.isAudio) audioResolver else null,
                     onDelete = onDeleteVideo,
-                    onClose = onBack
+                    onClose = onBack,
+                    onPreviousVideo = if (!current.isAudio && entryFile == null) {
+                        { previousVideoId?.let(onOpenImage) }
+                    } else {
+                        null
+                    },
+                    onNextVideo = if (!current.isAudio && entryFile == null) {
+                        { nextVideoId?.let(onOpenImage) }
+                    } else {
+                        null
+                    },
+                    hasPreviousVideo = previousVideoId != null,
+                    hasNextVideo = nextVideoId != null,
+                    videoQueueItems = if (!current.isAudio) videoQueueItems else emptyList(),
+                    currentVideoQueueItemId = file.id,
+                    onSelectVideoQueueItem = if (!current.isAudio && entryFile == null) {
+                        { id -> onOpenImage(id) }
+                    } else {
+                        null
+                    }
                 )
             } else {
                 StreamState(
@@ -2033,7 +2168,7 @@ private suspend fun resolveAudioMrl(
         is PreviewContent.StreamedMedia -> if (preload) {
             null
         } else {
-            streamServer.serve(target.name, target.mimeType) {
+            streamServer.serve(target.id, target.name, target.mimeType) {
                 streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
             }
         }
@@ -2059,14 +2194,23 @@ internal fun InlineStreamPlayer(
     startIndex: Int = 0,
     mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
     onDelete: (() -> Unit)? = null,
-    onClose: (() -> Unit)? = null
+    onClose: (() -> Unit)? = null,
+    onPreviousVideo: (() -> Unit)? = null,
+    onNextVideo: (() -> Unit)? = null,
+    hasPreviousVideo: Boolean = false,
+    hasNextVideo: Boolean = false,
+    videoQueueItems: List<PlayerQueueItem> = emptyList(),
+    currentVideoQueueItemId: String? = null,
+    onSelectVideoQueueItem: ((String) -> Unit)? = null
 ) {
     val streamServer = koinInject<MediaStreamServer>()
     val telegramClient = koinInject<TelegramClient>()
     val streamCrypto = koinInject<StreamCrypto>()
     val wrappedKeyRepository = koinInject<WrappedKeyRepository>()
+    // Keyed serve: a prefetched neighbour (or switching back) reuses
+    // its live stream and chunk cache instead of reopening Telegram.
     val url = remember(file.id) {
-        streamServer.serve(file.name, file.mimeType) {
+        streamServer.serve(file.id, file.name, file.mimeType) {
             streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
         }
     }
@@ -2097,7 +2241,15 @@ internal fun InlineStreamPlayer(
         startIndex = startIndex,
         mrlResolver = playerResolver,
         onDelete = onDelete,
-        onClose = onClose
+        onClose = onClose,
+        onPreviousVideo = onPreviousVideo,
+        onNextVideo = onNextVideo,
+        hasPreviousVideo = hasPreviousVideo,
+        hasNextVideo = hasNextVideo,
+        videoQueueItems = videoQueueItems,
+        currentVideoQueueItemId = currentVideoQueueItemId,
+        onSelectVideoQueueItem = onSelectVideoQueueItem,
+        streamProgress = { streamServer.progressFor(file.id) }
     )
 }
 
