@@ -58,6 +58,15 @@ data class PdfTextPage(
      */
     val verticalLines: Boolean = false
 ) {
+    // Placed glyphs grouped by line, computed once: charIndexAt runs
+    // on every drag-move event, and re-filtering/re-grouping the
+    // whole page there was the drag-selection glitch (frame drops
+    // while the highlight chased the pointer).
+    private val placedLines: Map<Int, List<PdfChar>> by lazy {
+        chars.filter { it.bounds.width > 0f && it.bounds.height > 0f }
+            .groupBy { it.line }
+    }
+
     /** All (possibly overlapping) occurrences of [query] in [text], in order. */
     fun findAll(query: String, ignoreCase: Boolean = true): List<IntRange> {
         if (query.isEmpty() || text.isEmpty()) return emptyList()
@@ -78,7 +87,11 @@ data class PdfTextPage(
      */
     fun rectsFor(range: IntRange): List<PdfRectF> {
         if (chars.isEmpty() || range.isEmpty()) return emptyList()
-        val selected = chars.filter { it.index in range }
+        // chars[i].index == i (class invariant): slice, never scan
+        // the whole page on every drag frame.
+        val from = range.first.coerceIn(0, chars.lastIndex)
+        val to = range.last.coerceIn(from, chars.lastIndex)
+        val selected = chars.subList(from, to + 1)
         if (selected.isEmpty()) return emptyList()
         val result = mutableListOf<PdfRectF>()
         var segment: PdfRectF? = null
@@ -113,9 +126,8 @@ data class PdfTextPage(
         // at the origin) must never win "nearest": they used to pull
         // the anchor to the first character, so a small drag selected
         // everything above it.
-        val placed = chars.filter { it.bounds.width > 0f && it.bounds.height > 0f }
-        if (placed.isEmpty()) return null
-        val lines = placed.groupBy { it.line }
+        val lines = placedLines
+        if (lines.isEmpty()) return null
         // Nearest line first (by y for horizontal text, by x for the
         // vertical columns of a quarter-turned page), then the
         // nearest glyph on that line along the reading axis.

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
@@ -195,6 +196,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import com.drdisagree.teledrive.desktop.resources.Res as DesktopRes
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 
 private data class FindHit(val page: Int, val range: IntRange)
@@ -214,6 +216,39 @@ private val INVERT_FILTER = ColorFilter.colorMatrix(
         )
     )
 )
+
+/**
+ * Re-clicking Highlight/Underline on the same selection cancels it
+ * (two-way doors, 2.1.2 verdict): same page, same kind, rects equal
+ * within a point. Returns the matching index or -1.
+ */
+internal object PdfAnnotationToggle {
+    fun matchIndex(
+        existing: List<PdfAnnotationRecord>,
+        candidate: PdfAnnotationRecord
+    ): Int = existing.indexOfFirst { other ->
+        other.pageIndex == candidate.pageIndex &&
+            other.underline == candidate.underline &&
+            other.rects.size == candidate.rects.size &&
+            other.rects.zip(candidate.rects).all { (a, b) ->
+                kotlin.math.abs(a.left - b.left) <= 1f &&
+                    kotlin.math.abs(a.top - b.top) <= 1f &&
+                    kotlin.math.abs(a.right - b.right) <= 1f &&
+                    kotlin.math.abs(a.bottom - b.bottom) <= 1f
+            }
+    }
+}
+
+/** Bounded LIFO undo stack for PDF changes (annotations, favorites, view toggles). */
+internal class PdfUndoStack<T>(private val cap: Int = 50) {
+    private val entries = ArrayDeque<T>()
+    val canUndo: Boolean get() = entries.isNotEmpty()
+    fun push(entry: T) {
+        entries.addLast(entry)
+        while (entries.size > cap) entries.removeFirst()
+    }
+    fun pop(): T? = if (entries.isEmpty()) null else entries.removeLast()
+}
 
 /**
  * The in-app PDF viewer (Phase 7 Slice B) over the Slice A PDFium engine.
@@ -301,7 +336,7 @@ private fun PdfViewerContent(
     var fitMode by remember(file.id) {
         mutableStateOf(
             runCatching { PdfFitMode.valueOf(initialState.fitMode) }
-                .getOrDefault(PdfFitMode.WIDTH)
+                .getOrDefault(PdfFitMode.ACTUAL)
         )
     }
     var rotationQuarter by remember(file.id) {
@@ -320,6 +355,19 @@ private fun PdfViewerContent(
     var favorites by remember(file.id) { mutableStateOf(initialState.favorites) }
     var annotations by remember(file.id) { mutableStateOf(initialState.annotations) }
     var annotationVersion by remember(file.id) { mutableIntStateOf(0) }
+    // Undo for every change made in the viewer (2.1.2 verdict:
+    // "any changes that I make in this app should have an undo").
+    val undoStack = remember(file.id) { PdfUndoStack<() -> Unit>() }
+    var undoAvailable by remember(file.id) { mutableStateOf(false) }
+    fun pushUndo(action: () -> Unit) {
+        undoStack.push(action)
+        undoAvailable = true
+    }
+    fun performUndo() {
+        val action = undoStack.pop() ?: return
+        undoAvailable = undoStack.canUndo
+        action()
+    }
 
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var panX by remember(file.id) { mutableFloatStateOf(0f) }
@@ -356,7 +404,7 @@ private fun PdfViewerContent(
     val findFocusRequester = remember { FocusRequester() }
 
     val pageCount = document?.pageCount ?: 0
-    val documentKey = "${file.id}|v$annotationVersion"
+    val documentKey = "${file.id}|v$annotationVersion|annot=$showAnnotations"
     val spreads = remember(pageCount, spreadMode) {
         PdfViewerMath.spreads(pageCount, spreadMode)
     }
@@ -623,7 +671,8 @@ private fun PdfViewerContent(
         applyZoom(scaleForPage(currentPage) * factor, cursor)
 
     fun resetZoomToFit() {
-        fitMode = PdfFitMode.PAGE
+        // Ctrl+0 = actual size, the default framing (2.1.2 verdict).
+        fitMode = PdfFitMode.ACTUAL
         zoom = 1f
     }
 
@@ -684,6 +733,10 @@ private fun PdfViewerContent(
         findHits = emptyList()
         currentHit = -1
         findSearched = false
+        // Focus returns to the page so W/E and the other viewer keys
+        // work again immediately (the reverse confusion in the
+        // 2.1.2 verdict: outside the box switching did nothing).
+        runCatching { focusRequester.requestFocus() }
     }
 
     // ---- selection actions ----
@@ -707,12 +760,54 @@ private fun PdfViewerContent(
             colorArgb = if (underline) UNDERLINE_COLOR else HIGHLIGHT_COLOR
         )
         val doc = document ?: return
+        // Two-way door: the same button on the same selection
+        // cancels the annotation instead of stacking a second one.
+        val existingIndex = PdfAnnotationToggle.matchIndex(
+            annotations.map { it.toModel() }, record
+        )
+        if (existingIndex >= 0) {
+            val existing = annotations[existingIndex]
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    doc.removeAnnotation(existing.toModel())
+                }
+                if (ok) {
+                    annotations = annotations - existing
+                    annotationVersion++
+                    selectionRange = null
+                    pushUndo {
+                        scope.launch {
+                            val restored = withContext(Dispatchers.IO) {
+                                doc.addAnnotation(existing.toModel())
+                            }
+                            if (restored) {
+                                annotations = annotations + existing
+                                annotationVersion++
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
         scope.launch {
             val ok = withContext(Dispatchers.IO) { doc.addAnnotation(record) }
             if (ok) {
-                annotations = annotations + SerializablePdfAnnotation.fromModel(record)
+                val saved = SerializablePdfAnnotation.fromModel(record)
+                annotations = annotations + saved
                 annotationVersion++
                 selectionRange = null
+                pushUndo {
+                    scope.launch {
+                        val removed = withContext(Dispatchers.IO) {
+                            doc.removeAnnotation(record)
+                        }
+                        if (removed) {
+                            annotations = annotations - saved
+                            annotationVersion++
+                        }
+                    }
+                }
             }
         }
     }
@@ -832,6 +927,10 @@ private fun PdfViewerContent(
                     return@onPreviewKeyEvent true
                 }
                 if (findFieldFocused || pageFieldFocused) return@onPreviewKeyEvent false
+                if (event.isCtrlPressed && event.key == Key.Z) {
+                    performUndo()
+                    return@onPreviewKeyEvent true
+                }
                 if (event.isCtrlPressed && event.key == Key.A) {
                     ensureTextPage(currentPage)
                     val textPage = currentTextPage(currentPage)
@@ -1012,6 +1111,7 @@ private fun PdfViewerContent(
                     modifier = Modifier
                         .width(64.dp)
                         .onFocusChanged { pageFieldFocused = it.isFocused }
+                        .reportTextInputFocus()
                         .onPreviewKeyEvent { event ->
                             if (event.type == KeyEventType.KeyDown &&
                                 (event.key == Key.Enter || event.key == Key.NumPadEnter)
@@ -1114,7 +1214,18 @@ private fun PdfViewerContent(
                 Box {
                     var fitMenuOpen by remember { mutableStateOf(false) }
                     TextButton(onClick = { fitMenuOpen = true }) {
-                        Text(stringResource(DesktopRes.string.pdf_fit))
+                        Text(
+                            stringResource(
+                                when (fitMode) {
+                                    PdfFitMode.PAGE -> DesktopRes.string.pdf_fit_page
+                                    PdfFitMode.WIDTH, PdfFitMode.CONTENT ->
+                                        DesktopRes.string.pdf_fit_width
+                                    PdfFitMode.HEIGHT -> DesktopRes.string.pdf_fit_height
+                                    PdfFitMode.ACTUAL -> DesktopRes.string.pdf_fit_actual
+                                    PdfFitMode.CUSTOM -> DesktopRes.string.pdf_fit_custom
+                                }
+                            )
+                        )
                         Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
                     }
                     DropdownMenu(
@@ -1182,7 +1293,11 @@ private fun PdfViewerContent(
                 }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.image_rotate_left),
-                    onClick = { rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = false) }) {
+                    onClick = {
+                        val before = rotationQuarter
+                        rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = false)
+                        pushUndo { rotationQuarter = before }
+                    }) {
                     Icon(
                         Icons.Filled.RotateLeft,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_left)
@@ -1190,7 +1305,11 @@ private fun PdfViewerContent(
                 }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.image_rotate_right),
-                    onClick = { rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = true) }) {
+                    onClick = {
+                        val before = rotationQuarter
+                        rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = true)
+                        pushUndo { rotationQuarter = before }
+                    }) {
                     Icon(
                         Icons.Filled.RotateRight,
                         contentDescription = stringResource(DesktopRes.string.image_rotate_right)
@@ -1198,7 +1317,10 @@ private fun PdfViewerContent(
                 }
                 TooltipIconButton(
                     tooltip = stringResource(DesktopRes.string.pdf_invert_colours),
-                    onClick = { invertColours = !invertColours }) {
+                    onClick = {
+                        invertColours = !invertColours
+                        pushUndo { invertColours = !invertColours }
+                    }) {
                     Icon(
                         Icons.Filled.InvertColors,
                         contentDescription = stringResource(DesktopRes.string.pdf_invert_colours),
@@ -1214,6 +1336,11 @@ private fun PdfViewerContent(
                     onClick = { showAnnotations = !showAnnotations }) {
                     Icon(
                         if (showAnnotations) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        tint = if (showAnnotations) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
                         contentDescription = stringResource(
                             if (showAnnotations) {
                                 DesktopRes.string.pdf_hide_annotations
@@ -1221,6 +1348,16 @@ private fun PdfViewerContent(
                                 DesktopRes.string.pdf_show_annotations
                             }
                         )
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = "Undo (Ctrl+Z)",
+                    onClick = { performUndo() },
+                    enabled = undoAvailable
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "Undo"
                     )
                 }
                 TooltipIconButton(
@@ -1268,6 +1405,7 @@ private fun PdfViewerContent(
                             .width(280.dp)
                             .focusRequester(findFocusRequester)
                             .onFocusChanged { findFieldFocused = it.isFocused }
+                            .reportTextInputFocus()
                             .onPreviewKeyEvent { event ->
                                 if (event.type != KeyEventType.KeyDown) {
                                     false
@@ -1514,26 +1652,10 @@ private fun PdfViewerContent(
                                             showAnnotations = showAnnotations,
                                             invertColours = invertColours,
                                             textPage = currentTextPage(page),
-                                            highlightRects = findHits
-                                                .filter { it.page == page }
-                                                .flatMap { hit ->
-                                                    currentTextPage(page)
-                                                        ?.rectsFor(hit.range)
-                                                        ?: emptyList()
-                                                },
-                                            currentHighlightRects = findHits
-                                                .getOrNull(currentHit)
-                                                ?.takeIf { it.page == page }
-                                                ?.let { hit ->
-                                                    currentTextPage(page)?.rectsFor(hit.range)
-                                                } ?: emptyList(),
-                                            selectionRects = if (selectionPage == page) {
-                                                selectionRange?.let { range ->
-                                                    currentTextPage(page)?.rectsFor(range)
-                                                } ?: emptyList()
-                                            } else {
-                                                emptyList()
-                                            },
+                                            findRanges = findHits.filter { it.page == page }.map { it.range },
+                                            currentFindRange = findHits.getOrNull(currentHit)
+                                                ?.takeIf { it.page == page }?.range,
+                                            selectionRange = if (selectionPage == page) selectionRange else null,
                                             onEnsureTextPage = { ensureTextPage(page) },
                                             onSelectionChange = { range ->
                                                 selectionPage = page
@@ -1611,26 +1733,10 @@ private fun PdfViewerContent(
                                             showAnnotations = showAnnotations,
                                             invertColours = invertColours,
                                             textPage = currentTextPage(page),
-                                            highlightRects = findHits
-                                                .filter { it.page == page }
-                                                .flatMap { hit ->
-                                                    currentTextPage(page)
-                                                        ?.rectsFor(hit.range)
-                                                        ?: emptyList()
-                                                },
-                                            currentHighlightRects = findHits
-                                                .getOrNull(currentHit)
-                                                ?.takeIf { it.page == page }
-                                                ?.let { hit ->
-                                                    currentTextPage(page)?.rectsFor(hit.range)
-                                                } ?: emptyList(),
-                                            selectionRects = if (selectionPage == page) {
-                                                selectionRange?.let { range ->
-                                                    currentTextPage(page)?.rectsFor(range)
-                                                } ?: emptyList()
-                                            } else {
-                                                emptyList()
-                                            },
+                                            findRanges = findHits.filter { it.page == page }.map { it.range },
+                                            currentFindRange = findHits.getOrNull(currentHit)
+                                                ?.takeIf { it.page == page }?.range,
+                                            selectionRange = if (selectionPage == page) selectionRange else null,
                                             onEnsureTextPage = { ensureTextPage(page) },
                                             onSelectionChange = { range ->
                                                 selectionPage = page
@@ -1866,9 +1972,6 @@ private fun PdfViewerContent(
                                                 showAnnotations = showAnnotations,
                                                 invertColours = false,
                                                 textPage = null,
-                                                highlightRects = emptyList(),
-                                                currentHighlightRects = emptyList(),
-                                                selectionRects = emptyList(),
                                                 onEnsureTextPage = {},
                                                 onSelectionChange = {}
                                             )
@@ -1916,6 +2019,9 @@ private fun PdfViewerContent(
                                                     tooltip = stringResource( DesktopRes.string.pdf_remove_favorite ),
                                                     onClick = {
                                                         favorites = favorites - favorite
+                                                        pushUndo {
+                                                            favorites = favorites + favorite
+                                                        }
                                                     }
                                                 ) {
                                                     Icon(
@@ -1944,10 +2050,12 @@ private fun PdfViewerContent(
                                     )
                                     Button(
                                         onClick = {
-                                            favorites = favorites + DocumentFavorite(
+                                            val added = DocumentFavorite(
                                                 page = currentPage,
                                                 label = addFavoriteLabel
                                             )
+                                            favorites = favorites + added
+                                            pushUndo { favorites = favorites - added }
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
@@ -2045,9 +2153,9 @@ private fun PdfPage(
     showAnnotations: Boolean,
     invertColours: Boolean,
     textPage: PdfTextPage?,
-    highlightRects: List<PdfRectF>,
-    currentHighlightRects: List<PdfRectF>,
-    selectionRects: List<PdfRectF>,
+    findRanges: List<IntRange> = emptyList(),
+    currentFindRange: IntRange? = null,
+    selectionRange: IntRange? = null,
     onEnsureTextPage: () -> Unit,
     onSelectionChange: (IntRange?) -> Unit,
     rectSelection: PdfRectF? = null,
@@ -2073,6 +2181,17 @@ private fun PdfPage(
     var menuAt by remember(pageIndex) { mutableStateOf<Offset?>(null) }
     val currentHasSelection by rememberUpdatedState(hasSelection)
     val currentRectSelection by rememberUpdatedState(rectSelection)
+    // Rects derive once per (text layer, range) change, not on every
+    // recomposition of the whole viewer during a drag.
+    val highlightRects = remember(textPage, findRanges) {
+        findRanges.flatMap { textPage?.rectsFor(it) ?: emptyList() }
+    }
+    val currentHighlightRects = remember(textPage, currentFindRange) {
+        currentFindRange?.let { textPage?.rectsFor(it) } ?: emptyList()
+    }
+    val selectionRects = remember(textPage, selectionRange) {
+        selectionRange?.let { textPage?.rectsFor(it) } ?: emptyList()
+    }
 
     Box(
         modifier = modifier
@@ -2432,7 +2551,14 @@ private fun PdfPageTile(
             annotations = showAnnotations
         )
     }
-    var rendered by remember(cacheKey) { mutableStateOf(cache.get(cacheKey)) }
+    // Stale-while-revalidate: the previous bitmap stays on screen
+    // (stretched to the new size by fillMaxSize) while the new zoom
+    // renders. Dropping it to a white placeholder on every zoom
+    // step was the ghosting/double-render and the readout-vs-page
+    // size mismatch in the 2.1.2 verdict.
+    var rendered by remember(pageIndex, tile.x, tile.y) {
+        mutableStateOf(cache.get(cacheKey))
+    }
     var failed by remember(cacheKey) { mutableStateOf(false) }
     var retry by remember(cacheKey) { mutableIntStateOf(0) }
     val wholePage = tile.x == 0 && tile.y == 0 &&
@@ -2446,8 +2572,15 @@ private fun PdfPageTile(
             failed = false
             return@LaunchedEffect
         }
-        rendered = null
         failed = false
+        // Debounce: rapid zoom steps must not queue a full render
+        // per step on the single PDFium thread — only the settled
+        // size renders. The stale bitmap covers the wait.
+        delay(70)
+        cache.get(cacheKey)?.let {
+            rendered = it
+            return@LaunchedEffect
+        }
         val cancelled = AtomicBoolean(false)
         val request = PdfRenderRequest(
             pageIndex = pageIndex,
@@ -2468,11 +2601,12 @@ private fun PdfPageTile(
             if (result != null) {
                 cache.put(cacheKey, result)
                 rendered = result
-            } else if (isActive) {
+            } else if (isActive && rendered == null) {
                 // A cancelled render (zoom/scroll churn) is not a
                 // failure; only a render that ran and produced
                 // nothing shows the retry state — never a silent
-                // white tile (the blank entry-PDF page).
+                // white tile (the blank entry-PDF page). With a
+                // stale bitmap up, a failed re-render keeps it.
                 failed = true
             }
         } finally {

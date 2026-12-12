@@ -426,11 +426,62 @@ class PdfiumDocument private constructor(
                         // sets yet, so there is no index 0 to replace.
                         if (lib.FPDFAnnot_AppendAttachmentPoints(annot, quad) == 0) ok = false
                     }
-                    if (lib.FPDFPage_GenerateContent(page) == 0) ok = false
+                    // No FPDFPage_GenerateContent: that regenerates
+                    // page *content* and can bake the annotation's
+                    // appearance into it, after which Hide
+                    // annotations (render flag off) could not hide
+                    // it (2.1.2 verdict). The annotation stands on
+                    // its own; the flag decides whether it renders.
                     ok
                 } finally {
                     lib.FPDFPage_CloseAnnot(annot)
                 }
+            } finally {
+                lib.FPDF_ClosePage(page)
+            }
+        } ?: false
+
+    /**
+     * Removes the annotation matching [record] (same page, subtype
+     * and rect within a point) — the re-click/undo half of
+     * highlight/underline. False when nothing matched.
+     */
+    fun removeAnnotation(record: PdfAnnotationRecord): Boolean =
+        onNative {
+            if (record.rects.isEmpty()) return@onNative false
+            val page = lib.FPDF_LoadPage(document, record.pageIndex) ?: return@onNative false
+            try {
+                val pageHeight = lib.FPDF_GetPageHeightF(page)
+                val subtype =
+                    if (record.underline) LibPdfium.ANNOT_UNDERLINE else LibPdfium.ANNOT_HIGHLIGHT
+                val wantLeft = record.rects.minOf { it.left }
+                val wantRight = record.rects.maxOf { it.right }
+                val wantTop = pageHeight - record.rects.minOf { it.top }
+                val wantBottom = pageHeight - record.rects.maxOf { it.bottom }
+                var matchIndex = -1
+                val count = lib.FPDFPage_GetAnnotCount(page)
+                for (index in count - 1 downTo 0) {
+                    val annot = lib.FPDFPage_GetAnnot(page, index) ?: continue
+                    try {
+                        if (lib.FPDFAnnot_GetSubtype(annot) != subtype) continue
+                        val rect = FsRectF()
+                        if (lib.FPDFAnnot_GetRect(annot, rect) == 0) continue
+                        val matches =
+                            kotlin.math.abs(rect.left - wantLeft) <= 1.5f &&
+                                kotlin.math.abs(rect.right - wantRight) <= 1.5f &&
+                                kotlin.math.abs(rect.top - wantTop) <= 1.5f &&
+                                kotlin.math.abs(rect.bottom - wantBottom) <= 1.5f
+                        if (matches) {
+                            matchIndex = index
+                            break
+                        }
+                    } finally {
+                        lib.FPDFPage_CloseAnnot(annot)
+                    }
+                }
+                // Remove only after the annot handle is closed:
+                // removal destroys the annotation object.
+                matchIndex >= 0 && lib.FPDFPage_RemoveAnnot(page, matchIndex) != 0
             } finally {
                 lib.FPDF_ClosePage(page)
             }
