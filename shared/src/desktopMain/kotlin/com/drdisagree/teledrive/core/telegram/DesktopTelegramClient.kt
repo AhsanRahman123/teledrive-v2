@@ -960,8 +960,14 @@ class DesktopTelegramClient(
         }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
     override fun downloadDocument(remoteFileId: String): Flow<TelegramDownloadEvent> =
+        downloadDocumentWithPriority(remoteFileId, DOWNLOAD_PRIORITY)
+
+    @OptIn(DelicateCoroutinesApi::class)
+    override fun downloadDocumentWithPriority(
+        remoteFileId: String,
+        priority: Int
+    ): Flow<TelegramDownloadEvent> =
         callbackFlow<TelegramDownloadEvent> {
             val subscribed = CompletableDeferred<Unit>()
             val downloadedFileId = CompletableDeferred<Int>()
@@ -1005,7 +1011,7 @@ class DesktopTelegramClient(
                     send<TdApi.Ok>(TdApi.DeleteFile(fileId))
                 }
                 val started: TdApi.File =
-                    send(TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false))
+                    send(TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0, 0, false))
                 started.readyPath()?.let { path ->
                     trySend(TelegramDownloadEvent.Completed(path, started.size))
                     close()
@@ -1021,7 +1027,7 @@ class DesktopTelegramClient(
                     if (current.local?.isDownloadingActive != true) {
                         runCatching {
                             send<TdApi.File>(
-                                TdApi.DownloadFile(fileId, DOWNLOAD_PRIORITY, 0, 0, false)
+                                TdApi.DownloadFile(fileId, priority.coerceIn(1, 32), 0, 0, false)
                             )
                         }
                     }

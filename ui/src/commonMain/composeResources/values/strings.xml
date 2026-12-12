@@ -153,6 +153,7 @@
     <string name="common_deselect_all">Deselect all</string>
     <string name="common_dismiss">Dismiss</string>
     <string name="common_download">Download</string>
+    <string name="common_download_again">Download again</string>
     <string name="common_drive_root">Drive root</string>
     <string name="common_unknown_folder">Unknown folder</string>
     <string name="common_location">Location: %1$s</string>

@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.collection
 
+import com.drdisagree.teledrive.presentation.components.zoomedIn
+import com.drdisagree.teledrive.presentation.components.zoomedOut
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -68,7 +70,9 @@ class CollectionViewModel(
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
     private val settingsRepository: SettingsRepository,
-    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository
+    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository,
+    private val storagePaths: com.drdisagree.teledrive.core.files.AppStoragePaths,
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
@@ -154,6 +158,43 @@ class CollectionViewModel(
                             prefs.folderViewMemory,
                             memoryKey,
                             current.copy(viewMode = mode)
+                        )
+                )
+            }
+        }
+    }
+
+    /** Ctrl+scroll layout zoom, like Gallery/Files (wholeness). */
+    fun zoomIn() = applyZoom(
+        com.drdisagree.teledrive.presentation.components.GridZoomLevel::zoomedIn
+    )
+
+    fun zoomOut() = applyZoom(
+        com.drdisagree.teledrive.presentation.components.GridZoomLevel::zoomedOut
+    )
+
+    private fun applyZoom(
+        transform: (com.drdisagree.teledrive.presentation.components.GridZoomLevel) ->
+            com.drdisagree.teledrive.presentation.components.GridZoomLevel
+    ) {
+        viewModelScope.launch {
+            settingsRepository.update { prefs ->
+                val current = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                    .resolveKey(prefs.folderViewMemory, memoryKey, prefs)
+                val next = transform(
+                    com.drdisagree.teledrive.presentation.components.GridZoomLevel(
+                        current.viewMode, current.gridSize
+                    )
+                )
+                prefs.copy(
+                    folderViewMemory = com.drdisagree.teledrive.domain.model.FolderViewMemory
+                        .withEntryKey(
+                            prefs.folderViewMemory,
+                            memoryKey,
+                            current.copy(
+                                viewMode = next.viewMode,
+                                gridSize = next.gridSize
+                            )
                         )
                 )
             }
@@ -427,6 +468,28 @@ class CollectionViewModel(
                 _messages.tryEmit(
                     UiText.Resource(Res.string.files_queued_for_download, queued)
                 )
+            }
+        }
+    }
+
+
+    /** Compress to zip, same shared path as Files (wholeness). */
+    fun compressSelectedToZip() {
+        val ids = _selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val target = com.drdisagree.teledrive.presentation.common
+                .compressFilesToZip(
+                    ids = ids,
+                    fileRepository = fileRepository,
+                    transferRepository = transferRepository,
+                    cacheDir = storagePaths.cacheDir,
+                    emit = { _messages.tryEmit(it) }
+                )
+            if (target != null) {
+                dropImporter.import(listOf(target.absolutePath))
+                    ?.let { _messages.tryEmit(it) }
             }
         }
     }

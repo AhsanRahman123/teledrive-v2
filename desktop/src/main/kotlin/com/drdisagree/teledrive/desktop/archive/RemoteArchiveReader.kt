@@ -141,22 +141,13 @@ class RemoteArchiveReader private constructor(
                 )
             }
             if (format == ArchiveFormat.ZIP) {
-                // RemoteZipReader counts through its own reads; wrap
-                // the source so the progress words stay true here too.
-                var fetched = 0L
-                val counting = object : MediaByteSource {
-                    override suspend fun size(): Long = source.size()
-                    override suspend fun read(position: Long, count: Int): ByteArray {
-                        val chunk = source.read(position, count)
-                        if (chunk.isNotEmpty()) {
-                            fetched += chunk.size
-                            onBytesFetched(fetched)
-                        }
-                        return chunk
-                    }
-                    override fun close() = source.close()
-                }
-                val zip = RemoteZipReader(counting)
+                // Chunk-cached source: index ping-pong and entry
+                // switching re-read ranges already pulled, and the
+                // fetched counter reports unique wire bytes, so it
+                // can never run past the archive's own size.
+                val zip = RemoteZipReader(
+                    CachedMediaByteSource(source, onBytesFetched)
+                )
                 // On failure the source stays open: the caller may
                 // sniff and retry with the real format.
                 val entries = runBlocking { zip.list() }

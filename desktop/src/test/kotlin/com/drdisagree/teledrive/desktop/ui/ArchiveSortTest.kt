@@ -53,4 +53,14 @@ class ArchiveSortTest {
             sortArchiveEntries(entries, ArchiveSort.TYPE, true).map { it.path }
         )
     }
+
+    @Test
+    fun `name sort is natural for numbered pages`() {
+        val pages = listOf("10.png", "2.png", "1.png", "11.png")
+            .map { entry(it, 1, null) }
+        assertEquals(
+            listOf("1.png", "2.png", "10.png", "11.png"),
+            sortArchiveEntries(pages, ArchiveSort.NAME, true).map { it.path }
+        )
+    }
 }

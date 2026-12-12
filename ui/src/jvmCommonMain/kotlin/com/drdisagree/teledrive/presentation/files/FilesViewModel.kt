@@ -729,103 +729,15 @@ class FilesViewModel(
         if (ids.isEmpty()) return
         clearSelection()
         importScope.launch {
-            var files = fileRepository.getFiles(ids)
-            fun ready(list: List<DriveFile>) =
-                list.filter { it.localPath != null && File(it.localPath!!).isFile }
-            var local = ready(files)
-            val missing = files - local.toSet()
-            if (missing.isNotEmpty()) {
-                _messages.tryEmit(
-                    UiText.Resource(Res.string.files_compress_fetching, missing.size)
+            val target = com.drdisagree.teledrive.presentation.common
+                .compressFilesToZip(
+                    ids = ids,
+                    fileRepository = fileRepository,
+                    transferRepository = transferRepository,
+                    cacheDir = storagePaths.cacheDir,
+                    emit = { _messages.tryEmit(it) }
                 )
-                var queued = 0
-                for (file in missing) {
-                    if (transferRepository.enqueueDownload(file.id, priority = 10)
-                        is AppResult.Success
-                    ) queued++
-                }
-                // Wait for the fetches, announcing each file that
-                // lands. A fetch that ends without a local copy
-                // (failed/cancelled) stops the wait for that file —
-                // one bad file never wedges the compress.
-                var announced = local.size
-                val deadline = System.currentTimeMillis() + COMPRESS_FETCH_TIMEOUT_MS
-                while (System.currentTimeMillis() < deadline) {
-                    files = fileRepository.getFiles(ids)
-                    local = ready(files)
-                    if (local.size > announced) {
-                        announced = local.size
-                        _messages.tryEmit(
-                            UiText.Resource(
-                                Res.string.files_compress_fetch_progress,
-                                local.size, files.size
-                            )
-                        )
-                    }
-                    if (local.size == files.size) break
-                    val stillFetching = (files - local.toSet()).any { file ->
-                        transferRepository.observeActiveForFile(file.id).first() != null
-                    }
-                    if (!stillFetching) break
-                    delay(1_000)
-                }
-                files = fileRepository.getFiles(ids)
-                local = ready(files)
-            }
-            val leftOut = files - local.toSet()
-            if (local.isEmpty()) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_compress_failed))
-                if (leftOut.isNotEmpty()) {
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_compress_left_out,
-                            leftOut.size,
-                            leftOut.joinToString(", ") { it.name }
-                        )
-                    )
-                }
-                return@launch
-            }
-            if (leftOut.isNotEmpty()) {
-                _messages.tryEmit(
-                    UiText.Resource(
-                        Res.string.files_compress_left_out,
-                        leftOut.size,
-                        leftOut.joinToString(", ") { it.name }
-                    )
-                )
-            }
-            _messages.tryEmit(
-                UiText.Resource(Res.string.files_compress_working, local.size)
-            )
-            val archiveName = if (local.size == 1) {
-                "${local.first().name.substringBeforeLast('.', local.first().name)}.zip"
-            } else {
-                "Archive.zip"
-            }
-            val target = File(storagePaths.cacheDir, "compress-${System.currentTimeMillis()}")
-                .apply { mkdirs() }
-                .resolve(archiveName)
-            val failures = withContext(Dispatchers.IO) {
-                ZipCompressor.zip(local.map { File(it.localPath!!) to it.name }, target)
-            }
-            if (failures.isNotEmpty()) {
-                _messages.tryEmit(
-                    UiText.Resource(
-                        Res.string.files_compress_left_out,
-                        failures.size,
-                        failures.joinToString(", ")
-                    )
-                )
-            }
-            if (target.isFile && target.length() > 0) {
-                _messages.tryEmit(
-                    UiText.Resource(Res.string.files_compress_done, archiveName)
-                )
-                importAndUpload(listOf(target.absolutePath))
-            } else {
-                _messages.tryEmit(UiText.Resource(Res.string.files_compress_failed))
-            }
+            if (target != null) importAndUpload(listOf(target.absolutePath))
         }
     }
 

@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
+import com.drdisagree.teledrive.desktop.archive.ArchiveIndexCache
+import com.drdisagree.teledrive.desktop.archive.ArchiveIndexDiskCache
 import com.drdisagree.teledrive.desktop.archive.ArchiveEntryFailure
 import com.drdisagree.teledrive.desktop.archive.ArchiveEntryInfo
 import com.drdisagree.teledrive.desktop.archive.ArchiveExtractionQueue
@@ -24,6 +26,8 @@ import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -72,18 +76,56 @@ internal fun sortArchiveEntries(
     sort: ArchiveSort,
     ascending: Boolean
 ): List<ArchiveEntryInfo> {
+    val byName = Comparator<ArchiveEntryInfo> { a, b ->
+        naturalCompare(a.path, b.path)
+    }
     val comparator = when (sort) {
-        ArchiveSort.NAME -> compareBy<ArchiveEntryInfo> { it.path.lowercase() }
+        ArchiveSort.NAME -> byName
         ArchiveSort.SIZE -> compareBy<ArchiveEntryInfo> { it.sizeBytes }
-            .thenBy { it.path.lowercase() }
+            .then(byName)
         ArchiveSort.DATE -> compareBy<ArchiveEntryInfo> { it.modifiedAtMillis ?: Long.MIN_VALUE }
-            .thenBy { it.path.lowercase() }
+            .then(byName)
         ArchiveSort.TYPE -> compareBy<ArchiveEntryInfo> {
             it.path.substringAfterLast('.', "").lowercase()
-        }.thenBy { it.path.lowercase() }
+        }.then(byName)
     }
     val sorted = entries.sortedWith(comparator)
     return if (ascending) sorted else sorted.reversed()
+}
+
+/**
+ * Natural name order: digit runs compare as numbers, so pages read
+ * 1, 2, ... 10, 11 instead of 1, 10, 11, 2 (archives verdict).
+ * Case-insensitive for letters.
+ */
+internal fun naturalCompare(a: String, b: String): Int {
+    var i = 0
+    var j = 0
+    while (i < a.length && j < b.length) {
+        val ca = a[i]
+        val cb = b[j]
+        if (ca.isDigit() && cb.isDigit()) {
+            var endA = i
+            while (endA < a.length && a[endA].isDigit()) endA++
+            var endB = j
+            while (endB < b.length && b[endB].isDigit()) endB++
+            val numA = a.substring(i, endA).trimStart('0')
+            val numB = b.substring(j, endB).trimStart('0')
+            if (numA.length != numB.length) {
+                return numA.length - numB.length
+            }
+            val byDigits = numA.compareTo(numB)
+            if (byDigits != 0) return byDigits
+            i = endA
+            j = endB
+        } else {
+            val byChar = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+            if (byChar != 0) return byChar
+            i++
+            j++
+        }
+    }
+    return (a.length - i) - (b.length - j)
 }
 
 /** Packed vs unpacked totals for the header summary (parity 187). */
@@ -173,7 +215,14 @@ class ArchiveBrowserState(
     private val remoteSourceFactory: (() -> MediaByteSource)? = null,
     /** Format of a remote archive; ZIP lists ranged, others stream. */
     private val remoteFormat: ArchiveFormat? = null,
-    private val remoteSizeBytes: Long = 0L
+    private val remoteSizeBytes: Long = 0L,
+    /**
+     * Identity for the parked-reader cache (file id + size): leaving
+     * and re-opening the same archive reuses the opened reader and
+     * its index instead of re-fetching the listing. Null disables
+     * parking. Password-opened archives are never parked.
+     */
+    private val cacheKey: String? = null
 ) {
     val isRemote: Boolean get() = remoteSourceFactory != null
     var loadState by mutableStateOf<ArchiveLoadState>(ArchiveLoadState.Loading)
@@ -258,6 +307,35 @@ class ArchiveBrowserState(
     private var started = false
 
     /**
+     * The in-flight listing fetch and its byte source. Leaving the
+     * archive cancels both — a cancelled opening must stop using
+     * data at once, not keep fetching in the background and starve
+     * the next page (archives verdict problem 3).
+     */
+    private var loadJob: Job? = null
+    private var activeRemoteSource: MediaByteSource? = null
+    private var maxFetchedBytes: Long = 0L
+
+    /** True while the listing on screen came from the disk index
+     *  cache and the reader is still opening behind it. */
+    var listingFromCache by mutableStateOf(false)
+        private set
+
+    /**
+     * Ctrl+scroll layout zoom inside the archive (grid/list/details
+     * all scale), remembered across opens like sort is.
+     */
+    var layoutZoom by mutableStateOf(
+        sortPrefs.getFloat("archive_layout_zoom", 1f).coerceIn(0.6f, 2.5f)
+    )
+        private set
+
+    fun zoomLayout(factor: Float) {
+        layoutZoom = (layoutZoom * factor).coerceIn(0.6f, 2.5f)
+        sortPrefs.putFloat("archive_layout_zoom", layoutZoom)
+    }
+
+    /**
      * Archive readers are not thread-safe (one operation at a time):
      * entry opens, remote extraction and thumbnail generation all
      * serialise here instead of corrupting each other.
@@ -297,13 +375,31 @@ class ArchiveBrowserState(
     }
 
     private fun load(after: (() -> Unit)? = null) {
-        loadState = ArchiveLoadState.Loading
         if (isRemote) {
             loadRemote(after)
             return
         }
+        if (password == null && cacheKey != null) {
+            parkedLocalReaders.take(cacheKey)?.let { parked ->
+                reader = parked
+                loadState = ArchiveLoadState.Ready(parked.format, parked.entries)
+                after?.invoke()
+                return
+            }
+        }
+        if (password == null) {
+            ArchiveIndexDiskCache.read(
+                tempRoot, File(archivePath).length()
+            )?.let { cached ->
+                listingFromCache = true
+                loadState = ArchiveLoadState.Ready(cached.format, cached.entries)
+            }
+        }
+        if (loadState !is ArchiveLoadState.Ready) {
+            loadState = ArchiveLoadState.Loading
+        }
         val pw = password
-        scope.launch {
+        loadJob = scope.launch {
             val opened = withContext(Dispatchers.IO) {
                 runCatching {
                     val previous = reader
@@ -315,23 +411,37 @@ class ArchiveBrowserState(
             opened.fold(
                 onSuccess = { newReader ->
                     reader = newReader
+                    listingFromCache = false
                     loadState = ArchiveLoadState.Ready(newReader.format, newReader.entries)
+                    if (pw == null) {
+                        scope.launch(Dispatchers.IO) {
+                            ArchiveIndexDiskCache.write(
+                                tempRoot, newReader.format,
+                                File(archivePath).length(), newReader.entries
+                            )
+                        }
+                    }
                     after?.invoke()
                 },
                 onFailure = { failure ->
-                    loadState = when (failure) {
-                        is PasswordRequiredException -> ArchiveLoadState.NeedsPassword(false)
-                        is WrongPasswordException -> ArchiveLoadState.NeedsPassword(true)
-                        is UnsupportedArchiveException ->
-                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
+                    if (loadState is ArchiveLoadState.Ready) {
+                        openError = failure.message
+                            ?: "This archive could not be opened"
+                    } else {
+                        loadState = when (failure) {
+                            is PasswordRequiredException -> ArchiveLoadState.NeedsPassword(false)
+                            is WrongPasswordException -> ArchiveLoadState.NeedsPassword(true)
+                            is UnsupportedArchiveException ->
+                                ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
 
-                        is CorruptArchiveException ->
-                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = false)
+                            is CorruptArchiveException ->
+                                ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = false)
 
-                        else -> ArchiveLoadState.Failed(
-                            failure.message ?: "This archive could not be opened",
-                            unsupported = false
-                        )
+                            else -> ArchiveLoadState.Failed(
+                                failure.message ?: "This archive could not be opened",
+                                unsupported = false
+                            )
+                        }
                     }
                 }
             )
@@ -342,26 +452,58 @@ class ArchiveBrowserState(
         val factory = remoteSourceFactory ?: return
         val format = remoteFormat ?: ArchiveFormat.ZIP
         val pw = password
+        if (pw == null && cacheKey != null) {
+            parkedRemoteReaders.take(cacheKey)?.let { parked ->
+                remoteReader = parked
+                loadState = ArchiveLoadState.Ready(parked.format, parked.entries)
+                after?.invoke()
+                return
+            }
+        }
+        // Permanent index cache: a listing fetched once shows
+        // instantly on every later open/back/Esc; the reader still
+        // opens behind it for entry bytes, and only clearing the
+        // app cache in Settings retires the cached index.
+        if (pw == null) {
+            ArchiveIndexDiskCache.read(tempRoot, remoteSizeBytes)?.let { cached ->
+                listingFromCache = true
+                loadState = ArchiveLoadState.Ready(cached.format, cached.entries)
+            }
+        }
         // Every format lists over ranged reads now (2.1.1): ZIP from
         // its central directory, 7z/RAR/TAR from their headers through
         // a seekable ranged stream, compressed tar by one honest scan.
         // The whole archive is never downloaded just to look inside.
-        loadState = ArchiveLoadState.Fetching(0L, remoteSizeBytes, remoteListingStage(format))
-        scope.launch {
+        if (loadState !is ArchiveLoadState.Ready) {
+            maxFetchedBytes = 0L
+            loadState = ArchiveLoadState.Fetching(0L, remoteSizeBytes, remoteListingStage(format))
+        }
+        loadJob = scope.launch {
             val opened = withContext(Dispatchers.IO) {
                 runCatching {
                     val previous = remoteReader
                     remoteReader = null
                     runCatching { previous?.close() }
+                    val source = factory()
+                    activeRemoteSource = source
                     RemoteArchiveReader.open(
-                        source = factory(),
+                        source = source,
                         format = format,
                         password = pw,
                         guard = ArchiveGuard.withDefaultDeadline(),
                         onBytesFetched = { fetched ->
-                            loadState = ArchiveLoadState.Fetching(
-                                fetched, remoteSizeBytes, remoteListingStage(format)
-                            )
+                            // Monotonic, always: a restart or a
+                            // sniff-retry inside one opening must
+                            // never show the counter dropping.
+                            if (fetched > maxFetchedBytes) {
+                                maxFetchedBytes = fetched
+                            }
+                            if (loadState !is ArchiveLoadState.Ready) {
+                                loadState = ArchiveLoadState.Fetching(
+                                    maxFetchedBytes, remoteSizeBytes,
+                                    remoteListingStage(format)
+                                )
+                            }
                         }
                     )
                 }
@@ -369,21 +511,43 @@ class ArchiveBrowserState(
             opened.fold(
                 onSuccess = { newReader ->
                     remoteReader = newReader
+                    activeRemoteSource = null
+                    listingFromCache = false
                     loadState = ArchiveLoadState.Ready(newReader.format, newReader.entries)
+                    if (pw == null) {
+                        scope.launch(Dispatchers.IO) {
+                            ArchiveIndexDiskCache.write(
+                                tempRoot, newReader.format,
+                                remoteSizeBytes, newReader.entries
+                            )
+                        }
+                    }
                     after?.invoke()
                 },
                 onFailure = { failure ->
-                    loadState = when (failure) {
-                        is PasswordRequiredException -> ArchiveLoadState.NeedsPassword(false)
-                        is WrongPasswordException -> ArchiveLoadState.NeedsPassword(true)
-                        is UnsupportedArchiveException ->
-                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
-                        is CorruptArchiveException ->
-                            ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = false)
-                        else -> ArchiveLoadState.Failed(
-                            failure.message ?: "This archive could not be opened online",
-                            unsupported = false
-                        )
+                    activeRemoteSource = null
+                    if (loadState is ArchiveLoadState.Ready &&
+                        failure !is PasswordRequiredException &&
+                        failure !is WrongPasswordException
+                    ) {
+                        // Cached listing stays up; entry opens will
+                        // name the failure instead of the whole
+                        // archive vanishing.
+                        openError = failure.message
+                            ?: "This archive could not be opened online"
+                    } else {
+                        loadState = when (failure) {
+                            is PasswordRequiredException -> ArchiveLoadState.NeedsPassword(false)
+                            is WrongPasswordException -> ArchiveLoadState.NeedsPassword(true)
+                            is UnsupportedArchiveException ->
+                                ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = true)
+                            is CorruptArchiveException ->
+                                ArchiveLoadState.Failed(failure.message.orEmpty(), unsupported = false)
+                            else -> ArchiveLoadState.Failed(
+                                failure.message ?: "This archive could not be opened online",
+                                unsupported = false
+                            )
+                        }
                     }
                 }
             )
@@ -631,12 +795,42 @@ class ArchiveBrowserState(
             passwordPromptVisible = true
             return
         }
-        val activeReader = reader
-        val activeRemote = remoteReader
-        if (activeReader == null && activeRemote == null) return
+        // The reader may still be opening behind a cached listing;
+        // the open below waits for it instead of doing nothing.
+        // Entry cache: a size-verified copy already extracted (this
+        // session or an earlier one — the temp root is keyed by the
+        // archive) opens instantly instead of re-fetching its ranges
+        // on every switch back to it.
+        val cachedDest = File(tempRoot, entry.path)
+        if (entry.sizeBytes > 0L && cachedDest.isFile &&
+            cachedDest.length() == entry.sizeBytes &&
+            cachedDest.canonicalFile.path.startsWith(
+                tempRoot.canonicalFile.path + File.separator
+            )
+        ) {
+            openedEntryPath = entry.path
+            onReady(cachedDest)
+            return
+        }
         openingEntry = entry.path
         openError = null
         scope.launch {
+            // Wait for the reader behind a cached listing (bounded:
+            // a reader that never arrives names the failure).
+            var waitedMs = 0L
+            while (reader == null && remoteReader == null &&
+                loadJob?.isActive == true && waitedMs < 120_000L
+            ) {
+                delay(100)
+                waitedMs += 100
+            }
+            val activeReader = reader
+            val activeRemote = remoteReader
+            if (activeReader == null && activeRemote == null) {
+                openingEntry = null
+                openError = "This archive is still opening — try the entry again"
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     readerMutex.withLock {
@@ -718,7 +912,9 @@ class ArchiveBrowserState(
 
     /** Index of the open entry among its siblings, or -1. */
     fun openedSiblingIndex(): Int =
-        openedSiblings.indexOfFirst { it.path == openedEntryPath }
+        openedSiblings.indexOfFirst {
+            it.path == (openingEntry ?: openedEntryPath)
+        }
 
     /**
      * The sibling [delta] steps from the open entry (clamped, no
@@ -743,8 +939,32 @@ class ArchiveBrowserState(
      * Null while loading or when the entry is not a decodable image
      * of a sane size — the cell keeps its icon then, never a grey lie.
      */
+    /**
+     * Generate thumbnails for every image entry that lacks one —
+     * the option inside archives he asked for. Work queues through
+     * the same per-entry path browsing uses; an entry open always
+     * outranks it (see [thumbnailFor]).
+     */
+    fun generateThumbnails() {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return
+        ready.entries.filter { isArchiveImageEntry(it) }
+            .forEach { thumbnailFor(it) }
+    }
+
+    /** Image entries still without a thumbnail, for the button label. */
+    fun missingThumbnailCount(): Int {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return 0
+        return ready.entries.count {
+            isArchiveImageEntry(it) && thumbnailCache[it.path] == null
+        }
+    }
+
     fun thumbnailFor(entry: ArchiveEntryInfo): ImageBitmap? {
         if (!isArchiveImageEntry(entry)) return null
+        // An entry the user just opened outranks thumbnail work:
+        // both serialise on the reader, and thumbnails queued ahead
+        // of the open were the laggy/unreliable switching.
+        if (openingEntry != null) return null
         if (thumbnailCache.containsKey(entry.path)) return thumbnailCache[entry.path]
         if (!thumbnailsInFlight.add(entry.path)) return null
         scope.launch {
@@ -813,10 +1033,31 @@ class ArchiveBrowserState(
     }
 
     fun dispose() {
+        // Leaving stops the fetch: cancel the listing job and close
+        // its byte source so no data keeps flowing in the
+        // background. A parked (fully opened) reader is untouched.
+        val wasLoading = loadJob?.isActive == true &&
+            loadState !is ArchiveLoadState.Ready
+        loadJob?.cancel()
+        loadJob = null
+        if (wasLoading) {
+            runCatching { activeRemoteSource?.close() }
+        }
+        activeRemoteSource = null
         val held = reader
         reader = null
         val heldRemote = remoteReader
         remoteReader = null
+        // Park the opened reader for an instant re-open of the same
+        // archive instead of closing it and re-fetching the index.
+        // Never park a password-opened reader.
+        val parkKey = cacheKey?.takeIf {
+            password == null && loadState is ArchiveLoadState.Ready
+        }
+        if (parkKey != null) {
+            held?.let { parkedLocalReaders.put(parkKey, it) }
+            heldRemote?.let { parkedRemoteReaders.put(parkKey, it) }
+        }
         // Re-entry must reload: a disposed browser that keeps its
         // Ready listing with a closed reader is the stuck-archive
         // trap (Esc out, back in, nothing opens).
@@ -825,10 +1066,19 @@ class ArchiveBrowserState(
             loadState = ArchiveLoadState.Loading
         }
         thumbnailCache.clear()
-        scope.launch(Dispatchers.IO) {
-            runCatching { held?.close() }
-            runCatching { heldRemote?.close() }
+        if (parkKey == null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { held?.close() }
+                runCatching { heldRemote?.close() }
+            }
         }
+    }
+
+    companion object {
+        private val parkedLocalReaders =
+            ArchiveIndexCache<ArchiveReader> { it.close() }
+        private val parkedRemoteReaders =
+            ArchiveIndexCache<RemoteArchiveReader> { it.close() }
     }
 }
 
@@ -871,7 +1121,7 @@ internal fun isArchiveImageEntry(entry: ArchiveEntryInfo): Boolean =
         entry.sizeBytes in 1..MAX_THUMBNAIL_ENTRY_BYTES
 
 private const val MAX_THUMBNAIL_ENTRY_BYTES = 32L * 1024 * 1024
-private const val MAX_THUMBNAIL_CACHE = 96
+private const val MAX_THUMBNAIL_CACHE = 48
 
 /** Failures of a finished extraction job, flattened for display. */
 fun ArchiveExtractionQueue.failuresOf(jobId: Long): List<ArchiveEntryFailure> =

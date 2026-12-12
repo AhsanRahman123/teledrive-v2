@@ -16,12 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.CloudDownload
@@ -46,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +57,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +69,7 @@ import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
+import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
 import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
 import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
@@ -103,6 +109,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.filled.TableRows
+import com.drdisagree.teledrive.resources.files_compress_zip
 import com.drdisagree.teledrive.resources.collection_subtype_all
 import com.drdisagree.teledrive.resources.files_view_details
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
@@ -234,8 +241,16 @@ fun CollectionScreen(
         )
     }
 
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
+    // Per-section scroll restore: leaving a category and coming
+    // back lands where you were, per layout (Gallery's per-tab
+    // discipline, applied here).
+    val listState = rememberSaveable(viewModel.type, saver = LazyListState.Saver) {
+        LazyListState()
+    }
+    val gridState = rememberSaveable(viewModel.type, saver = LazyGridState.Saver) {
+        LazyGridState()
+    }
+    var gridWidthPx by remember { mutableIntStateOf(0) }
     val viewState by viewModel.viewState.collectAsStateWithLifecycle()
     val gridView = viewState.viewMode ==
         com.drdisagree.teledrive.domain.model.ViewMode.GRID
@@ -281,6 +296,14 @@ fun CollectionScreen(
                             icon = Icons.Filled.Download
                         ) { viewModel.downloadSelected() }
                     )
+                    if (selection.isNotEmpty()) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.files_compress_zip),
+                                icon = Icons.Filled.Archive
+                            ) { viewModel.compressSelectedToZip() }
+                        )
+                    }
                     if (viewModel.type != CollectionType.FAVORITES) {
                         add(
                             MenuAction(
@@ -566,7 +589,18 @@ fun CollectionScreen(
             moveZone = { _, local, size -> isRowMoveZone(local, size) }
         )
         val keyboard = rememberKeyboardCollection(listState)
-        val gridKeyboard = rememberKeyboardCollection(gridState, viewState.gridSize.coerceIn(2, 8))
+        // Tile cap: a saved 3-column choice on a wide window made
+        // giant tiles (the Archives category's huge pink squares).
+        // Same cap Gallery already applies; the chosen count wins
+        // whenever it keeps tiles sane.
+        val gridColumns = com.drdisagree.teledrive.presentation.components
+            .galleryColumns(
+                viewState.gridSize,
+                (gridWidthPx / androidx.compose.ui.platform.LocalDensity
+                    .current.density).toInt(),
+                maxTileDp = 220
+            )
+        val gridKeyboard = rememberKeyboardCollection(gridState, gridColumns)
         val gridDragSelect = rememberDragSelect(
             gridState = gridState,
             onStart = viewModel::startRangeSelection,
@@ -687,6 +721,13 @@ fun CollectionScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { size ->
+                    gridWidthPx = size.width
+                }
+                .pinchZoom(
+                    onZoomIn = viewModel::zoomIn,
+                    onZoomOut = viewModel::zoomOut
+                )
                 .collectionCommandShortcuts(
                     focusRequester = commandFocusRequester,
                     onSelectAll = { viewModel.toggleSelectAll(); true },
@@ -710,7 +751,7 @@ fun CollectionScreen(
             ) {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(viewState.gridSize.coerceIn(2, 8)),
+                columns = GridCells.Fixed(gridColumns),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = padding.calculateTopPadding())
@@ -747,7 +788,6 @@ fun CollectionScreen(
                         onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(gridKeyboard, index)
-                            .animateItem()
                             .selectionClick(
                                 onToggle = { selectionAnchor.toggle(index, toggleAt) },
                                 onRange = {
@@ -779,7 +819,6 @@ fun CollectionScreen(
                         onLongClick = { viewModel.toggleSelection(file.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(gridKeyboard, visibleFolders.size + index)
-                            .animateItem()
                             .selectionClick(
                                 onToggle = {
                                     selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
@@ -850,7 +889,6 @@ fun CollectionScreen(
                     onLongClick = { viewModel.toggleFolderSelection(folder.id) },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, index)
-                        .animateItem()
                         .selectionClick(
                             onToggle = { selectionAnchor.toggle(index, toggleAt) },
                             onRange = { selectionAnchor.range(index, toggleAt, selectRange) }
@@ -877,7 +915,6 @@ fun CollectionScreen(
                         onToggleSelection = { viewModel.toggleSelection(file.id) },
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, visibleFolders.size + index)
-                            .animateItem()
                             .selectionClick(
                                 onToggle = {
                                     selectionAnchor.toggle(visibleFolders.size + index, toggleAt)
@@ -922,7 +959,6 @@ fun CollectionScreen(
                     },
                     modifier = Modifier
                         .keyboardCollectionItem(keyboard, visibleFolders.size + index)
-                        .animateItem()
                         .selectionClick(
                             onToggle = {
                                 selectionAnchor.toggle(visibleFolders.size + index, toggleAt)

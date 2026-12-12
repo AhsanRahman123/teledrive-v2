@@ -104,6 +104,31 @@ interface TelegramClient {
     /** Cancelling the collection cancels the download. */
     fun downloadDocument(remoteFileId: String): Flow<TelegramDownloadEvent>
 
+    /**
+     * Same download at an explicit TDLib priority (1 lowest, 32
+     * highest). The picture the user just opened must outrank
+     * background thumbnail generation: before this, every download
+     * shared priority 16 while Telegram's own thumbnails ran at 24,
+     * so a 3.8 MB photo sat on "Preparing" behind thumbnail work
+     * (2.1.2 image verdict problem 2). Platforms without a priority
+     * knob keep the plain download.
+     */
+    fun downloadDocumentWithPriority(
+        remoteFileId: String,
+        priority: Int
+    ): Flow<TelegramDownloadEvent> = downloadDocument(remoteFileId)
+
+    companion object {
+        /** Background work nobody is waiting on (thumbnail generation). */
+        const val PRIORITY_BACKGROUND: Int = 4
+
+        /** Ordinary queued downloads. */
+        const val PRIORITY_NORMAL: Int = 16
+
+        /** The file the user just opened and is staring at. */
+        const val PRIORITY_PREVIEW: Int = 30
+    }
+
     /** Telegram's own generated preview, for files with no local copy; null when there is none. */
     suspend fun fetchThumbnail(chatId: Long, messageId: Long): ByteArray?
 

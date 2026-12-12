@@ -17,7 +17,9 @@ data class SelectionCapabilities(
     companion object {
         fun of(files: List<DriveFile>): SelectionCapabilities = SelectionCapabilities(
             canUpload = files.any { !it.hasRemoteCopy },
-            canDownload = files.any { it.hasRemoteCopy && !it.hasLocalCopy },
+            // Re-download is allowed (2.1.2 image verdict problem 5):
+            // a local copy never removes the Download action.
+            canDownload = files.any { it.hasRemoteCopy },
             canFreeUpSpace = files.any { it.hasRemoteCopy && it.hasLocalCopy },
             anyNotAvailableOffline = files.any { !it.isAvailableOffline },
             anyUnfavorited = files.any { !it.isFavorite },

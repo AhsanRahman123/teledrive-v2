@@ -53,7 +53,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.drdisagree.teledrive.presentation.components.pinchZoom
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -290,7 +294,9 @@ internal fun ArchiveBrowserPane(
                         // the old app's "Download selected" behaviour.
                         val downloads = File(System.getProperty("user.home"), "Downloads")
                         state.extract(state.selection.toList(), downloads, archiveName)
-                    }
+                    },
+                    missingThumbnails = state.missingThumbnailCount(),
+                    onGenerateThumbnails = { state.generateThumbnails() }
                 )
                 if (state.isRemote) {
                     Text(
@@ -392,7 +398,9 @@ private fun ArchiveHeader(
     packedSummary: ArchivePackedSummary?,
     onExtractAll: () -> Unit,
     onExtractSelected: () -> Unit,
-    onDownloadSelected: () -> Unit
+    onDownloadSelected: () -> Unit,
+    missingThumbnails: Int = 0,
+    onGenerateThumbnails: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -476,6 +484,11 @@ private fun ArchiveHeader(
                             state.selection.size
                         )
                     )
+                }
+            }
+            if (missingThumbnails > 0) {
+                OutlinedButton(onClick = onGenerateThumbnails) {
+                    Text("Generate thumbnails ($missingThumbnails)")
                 }
             }
             OutlinedButton(onClick = onExtractAll) {
@@ -846,7 +859,21 @@ private fun ArchiveRowsBody(
         }
     }
 
-    Box(modifier = modifier) {
+    // Ctrl+scroll layout zoom, like Gallery/Files: the whole
+    // listing scales (grid tiles, list rows, details columns).
+    val baseDensity = LocalDensity.current
+    Box(
+        modifier = modifier.pinchZoom(
+            onZoomIn = { state.zoomLayout(1.15f) },
+            onZoomOut = { state.zoomLayout(1f / 1.15f) }
+        )
+    ) {
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density * state.layoutZoom,
+            fontScale = baseDensity.fontScale
+        )
+    ) {
     when (state.layout) {
         ViewMode.GRID -> {
             DesktopVerticalScrollContainer(
@@ -993,13 +1020,20 @@ private fun ArchiveRowsBody(
             }
         }
     }
+    }
     // Top/Bottom (viewers slice), composed over every layout beside
     // the scroll container's own go-to-first/last edge controls.
     // totalItemsCount covers the DETAILS header row, so Bottom lands
     // on the last row there too. End padding clears the scrollbar.
-    Column(
-        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = Modifier.align(Alignment.BottomEnd)
+            .padding(end = 20.dp, bottom = 12.dp)
+            .background(
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
+                shape = MaterialTheme.shapes.medium
+            )
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         TextButton(onClick = {
             archiveScope.launch {
@@ -1055,24 +1089,32 @@ private fun ArchiveGridCell(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // Fixed 4:3 stage whether or not a thumbnail has landed:
+        // cells changing height as thumbnails arrive (and on layout
+        // switches) was the overlap/ghosting in the grid.
         val thumbnail = (row as? ArchiveRow.Entry)?.let { state.thumbnailFor(it.info) }
-        if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f)
-            )
-        } else {
-            Icon(
-                imageVector = when (row) {
-                    is ArchiveRow.Folder -> Icons.Filled.Folder
-                    is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
-                },
-                contentDescription = null,
-                modifier = Modifier.size(28.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = when (row) {
+                        is ArchiveRow.Folder -> Icons.Filled.Folder
+                        is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         Text(
             text = when (row) {
@@ -1108,22 +1150,22 @@ private fun ArchiveDetailsHeader() {
         Text(
             text = stringResource(DesktopRes.string.archive_details_type),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.size(width = 70.dp, height = 20.dp)
         )
         Text(
             text = stringResource(DesktopRes.string.archive_details_size),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
         )
         Text(
             text = stringResource(DesktopRes.string.archive_details_packed),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
         )
         Text(
             text = stringResource(DesktopRes.string.archive_details_modified),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 130.dp, height = 20.dp)
+            modifier = Modifier.weight(0.8f)
         )
     }
 }
@@ -1177,13 +1219,13 @@ private fun ArchiveDetailsRow(
             text = entry.path.substringAfterLast('.', "").uppercase(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.size(width = 70.dp, height = 20.dp)
         )
         Text(
             text = Formatters.bytes(entry.sizeBytes),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
         )
         Text(
             text = if (entry.compressedBytes > 0) {
@@ -1193,7 +1235,7 @@ private fun ArchiveDetailsRow(
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 110.dp, height = 20.dp)
+            modifier = Modifier.size(width = 90.dp, height = 20.dp)
         )
         Text(
             text = entry.modifiedAtMillis?.let {
@@ -1202,7 +1244,7 @@ private fun ArchiveDetailsRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.size(width = 130.dp, height = 20.dp)
+            modifier = Modifier.weight(0.8f)
         )
     }
 }

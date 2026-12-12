@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
@@ -84,6 +85,7 @@ import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
+import com.drdisagree.teledrive.resources.files_compress_zip
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.app_backed_up
 import com.drdisagree.teledrive.resources.app_no_results
@@ -680,6 +682,12 @@ private fun SearchSelectionBar(
                 label = stringResource(Res.string.common_download),
                 icon = Icons.Filled.Download
             ) { viewModel.downloadSelected() }
+        )
+        add(
+            MenuAction(
+                label = stringResource(Res.string.files_compress_zip),
+                icon = Icons.Filled.Archive
+            ) { viewModel.compressSelectedToZip() }
         )
         add(
             MenuAction(

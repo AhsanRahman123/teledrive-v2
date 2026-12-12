@@ -653,14 +653,17 @@ private fun DirectLookPane(
         archiveStates[effectiveFile.id] ?: run {
             val tempRoot = File(
                 storagePaths.cacheDir,
-                "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
+                "archive-entries/" +
+                com.drdisagree.teledrive.desktop.archive.ArchiveIndexDiskCache
+                    .cacheDirName(effectiveFile.id)
             )
             when {
                 effectiveArchivePath != null -> ArchiveBrowserState(
                     archivePath = effectiveArchivePath,
                     tempRoot = tempRoot,
                     queue = extractionQueue,
-                    scope = scope
+                    scope = scope,
+                    cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes
                 )
                 isRemoteZip && remoteSourceFactory != null ->
                     ArchiveBrowserState(
@@ -668,6 +671,9 @@ private fun DirectLookPane(
                         tempRoot = tempRoot,
                         queue = extractionQueue,
                         scope = scope,
+                        cacheKey = effectiveFile.id + "|" +
+                            effectiveFile.sizeBytes,
+                        remoteSizeBytes = effectiveFile.sizeBytes,
                         remoteFormat = remoteArchiveFormat
                             ?: when (effectiveFile.mimeType) {
                                 "application/x-7z-compressed" ->

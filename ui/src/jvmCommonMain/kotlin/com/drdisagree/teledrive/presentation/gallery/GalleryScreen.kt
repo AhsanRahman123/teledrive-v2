@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VisibilityOff
 import com.drdisagree.teledrive.presentation.components.ActionMenu
 import com.drdisagree.teledrive.presentation.components.MenuAction
+import com.drdisagree.teledrive.resources.files_compress_zip
 import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_organize
 import com.drdisagree.teledrive.resources.common_remove_from_offline
@@ -667,6 +668,12 @@ fun GalleryScreen(
                             label = stringResource(Res.string.files_add_to_shelf),
                             icon = Icons.Filled.BookmarkAdd
                         ) { viewModel.shelfSelected() }
+                    )
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_compress_zip),
+                            icon = Icons.Filled.Archive
+                        ) { viewModel.compressSelectedToZip() }
                     )
                     add(
                         MenuAction(

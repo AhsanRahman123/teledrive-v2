@@ -196,7 +196,10 @@ class DesktopThumbnailStore(
         }
         var readyPath: String? = null
         runCatching {
-            telegramClient.downloadDocument(remoteFileId).collect { event ->
+            telegramClient.downloadDocumentWithPriority(
+                remoteFileId,
+                com.drdisagree.teledrive.core.telegram.TelegramClient.PRIORITY_BACKGROUND
+            ).collect { event ->
                 if (event is TelegramDownloadEvent.Completed) {
                     readyPath = event.localPath
                 }
@@ -412,7 +415,10 @@ class DesktopThumbnailStore(
         var readyPath: String? = null
         val rawRemoteFileId = iconFileId.substringBefore(":")
         runCatching {
-            telegramClient.downloadDocument(rawRemoteFileId).collect { event ->
+            telegramClient.downloadDocumentWithPriority(
+                rawRemoteFileId,
+                com.drdisagree.teledrive.core.telegram.TelegramClient.PRIORITY_BACKGROUND
+            ).collect { event ->
                 if (event is TelegramDownloadEvent.Completed) {
                     readyPath = event.localPath
                 }
