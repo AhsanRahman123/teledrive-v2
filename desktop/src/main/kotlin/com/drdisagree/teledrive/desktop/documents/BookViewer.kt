@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -245,7 +246,7 @@ fun BookViewer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.width(280.dp)) {
+            Column(modifier = Modifier.width(280.dp).reportTextInputFocus()) {
                 Text(
                     text = parsed.title ?: file.name,
                     style = MaterialTheme.typography.titleSmall,
@@ -308,7 +309,7 @@ fun BookViewer(
                     onValueChange = { findQuery = it },
                     singleLine = true,
                     placeholder = { Text(stringResource(DesktopRes.string.book_find_hint)) },
-                    modifier = Modifier.width(280.dp)
+                    modifier = Modifier.width(280.dp).reportTextInputFocus()
                 )
                 Text(
                     text = when {
