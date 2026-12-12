@@ -54,6 +54,14 @@ class ThumbnailQueueWorker(
             ThumbnailQueueProgress.idle()
             return 0
         }
+        // Dead jobs out: files that can never thumbnail (gone, or a
+        // type with no thumbnail) and already exhausted retries are
+        // pruned instead of sitting in the queue forever looking
+        // like work waiting to happen.
+        runCatching {
+            val dead = thumbnailJobDao.failedUnsupportedFileIds()
+            if (dead.isNotEmpty()) thumbnailJobDao.delete(dead)
+        }
         val jobs = thumbnailJobDao.nextReady(BATCH_SIZE, now, MAX_ATTEMPTS)
         if (jobs.isEmpty()) {
             ThumbnailQueueProgress.idle()

@@ -147,7 +147,8 @@ class GalleryViewModel(
     private val clipboard: FileClipboard,
     private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter,
     private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository,
-    private val cacheRepository: CacheRepository? = null
+    private val cacheRepository: CacheRepository? = null,
+    private val storagePaths: com.drdisagree.teledrive.core.files.AppStoragePaths
 ) : ViewModel() {
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
@@ -942,6 +943,28 @@ class GalleryViewModel(
                 _messages.tryEmit(
                     UiText.Resource(Res.string.files_queued_for_download, queued)
                 )
+            }
+        }
+    }
+
+
+    /** Compress to zip, same shared path as Files (wholeness). */
+    fun compressSelectedToZip() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val target = com.drdisagree.teledrive.presentation.common
+                .compressFilesToZip(
+                    ids = ids,
+                    fileRepository = fileRepository,
+                    transferRepository = transferRepository,
+                    cacheDir = storagePaths.cacheDir,
+                    emit = { _messages.tryEmit(it) }
+                )
+            if (target != null) {
+                dropImporter.import(listOf(target.absolutePath))
+                    ?.let { _messages.tryEmit(it) }
             }
         }
     }

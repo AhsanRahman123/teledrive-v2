@@ -93,4 +93,27 @@ class PreviewFetchPolicyTest {
         assertNull(fetchProgressPercent(50, 0))
         assertNull(fetchProgressPercent(50, -1))
     }
+
+    @Test
+    fun `desktop viewer fetches at preview priority above background work`() {
+        // 2.1.2 image verdict: a small photo sat on Preparing behind
+        // thumbnail generation because every download shared one
+        // priority and Telegram thumbnails ran above it.
+        assertTrue(
+            PreviewFetchPolicy.DESKTOP_VIEWER.downloadPriority >
+                com.drdisagree.teledrive.core.telegram.TelegramClient
+                    .PRIORITY_NORMAL
+        )
+        assertTrue(
+            com.drdisagree.teledrive.core.telegram.TelegramClient
+                .PRIORITY_NORMAL >
+                com.drdisagree.teledrive.core.telegram.TelegramClient
+                    .PRIORITY_BACKGROUND
+        )
+        assertEquals(
+            com.drdisagree.teledrive.core.telegram.TelegramClient
+                .PRIORITY_NORMAL,
+            PreviewFetchPolicy.DEFAULT.downloadPriority
+        )
+    }
 }

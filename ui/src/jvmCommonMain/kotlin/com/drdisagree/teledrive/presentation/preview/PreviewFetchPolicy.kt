@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.preview
 
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.telegram.TelegramClient
 
 /**
  * How far a preview surface may go to fetch a cloud file on its own.
@@ -23,7 +24,16 @@ data class PreviewFetchPolicy(
     /** No size wall: any viewable type opens directly, however big. */
     val openDirectly: Boolean = false,
     /** Archives belong to the surface's own browser (ranged/streamed). */
-    val deferArchivesToSurface: Boolean = false
+    val deferArchivesToSurface: Boolean = false,
+    /**
+     * TDLib priority for the fetch. The opened file is what the user
+     * is waiting on, so the desktop viewer fetches at preview
+     * priority, above queued downloads and far above background
+     * thumbnail generation; neighbour prefetch copies this policy
+     * with background priority so warming the next photo never
+     * starves the one on screen.
+     */
+    val downloadPriority: Int = TelegramClient.PRIORITY_NORMAL
 ) {
     companion object {
         val DEFAULT = PreviewFetchPolicy()
@@ -31,7 +41,8 @@ data class PreviewFetchPolicy(
             autoFetchLimitBytes = Long.MAX_VALUE,
             autoFetchArchives = true,
             openDirectly = true,
-            deferArchivesToSurface = true
+            deferArchivesToSurface = true,
+            downloadPriority = TelegramClient.PRIORITY_PREVIEW
         )
         const val DEFAULT_AUTO_FETCH_LIMIT_BYTES: Long = 10L * 1024 * 1024
     }

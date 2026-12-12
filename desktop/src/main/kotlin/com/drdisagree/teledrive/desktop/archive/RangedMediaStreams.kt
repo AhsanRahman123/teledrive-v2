@@ -242,3 +242,83 @@ class RangedMediaInputStream(
 
     override fun close() = Unit
 }
+
+/**
+ * Chunk-caching [MediaByteSource] for the ZIP path, which reads
+ * through the suspending source directly instead of [RangedByteSource].
+ *
+ * Before this, the ZIP listing counted every read through a plain
+ * counting wrapper: central-directory ping-pong re-read the same
+ * ranges, so the fetched counter ran past the archive's own size
+ * ("fetched > total") and entry switching re-fetched ranges already
+ * pulled. Aligned 64 KiB chunks in a capped LRU (192 chunks =
+ * 12 MiB, same budget as [RangedByteSource]) make a range fetch
+ * once while cached, and [onBytesFetched] reports unique wire
+ * bytes, so the progress words stay honest.
+ */
+class CachedMediaByteSource(
+    private val source: MediaByteSource,
+    private val onBytesFetched: (Long) -> Unit = {}
+) : MediaByteSource {
+
+    private val chunks = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<Long, ByteArray>?
+        ): Boolean = size > MAX_CACHED_CHUNKS
+    }
+
+    private var cachedSize: Long = -1L
+
+    /** Unique bytes pulled over the wire so far. */
+    var bytesFetched: Long = 0L
+        private set
+
+    override suspend fun size(): Long {
+        if (cachedSize < 0L) cachedSize = source.size()
+        return cachedSize
+    }
+
+    override suspend fun read(position: Long, count: Int): ByteArray {
+        if (count <= 0 || position < 0L) return ByteArray(0)
+        val total = size()
+        if (position >= total) return ByteArray(0)
+        val wanted = minOf(count.toLong(), total - position).toInt()
+        val out = ByteArray(wanted)
+        var read = 0
+        while (read < wanted) {
+            val at = position + read
+            val chunk = chunkAt(at / CHUNK_BYTES)
+            if (chunk.isEmpty()) break
+            val within = (at % CHUNK_BYTES).toInt()
+            if (within >= chunk.size) break
+            val take = minOf(chunk.size - within, wanted - read)
+            System.arraycopy(chunk, within, out, read, take)
+            read += take
+        }
+        return if (read == wanted) out else out.copyOf(read)
+    }
+
+    private suspend fun chunkAt(chunkIndex: Long): ByteArray {
+        chunks[chunkIndex]?.let { return it }
+        val start = chunkIndex * CHUNK_BYTES
+        val wanted = minOf(CHUNK_BYTES.toLong(), size() - start).toInt()
+        if (wanted <= 0) return ByteArray(0)
+        val fetched = source.read(start, wanted)
+        if (fetched.isNotEmpty()) {
+            bytesFetched += fetched.size
+            onBytesFetched(bytesFetched)
+            chunks[chunkIndex] = fetched
+        }
+        return fetched
+    }
+
+    override fun close() {
+        chunks.clear()
+        runCatching { source.close() }
+    }
+
+    companion object {
+        const val CHUNK_BYTES: Int = 64 * 1024
+        private const val MAX_CACHED_CHUNKS: Int = 192
+    }
+}

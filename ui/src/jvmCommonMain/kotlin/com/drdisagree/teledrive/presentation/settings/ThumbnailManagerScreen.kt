@@ -1103,6 +1103,18 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     reload()
                 }
             }) { Text(stringResource(Res.string.settings_tools_queue_retry_failed)) }
+            // Two-way door for failed jobs: retry them, or clear
+            // them out of the queue without cancelling everything.
+            OutlinedButton(onClick = {
+                scope.launch {
+                    val failed = repository.thumbnailQueueFailedFileIds()
+                    if (failed.isNotEmpty()) {
+                        repository.cancelThumbnailJobs(failed)
+                        selected = selected - failed.toSet()
+                    }
+                    reload()
+                }
+            }) { Text("Clear failed") }
             OutlinedButton(onClick = { confirmCancelAll = true }) {
                 Text(stringResource(Res.string.settings_tools_queue_cancel_all))
             }

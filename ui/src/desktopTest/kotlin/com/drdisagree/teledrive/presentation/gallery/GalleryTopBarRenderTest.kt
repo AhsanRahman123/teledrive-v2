@@ -60,7 +60,16 @@ class GalleryTopBarRenderTest {
             makeAvailableOffline = MakeAvailableOfflineUseCase(files, transfers),
             clipboard = FileClipboard(),
             dropImporter = DropImporter(FakeFileImporter(), files, transfers),
-            shelfRepository = FakeShelfRepository()
+            shelfRepository = FakeShelfRepository(),
+            storagePaths = object :
+                com.drdisagree.teledrive.core.files.AppStoragePaths {
+                override val filesDir = java.io.File(
+                    System.getProperty("java.io.tmpdir")
+                )
+                override val cacheDir = filesDir
+                override val externalCacheDir: java.io.File? = null
+                override val externalStorageRoot: java.io.File? = null
+            }
         )
         setContent {
             MaterialTheme {

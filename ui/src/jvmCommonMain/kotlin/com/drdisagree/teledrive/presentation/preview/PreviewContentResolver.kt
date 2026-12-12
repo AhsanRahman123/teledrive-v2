@@ -128,7 +128,7 @@ class PreviewContentResolver(
             return@flow
         }
 
-        val cached = fetchToCache(file) { transferred, total, finishing ->
+        val cached = fetchToCache(file, policy.downloadPriority) { transferred, total, finishing ->
             emit(PreviewContent.DownloadProgress(transferred, total, finishing))
         }
         if (cached == null) {
@@ -228,6 +228,7 @@ class PreviewContentResolver(
     @OptIn(FlowPreview::class)
     private suspend fun fetchToCache(
         file: DriveFile,
+        downloadPriority: Int,
         onProgress: suspend (Long, Long, Boolean) -> Unit
     ): File? {
         val previewDir = File(storagePaths.cacheDir, "previews").apply { mkdirs() }
@@ -253,7 +254,9 @@ class PreviewContentResolver(
         // screen that sits forever (field-test problem 8). Progress
         // events reset the clock, so a slow-but-moving download is
         // never cut.
-        telegramClient.downloadDocument(file.remoteFileId ?: return null)
+        telegramClient.downloadDocumentWithPriority(
+            file.remoteFileId ?: return null, downloadPriority
+        )
             .timeout(STALL_TIMEOUT_SECONDS.seconds)
             .collect { event ->
                 when (event) {

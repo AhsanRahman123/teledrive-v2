@@ -81,7 +81,9 @@ class SearchViewModel(
     private val transferRepository: TransferRepository,
     private val makeAvailableOffline: MakeAvailableOfflineUseCase,
     private val clipboard: FileClipboard,
-    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository
+    private val shelfRepository: com.drdisagree.teledrive.domain.repository.ShelfRepository,
+    private val storagePaths: com.drdisagree.teledrive.core.files.AppStoragePaths,
+    private val dropImporter: com.drdisagree.teledrive.presentation.files.DropImporter
 ) : ViewModel() {
 
     private val route: Route.Search = savedStateHandle.toRoute()
@@ -272,6 +274,28 @@ class SearchViewModel(
                 _messages.tryEmit(
                     UiText.Resource(Res.string.files_queued_for_download, queued)
                 )
+            }
+        }
+    }
+
+
+    /** Compress to zip, same shared path as Files (wholeness). */
+    fun compressSelectedToZip() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val target = com.drdisagree.teledrive.presentation.common
+                .compressFilesToZip(
+                    ids = ids,
+                    fileRepository = fileRepository,
+                    transferRepository = transferRepository,
+                    cacheDir = storagePaths.cacheDir,
+                    emit = { _messages.tryEmit(it) }
+                )
+            if (target != null) {
+                dropImporter.import(listOf(target.absolutePath))
+                    ?.let { _messages.tryEmit(it) }
             }
         }
     }

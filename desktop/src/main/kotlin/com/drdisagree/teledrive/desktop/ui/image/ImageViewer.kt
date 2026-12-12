@@ -8,8 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +83,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -238,6 +239,7 @@ fun ImageViewer(
         onControlsVisibilityChange(controlsVisible)
     }
     val transform = remember(file.id) { ImageTransformState() }
+    val clickToggle = remember(file.id) { ImageClickToggle() }
     val viewport = remember { ViewportTracker() }
     var undecodable by remember(file.id) { mutableStateOf(false) }
     var infoOpen by remember(file.id) { mutableStateOf(false) }
@@ -371,9 +373,26 @@ fun ImageViewer(
     LaunchedEffect(wantedBound) {
         if (wantedBound > decodeBound) decodeBound = wantedBound
     }
+    // Memory trim (2.1.2 memory verdict: growth with use only partly
+    // fell back): the bound only ever rose, so one deep zoom held a
+    // full-resolution bitmap for the rest of the viewing session even
+    // back at fit. When the wanted bound has stayed well below the
+    // held one, re-decode at the smaller bound and let the big bitmap
+    // go. The swap happens only once the smaller decode lands, so
+    // nothing flashes; zooming in again re-sharpens as before.
+    LaunchedEffect(wantedBound, decodeBound) {
+        if (decodeBound > 0 && wantedBound * 2 < decodeBound) {
+            delay(DECODE_SHRINK_DELAY_MS)
+            if (wantedBound * 2 < decodeBound) decodeBound = wantedBound
+        }
+    }
     LaunchedEffect(file.id, model, decodeBound, isGif) {
         if (isGif || decodeBound <= 0) return@LaunchedEffect
-        sharpening = shownBitmap != null
+        // Only a decode larger than what is shown is "sharpening";
+        // the memory-trim shrink decode stays silent.
+        sharpening = shownBitmap?.let {
+            decodeBound > maxOf(it.width, it.height)
+        } ?: false
         val loader = SingletonImageLoader.get(context)
         val result = loader.execute(
             ImageRequest.Builder(context)
@@ -407,7 +426,7 @@ fun ImageViewer(
         }
     }
     DisposableEffect(file.id) {
-        onDispose { shownBitmap = null }
+        onDispose { shownBitmap = null; gifBitmap = null }
     }
     // Dimensions landing late must pull any pre-dimension pan/zoom
     // back inside the real framing.
@@ -584,31 +603,20 @@ fun ImageViewer(
                             )
                             change.consume()
                         }
-                        .pointerInput(file.id) {
-                            detectDragGestures(
-                                onDragStart = { slideshow.onUserInteraction() },
-                                onDrag = { change, dragAmount ->
-                                    transform.panByOnly(dragAmount.x, dragAmount.y)
-                                    change.consume()
+                        .imageClickAndPan(
+                            key = file.id,
+                            clickToggle = clickToggle,
+                            onInteraction = { slideshow.onUserInteraction() },
+                            onPan = { dx, dy -> transform.panByOnly(dx, dy) },
+                            onToggleControls = { toggleControlsManual() },
+                            onDoubleTap = {
+                                if (transform.zoom > 1.01f) {
+                                    transform.reset()
+                                } else {
+                                    transform.zoomStepCentre(2f)
                                 }
-                            )
-                        }
-                        .pointerInput(file.id) {
-                            detectTapGestures(
-                                onTap = {
-                                    slideshow.onUserInteraction()
-                                    toggleControlsManual()
-                                },
-                                onDoubleTap = {
-                                    slideshow.onUserInteraction()
-                                    if (transform.zoom > 1.01f) {
-                                        transform.reset()
-                                    } else {
-                                        transform.zoomStepCentre(2f)
-                                    }
-                                }
-                            )
-                        },
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     val bitmap = gifBitmap ?: shownBitmap
@@ -662,51 +670,42 @@ fun ImageViewer(
                             )
                             change.consume()
                         }
-                        .pointerInput(file.id, imageWidth, imageHeight) {
-                            detectDragGestures(
-                                onDragStart = { slideshow.onUserInteraction() },
-                                onDrag = { change, dragAmount ->
-                                    transform.panBy(
-                                        dragAmount.x, dragAmount.y,
-                                        viewportWidth, viewportHeight,
-                                        imageWidth, imageHeight
+                        .imageClickAndPan(
+                            key = Triple(file.id, imageWidth, imageHeight),
+                            clickToggle = clickToggle,
+                            onInteraction = { slideshow.onUserInteraction() },
+                            onPan = { dx, dy ->
+                                transform.panBy(
+                                    dx, dy,
+                                    viewportWidth, viewportHeight,
+                                    imageWidth, imageHeight
+                                )
+                            },
+                            // Left-click toggles controls (old app),
+                            // manual-hide rules apply, every click.
+                            onToggleControls = { toggleControlsManual() },
+                            onDoubleTap = { offset ->
+                                val percent = transform.zoomPercent(
+                                    viewportWidth, viewportHeight,
+                                    imageWidth, imageHeight
+                                )
+                                if (percent >= 99) {
+                                    // 100% -> back to Auto Zoom framing.
+                                    transform.reset()
+                                } else {
+                                    // Fit/Auto -> exactly 100% at cursor.
+                                    transform.zoomAt(
+                                        cursorX = offset.x - viewportWidth / 2f,
+                                        cursorY = offset.y - viewportHeight / 2f,
+                                        factor = 100f / percent.coerceAtLeast(1),
+                                        viewportWidth = viewportWidth,
+                                        viewportHeight = viewportHeight,
+                                        imageWidth = imageWidth,
+                                        imageHeight = imageHeight
                                     )
-                                    change.consume()
                                 }
-                            )
-                        }
-                        .pointerInput(file.id, imageWidth, imageHeight) {
-                            detectTapGestures(
-                                onTap = {
-                                    slideshow.onUserInteraction()
-                                    // Left-click toggles controls (old
-                                    // app), manual-hide rules apply.
-                                    toggleControlsManual()
-                                },
-                                onDoubleTap = { offset ->
-                                    slideshow.onUserInteraction()
-                                    val percent = transform.zoomPercent(
-                                        viewportWidth, viewportHeight,
-                                        imageWidth, imageHeight
-                                    )
-                                    if (percent >= 99) {
-                                        // 100% -> back to Auto Zoom framing.
-                                        transform.reset()
-                                    } else {
-                                        // Fit/Auto -> exactly 100% at cursor.
-                                        transform.zoomAt(
-                                            cursorX = offset.x - viewportWidth / 2f,
-                                            cursorY = offset.y - viewportHeight / 2f,
-                                            factor = 100f / percent.coerceAtLeast(1),
-                                            viewportWidth = viewportWidth,
-                                            viewportHeight = viewportHeight,
-                                            imageWidth = imageWidth,
-                                            imageHeight = imageHeight
-                                        )
-                                    }
-                                }
-                            )
-                        },
+                            }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -1380,8 +1379,87 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 
 /** At/below this bound the decode may sit in Coil's capped memory cache. */
 private const val BASE_DECODE_BOUND = 2048
+private const val DECODE_SHRINK_DELAY_MS = 4_000L
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
 private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(
     BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "blank"
 )
+
+/**
+ * One gesture for click-toggle, double-tap zoom and pan (2.1.2
+ * verdict problem 3). The old pair of competing detectors made
+ * clicks intermittent when zoomed: tap detection waited out the
+ * double-tap window before toggling (so the impatient second click
+ * became a zoom), and mouse jitter while pressing let the drag
+ * detector claim the gesture and cancel the tap. Here a click
+ * toggles on release, immediately, jitter included; a second click
+ * inside the window restores the toggle and zooms instead
+ * ([ImageClickToggle]); movement past the click allowance is a pan
+ * and never toggles on release. Secondary buttons are left alone.
+ */
+private fun Modifier.imageClickAndPan(
+    key: Any,
+    clickToggle: ImageClickToggle,
+    onInteraction: () -> Unit,
+    onPan: (Float, Float) -> Unit,
+    onToggleControls: () -> Unit,
+    onDoubleTap: (androidx.compose.ui.geometry.Offset) -> Unit
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (!currentEvent.buttons.isPrimaryPressed &&
+            down.type == androidx.compose.ui.input.pointer.PointerType.Mouse
+        ) {
+            return@awaitEachGesture
+        }
+        onInteraction()
+        var last = down.position
+        var maxDisplacement = 0f
+        var panning = false
+        var up = down
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id }
+                ?: break
+            up = change
+            if (!change.pressed) break
+            val displacement = (change.position - down.position).getDistance()
+            if (displacement > maxDisplacement) maxDisplacement = displacement
+            if (!panning &&
+                maxDisplacement > ImageClickToggle.CLICK_SLOP_PX
+            ) {
+                panning = true
+                clickToggle.onPan()
+                // Replay the movement spent crossing the click
+                // allowance, so the picture does not lag the hand.
+                last = down.position
+            }
+            if (panning) {
+                val delta = change.position - last
+                if (delta.x != 0f || delta.y != 0f) onPan(delta.x, delta.y)
+                change.consume()
+            }
+            last = change.position
+        }
+        if (!panning && ImageClickToggle.isClick(
+                displacementPx = maxDisplacement,
+                durationMs = up.uptimeMillis - down.uptimeMillis
+            )
+        ) {
+            when (clickToggle.onClick(
+                nowMs = up.uptimeMillis,
+                x = down.position.x,
+                y = down.position.y
+            )) {
+                ImageClickToggle.Action.TOGGLE -> onToggleControls()
+                ImageClickToggle.Action.DOUBLE_TAP -> {
+                    // Undo the first click's toggle, then zoom: the
+                    // same end state as the old delayed tap.
+                    onToggleControls()
+                    onDoubleTap(down.position)
+                }
+            }
+        }
+    }
+}

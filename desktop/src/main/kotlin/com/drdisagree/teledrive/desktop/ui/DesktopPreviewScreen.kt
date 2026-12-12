@@ -10,6 +10,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -163,6 +165,7 @@ import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_content_description_available_offline
 import com.drdisagree.teledrive.resources.common_download
+import com.drdisagree.teledrive.resources.common_download_again
 import com.drdisagree.teledrive.resources.common_free_space
 import com.drdisagree.teledrive.resources.common_move_trash
 import com.drdisagree.teledrive.resources.common_rename
@@ -287,7 +290,16 @@ fun DesktopPreviewScreen(
             if (local != null || !neighbour.hasRemoteCopy) continue
             if (neighbour.sizeBytes !in 1..NEIGHBOUR_PREFETCH_MAX_BYTES) continue
             runCatching {
-                viewModel.contentFor(neighbour, PreviewFetchPolicy.DESKTOP_VIEWER)
+                // Background priority: warming a neighbour must never
+                // starve the photo actually on screen.
+                viewModel.contentFor(
+                    neighbour,
+                    PreviewFetchPolicy.DESKTOP_VIEWER.copy(
+                        downloadPriority =
+                            com.drdisagree.teledrive.core.telegram.TelegramClient
+                                .PRIORITY_BACKGROUND
+                    )
+                )
                     .first {
                         it is PreviewContent.Image ||
                             it is PreviewContent.Failed ||
@@ -328,6 +340,7 @@ fun DesktopPreviewScreen(
     val infoTarget by viewModel.infoTarget.collectAsState()
     val previewBackgroundMode by viewModel.previewBackgroundMode.collectAsState()
     var showOverflow by remember { mutableStateOf(false) }
+    var showEntryInfo by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveFile?>(null) }
     var trashTarget by remember { mutableStateOf<DriveFile?>(null) }
     var copyTarget by remember { mutableStateOf<DriveFile?>(null) }
@@ -354,9 +367,13 @@ fun DesktopPreviewScreen(
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) {
-        viewModel.messages.collect { snackbarHostState.showSnackbar(it.load()) }
-    }
+    // Through the shared collector, not a raw showSnackbar: transfer
+    // messages ("Download queued") carry the View downloads action
+    // the old app had (2.1.2 image verdict problem 4), wired to
+    // Transfers by LocalOpenTransfers in AppNavHost.
+    com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages(
+        viewModel.messages, snackbarHostState
+    )
 
     // Parity item 45: black background behind image/video previews
     // when chosen in Appearance; everything else follows the theme.
@@ -378,12 +395,28 @@ fun DesktopPreviewScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val entryNav = entryNavigation
                         Text(
-                            text = file?.name.orEmpty(),
+                            text = entryNav?.entryName?.takeIf { it.isNotEmpty() }
+                                ?: file?.name.orEmpty(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (entryNav != null && entryNav.entryTypeLabel.isNotEmpty()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = entryNav.entryTypeLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .background(
+                                        MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                         // The viewer marker (Part 10.4): this file is
                         // available offline, shown wherever the state is
                         // known — here, beside the name in the viewer.
@@ -403,7 +436,12 @@ fun DesktopPreviewScreen(
                 navigationIcon = {
                     TooltipIconButton(
                         tooltip = stringResource(Res.string.common_back),
-                        onClick = onBack) {
+                        // Exactly one step: entry -> archive listing
+                        // -> section. Never two at once.
+                        onClick = {
+                            val nav = entryNavigation
+                            if (nav != null) nav.onBackToArchive() else onBack()
+                        }) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(Res.string.common_back)
@@ -489,7 +527,15 @@ fun DesktopPreviewScreen(
                         }
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.preview_file_info),
-                            onClick = { viewModel.showInfo(currentFile) }) {
+                            onClick = {
+                                // Inside an archive, info is the
+                                // ENTRY's, not the outer archive's.
+                                if (entryNavigation != null) {
+                                    showEntryInfo = true
+                                } else {
+                                    viewModel.showInfo(currentFile)
+                                }
+                            }) {
                             Icon(
                                 Icons.Filled.Info,
                                 contentDescription = stringResource(Res.string.preview_file_info)
@@ -578,7 +624,8 @@ fun DesktopPreviewScreen(
                         false
                     } else when (event.key) {
                         Key.Escape -> {
-                            onBack()
+                            val nav = entryNavigation
+                            if (nav != null) nav.onBackToArchive() else onBack()
                             true
                         }
                         // Old app: W/E previous/next file, Delete trash.
@@ -749,6 +796,31 @@ fun DesktopPreviewScreen(
         }
     }
 
+    if (showEntryInfo) {
+        entryNavigation?.let { nav ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showEntryInfo = false },
+                title = { Text(nav.entryName) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Type: ${nav.entryTypeLabel}")
+                        Text(
+                            "Size: " +
+                                com.drdisagree.teledrive.presentation.common
+                                    .Formatters.bytes(nav.entrySizeBytes)
+                        )
+                        Text("Inside archive: ${nav.archiveName}")
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(
+                        onClick = { showEntryInfo = false }
+                    ) { Text("Close") }
+                }
+            )
+        }
+    }
+
     renameTarget?.let { target ->
         RenameDialog(
             title = stringResource(Res.string.common_rename_file),
@@ -827,7 +899,11 @@ private fun PreviewOverflowMenu(
     val shareTitle = stringResource(Res.string.common_share)
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(max = 320.dp)
+    ) {
         DropdownMenuItem(
             text = {
                 Text(
@@ -891,9 +967,22 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        if (file.hasRemoteCopy && !file.hasLocalCopy) {
+        if (file.hasRemoteCopy) {
+            // Always offered, local copy or not: re-downloading a
+            // file you already have is allowed (duplicate copies
+            // land beside the first, never over it).
             DropdownMenuItem(
-                text = { Text(stringResource(Res.string.common_download)) },
+                text = {
+                    Text(
+                        stringResource(
+                            if (file.hasLocalCopy) {
+                                Res.string.common_download_again
+                            } else {
+                                Res.string.common_download
+                            }
+                        )
+                    )
+                },
                 onClick = {
                     onDismiss()
                     viewModel.download(file)
@@ -1014,9 +1103,12 @@ private fun PreviewPagerButton(
         enabled = enabled,
         modifier = Modifier.size(48.dp),
         colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.3f)
+            // Dark scrim + white glyph: visible over white pages and
+            // bright pictures alike (the white/invisible buttons).
+            containerColor = Color.Black.copy(alpha = 0.55f),
+            contentColor = Color.White,
+            disabledContainerColor = Color.Black.copy(alpha = 0.25f),
+            disabledContentColor = Color.White.copy(alpha = 0.5f)
         )
     ) {
         Icon(imageVector = icon, contentDescription = contentDescription)
@@ -1032,7 +1124,14 @@ internal data class EntryNavigation(
     val canPrevious: Boolean,
     val canNext: Boolean,
     val onPrevious: () -> Unit,
-    val onNext: () -> Unit
+    val onNext: () -> Unit,
+    /** Back exactly one step: entry -> archive listing. */
+    val onBackToArchive: () -> Unit = {},
+    /** The open entry's own identity for title/info (not the outer archive). */
+    val entryName: String = "",
+    val entryTypeLabel: String = "",
+    val entrySizeBytes: Long = 0L,
+    val archiveName: String = ""
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1227,14 +1326,17 @@ private fun PreviewPane(
         archiveStates[effectiveFile.id] ?: run {
         val tempRoot = File(
             storagePaths.cacheDir,
-            "archive-entries/${effectiveFile.id.hashCode().toUInt().toString(16)}"
+            "archive-entries/" +
+                com.drdisagree.teledrive.desktop.archive.ArchiveIndexDiskCache
+                    .cacheDirName(effectiveFile.id)
         )
         when {
             effectiveArchivePath != null -> ArchiveBrowserState(
                 archivePath = effectiveArchivePath,
                 tempRoot = tempRoot,
                 queue = extractionQueue,
-                scope = paneScope
+                scope = paneScope,
+                cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes
             )
             isRemoteZip && remoteSourceFactory != null -> {
                 ArchiveBrowserState(
@@ -1242,6 +1344,7 @@ private fun PreviewPane(
                     tempRoot = tempRoot,
                     queue = extractionQueue,
                     scope = paneScope,
+                    cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes,
                     remoteFormat = remoteArchiveFormat ?: when (effectiveFile.mimeType) {
                         "application/x-7z-compressed" ->
                             com.drdisagree.teledrive.desktop.archive.ArchiveFormat.SEVEN_ZIP
@@ -1470,7 +1573,10 @@ private fun PreviewPane(
     fun switchEntry(target: ArchiveEntryInfo?) {
         val owner = ownerState ?: return
         val frame = entryFrame ?: return
-        if (target == null || target.path == owner.openedEntryPath) return
+        if (target == null) return
+        if (target.path == owner.openedEntryPath &&
+            owner.openingEntry == null
+        ) return
         owner.openEntry(target) { extracted ->
             pushEntry(target, extracted, frame.ownerKey, replaceTop = true)
         }
@@ -1479,12 +1585,20 @@ private fun PreviewPane(
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     androidx.compose.runtime.SideEffect {
         onEntryNavigationChanged(
-            if (isCurrent && entryFile != null && ownerState != null && siblingCount > 1) {
+            if (isCurrent && entryFile != null && ownerState != null) {
                 EntryNavigation(
                     canPrevious = siblingIndex > 0,
                     canNext = siblingIndex in 0 until siblingCount - 1,
                     onPrevious = { switchEntry(ownerState.siblingEntry(-1)) },
-                    onNext = { switchEntry(ownerState.siblingEntry(1)) }
+                    onNext = { switchEntry(ownerState.siblingEntry(1)) },
+                    onBackToArchive = { entryStack = entryStack.dropLast(1) },
+                    entryName = entryFile.name,
+                    entryTypeLabel = entryFile.name
+                        .substringAfterLast('.', "")
+                        .uppercase()
+                        .ifEmpty { entryFile.mimeType },
+                    entrySizeBytes = entryFile.sizeBytes,
+                    archiveName = file.name
                 )
             } else {
                 null
