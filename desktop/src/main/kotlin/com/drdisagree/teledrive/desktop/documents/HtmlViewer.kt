@@ -843,9 +843,6 @@ internal class HtmlEngineHolder {
                 if (System.getProperty("prism.lcdtext") == null) {
                     System.setProperty("prism.lcdtext", "false")
                 }
-                if (System.getProperty("quantum.multithreaded") == null) {
-                    System.setProperty("quantum.multithreaded", "true")
-                }
                 val latch = CountDownLatch(1)
                 var startupFailure: Throwable? = null
                 runCatching {

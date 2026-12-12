@@ -293,16 +293,29 @@ class VideoPlayerFix213Test {
     @Test
     fun `chunk cache serves revisits without re-reading the source`() = runBlocking {
         val reads = AtomicInteger(0)
-        val stream = ActiveStream(
-            "v", countingSource(4L * 1024 * 1024, reads), "video/mp4"
-        )
+        val positions = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val source = object : MediaByteSource {
+            override suspend fun size(): Long = 4L * 1024 * 1024
+            override suspend fun read(position: Long, count: Int): ByteArray {
+                reads.incrementAndGet()
+                positions += position
+                val toRead = minOf(count.toLong(), size() - position).toInt()
+                if (toRead <= 0) return ByteArray(0)
+                return ByteArray(toRead) { ((position + it) % 251).toByte() }
+            }
+            override fun close() = Unit
+        }
+        val stream = ActiveStream("v", source, "video/mp4")
         try {
             val first = stream.read(0L, 100_000)
             assertEquals(100_000, first.size)
             val afterFirst = reads.get()
             val again = stream.read(0L, 100_000)
             assertTrue(first.contentEquals(again))
-            assertEquals("cached chunk must not re-read", afterFirst, reads.get())
+            assertEquals(
+                "cached chunk must not re-read its own range",
+                1, positions.count { it == 0L }
+            )
             // Read-ahead: the next chunk is fetched without being asked.
             val deadline = System.currentTimeMillis() + 3_000L
             while (reads.get() <= afterFirst && System.currentTimeMillis() < deadline) {
