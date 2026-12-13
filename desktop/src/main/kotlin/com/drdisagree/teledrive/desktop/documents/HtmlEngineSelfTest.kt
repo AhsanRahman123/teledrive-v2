@@ -96,8 +96,24 @@ object HtmlEngineSelfTest {
                     shown.countDown()
                 }
             }
-            val bridgeShown = shown.await(60, TimeUnit.SECONDS)
+            val bridgeShown = shown.await(30, TimeUnit.SECONDS)
             startFailure?.let { throw it }
+            if (!bridgeShown) {
+                // Name which piece is missing: injection, binding,
+                // or the page itself.
+                println(
+                    "HTML_ENGINE_DIAG bridgeFn=" + eval(
+                        holder,
+                        "return typeof window.__prantoHtmlBridge;"
+                    ) + " injected=" + eval(
+                        holder, "return String(!!window.__prantoBridge);"
+                    ) + " ready=" + eval(
+                        holder, "return document.readyState;"
+                    ) + " href=" + eval(
+                        holder, "return location.href;"
+                    )
+                )
+            }
             check(bridgeShown) {
                 "bridge never reported the page shown " +
                     "(DOM-ready message lost)"

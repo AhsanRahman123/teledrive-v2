@@ -40,6 +40,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.domain.model.DriveFile
+import ca.weblite.webview.JavascriptFunction
 import ca.weblite.webview.WebViewPopupEvent
 import ca.weblite.webview.WebViewPopupHandler
 import ca.weblite.webview.swing.WebViewComponent
@@ -514,9 +515,21 @@ internal class HtmlEngineHolder {
             // right-click menu (Copy / Select All), text selection
             // and Ctrl+C / Ctrl+A are Chromium's own.
             view.setDefaultContextMenuEnabled(true)
-            view.addJavascriptCallback("__prantoHtmlBridge") { arg ->
-                handleBridge(arg)
-            }
+            // addJavascriptFunction, not the fire-and-forget
+            // callback: on Windows CI the callback binding never
+            // delivered (page rendered, eval answered, DOM-ready
+            // message lost), while the function binding is the
+            // maintained path. The page ignores the returned
+            // promise; messages stay one-way.
+            view.addJavascriptFunction(
+                "__prantoHtmlBridge",
+                object : JavascriptFunction {
+                    override fun run(arg: String): String {
+                        handleBridge(arg)
+                        return ""
+                    }
+                }
+            )
             view.addOnBeforeLoad(htmlBridgeScript())
             // External links go to his real browser; the viewer stays
             // on the file. Refusal leaves the page exactly as it was.
