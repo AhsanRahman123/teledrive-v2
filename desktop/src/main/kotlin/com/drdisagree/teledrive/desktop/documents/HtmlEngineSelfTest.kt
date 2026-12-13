@@ -179,8 +179,16 @@ object HtmlEngineSelfTest {
             )
             println("HTML_ENGINE_OK count=$counter color=$color zoom=$zoom")
         } finally {
-            runCatching { holder.dispose() }
-            runCatching { SwingUtilities.invokeLater { frame?.dispose() } }
+            // Synchronous teardown on the EDT before exitProcess:
+            // the async dispose raced process exit and the native
+            // peer crashed the JVM (0xC0000005) after HTML_ENGINE_OK
+            // had already printed on Windows CI.
+            runCatching {
+                SwingUtilities.invokeAndWait {
+                    holder.dispose()
+                    frame?.dispose()
+                }
+            }
             runCatching { file.delete() }
         }
         exitProcess(0)
