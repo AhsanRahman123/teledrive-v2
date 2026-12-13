@@ -15,6 +15,7 @@ import com.drdisagree.teledrive.data.local.dao.TransferDao
 import com.drdisagree.teledrive.data.local.entity.TransferEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
 import com.drdisagree.teledrive.domain.model.BackupState
+import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
@@ -61,6 +62,16 @@ class TransferRepositoryImpl(
     }
 
     override fun observeActiveCount(): Flow<Int> = transferDao.observeActiveCount()
+
+    override fun observeByteTotals(): Flow<TransferByteTotals> =
+        transferDao.observeByteTotals().map { row ->
+            TransferByteTotals(
+                transferredBytes = row.transferredBytes,
+                totalBytes = row.totalBytes,
+                uploadedBytes = row.uploadedBytes,
+                downloadedBytes = row.downloadedBytes
+            )
+        }
 
     override fun observeActiveForFile(fileId: String): Flow<TransferTask?> =
         transferDao.observeActiveForFile(fileId).map { it?.toDomain() }

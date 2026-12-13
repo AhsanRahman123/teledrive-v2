@@ -140,6 +140,7 @@ import com.drdisagree.teledrive.desktop.resources.image_slideshow_stop
 import com.drdisagree.teledrive.desktop.resources.image_zoom_in
 import com.drdisagree.teledrive.desktop.resources.image_zoom_out
 import com.drdisagree.teledrive.desktop.resources.image_zoom_percent
+import com.drdisagree.teledrive.desktop.ui.FullscreenSource
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.desktop.ui.ViewerControlsState
 import com.drdisagree.teledrive.domain.model.DriveFile
@@ -451,6 +452,21 @@ fun ImageViewer(
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(file.id) { focusRequester.requestFocus() }
     val fullscreen = LocalFullscreenController.current
+    // Escape ladder layer: info panel closes before fullscreen
+    // exits. Registered with the one holder; the AWT dispatcher
+    // asks it before any Compose key handler.
+    val currentInfoOpen by androidx.compose.runtime.rememberUpdatedState(infoOpen)
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            if (currentInfoOpen) {
+                infoOpen = false
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
     val density = LocalDensity.current
 
     Box(
@@ -542,22 +558,11 @@ fun ImageViewer(
                         true
                     }
 
-                    // F11 is owned by the window host (Main) alone:
-                    // handling it here too risks a double toggle
-                    // that lands back where it started.
-                    Key.Escape -> {
-                        when {
-                            infoOpen -> {
-                                infoOpen = false
-                                true
-                            }
-                            fullscreen?.isFullscreen() == true -> {
-                                fullscreen.toggle()
-                                true
-                            }
-                            else -> false
-                        }
-                    }
+                    // F11 and Escape are owned by the window host
+                    // alone (one state holder): handling them here
+                    // too risks a double toggle that lands back
+                    // where it started. The info panel is an Escape
+                    // layer registered above.
 
                     Key.V -> {
                         slideshow.onUserInteraction()
@@ -571,7 +576,7 @@ fun ImageViewer(
                     }
 
                     Key.F -> {
-                        fullscreen?.toggle()
+                        fullscreen?.toggle(FullscreenSource.F_KEY)
                         fullscreen != null
                     }
 
@@ -1109,7 +1114,11 @@ private fun ImageToolbar(
                 label = if (inFullscreen) "Exit fullscreen"
                 else stringResource(DesktopRes.string.image_fullscreen),
                 selected = inFullscreen,
-                onClick = { act { fullscreen.toggle() } }
+                // No immediate refocus: activation is part of the
+                // holder's transition, identical for every door
+                // (the old refocus raced the native transition
+                // and F11 then never arrived).
+                onClick = { fullscreen.toggle(FullscreenSource.BUTTON) }
             )
         }
     }

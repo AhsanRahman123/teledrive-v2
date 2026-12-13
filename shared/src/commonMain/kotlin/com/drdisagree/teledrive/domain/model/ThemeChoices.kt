@@ -20,6 +20,17 @@ enum class WindowMaterial {
     ACRYLIC
 }
 
+/**
+ * Mica/Acrylic were removed in 2.1.5 (his rule: as fast and
+ * responsive as Arke, or remove — the transparent undecorated
+ * window broke maximise/half-screen and could never feel native).
+ * The stored value stays readable, but every load migrates to
+ * NONE so a saved Mica/Acrylic lands in the normal decorated
+ * window on first launch, curing the persisted sizing bug.
+ */
+fun migratedWindowMaterial(stored: WindowMaterial): WindowMaterial =
+    WindowMaterial.NONE
+
 object ThemeResolution {
 
     /**

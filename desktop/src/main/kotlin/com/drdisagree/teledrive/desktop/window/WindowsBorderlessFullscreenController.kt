@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
+import com.drdisagree.teledrive.core.common.SafeLog
 import com.sun.jna.Native
 import com.sun.jna.platform.win32.Kernel32
 import com.sun.jna.platform.win32.User32
@@ -39,7 +40,34 @@ internal class WindowsBorderlessFullscreenController(
         val hwnd = hwnd()
         val style = User32.INSTANCE.GetWindowLong(hwnd, WinUser.GWL_STYLE)
         check(style != 0) { "Could not read window style (Win32 " + Native.getLastError() + ")." }
-        val placement = readPlacement(hwnd)
+        var placement = readPlacement(hwnd)
+        // Snapshot classification (2.1.5 audit §4.6): if Compose
+        // says maximised but the native showCmd disagrees, the
+        // visible window is maximised — restore maximised, and log
+        // the disagreement instead of landing at half screen.
+        if (windowState.placement == WindowPlacement.Maximized &&
+            placement.showCommand != WinUser.SW_SHOWMAXIMIZED
+        ) {
+            SafeLog.w(
+                "DesktopWindow",
+                "fullscreen snapshot placement disagreement: " +
+                    "compose=Maximized showCmd=${placement.showCommand} " +
+                    "normal=[${placement.normalLeft},${placement.normalTop}" +
+                    "-${placement.normalRight},${placement.normalBottom}]; " +
+                    "restoring maximised"
+            )
+            placement = placement.copy(
+                showCommand = WinUser.SW_SHOWMAXIMIZED
+            )
+        }
+        SafeLog.d(
+            "DesktopWindow",
+            "fullscreen enter snapshot showCmd=${placement.showCommand} " +
+                "composePlacement=${windowState.placement} " +
+                "normal=[${placement.normalLeft},${placement.normalTop}" +
+                "-${placement.normalRight},${placement.normalBottom}] " +
+                "active=${window.isActive} focused=${window.isFocused}"
+        )
         val geometry = readMonitorGeometry(hwnd)
         val monitor = geometry.monitor
         val snapshot = Snapshot(
@@ -114,6 +142,18 @@ internal class WindowsBorderlessFullscreenController(
             refreshAwtLayout()
             saved = null
             lastExit = snapshot
+            SafeLog.d(
+                "DesktopWindow",
+                "fullscreen exit restore showCmd=" +
+                    "${snapshot.placement.showCommand} " +
+                    "composePlacement=" +
+                    "${snapshot.placement.composePlacement} " +
+                    "normal=[${snapshot.placement.normalLeft}," +
+                    "${snapshot.placement.normalTop}-" +
+                    "${snapshot.placement.normalRight}," +
+                    "${snapshot.placement.normalBottom}] " +
+                    "active=${window.isActive} focused=${window.isFocused}"
+            )
 
             // RESTORE_PLACEMENT has run synchronously above. Run the
             // remaining exit steps (see fullscreenExitSteps) deferred:
@@ -196,6 +236,26 @@ internal class WindowsBorderlessFullscreenController(
                             writePlacement(hwnd(), snapshot.placement)
                             frameChanged(hwnd())
                             refreshAwtLayout()
+                        }
+                        // Settled read-back (2.1.5 audit §4.6): the
+                        // field log must show where the window
+                        // actually landed vs the snapshot, so a
+                        // half-screen landing is evidence, not a
+                        // mystery.
+                        runCatching {
+                            val settled = readPlacement(hwnd())
+                            SafeLog.d(
+                                "DesktopWindow",
+                                "fullscreen exit settled " +
+                                    "showCmd=${settled.showCommand} " +
+                                    "normal=[${settled.normalLeft}," +
+                                    "${settled.normalTop}-" +
+                                    "${settled.normalRight}," +
+                                    "${settled.normalBottom}] " +
+                                    "bounds=${window.bounds} " +
+                                    "active=${window.isActive} " +
+                                    "focused=${window.isFocused}"
+                            )
                         }
                         runExitSteps(steps.drop(1), snapshot, first = false)
                     }

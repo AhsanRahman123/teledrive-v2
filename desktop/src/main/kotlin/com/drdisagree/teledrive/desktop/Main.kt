@@ -3,7 +3,6 @@ package com.drdisagree.teledrive.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,14 +54,14 @@ import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
+import com.drdisagree.teledrive.desktop.ui.FullscreenExecutor
 import com.drdisagree.teledrive.desktop.ui.FullscreenRestore
+import com.drdisagree.teledrive.desktop.ui.FullscreenSource
+import com.drdisagree.teledrive.desktop.ui.FullscreenStateHolder
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.preview.LocalDirectLookOpener
 import com.drdisagree.teledrive.desktop.ui.ProvideDesktopPlatformActions
 import com.drdisagree.teledrive.desktop.window.WindowsCaptureBlocker
-import com.drdisagree.teledrive.desktop.window.MaterialTitleBar
-import com.drdisagree.teledrive.desktop.window.WindowResizeEdges
-import com.drdisagree.teledrive.desktop.window.WindowsMaterials
 import com.drdisagree.teledrive.desktop.window.WindowsTitleBar
 import com.drdisagree.teledrive.desktop.window.WindowsBorderlessFullscreenController
 import com.drdisagree.teledrive.desktop.window.WindowKeyShortcut
@@ -75,7 +74,11 @@ import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
+import com.drdisagree.teledrive.desktop.media.player.BackgroundPlayback
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.presentation.TeleDriveApp
+import com.drdisagree.teledrive.presentation.platform.LocalMiniPlayerActive
+import com.drdisagree.teledrive.presentation.platform.LocalWindowFullscreen
 import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
 import com.drdisagree.teledrive.resources.app_name
 import java.awt.Dimension
@@ -152,38 +155,33 @@ fun main() {
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)
-        // Fullscreen state mirror for recomposition (the borderless
-        // controller itself is created with the window below).
-        // Windows uses the restored old player's borderless
-        // fullscreen (exact style/placement/geometry snapshot,
-        // maximised included); other platforms use the viewers'
-        // FullscreenRestore exact-restore bookkeeping below.
-        var fullscreenActive by remember { mutableStateOf(false) }
-        var fullscreenToggle: () -> Unit = {}
-        val fullscreenController = remember {
-            FullscreenController(
-                isFullscreen = { fullscreenActive },
-                toggle = { fullscreenToggle() }
+        // The one fullscreen state holder (2.1.5 audit), remembered
+        // outside the window: button, F11, Esc and F all drive it,
+        // the button label reads it, and every transition is
+        // logged with source and generation. Windows uses the
+        // restored old player's borderless fullscreen (exact
+        // style/placement/geometry snapshot, maximised included);
+        // other platforms use FullscreenRestore exact-restore
+        // bookkeeping in the executor below.
+        val fullscreenHolder = remember {
+            FullscreenStateHolder(
+                log = { message -> SafeLog.d("DesktopWindow", message) }
             )
         }
-        // Preferences are read before the window exists: Mica/
-        // Acrylic need a transparent, undecorated window (that is
-        // what lets the DWM backdrop show through the whole
-        // window; a decorated opaque window paints over it, which
-        // is why the material changed nothing before 2.1.3).
-        // Switching material recreates the AWT window via key();
-        // windowState carries size/position across.
+        val fullscreenController = remember(fullscreenHolder) {
+            FullscreenController(fullscreenHolder)
+        }
         val settingsRepository = remember { getKoin().get<SettingsRepository>() }
         val prefs by remember { settingsRepository.preferences }
             .collectAsState(initial = UserPreferences())
-        val materialMode = prefs.windowMaterial !=
-            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE &&
-            WindowsMaterials.isSupported()
-        key(materialMode) {
+        // One window, created once, always decorated and opaque:
+        // Mica/Acrylic were removed in 2.1.5 (his Arke-fast-or-
+        // remove rule). The native frame gives Arke's own move,
+        // resize, snap, half-screen and maximise/restore, because
+        // it is the same OS machinery. A saved material migrates
+        // to NONE on load (SettingsRepositoryImpl).
         Window(
             onCloseRequest = ::exitApplication,
-            undecorated = materialMode,
-            transparent = materialMode,
             // Desktop window identity is "Pranto Drive v2" (Phase 1 item 9's
             // separate-install rule). The shared app_name stays "TeleDrive":
             // it is also Android's label, so the v2 name is a desktop-layer
@@ -217,69 +215,107 @@ fun main() {
             val fullscreenRestore = remember {
                 FullscreenRestore<Triple<WindowPlacement, DpSize, WindowPosition>>()
             }
-            DisposableEffect(borderlessFullscreen, windowState) {
-                fullscreenToggle = {
-                    val runToggle = {
-                        runCatching {
-                            if (borderlessFullscreen != null) {
-                                borderlessFullscreen.toggle()
-                                fullscreenActive = borderlessFullscreen.isFullscreen
-                            } else if (windowState.placement ==
-                                WindowPlacement.Fullscreen
-                            ) {
-                                val saved = fullscreenRestore.exit()
-                                if (saved != null) {
-                                    val (placement, size, position) = saved
-                                    // Size/position first, placement
-                                    // last, so a maximised restore is
-                                    // not undone by a late size write.
-                                    windowState.size = size
-                                    windowState.position = position
-                                    windowState.placement = placement
-                                } else {
-                                    // Entered outside this toggle (OS
-                                    // gesture): fall back to floating
-                                    // rather than trapping fullscreen.
-                                    windowState.placement =
-                                        WindowPlacement.Floating
-                                }
-                                fullscreenActive = false
-                            } else if (
-                                fullscreenRestore.enter(
-                                    Triple(
-                                        windowState.placement,
-                                        windowState.size,
-                                        windowState.position
-                                    )
+            // The executor applies the holder's decision to this
+            // window and reports the window's truth back. It never
+            // decides direction itself.
+            val fullscreenExecutor = remember(window, borderlessFullscreen) {
+                object : FullscreenExecutor {
+                    override val isFullscreen: Boolean
+                        get() = borderlessFullscreen?.isFullscreen
+                            ?: (windowState.placement ==
+                                WindowPlacement.Fullscreen)
+
+                    override fun enter() = applyOnEdt {
+                        if (borderlessFullscreen != null) {
+                            borderlessFullscreen.setFullscreen(true)
+                        } else if (
+                            fullscreenRestore.enter(
+                                Triple(
+                                    windowState.placement,
+                                    windowState.size,
+                                    windowState.position
                                 )
-                            ) {
-                                windowState.placement = WindowPlacement.Fullscreen
-                                fullscreenActive = true
-                            }
-                        }.onFailure { error ->
-                            SafeLog.w(
-                                "DesktopWindow",
-                                "Fullscreen toggle failed: ${error.message}"
                             )
-                            fullscreenActive =
-                                borderlessFullscreen?.isFullscreen ?: fullscreenActive
+                        ) {
+                            windowState.placement =
+                                WindowPlacement.Fullscreen
+                        }
+                        reactivate()
+                    }
+
+                    override fun exit() = applyOnEdt {
+                        if (borderlessFullscreen != null) {
+                            borderlessFullscreen.setFullscreen(false)
+                        } else {
+                            val saved = fullscreenRestore.exit()
+                            if (saved != null) {
+                                val (placement, size, position) = saved
+                                // Size/position first, placement
+                                // last, so a maximised restore is
+                                // not undone by a late size write.
+                                windowState.size = size
+                                windowState.position = position
+                                windowState.placement = placement
+                            } else {
+                                // Entered outside this toggle (OS
+                                // gesture): fall back to floating
+                                // rather than trapping fullscreen.
+                                windowState.placement =
+                                    WindowPlacement.Floating
+                            }
+                        }
+                        reactivate()
+                    }
+
+                    private fun applyOnEdt(action: () -> Unit) {
+                        if (EventQueue.isDispatchThread()) {
+                            action()
+                        } else {
+                            var failure: Throwable? = null
+                            EventQueue.invokeAndWait {
+                                runCatching { action() }
+                                    .onFailure { failure = it }
+                            }
+                            failure?.let { throw it }
                         }
                     }
-                    if (EventQueue.isDispatchThread()) {
-                        runToggle()
-                    } else {
-                        EventQueue.invokeLater { runToggle() }
+
+                    // After every transition the window takes focus
+                    // back explicitly, identically for button, F11,
+                    // Esc and F entry (the image toolbar's immediate
+                    // post-toggle refocus raced the native
+                    // transition and F11 then never arrived).
+                    // Activation is verified and logged: a failed
+                    // activation is the smoking gun, never silent.
+                    private fun reactivate() {
+                        window.toFront()
+                        window.requestFocus()
+                        EventQueue.invokeLater {
+                            SafeLog.d(
+                                "DesktopWindow",
+                                "fullscreen activation check " +
+                                    "active=${window.isActive} " +
+                                    "focused=${window.isFocused} " +
+                                    "placement=${windowState.placement}"
+                            )
+                        }
                     }
                 }
+            }
+            DisposableEffect(window, fullscreenExecutor) {
+                fullscreenHolder.attach(window, fullscreenExecutor)
                 val keyShortcut = WindowKeyShortcut(
                     window = window,
-                    onToggleFullscreen = { fullscreenController.toggle() },
-                    onEscape = { fullscreenController.handleEscape() }
+                    onToggleFullscreen = {
+                        fullscreenController.toggle(FullscreenSource.F11)
+                    },
+                    onEscape = { fullscreenController.handleEscape() },
+                    isFullscreen = { fullscreenHolder.isFullscreen }
                 )
                 keyShortcut.install()
                 onDispose {
                     keyShortcut.dispose()
-                    fullscreenToggle = {}
+                    fullscreenHolder.detach(window)
                 }
             }
             // A second launch stamps a focus request; surface this window.
@@ -342,16 +378,6 @@ fun main() {
                 AppTheme.SYSTEM -> systemDark
             }
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
-            // Windows 11 material (Part 11.2): Mica/Acrylic on the
-            // window frame, chosen in Settings > Appearance.
-            LaunchedEffect(prefs.windowMaterial, materialMode) {
-                val result = WindowsMaterials.apply(window, prefs.windowMaterial)
-                SafeLog.d(
-                    "DesktopWindow",
-                    "Window material ${prefs.windowMaterial}: $result " +
-                        "(transparent undecorated window: $materialMode)"
-                )
-            }
             // Block screenshots (parity item 49): WDA_EXCLUDEFROMCAPTURE
             // on Windows; app lock implies it, matching the settings row.
             val blockCapture = prefs.blockScreenCapture || prefs.appLockEnabled
@@ -380,8 +406,20 @@ fun main() {
                     fontScale = baseDensity.fontScale * factor
                 )
             }
+            // Widget gate facts (2.1.5): the transfer widget never
+            // sits over a mini player or in fullscreen.
+            val audioService = remember { AudioPlaybackService.instance }
+            val audioSession by audioService.session.collectAsState()
+            val fullPlayerSurfaces by audioService.fullPlayerSurfaces
+                .collectAsState()
+            val backgroundVideo by BackgroundPlayback.state.collectAsState()
+            val miniPlayerActive =
+                (audioSession.hasSession && fullPlayerSurfaces == 0) ||
+                    backgroundVideo != null
             CompositionLocalProvider(
                 LocalFullscreenController provides fullscreenController,
+                LocalWindowFullscreen provides fullscreenHolder.isFullscreen,
+                LocalMiniPlayerActive provides miniPlayerActive,
                 LocalDirectLookOpener provides directLookHost::open,
                 LocalDensity provides scaledDensity,
                 // This is a real AWT window: SwingPanel interop (the
@@ -391,53 +429,25 @@ fun main() {
                 LocalSwingInteropHost provides true
             ) {
               Box(modifier = Modifier.fillMaxSize()) {
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (materialMode && !fullscreenActive) {
-                        MaterialTitleBar(
-                            title = APP_TITLE,
-                            material = prefs.windowMaterial,
-                            windowState = windowState,
-                            onClose = ::exitApplication
-                        )
-                    }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                ) {
-                    ProvideDesktopPlatformActions {
-                        TeleDriveApp(
-                            pendingShare = getKoin().get<PendingShare>(),
-                            notificationDestination = null,
-                            onDestinationHandled = {}
-                        )
-                    }
-                    DirectLookHost(directLookHost)
-                    // Background audio (Phase 5B): the mini player is
-                    // how a song playing behind the app is reached
-                    // again; it renders only while a session exists.
-                    androidx.compose.foundation.layout.Column(
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    ) {
-                        MiniVideoPlayer()
-                        MiniAudioPlayer()
-                    }
-                }
-                }
-                if (materialMode && !fullscreenActive &&
-                    windowState.placement != WindowPlacement.Maximized
-                ) {
-                    WindowResizeEdges(
-                        windowState = windowState,
-                        minWidthDp = MIN_WINDOW_WIDTH.toFloat(),
-                        minHeightDp = MIN_WINDOW_HEIGHT.toFloat()
+                ProvideDesktopPlatformActions {
+                    TeleDriveApp(
+                        pendingShare = getKoin().get<PendingShare>(),
+                        notificationDestination = null,
+                        onDestinationHandled = {}
                     )
+                }
+                DirectLookHost(directLookHost)
+                // Background audio (Phase 5B): the mini player is
+                // how a song playing behind the app is reached
+                // again; it renders only while a session exists.
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    MiniVideoPlayer()
+                    MiniAudioPlayer()
                 }
               }
             }
-        }
         }
     }
 }

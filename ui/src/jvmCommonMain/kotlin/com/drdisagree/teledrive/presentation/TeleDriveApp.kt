@@ -242,17 +242,7 @@ fun TeleDriveApp(
         resolvedTheme = resolvedTheme,
         dynamicColor = state.dynamicColor,
         accentColorArgb = state.accentColorArgb,
-        followSystemAccent = state.followSystemAccent,
-        // Only where the OS can really show a backdrop; elsewhere
-        // the theme stays fully opaque.
-        windowMaterial = if (
-            com.drdisagree.teledrive.presentation.platform
-                .LocalPlatformCapabilities.current.supportsWindowMaterials
-        ) {
-            state.windowMaterial
-        } else {
-            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
-        }
+        followSystemAccent = state.followSystemAccent
     ) {
         CompositionLocalProvider(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
@@ -344,9 +334,7 @@ internal fun RailShell(
     lastFilesFolderId: String? = null,
     hasLastFilesPlace: Boolean = false,
     shelfCount: Int = 0,
-    onOpenShelf: () -> Unit = {},
-    material: com.drdisagree.teledrive.domain.model.WindowMaterial =
-        com.drdisagree.teledrive.domain.model.WindowMaterial.NONE
+    onOpenShelf: () -> Unit = {}
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -364,9 +352,6 @@ internal fun RailShell(
     }
     val currentRoute = shellRouteOf(backStackEntry)
     CompositionLocalProvider(
-        LocalShellMaterialActive provides (material !=
-            com.drdisagree.teledrive.domain.model.WindowMaterial.NONE),
-        LocalShellMaterial provides material,
         LocalItemDragState provides itemDragState,
         com.drdisagree.teledrive.presentation.components.LocalShellStatusState
             provides shellStatusState
@@ -379,11 +364,7 @@ internal fun RailShell(
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                MaterialTheme.colorScheme.background.copy(
-                    alpha = shellMaterialAlphas(material).root
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
     ) {
         // The sidebar's width is fixed by the shell, never by its
         // content: a fillMaxWidth divider inside a wrap-content rail
@@ -605,6 +586,17 @@ private fun shellRouteOf(entry: NavBackStackEntry?): Route? {
             entry.toRoute<Route.SettingsSection>()
         destination.hasRoute(Route.Collection::class) -> entry.toRoute<Route.Collection>()
         destination.hasRoute(Route.Search::class) -> entry.toRoute<Route.Search>()
+        destination.hasRoute(Route.DuplicateManager::class) ->
+            entry.toRoute<Route.DuplicateManager>()
+        destination.hasRoute(Route.EmptyItems::class) ->
+            entry.toRoute<Route.EmptyItems>()
+        destination.hasRoute(Route.Exclusions::class) -> Route.Exclusions
+        destination.hasRoute(Route.Proxy::class) -> Route.Proxy
+        destination.hasRoute(Route.Preview::class) ->
+            entry.toRoute<Route.Preview>()
+        destination.hasRoute(Route.NoteEditor::class) ->
+            entry.toRoute<Route.NoteEditor>()
+        destination.hasRoute(Route.Onboarding::class) -> Route.Onboarding
         else -> null
     }
 }
@@ -620,9 +612,7 @@ private fun ShellStatusBar(
 ) {
     val status = state.current
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer.copy(
-            alpha = shellMaterialAlphas(LocalShellMaterial.current).chrome
-        )
+        color = MaterialTheme.colorScheme.surfaceContainer
     ) {
         Row(
             modifier = Modifier
@@ -1160,7 +1150,6 @@ private fun MainScaffold(
             hasLastFilesPlace = hasLastFilesPlace,
             shelfCount = shelfFiles.size,
             onOpenShelf = { showShelfPanel = true },
-            material = appPreferences.windowMaterial
         )
     } else {
         Box(
@@ -1208,12 +1197,19 @@ private fun MainScaffold(
             }
         }
     }
-    // Floating transfer strip (desktop shell only): live progress
-    // and pause/resume/cancel without leaving the current screen.
-    // It stays off the Transfers screen itself, where it would
-    // only repeat what is already on show.
-    if (useRail && appPreferences.showTransferWidget &&
-        backStackEntry?.destination?.hasRoute(Route.Transfers::class) != true
+    // Floating transfer widget (desktop shell only): tap opens
+    // the mobile summary panel. Hard gate (2.1.4): shell routes
+    // only — never inside any player (Preview), never over a mini
+    // player, never fullscreen, never on Transfers itself.
+    if (useRail && com.drdisagree.teledrive.presentation.transfers
+            .transferWidgetVisible(
+                route = currentShellRoute,
+                enabled = appPreferences.showTransferWidget,
+                miniPlayerActive = com.drdisagree.teledrive.presentation
+                    .platform.LocalMiniPlayerActive.current,
+                fullscreen = com.drdisagree.teledrive.presentation
+                    .platform.LocalWindowFullscreen.current
+            )
     ) {
         com.drdisagree.teledrive.presentation.transfers.TransferWidget(
             style = appPreferences.transferWidgetStyle,
@@ -1453,17 +1449,7 @@ internal fun ShellTabStrip(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (LocalShellMaterialActive.current) {
-                    MaterialTheme.colorScheme.surfaceContainer.copy(
-                        alpha = shellMaterialAlphas(
-                            LocalShellMaterial.current
-                        ).chrome
-                    )
-                } else {
-                    MaterialTheme.colorScheme.background
-                }
-            )
+            .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

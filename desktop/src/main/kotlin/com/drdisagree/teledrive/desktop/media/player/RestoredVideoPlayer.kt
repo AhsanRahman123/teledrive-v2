@@ -111,6 +111,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.core.media.StreamProgress
+import com.drdisagree.teledrive.desktop.ui.FullscreenSource
 import com.drdisagree.teledrive.desktop.ui.LocalFullscreenController
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.resources.Res
@@ -1328,14 +1329,13 @@ internal fun RestoredVideoPlayer(
                         true
                     }
                     key == Key.F && !ctrl && !alt && !shift -> {
-                        fullscreenController?.toggle()
+                        fullscreenController?.toggle(FullscreenSource.F_KEY)
                         interactionTick++
                         fullscreenController != null
                     }
-                    key == Key.Escape && !ctrl && !alt && !shift && fullscreenController?.isFullscreen() == true -> {
-                        fullscreenController.toggle()
-                        true
-                    }
+                    // Escape is owned by the one holder's ladder
+                    // (menus first, then fullscreen exit) at the
+                    // AWT level; no duplicate branch here.
                     key == Key.MediaNext -> {
                         onNext()
                         interactionTick++
@@ -1997,6 +1997,34 @@ private fun PlayerControlsBar(
     var customSleepMinutes by remember { mutableStateOf("30") }
     var scrubTarget by remember { mutableStateOf<Float?>(null) }
     val fullscreen = LocalFullscreenController.current
+    // Escape ladder layer: an open menu/dialog closes before
+    // fullscreen exits (the AWT dispatcher asks the holder first).
+    val menuLayerState by rememberUpdatedState(
+        listOf(
+            showCustomSleepDialog, showCustomSeekDialog, showRateMenu,
+            showAudioMenu, showSubtitleMenu, showScaleMenu, showMoreMenu,
+            showQueueMenu, showSleepMenu
+        )
+    )
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            if (menuLayerState.any { it }) {
+                showCustomSleepDialog = false
+                showCustomSeekDialog = false
+                showRateMenu = false
+                showAudioMenu = false
+                showSubtitleMenu = false
+                showScaleMenu = false
+                showMoreMenu = false
+                showQueueMenu = false
+                showSleepMenu = false
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
     val trackWord = stringResource(Res.string.player_track)
     var audioTracks by remember(player) { mutableStateOf(emptyList<VlcTrack>()) }
     var textTracks by remember(player) { mutableStateOf(emptyList<VlcTrack>()) }
@@ -3086,7 +3114,7 @@ private fun PlayerControlsBar(
                 fullscreen?.let { controller ->
                     TooltipIconButton(
                         tooltip = stringResource(if (controller.isFullscreen()) Res.string.player_exit_full_screen else Res.string.player_full_screen),
-                        onClick = { onInteraction(); controller.toggle() },
+                        onClick = { onInteraction(); controller.toggle(FullscreenSource.BUTTON) },
                         modifier = Modifier.size(38.dp)
                     ) {
                         Icon(

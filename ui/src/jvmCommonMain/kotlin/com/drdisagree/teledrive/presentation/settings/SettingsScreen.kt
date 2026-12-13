@@ -98,7 +98,6 @@ import com.drdisagree.teledrive.resources.settings_stream_downloading
 import com.drdisagree.teledrive.resources.settings_theme
 import com.drdisagree.teledrive.resources.settings_show_transfer_bubble
 import com.drdisagree.teledrive.resources.settings_transfer_widget_colour
-import com.drdisagree.teledrive.resources.settings_window_material
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -260,7 +259,6 @@ private fun settingsSearchIndex(): List<SettingsSearchEntry> {
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_dark_style),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_language),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_accent),
-            SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_window_material),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_show_transfer_bubble),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_transfer_widget_colour),
             SettingsSearchEntry(SettingsSectionType.APPEARANCE, Res.string.settings_interface_scale),

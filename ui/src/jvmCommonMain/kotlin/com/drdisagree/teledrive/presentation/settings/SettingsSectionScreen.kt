@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.heightIn
@@ -156,7 +158,6 @@ import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.domain.model.DarkStyle
 import com.drdisagree.teledrive.domain.model.PdfEngine
 import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
-import com.drdisagree.teledrive.domain.model.WindowMaterial
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
 import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
 import com.drdisagree.teledrive.resources.Res
@@ -336,13 +337,6 @@ import com.drdisagree.teledrive.resources.settings_accent_custom_title
 import com.drdisagree.teledrive.resources.settings_accent_hue
 import com.drdisagree.teledrive.resources.settings_accent_hex_hint
 import com.drdisagree.teledrive.resources.settings_accent_invalid
-import com.drdisagree.teledrive.resources.settings_window_material
-import com.drdisagree.teledrive.resources.settings_window_material_current
-import com.drdisagree.teledrive.resources.settings_window_material_subtitle
-import com.drdisagree.teledrive.resources.settings_window_material_unavailable
-import com.drdisagree.teledrive.resources.settings_material_none
-import com.drdisagree.teledrive.resources.settings_material_mica
-import com.drdisagree.teledrive.resources.settings_material_acrylic
 import com.drdisagree.teledrive.resources.settings_interface_scale
 import com.drdisagree.teledrive.resources.settings_interface_scale_subtitle
 import com.drdisagree.teledrive.resources.settings_pdf_engine
@@ -1707,51 +1701,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                 }
             )
         }
-        add(visible = capabilities.supportsWindowMaterials) {
-            // Visible selector, not a hidden dialog (2.1.2: the row
-            // looked like plain text and the material did nothing).
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
-                    text = stringResource(Res.string.settings_window_material),
-                    style = MaterialTheme.typography.bodyLarge
-                )
-                Text(
-                    text = if (capabilities.windowMaterialsAvailable) {
-                        stringResource(Res.string.settings_window_material_subtitle)
-                    } else {
-                        stringResource(
-                            Res.string.settings_window_material_unavailable
-                        )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        WindowMaterial.NONE to
-                            stringResource(Res.string.settings_material_none),
-                        WindowMaterial.MICA to
-                            stringResource(Res.string.settings_material_mica),
-                        WindowMaterial.ACRYLIC to
-                            stringResource(Res.string.settings_material_acrylic)
-                    ).forEach { (material, label) ->
-                        FilterChip(
-                            selected = prefs.windowMaterial == material,
-                            enabled = capabilities.windowMaterialsAvailable,
-                            onClick = {
-                                viewModel.update {
-                                    it.copy(windowMaterial = material)
-                                }
-                            },
-                            label = { Text(label) }
-                        )
-                    }
-                }
-            }
-        }
         add(visible = capabilities.supportsInterfaceScale) {
             InterfaceScaleRow(
                 percent = prefs.interfaceScalePercent,
@@ -1867,6 +1816,53 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)
                 )
+                // Live preview of the chosen shape/colour: the
+                // widget itself only appears while work exists, so
+                // choosing a style while idle must still show what
+                // was chosen (2.1.2 looked broken otherwise).
+                val previewColor = com.drdisagree.teledrive.presentation
+                    .transfers.transferWidgetColor(
+                        prefs.transferWidgetColor,
+                        prefs.transferWidgetCustomColorArgb
+                    )
+                val previewContent = com.drdisagree.teledrive.presentation
+                    .transfers.transferWidgetContentColor(
+                        prefs.transferWidgetColor
+                    )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 8.dp)
+                        .then(
+                            if (prefs.transferWidgetStyle ==
+                                com.drdisagree.teledrive.domain.model
+                                    .TransferWidgetStyle.BUBBLE
+                            ) {
+                                Modifier.size(72.dp)
+                            } else {
+                                Modifier.widthIn(min = 240.dp, max = 320.dp)
+                            }
+                        )
+                        .clip(
+                            if (prefs.transferWidgetStyle ==
+                                com.drdisagree.teledrive.domain.model
+                                    .TransferWidgetStyle.BUBBLE
+                            ) {
+                                CircleShape
+                            } else {
+                                RoundedCornerShape(18.dp)
+                            }
+                        )
+                        .background(previewColor)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "42% overall",
+                        color = previewContent,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
                 Text(
                     text = stringResource(Res.string.settings_transfer_widget_colour),
                     style = MaterialTheme.typography.bodyLarge,

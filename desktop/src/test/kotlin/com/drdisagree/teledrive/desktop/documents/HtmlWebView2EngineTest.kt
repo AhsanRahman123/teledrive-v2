@@ -165,6 +165,10 @@ class HtmlWebView2EngineTest {
             HtmlBridgeMessage(HtmlBridgeKind.FULLSCREEN, 0),
             parseHtmlBridgeMessage("fullscreen")
         )
+        assertEquals(
+            HtmlBridgeMessage(HtmlBridgeKind.FULLSCREEN_TOGGLE, 0),
+            parseHtmlBridgeMessage("fullscreen-toggle")
+        )
         // evalAsync results arrive JSON-quoted; copied selection
         // text must come back byte for byte.
         assertEquals("plain", parseJsonStringOrNull("\"plain\""))

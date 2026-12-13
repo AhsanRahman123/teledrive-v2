@@ -199,8 +199,20 @@ internal fun htmlNavigationDecision(
 
 internal enum class HtmlBridgeKind {
     SWITCH, ESCAPE, FIND, ZOOM_IN, ZOOM_OUT, ZOOM_RESET,
-    DOM_READY, LOAD_COMPLETE, FULLSCREEN
+    DOM_READY, LOAD_COMPLETE, FULLSCREEN, FULLSCREEN_TOGGLE
 }
+
+/**
+ * F toggles window fullscreen from inside the page — same rule
+ * as W/E: never while typing in a page field, never with a
+ * modifier (Ctrl+F is find).
+ */
+internal fun htmlFullscreenKey(
+    key: String,
+    ctrl: Boolean,
+    alt: Boolean,
+    editable: Boolean
+): Boolean = !ctrl && !alt && !editable && key.equals("F", ignoreCase = true)
 
 internal data class HtmlBridgeMessage(
     val kind: HtmlBridgeKind,
@@ -220,6 +232,8 @@ internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? =
         "dom" -> HtmlBridgeMessage(HtmlBridgeKind.DOM_READY, 0)
         "load" -> HtmlBridgeMessage(HtmlBridgeKind.LOAD_COMPLETE, 0)
         "fullscreen" -> HtmlBridgeMessage(HtmlBridgeKind.FULLSCREEN, 0)
+        "fullscreen-toggle" ->
+            HtmlBridgeMessage(HtmlBridgeKind.FULLSCREEN_TOGGLE, 0)
         else -> null
     }
 
@@ -264,6 +278,7 @@ document.addEventListener('keydown',function(e){
   if(editable())return;
   if(e.key==='w'||e.key==='W'){tell('switch:-1');e.preventDefault();}
   else if(e.key==='e'||e.key==='E'){tell('switch:1');e.preventDefault();}
+  else if(e.key==='f'||e.key==='F'){tell('fullscreen-toggle');e.preventDefault();}
 },true);
 document.addEventListener('wheel',function(e){
   if(e.ctrlKey){

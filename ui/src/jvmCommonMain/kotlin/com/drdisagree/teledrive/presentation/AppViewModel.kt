@@ -75,7 +75,6 @@ class AppViewModel(
             compactLayout = prefs.layoutDensity == LayoutDensity.COMPACT,
             locked = locked,
             appLockPinHash = prefs.appLockPinHash,
-            windowMaterial = prefs.windowMaterial
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 

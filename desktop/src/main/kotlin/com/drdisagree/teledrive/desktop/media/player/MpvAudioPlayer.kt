@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -580,6 +582,27 @@ internal fun MpvAudioPlayer(
     var volumeTouched by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
+    val fullscreen = com.drdisagree.teledrive.desktop.ui
+        .LocalFullscreenController.current
+    // Escape ladder layer: overflow/dialogs close before
+    // fullscreen exits. Playback is untouched by transitions.
+    val audioLayerOpen by rememberUpdatedState(
+        showOverflow || showSourcePicker || showRematch || showEditor
+    )
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            if (audioLayerOpen) {
+                showOverflow = false
+                showSourcePicker = false
+                showRematch = false
+                showEditor = false
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
 
     // The bar never hides on this face (see the class doc): the
     // shell is told controls are visible, once, and they stay.
@@ -646,6 +669,13 @@ internal fun MpvAudioPlayer(
                     Key.DirectionUp -> { setVolume(volumeUi + 5); true }
                     Key.DirectionDown -> { setVolume(volumeUi - 5); true }
                     Key.M -> { service.setMuted(!engineState.muted); true }
+                    Key.F -> {
+                        fullscreen?.toggle(
+                            com.drdisagree.teledrive.desktop.ui
+                                .FullscreenSource.F_KEY
+                        )
+                        fullscreen != null
+                    }
                     Key.J -> { service.seekBy(-seekStepMs); true }
                     Key.L -> { service.seekBy(seekStepMs); true }
                     Key.Plus, Key.Equals, Key.NumPadAdd -> { setVolume(volumeUi + 5); true }
@@ -1014,6 +1044,35 @@ internal fun MpvAudioPlayer(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (fullscreen != null) {
+                            val inFullscreen = fullscreen.isFullscreen()
+                            SlimIconButton(
+                                tooltip = if (inFullscreen) {
+                                    "Exit fullscreen"
+                                } else {
+                                    "Fullscreen"
+                                },
+                                onClick = {
+                                    fullscreen.toggle(
+                                        com.drdisagree.teledrive.desktop
+                                            .ui.FullscreenSource.BUTTON
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    if (inFullscreen) {
+                                        Icons.Filled.FullscreenExit
+                                    } else {
+                                        Icons.Filled.Fullscreen
+                                    },
+                                    contentDescription = if (inFullscreen) {
+                                        "Exit fullscreen"
+                                    } else {
+                                        "Fullscreen"
+                                    }
                                 )
                             }
                         }

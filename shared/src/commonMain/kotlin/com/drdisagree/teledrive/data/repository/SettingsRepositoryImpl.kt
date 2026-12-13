@@ -15,6 +15,8 @@ import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
 import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.model.WindowMaterial
+import com.drdisagree.teledrive.domain.model.migratedWindowMaterial
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -131,9 +133,13 @@ class SettingsRepositoryImpl(
                 ?: defaults.followSystemAccent,
             interfaceScalePercent = this[PreferenceKeys.INTERFACE_SCALE_PERCENT]
                 ?: defaults.interfaceScalePercent,
-            windowMaterial = enumOrDefault(
-                this[PreferenceKeys.WINDOW_MATERIAL],
-                defaults.windowMaterial
+            // 2.1.5: Mica/Acrylic removed; a saved material
+            // migrates to the normal decorated window.
+            windowMaterial = migratedWindowMaterial(
+                enumOrDefault(
+                    this[PreferenceKeys.WINDOW_MATERIAL],
+                    defaults.windowMaterial
+                )
             ),
             language = AppLanguage.fromCode(this[PreferenceKeys.LANGUAGE]),
             dynamicColor = this[PreferenceKeys.DYNAMIC_COLOR] ?: defaults.dynamicColor,
@@ -274,7 +280,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.ACCENT_COLOR_ARGB] = prefs.accentColorArgb
         this[PreferenceKeys.FOLLOW_SYSTEM_ACCENT] = prefs.followSystemAccent
         this[PreferenceKeys.INTERFACE_SCALE_PERCENT] = prefs.interfaceScalePercent
-        this[PreferenceKeys.WINDOW_MATERIAL] = prefs.windowMaterial.name
+        this[PreferenceKeys.WINDOW_MATERIAL] = WindowMaterial.NONE.name
         this[PreferenceKeys.LANGUAGE] = prefs.language.code
         this[PreferenceKeys.DYNAMIC_COLOR] = prefs.dynamicColor
         this[PreferenceKeys.VIEW_MODE] = prefs.viewMode.name

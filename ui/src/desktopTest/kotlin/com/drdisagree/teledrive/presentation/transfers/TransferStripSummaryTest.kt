@@ -37,7 +37,7 @@ class TransferStripSummaryTest {
     )
 
     @Test
-    fun `byte totals cover running tasks only, counts stay true`() {
+    fun `overall byte totals include the queue, counts stay true`() {
         val summary = transferStripSummary(
             activeTasks = listOf(
                 task(TransferType.DOWNLOAD, TransferState.RUNNING, 50, 100),
@@ -52,9 +52,11 @@ class TransferStripSummaryTest {
         assertEquals(1, summary.downloadingCount)
         assertEquals(1, summary.uploadingCount)
         assertEquals(4_998, summary.queuedCount)
+        // Overall includes the queued backup (mobile rule): the
+        // percent must not jump as queued tasks start.
         assertEquals(75L, summary.transferredBytes)
-        assertEquals(200L, summary.totalBytes)
-        assertEquals(37, summary.percent)
+        assertEquals(10_200L, summary.totalBytes)
+        assertEquals(0, summary.percent)
     }
 
     @Test

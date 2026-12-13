@@ -43,6 +43,22 @@ class HtmlPdfFix213Test {
     }
 
     @Test
+    fun htmlFullscreenKeyNeverFiresWhileTypingInPage() {
+        org.junit.Assert.assertTrue(
+            htmlFullscreenKey("F", ctrl = false, alt = false, editable = false)
+        )
+        org.junit.Assert.assertFalse(
+            htmlFullscreenKey("F", ctrl = false, alt = false, editable = true)
+        )
+        org.junit.Assert.assertFalse(
+            htmlFullscreenKey("F", ctrl = true, alt = false, editable = false)
+        )
+        org.junit.Assert.assertFalse(
+            htmlFullscreenKey("Q", ctrl = false, alt = false, editable = false)
+        )
+    }
+
+    @Test
     fun htmlZoomReflowsWithCssZoomNotViewTransform() {
         val script = htmlZoomScript(1.21f)
         // CSS zoom reflows layout (gaps scale, sticky headers stay

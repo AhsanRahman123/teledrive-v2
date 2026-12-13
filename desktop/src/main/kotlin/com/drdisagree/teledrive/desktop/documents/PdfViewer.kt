@@ -51,6 +51,8 @@ import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
@@ -901,6 +903,39 @@ private fun PdfViewerContent(
 
     // ---- root ----
 
+    val fullscreen = com.drdisagree.teledrive.desktop.ui
+        .LocalFullscreenController.current
+    // Escape ladder layer: find, then selection, then the save
+    // dialog close before fullscreen exits.
+    val pdfEscapeState by rememberUpdatedState(
+        Triple(findOpen, selectionRange != null, saveCopyConfirm)
+    )
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            val (find, selection, save) = pdfEscapeState
+            when {
+                find -> {
+                    closeFind()
+                    true
+                }
+
+                selection -> {
+                    selectionRange = null
+                    rectSelection = null
+                    true
+                }
+
+                save -> {
+                    saveCopyConfirm = false
+                    true
+                }
+
+                else -> false
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -927,6 +962,15 @@ private fun PdfViewerContent(
                     return@onPreviewKeyEvent true
                 }
                 if (findFieldFocused || pageFieldFocused) return@onPreviewKeyEvent false
+                if (event.key == Key.F && !event.isCtrlPressed &&
+                    !event.isAltPressed
+                ) {
+                    fullscreen?.toggle(
+                        com.drdisagree.teledrive.desktop.ui
+                            .FullscreenSource.F_KEY
+                    )
+                    return@onPreviewKeyEvent fullscreen != null
+                }
                 if (event.isCtrlPressed && event.key == Key.Z) {
                     performUndo()
                     return@onPreviewKeyEvent true
@@ -1375,6 +1419,35 @@ private fun PdfViewerContent(
                         Icons.Filled.KeyboardArrowUp,
                         contentDescription = "Hide controls"
                     )
+                }
+                if (fullscreen != null) {
+                    val inFullscreen = fullscreen.isFullscreen()
+                    TooltipIconButton(
+                        tooltip = if (inFullscreen) {
+                            "Exit fullscreen"
+                        } else {
+                            "Fullscreen"
+                        },
+                        onClick = {
+                            fullscreen.toggle(
+                                com.drdisagree.teledrive.desktop.ui
+                                    .FullscreenSource.BUTTON
+                            )
+                        }
+                    ) {
+                        Icon(
+                            if (inFullscreen) {
+                                Icons.Filled.FullscreenExit
+                            } else {
+                                Icons.Filled.Fullscreen
+                            },
+                            contentDescription = if (inFullscreen) {
+                                "Exit fullscreen"
+                            } else {
+                                "Fullscreen"
+                            }
+                        )
+                    }
                 }
                 if (showSaveAnnotatedCopy && annotations.isNotEmpty()) {
                     TextButton(onClick = { saveCopyConfirm = true }) {

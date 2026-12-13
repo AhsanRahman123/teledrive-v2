@@ -3,7 +3,6 @@ package com.drdisagree.teledrive.presentation
 import com.drdisagree.teledrive.domain.model.AppTheme
 import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.domain.model.DarkStyle
-import com.drdisagree.teledrive.domain.model.WindowMaterial
 
 data class AppUiState(
     val loading: Boolean = true,
@@ -17,6 +16,5 @@ data class AppUiState(
     val compactLayout: Boolean = false,
     val locked: Boolean = false,
     /** Salted app-lock PIN hash (desktop); empty when no PIN is set. */
-    val appLockPinHash: String = "",
-    val windowMaterial: WindowMaterial = WindowMaterial.NONE
+    val appLockPinHash: String = ""
 )

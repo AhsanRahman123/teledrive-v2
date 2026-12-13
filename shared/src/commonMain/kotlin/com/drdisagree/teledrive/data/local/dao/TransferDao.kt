@@ -102,6 +102,24 @@ interface TransferDao {
     @Query("SELECT COUNT(*) FROM transfers WHERE state IN ('QUEUED', 'RUNNING')")
     fun observeActiveCount(): Flow<Int>
 
+    /**
+     * Overall byte totals over unfinished work, queue included —
+     * the widget's overall percent must not jump as queued tasks
+     * start, and must never be summed from a capped list.
+     */
+    @Query(
+        """SELECT
+           COALESCE(SUM(transferredBytes), 0) AS transferredBytes,
+           COALESCE(SUM(sizeBytes), 0) AS totalBytes,
+           COALESCE(SUM(CASE WHEN type IN ('DOWNLOAD', 'RESTORE')
+               THEN 0 ELSE transferredBytes END), 0) AS uploadedBytes,
+           COALESCE(SUM(CASE WHEN type IN ('DOWNLOAD', 'RESTORE')
+               THEN transferredBytes ELSE 0 END), 0) AS downloadedBytes
+           FROM transfers
+           WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')"""
+    )
+    fun observeByteTotals(): Flow<TransferByteTotalsRow>
+
     @Query(
         """SELECT * FROM transfers
            WHERE type = 'DOWNLOAD' AND fileId IS NOT NULL AND state IN ('QUEUED', 'RUNNING')"""
@@ -241,3 +259,11 @@ interface TransferDao {
     @Query("SELECT * FROM transfers WHERE backupSessionId = :sessionId")
     suspend fun bySession(sessionId: String): List<TransferEntity>
 }
+
+/** Room row for [TransferDao.observeByteTotals]. */
+data class TransferByteTotalsRow(
+    val transferredBytes: Long,
+    val totalBytes: Long,
+    val uploadedBytes: Long,
+    val downloadedBytes: Long
+)

@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.domain.repository
 
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferTask
+import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
 import kotlinx.coroutines.flow.Flow
 
@@ -13,6 +14,10 @@ interface TransferRepository {
     fun observeSectionCount(section: TransferSection): Flow<Int>
 
     fun observeActiveCount(): Flow<Int>
+
+    /** Overall byte totals incl. queue; see [TransferByteTotals]. */
+    fun observeByteTotals(): Flow<TransferByteTotals> =
+        kotlinx.coroutines.flow.flowOf(TransferByteTotals())
 
     fun observeActiveForFile(fileId: String): Flow<TransferTask?>
 

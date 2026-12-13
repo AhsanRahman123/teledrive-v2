@@ -151,6 +151,23 @@ fun HtmlViewer(
     // engine must read current state, not the values at first attach.
     val currentFindOpen by rememberUpdatedState(findOpen)
     val currentOnEscape by rememberUpdatedState(onEscape)
+    val fullscreen = com.drdisagree.teledrive.desktop.ui
+        .LocalFullscreenController.current
+    val currentFullscreen by rememberUpdatedState(fullscreen)
+    // Escape ladder layer: find closes before fullscreen exits,
+    // whether Esc arrives from Compose or the page bridge.
+    DisposableEffect(fullscreen) {
+        val unregister = fullscreen?.registerEscapeHandler {
+            if (currentFindOpen) {
+                findOpen = false
+                findResult = null
+                true
+            } else {
+                false
+            }
+        }
+        onDispose { unregister?.invoke() }
+    }
     val currentOnSwitchFile by rememberUpdatedState(onSwitchFile)
     val findFocusRequester = remember { FocusRequester() }
 
@@ -245,6 +262,22 @@ fun HtmlViewer(
                     copyResult = null
                     holder.reload()
                 }) { Text("Reload") }
+                if (fullscreen != null) {
+                    TextButton(onClick = {
+                        fullscreen.toggle(
+                            com.drdisagree.teledrive.desktop.ui
+                                .FullscreenSource.BUTTON
+                        )
+                    }) {
+                        Text(
+                            if (fullscreen.isFullscreen()) {
+                                "Exit fullscreen"
+                            } else {
+                                "Fullscreen"
+                            }
+                        )
+                    }
+                }
             }
         }
         if (findOpen && engineError == null && interopHost) {
@@ -356,12 +389,27 @@ fun HtmlViewer(
                                 // open; only then does it leave the
                                 // viewer (browser behaviour).
                                 onEscape = {
-                                    if (currentFindOpen) {
-                                        findOpen = false
-                                        findResult = null
-                                    } else {
-                                        currentOnEscape()
+                                    // One ladder: find layer, then
+                                    // fullscreen exit, only then
+                                    // leave the viewer. Esc in
+                                    // fullscreen must never leave
+                                    // the viewer still borderless.
+                                    val consumed = currentFullscreen
+                                        ?.handleEscape() == true
+                                    if (!consumed) {
+                                        if (currentFindOpen) {
+                                            findOpen = false
+                                            findResult = null
+                                        } else {
+                                            currentOnEscape()
+                                        }
                                     }
+                                },
+                                onFullscreenToggle = {
+                                    currentFullscreen?.toggle(
+                                        com.drdisagree.teledrive.desktop
+                                            .ui.FullscreenSource.F_KEY
+                                    )
                                 },
                                 onFindRequest = { findOpen = true },
                                 onSwitchFile = { direction ->
@@ -462,6 +510,7 @@ internal class HtmlEngineHolder {
     @Volatile private var onFindRequestCb: () -> Unit = {}
     @Volatile private var onSwitchFileCb: (Int) -> Unit = {}
     @Volatile private var onFullscreenRequestCb: () -> Unit = {}
+    @Volatile private var onFullscreenToggleCb: () -> Unit = {}
     @Volatile private var onErrorCb: (Throwable) -> Unit = {}
 
     fun attach(
@@ -475,6 +524,7 @@ internal class HtmlEngineHolder {
         onFindRequest: () -> Unit = {},
         onSwitchFile: (Int) -> Unit = {},
         onFullscreenRequest: () -> Unit = {},
+        onFullscreenToggle: () -> Unit = {},
         onError: (Throwable) -> Unit
     ) {
         disposed = false
@@ -485,6 +535,7 @@ internal class HtmlEngineHolder {
         onFindRequestCb = onFindRequest
         onSwitchFileCb = onSwitchFile
         onFullscreenRequestCb = onFullscreenRequest
+        onFullscreenToggleCb = onFullscreenToggle
         onErrorCb = onError
         val uri = file.toURI().toString()
         currentZoom = zoom.coerceIn(0.5f, 3f)
@@ -629,6 +680,7 @@ internal class HtmlEngineHolder {
                 HtmlBridgeKind.LOAD_COMPLETE ->
                     onLoadEvent(HtmlLoadEvent.LOAD_COMPLETE)
                 HtmlBridgeKind.FULLSCREEN -> onFullscreenRequestCb()
+                HtmlBridgeKind.FULLSCREEN_TOGGLE -> onFullscreenToggleCb()
             }
         }
     }

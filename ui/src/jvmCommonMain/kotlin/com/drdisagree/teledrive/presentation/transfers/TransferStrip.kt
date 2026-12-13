@@ -1,19 +1,23 @@
 package com.drdisagree.teledrive.presentation.transfers
 
 import androidx.compose.foundation.clickable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.input.pointer.isPrimaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -22,63 +26,98 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
+import com.drdisagree.teledrive.domain.model.TransferWidgetStyle
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
-import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
+import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.bubble_active_count
+import com.drdisagree.teledrive.resources.bubble_cancel
 import com.drdisagree.teledrive.resources.bubble_cancel_all
+import com.drdisagree.teledrive.resources.bubble_close_panel
 import com.drdisagree.teledrive.resources.bubble_hide
-import androidx.compose.foundation.layout.Box
-import androidx.compose.runtime.LaunchedEffect
-import com.drdisagree.teledrive.resources.bubble_stalled
-import com.drdisagree.teledrive.resources.bubble_retrying
 import com.drdisagree.teledrive.resources.bubble_idle
+import com.drdisagree.teledrive.resources.bubble_open_transfers
+import com.drdisagree.teledrive.resources.bubble_overall
+import com.drdisagree.teledrive.resources.bubble_pause
 import com.drdisagree.teledrive.resources.bubble_pause_all
 import com.drdisagree.teledrive.resources.bubble_queue_waiting
+import com.drdisagree.teledrive.resources.bubble_resume
 import com.drdisagree.teledrive.resources.bubble_resume_all
+import com.drdisagree.teledrive.resources.bubble_retrying
 import com.drdisagree.teledrive.resources.bubble_show
 import com.drdisagree.teledrive.resources.bubble_show_transfers
+import com.drdisagree.teledrive.resources.bubble_stalled
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
-/** What the strip renders, derived purely so it can be pinned by tests. */
+/**
+ * The transfer widget, rebuilt to the mobile/version-one behaviour
+ * (2.1.5): tap opens a summary panel (never straight to Transfers,
+ * never inside a player), overall percent includes the queue,
+ * hide collapses to an edge tab, new work un-hides, and the bubble
+ * drags live through graphicsLayer with the position persisted
+ * exactly once on release.
+ */
+
+/** What the widget renders, derived purely so it can be pinned by tests. */
 data class TransferStripSummary(
     val activeCount: Int,
     val pausedCount: Int,
     val runningCount: Int,
     val uploadingCount: Int,
     val downloadingCount: Int,
+    /** Overall transferred bytes, queue included. */
     val transferredBytes: Long,
+    /** Overall total bytes, queue included. */
     val totalBytes: Long,
     val speedBytesPerSecond: Long = 0,
     val retryingCount: Int = 0,
     val stalledCount: Int = 0,
     val completedCount: Int = 0,
-    val failedCount: Int = 0
+    val failedCount: Int = 0,
+    val uploadedBytes: Long = 0,
+    val downloadedBytes: Long = 0
 ) {
     val visible: Boolean get() = activeCount > 0 || pausedCount > 0
     val queuedCount: Int get() = (activeCount - runningCount).coerceAtLeast(0)
@@ -92,10 +131,12 @@ data class TransferStripSummary(
 }
 
 /**
- * Counts come from the repository's true section counts; byte totals
- * cover the running tasks only (concurrency keeps those few, and a
- * backup queue of thousands must not be summed from a sampled list
- * and presented as the whole).
+ * Counts come from the repository's true section counts; byte
+ * totals are the repository's overall totals (queue included, one
+ * aggregate query — never summed from a capped list). Without
+ * [totals] (pure tests) the given tasks are summed as-is, queued
+ * included. Speed counts only fresh tasks: a stalled task's last
+ * speed is not live information.
  */
 fun transferStripSummary(
     activeTasks: List<TransferTask>,
@@ -103,20 +144,29 @@ fun transferStripSummary(
     pausedCount: Int,
     nowMs: Long = System.currentTimeMillis(),
     completedCount: Int = 0,
-    failedCount: Int = 0
+    failedCount: Int = 0,
+    totals: TransferByteTotals? = null
 ): TransferStripSummary {
     val running = activeTasks.filter { it.state == TransferState.RUNNING }
     val fresh = running.filter { nowMs - it.updatedAt <= STRIP_STALE_MS }
+    val overall = totals ?: TransferByteTotals(
+        transferredBytes = activeTasks.sumOf { it.transferredBytes },
+        totalBytes = activeTasks.sumOf { it.sizeBytes },
+        uploadedBytes = activeTasks
+            .filter { !it.type.isIncoming }
+            .sumOf { it.transferredBytes },
+        downloadedBytes = activeTasks
+            .filter { it.type.isIncoming }
+            .sumOf { it.transferredBytes }
+    )
     return TransferStripSummary(
         activeCount = activeCount,
         pausedCount = pausedCount,
         runningCount = running.size,
         uploadingCount = running.count { !it.type.isIncoming },
         downloadingCount = running.count { it.type.isIncoming },
-        transferredBytes = running.sumOf { it.transferredBytes },
-        totalBytes = running.sumOf { it.sizeBytes },
-        // Only fresh speeds count; a stalled task's last speed is
-        // not live information.
+        transferredBytes = overall.transferredBytes,
+        totalBytes = overall.totalBytes,
         speedBytesPerSecond = fresh.sumOf { it.speedBytesPerSecond },
         retryingCount = running.count {
             it.stage == com.drdisagree.teledrive.domain.model.TransferStage.RETRYING
@@ -125,7 +175,9 @@ fun transferStripSummary(
             it.stage == null && nowMs - it.updatedAt > STRIP_STALE_MS
         },
         completedCount = completedCount,
-        failedCount = failedCount
+        failedCount = failedCount,
+        uploadedBytes = overall.uploadedBytes,
+        downloadedBytes = overall.downloadedBytes
     )
 }
 
@@ -133,11 +185,145 @@ fun transferStripSummary(
 // frozen upload keep showing its last burst speed (2.1.2).
 private const val STRIP_STALE_MS = 3_000L
 
+/**
+ * The widget's hard gate (his 2.1.4 rule): shell/file-list routes
+ * only — never Preview (every player lives there), never
+ * Transfers itself, never over a mini player, never fullscreen.
+ */
+fun transferWidgetVisible(
+    route: Route?,
+    enabled: Boolean,
+    miniPlayerActive: Boolean,
+    fullscreen: Boolean
+): Boolean {
+    if (!enabled || miniPlayerActive || fullscreen) return false
+    return when (route) {
+        is Route.Home, is Route.Files, is Route.Gallery,
+        is Route.GalleryAlbum, is Route.Trash, is Route.Channels,
+        is Route.Settings, is Route.SettingsSection,
+        is Route.Collection, is Route.Search,
+        is Route.DuplicateManager, is Route.EmptyItems,
+        is Route.Exclusions, is Route.Proxy -> true
+
+        else -> false
+    }
+}
+
+/** Which face the widget shows; panel and bubble never together. */
+enum class WidgetFace {
+    BUBBLE,
+    PANEL,
+    STRIP,
+    STRIP_WITH_PANEL,
+    EDGE_TAB
+}
+
+fun widgetFace(
+    style: TransferWidgetStyle,
+    hidden: Boolean,
+    panelOpen: Boolean
+): WidgetFace = when {
+    hidden -> WidgetFace.EDGE_TAB
+    style == TransferWidgetStyle.BUBBLE ->
+        if (panelOpen) WidgetFace.PANEL else WidgetFace.BUBBLE
+
+    else -> if (panelOpen) WidgetFace.STRIP_WITH_PANEL else WidgetFace.STRIP
+}
+
+/**
+ * Panel rows in a stable order (createdAt, id) — never
+ * progress-sorted, which shuffled rows under the user's finger
+ * on mobile.
+ */
+fun panelRows(
+    active: List<TransferTask>,
+    paused: List<TransferTask>
+): List<TransferTask> =
+    (active + paused)
+        .distinctBy { it.id }
+        .sortedWith(compareBy({ it.createdAt }, { it.id }))
+
+/** Idle counts as short lines that fit the bubble circle. */
+fun idleCountLines(summary: TransferStripSummary): List<String> {
+    val lines = mutableListOf<String>()
+    if (summary.completedCount > 0) lines += "${summary.completedCount} done"
+    if (summary.failedCount > 0) lines += "${summary.failedCount} failed"
+    if (summary.pausedCount > 0) lines += "${summary.pausedCount} paused"
+    return lines
+}
+
+/** Idle strip second line: the same counts mobile shows. */
+fun idleSummaryLine(summary: TransferStripSummary): String {
+    val parts = mutableListOf<String>()
+    if (summary.completedCount > 0) {
+        parts += "${summary.completedCount} completed"
+    }
+    if (summary.failedCount > 0) parts += "${summary.failedCount} failed"
+    if (summary.pausedCount > 0) parts += "${summary.pausedCount} paused"
+    return if (parts.isEmpty()) {
+        "No active transfers"
+    } else {
+        parts.joinToString(" · ")
+    }
+}
+
+enum class WidgetDragOutcome {
+    TAP,
+    PERSIST,
+    RESTORE,
+    NONE
+}
+
+/**
+ * Click-vs-drag by slop, persist exactly once, cancel restores —
+ * the phantom-drag defences from mobile, as pure logic. A second
+ * [finish] (release and cancel racing) does nothing.
+ */
+class WidgetDragTracker(
+    private val startX: Float,
+    private val startY: Float,
+    private val slopPx: Float = 6f
+) {
+    var moved: Boolean = false
+        private set
+    private var finished = false
+
+    /** True once the drag is live (past slop). */
+    fun move(x: Float, y: Float): Boolean {
+        if (!moved &&
+            kotlin.math.abs(x - startX) + kotlin.math.abs(y - startY) > slopPx
+        ) {
+            moved = true
+        }
+        return moved
+    }
+
+    fun finish(cancelled: Boolean): WidgetDragOutcome {
+        if (finished) return WidgetDragOutcome.NONE
+        finished = true
+        return when {
+            cancelled && moved -> WidgetDragOutcome.RESTORE
+            cancelled -> WidgetDragOutcome.NONE
+            moved -> WidgetDragOutcome.PERSIST
+            else -> WidgetDragOutcome.TAP
+        }
+    }
+}
+
+/** Bubble offset clamped fully inside the window with its margin. */
+fun clampBubbleOffset(value: Dp, margin: Dp, max: Dp): Dp =
+    value.coerceIn(margin, max.coerceAtLeast(margin))
+
+private data class TransferWidgetData(
+    val summary: TransferStripSummary,
+    val rows: List<TransferTask>
+)
+
 @Composable
-private fun rememberTransferSummary(
+private fun rememberTransferWidgetData(
     transferRepository: TransferRepository
-): TransferStripSummary {
-    val summaryFlow: Flow<TransferStripSummary> = remember(transferRepository) {
+): TransferWidgetData {
+    val dataFlow: Flow<TransferWidgetData> = remember(transferRepository) {
         // The clock tick matters: without it the summary only
         // recomputes when the database changes, so a stalled
         // transfer kept its last speed on screen forever.
@@ -148,29 +334,43 @@ private fun rememberTransferSummary(
             }
         }
         combine(
-            transferRepository.observeSection(TransferSection.ACTIVE, STRIP_TASK_LIMIT),
+            transferRepository.observeSection(TransferSection.ACTIVE, PANEL_TASK_LIMIT),
+            transferRepository.observeSection(TransferSection.PAUSED, PANEL_TASK_LIMIT),
             transferRepository.observeSectionCount(TransferSection.ACTIVE),
             transferRepository.observeSectionCount(TransferSection.PAUSED),
             transferRepository.observeSectionCount(TransferSection.COMPLETED),
             transferRepository.observeSectionCount(TransferSection.FAILED),
+            transferRepository.observeByteTotals(),
             clock
         ) { values ->
             @Suppress("UNCHECKED_CAST")
-            transferStripSummary(
-                activeTasks = values[0] as List<TransferTask>,
-                activeCount = values[1] as Int,
-                pausedCount = values[2] as Int,
-                nowMs = values[5] as Long,
-                completedCount = values[3] as Int,
-                failedCount = values[4] as Int
+            val active = values[0] as List<TransferTask>
+            @Suppress("UNCHECKED_CAST")
+            val paused = values[1] as List<TransferTask>
+            TransferWidgetData(
+                summary = transferStripSummary(
+                    activeTasks = active,
+                    activeCount = values[2] as Int,
+                    pausedCount = values[3] as Int,
+                    nowMs = values[7] as Long,
+                    completedCount = values[4] as Int,
+                    failedCount = values[5] as Int,
+                    totals = values[6] as TransferByteTotals
+                ),
+                rows = panelRows(active, paused)
             )
         }
     }
-    val summary by summaryFlow.collectAsStateWithLifecycle(
-        initialValue = TransferStripSummary(0, 0, 0, 0, 0, 0, 0)
+    val data by dataFlow.collectAsStateWithLifecycle(
+        initialValue = TransferWidgetData(
+            TransferStripSummary(0, 0, 0, 0, 0, 0, 0),
+            emptyList()
+        )
     )
-    return summary
+    return data
 }
+
+private const val PANEL_TASK_LIMIT = 50
 
 /**
  * Widget colours: index 0 follows the appearance accent the user
@@ -230,280 +430,17 @@ fun transferWidgetContentColor(colorIndex: Int): androidx.compose.ui.graphics.Co
     }
 
 /**
- * The floating transfer strip over the desktop shell: live count
- * and running progress, queue waiting, pause/resume/cancel-all,
- * hide for the session, click through to Transfers. It is visible
- * while idle too (2.1.2: choosing Bottom strip showed nothing
- * until an upload started, so it looked broken) — a slim idle
- * strip with the same counts the bubble shows.
- */
-@Composable
-fun TransferStrip(
-    onOpenTransfers: () -> Unit,
-    modifier: Modifier = Modifier,
-    colorIndex: Int = 0,
-    customColorArgb: Int = 0,
-    transferRepository: TransferRepository = koinInject()
-) {
-    val summary = rememberTransferSummary(transferRepository)
-    var hiddenForSession by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    // New work un-hides the strip: hiding it for one download must
-    // not swallow the next queued download into a toast only
-    // (field test B10). The show-back tab below covers the rest.
-    var lastActiveTotal by remember { mutableStateOf(0) }
-    LaunchedEffect(summary.activeCount, summary.pausedCount) {
-        val total = summary.activeCount + summary.pausedCount
-        if (total > lastActiveTotal) hiddenForSession = false
-        lastActiveTotal = total
-    }
-    val content = transferWidgetContentColor(colorIndex)
-    val muted = content.copy(alpha = 0.82f)
-
-    Box(modifier = modifier) {
-    if (hiddenForSession) {
-        // Two-way door: hide leaves a show-back tab in place,
-        // not a trip to Settings (field test A20).
-        Surface(
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
-            color = transferWidgetColor(colorIndex, customColorArgb),
-            contentColor = content,
-            shadowElevation = 6.dp,
-            modifier = Modifier.clickable(role = Role.Button) {
-                hiddenForSession = false
-            }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.SwapVert,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(Res.string.bubble_show),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
-        }
-    } else {
-        Surface(
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
-            color = transferWidgetColor(colorIndex, customColorArgb),
-            contentColor = content,
-            shadowElevation = 8.dp,
-            modifier = Modifier.widthIn(min = 300.dp, max = 440.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(
-                    start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp
-                )
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(role = Role.Button, onClick = onOpenTransfers)
-                            .padding(vertical = 2.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                when {
-                                    summary.downloadingCount > 0 &&
-                                        summary.uploadingCount == 0 ->
-                                        Icons.Filled.ArrowDownward
-                                    summary.uploadingCount > 0 &&
-                                        summary.downloadingCount == 0 ->
-                                        Icons.Filled.ArrowUpward
-                                    else -> Icons.Filled.SwapVert
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = content
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (summary.visible) {
-                                    stringResource(
-                                        Res.string.bubble_active_count,
-                                        summary.activeCount + summary.pausedCount
-                                    )
-                                } else {
-                                    stringResource(Res.string.bubble_idle)
-                                },
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            if (summary.runningCount > 0 &&
-                                summary.totalBytes > 0
-                            ) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    // The percent, once (2.1.2 showed
-                                    // it twice: "27%·%").
-                                    text = "${summary.percent}%",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = muted
-                                )
-                            }
-                        }
-                        Text(
-                            text = when {
-                                summary.runningCount > 0 &&
-                                    summary.totalBytes > 0 ->
-                                    Formatters.bytes(summary.transferredBytes) +
-                                        " of " +
-                                        Formatters.bytes(summary.totalBytes) +
-                                        if (summary.speedBytesPerSecond > 0) {
-                                            " · " + Formatters.speed(
-                                                summary.speedBytesPerSecond
-                                            )
-                                        } else {
-                                            ""
-                                        }
-
-                                summary.queuedCount > 0 -> stringResource(
-                                    Res.string.bubble_queue_waiting,
-                                    summary.queuedCount
-                                )
-
-                                summary.pausedCount > 0 ->
-                                    "${summary.pausedCount} paused"
-
-                                else -> idleSummaryLine(summary)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = muted,
-                            maxLines = 1
-                        )
-                        if (summary.retryingCount > 0) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.bubble_retrying,
-                                    summary.retryingCount
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = muted
-                            )
-                        } else if (summary.stalledCount > 0) {
-                            Text(
-                                text = stringResource(Res.string.bubble_stalled),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = muted
-                            )
-                        }
-                        if (summary.queuedCount > 0 &&
-                            summary.runningCount > 0
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.bubble_queue_waiting,
-                                    summary.queuedCount
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = muted
-                            )
-                        }
-                    }
-                    if (summary.activeCount > 0) {
-                        TooltipIconButton(
-                            onClick = {
-                                scope.launch { transferRepository.pauseAll() }
-                            },
-                            tooltip = stringResource(Res.string.bubble_pause_all)
-                        ) {
-                            Icon(
-                                Icons.Filled.Pause,
-                                contentDescription =
-                                    stringResource(Res.string.bubble_pause_all)
-                            )
-                        }
-                    }
-                    if (summary.pausedCount > 0) {
-                        TooltipIconButton(
-                            onClick = {
-                                scope.launch { transferRepository.resumeAll() }
-                            },
-                            tooltip = stringResource(Res.string.bubble_resume_all)
-                        ) {
-                            Icon(
-                                Icons.Filled.PlayArrow,
-                                contentDescription =
-                                    stringResource(Res.string.bubble_resume_all)
-                            )
-                        }
-                    }
-                    if (summary.visible) {
-                        TooltipIconButton(
-                            onClick = {
-                                scope.launch { transferRepository.cancelAll() }
-                            },
-                            tooltip = stringResource(Res.string.bubble_cancel_all)
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription =
-                                    stringResource(Res.string.bubble_cancel_all)
-                            )
-                        }
-                    }
-                    TooltipIconButton(
-                        onClick = { hiddenForSession = true },
-                        tooltip = stringResource(Res.string.bubble_hide)
-                    ) {
-                        Icon(
-                            Icons.Filled.KeyboardArrowDown,
-                            contentDescription =
-                                stringResource(Res.string.bubble_hide)
-                        )
-                    }
-                }
-                if (summary.runningCount > 0) {
-                    LinearProgressIndicator(
-                        progress = { summary.progress },
-                        color = content,
-                        trackColor = content.copy(alpha = 0.28f),
-                        modifier = Modifier
-                            .padding(end = 10.dp, top = 8.dp)
-                            .fillMaxWidth()
-                    )
-                }
-            }
-        }
-    }
-    }
-}
-
-/** Idle strip/bubble second line: the same counts mobile shows. */
-fun idleSummaryLine(summary: TransferStripSummary): String {
-    val parts = mutableListOf<String>()
-    if (summary.completedCount > 0) {
-        parts += "${summary.completedCount} completed"
-    }
-    if (summary.failedCount > 0) parts += "${summary.failedCount} failed"
-    if (summary.pausedCount > 0) parts += "${summary.pausedCount} paused"
-    return if (parts.isEmpty()) {
-        "No active transfers"
-    } else {
-        parts.joinToString(" · ")
-    }
-}
-
-private const val STRIP_TASK_LIMIT = 200
-
-/**
  * The floating transfer widget in the user's chosen shape: bottom
- * strip, or the old app's draggable bubble (restored — it was
- * skipped by a code comment, not by Pranto). The bubble remembers
- * where it was dragged, as fractions of the window so it survives
- * resizes; click opens Transfers, right-click offers
- * pause/resume/cancel/hide.
+ * strip or draggable bubble. The host gates it to shell routes
+ * (see [transferWidgetVisible]); here it appears while work
+ * exists (active, paused or failed), tap opens the summary
+ * panel, hide leaves an edge tab, and new work un-hides. It is
+ * not permanent furniture while fully idle — the Appearance
+ * preview shows the chosen shape there instead.
  */
 @Composable
 fun TransferWidget(
-    style: com.drdisagree.teledrive.domain.model.TransferWidgetStyle,
+    style: TransferWidgetStyle,
     colorIndex: Int,
     position: String,
     customColorArgb: Int = 0,
@@ -512,165 +449,800 @@ fun TransferWidget(
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
 ) {
-    when (style) {
-        com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP -> {
-            androidx.compose.foundation.layout.Box(modifier = modifier) {
-                TransferStrip(
-                    onOpenTransfers = onOpenTransfers,
+    val data = rememberTransferWidgetData(transferRepository)
+    val summary = data.summary
+    var hidden by remember { mutableStateOf(false) }
+    var panelOpen by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    // New work un-hides: hiding for one download must not swallow
+    // the next queued download.
+    var lastActiveTotal by remember { mutableStateOf(0) }
+    LaunchedEffect(summary.activeCount, summary.pausedCount) {
+        val total = summary.activeCount + summary.pausedCount
+        if (total > lastActiveTotal) hidden = false
+        lastActiveTotal = total
+    }
+
+    // Bubble position lives here, seeded once from the saved
+    // fractions, so panel/hide switches never lose it and the
+    // prefs emission after a persist never resets the drag.
+    val bubbleXPx = remember { mutableFloatStateOf(-1f) }
+    val bubbleYPx = remember { mutableFloatStateOf(-1f) }
+
+    val workExists = summary.activeCount > 0 ||
+        summary.pausedCount > 0 || summary.failedCount > 0
+    if (!workExists && !panelOpen) return
+
+    Box(modifier = modifier) {
+        when (widgetFace(style, hidden, panelOpen)) {
+            WidgetFace.EDGE_TAB -> {
+                EdgeTab(
+                    summary = summary,
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
+                    onRestore = { hidden = false },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+
+            WidgetFace.BUBBLE -> {
+                TransferBubble(
+                    summary = summary,
+                    colorIndex = colorIndex,
+                    customColorArgb = customColorArgb,
+                    savedPosition = position,
+                    offsetXPx = bubbleXPx,
+                    offsetYPx = bubbleYPx,
+                    onTap = { panelOpen = true },
+                    onPositionChange = onPositionChange,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            WidgetFace.PANEL -> {
+                TransferPanel(
+                    data = data,
+                    colorIndex = colorIndex,
+                    customColorArgb = customColorArgb,
+                    onClose = { panelOpen = false },
+                    onHide = {
+                        panelOpen = false
+                        hidden = true
+                    },
+                    onOpenTransfers = {
+                        panelOpen = false
+                        onOpenTransfers()
+                    },
                     transferRepository = transferRepository,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 16.dp, bottom = 16.dp)
                 )
             }
-        }
 
-        com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE -> {
-            TransferBubble(
-                colorIndex = colorIndex,
-                customColorArgb = customColorArgb,
-                position = position,
-                onPositionChange = onPositionChange,
-                onOpenTransfers = onOpenTransfers,
-                modifier = modifier,
-                transferRepository = transferRepository
+            WidgetFace.STRIP, WidgetFace.STRIP_WITH_PANEL -> {
+                var dockEnd by remember { mutableStateOf(true) }
+                Column(
+                    modifier = Modifier
+                        .align(
+                            if (dockEnd) {
+                                Alignment.BottomEnd
+                            } else {
+                                Alignment.BottomStart
+                            }
+                        )
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalAlignment = if (dockEnd) {
+                        Alignment.End
+                    } else {
+                        Alignment.Start
+                    },
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (panelOpen) {
+                        TransferPanel(
+                            data = data,
+                            colorIndex = colorIndex,
+                            customColorArgb = customColorArgb,
+                            onClose = { panelOpen = false },
+                            onHide = {
+                                panelOpen = false
+                                hidden = true
+                            },
+                            onOpenTransfers = {
+                                panelOpen = false
+                                onOpenTransfers()
+                            },
+                            transferRepository = transferRepository
+                        )
+                    }
+                    TransferStrip(
+                        summary = summary,
+                        colorIndex = colorIndex,
+                        customColorArgb = customColorArgb,
+                        onTap = { panelOpen = !panelOpen },
+                        onHide = {
+                            panelOpen = false
+                            hidden = true
+                        },
+                        onDock = { end -> dockEnd = end },
+                        onPauseAll = {
+                            scope.launch { transferRepository.pauseAll() }
+                        },
+                        onResumeAll = {
+                            scope.launch { transferRepository.resumeAll() }
+                        },
+                        onCancelAll = {
+                            scope.launch { transferRepository.cancelAll() }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Hide collapses to this slim edge tab; tap restores (two-way). */
+@Composable
+private fun EdgeTab(
+    summary: TransferStripSummary,
+    colorIndex: Int,
+    customColorArgb: Int,
+    onRestore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
+        color = transferWidgetColor(colorIndex, customColorArgb),
+        contentColor = transferWidgetContentColor(colorIndex),
+        shadowElevation = 6.dp,
+        modifier = modifier.clickable(role = Role.Button, onClick = onRestore)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                Icons.Filled.SwapVert,
+                contentDescription = stringResource(Res.string.bubble_show),
+                modifier = Modifier.size(16.dp)
             )
+            val count = summary.activeCount + summary.pausedCount
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The mobile summary panel: overall percent (queue included),
+ * queue totals on one line, per-transfer rows with their own
+ * controls, pause/resume/cancel all, Hide, and a full-width
+ * Open Transfers button.
+ */
+@Composable
+private fun TransferPanel(
+    data: TransferWidgetData,
+    colorIndex: Int,
+    customColorArgb: Int,
+    onClose: () -> Unit,
+    onHide: () -> Unit,
+    onOpenTransfers: () -> Unit,
+    transferRepository: TransferRepository,
+    modifier: Modifier = Modifier
+) {
+    val summary = data.summary
+    val scope = rememberCoroutineScope()
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shadowElevation = 10.dp,
+        modifier = modifier.widthIn(min = 320.dp, max = 400.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (summary.visible) {
+                            stringResource(
+                                Res.string.bubble_active_count,
+                                summary.activeCount + summary.pausedCount
+                            )
+                        } else {
+                            stringResource(Res.string.bubble_idle)
+                        },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = when {
+                            summary.totalBytes > 0 ->
+                                "${summary.percent}% " +
+                                    stringResource(Res.string.bubble_overall) +
+                                    " · " +
+                                    Formatters.bytes(summary.transferredBytes) +
+                                    " of " +
+                                    Formatters.bytes(summary.totalBytes) +
+                                    if (summary.speedBytesPerSecond > 0) {
+                                        " · " + Formatters.speed(
+                                            summary.speedBytesPerSecond
+                                        )
+                                    } else {
+                                        ""
+                                    }
+
+                            else -> idleSummaryLine(summary)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TooltipIconButton(
+                    onClick = onClose,
+                    tooltip = stringResource(Res.string.bubble_close_panel)
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription =
+                            stringResource(Res.string.bubble_close_panel)
+                    )
+                }
+            }
+            if (summary.totalBytes > 0) {
+                LinearProgressIndicator(
+                    progress = { summary.progress },
+                    color = transferWidgetColor(colorIndex, customColorArgb),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            // Queue totals, one line, ellipsis (mobile lesson: a
+            // wrapped totals line reshaped the whole panel).
+            Text(
+                text = buildString {
+                    if (summary.queuedCount > 0) {
+                        append(
+                            stringResource(
+                                Res.string.bubble_queue_waiting,
+                                summary.queuedCount
+                            )
+                        )
+                    }
+                    if (summary.uploadedBytes > 0 ||
+                        summary.downloadedBytes > 0
+                    ) {
+                        if (isNotEmpty()) append(" · ")
+                        append("↑ ")
+                        append(Formatters.bytes(summary.uploadedBytes))
+                        append(" · ↓ ")
+                        append(Formatters.bytes(summary.downloadedBytes))
+                    }
+                    if (summary.retryingCount > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append(
+                            stringResource(
+                                Res.string.bubble_retrying,
+                                summary.retryingCount
+                            )
+                        )
+                    } else if (summary.stalledCount > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append(stringResource(Res.string.bubble_stalled))
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (data.rows.isNotEmpty()) {
+                HorizontalDivider()
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 264.dp)
+                ) {
+                    items(data.rows, key = { it.id }) { task ->
+                        PanelRow(
+                            task = task,
+                            onPause = {
+                                scope.launch {
+                                    transferRepository.pause(task.id)
+                                }
+                            },
+                            onResume = {
+                                scope.launch {
+                                    transferRepository.resume(task.id)
+                                }
+                            },
+                            onCancel = {
+                                scope.launch {
+                                    transferRepository.cancel(task.id)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (summary.activeCount > 0) {
+                    TextButton(onClick = {
+                        scope.launch { transferRepository.pauseAll() }
+                    }) {
+                        Text(stringResource(Res.string.bubble_pause_all))
+                    }
+                }
+                if (summary.pausedCount > 0) {
+                    TextButton(onClick = {
+                        scope.launch { transferRepository.resumeAll() }
+                    }) {
+                        Text(stringResource(Res.string.bubble_resume_all))
+                    }
+                }
+                if (summary.visible) {
+                    TextButton(onClick = {
+                        scope.launch { transferRepository.cancelAll() }
+                    }) {
+                        Text(stringResource(Res.string.bubble_cancel_all))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onHide) {
+                    Text(stringResource(Res.string.bubble_hide))
+                }
+            }
+            Button(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(Res.string.bubble_open_transfers))
+            }
         }
     }
 }
 
 @Composable
-private fun TransferBubble(
-    colorIndex: Int,
-    customColorArgb: Int = 0,
-    position: String,
-    onPositionChange: (String) -> Unit,
-    onOpenTransfers: () -> Unit,
-    modifier: Modifier = Modifier,
-    transferRepository: TransferRepository = koinInject()
+private fun PanelRow(
+    task: TransferTask,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onCancel: () -> Unit
 ) {
-    val summary = rememberTransferSummary(transferRepository)
-    var hiddenForSession by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val anchor = com.drdisagree.teledrive.presentation.components.rememberContextMenuAnchor()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            if (task.type.isIncoming) {
+                Icons.Filled.ArrowDownward
+            } else {
+                Icons.Filled.ArrowUpward
+            },
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = task.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = when (task.state) {
+                    TransferState.RUNNING ->
+                        "${(task.progress * 100).toInt()}% · " +
+                            Formatters.bytes(task.transferredBytes) +
+                            " of " + Formatters.bytes(task.sizeBytes) +
+                            if (task.speedBytesPerSecond > 0) {
+                                " · " +
+                                    Formatters.speed(task.speedBytesPerSecond)
+                            } else {
+                                ""
+                            }
 
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
-        // Visible whenever the bubble style is selected, idle
-        // included: it used to render only while a transfer was
-        // active, so selecting it in Settings showed nothing and
-        // looked broken (field test problem 9). Hide-for-session
-        // from its own menu still hides it.
-        // Hide leaves a show-back tab (two-way), and new work
-        // un-hides on its own.
-        var lastActiveTotal by remember { mutableStateOf(0) }
-        LaunchedEffect(summary.activeCount, summary.pausedCount) {
-            val total = summary.activeCount + summary.pausedCount
-            if (total > lastActiveTotal) hiddenForSession = false
-            lastActiveTotal = total
+                    TransferState.QUEUED -> "Queued · " +
+                        Formatters.bytes(task.sizeBytes)
+
+                    TransferState.PAUSED -> "Paused · " +
+                        "${(task.progress * 100).toInt()}%"
+
+                    else -> task.state.name.lowercase()
+                        .replaceFirstChar { it.uppercase() }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-        if (hiddenForSession) {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = transferWidgetColor(colorIndex, customColorArgb),
-                contentColor = transferWidgetContentColor(colorIndex),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
-                    .clickable(role = Role.Button) { hiddenForSession = false }
+        when (task.state) {
+            TransferState.RUNNING -> TooltipIconButton(
+                onClick = onPause,
+                tooltip = stringResource(Res.string.bubble_pause)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Icon(
+                    Icons.Filled.Pause,
+                    contentDescription = stringResource(Res.string.bubble_pause)
+                )
+            }
+
+            TransferState.PAUSED -> TooltipIconButton(
+                onClick = onResume,
+                tooltip = stringResource(Res.string.bubble_resume)
+            ) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = stringResource(Res.string.bubble_resume)
+                )
+            }
+
+            else -> Unit
+        }
+        TooltipIconButton(
+            onClick = onCancel,
+            tooltip = stringResource(Res.string.bubble_cancel)
+        ) {
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = stringResource(Res.string.bubble_cancel)
+            )
+        }
+    }
+}
+
+/**
+ * The bottom strip: overall percent once, queue line, all-controls,
+ * hide to the edge tab. Tap opens the panel; drag docks it to the
+ * left or right bottom corner instead of sitting fixed over
+ * content (2.1.4: "not draggable and it sits there all the time").
+ */
+@Composable
+private fun TransferStrip(
+    summary: TransferStripSummary,
+    colorIndex: Int,
+    customColorArgb: Int,
+    onTap: () -> Unit,
+    onHide: () -> Unit,
+    onDock: (Boolean) -> Unit,
+    onPauseAll: () -> Unit,
+    onResumeAll: () -> Unit,
+    onCancelAll: () -> Unit
+) {
+    val content = transferWidgetContentColor(colorIndex)
+    val muted = content.copy(alpha = 0.82f)
+    val dragXPx = remember { mutableFloatStateOf(0f) }
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnDock by rememberUpdatedState(onDock)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = transferWidgetColor(colorIndex, customColorArgb),
+        contentColor = content,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .widthIn(min = 300.dp, max = 440.dp)
+            .graphicsLayer { translationX = dragXPx.floatValue }
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp
+            )
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val downEvent = awaitPointerEvent(
+                                        PointerEventPass.Initial
+                                    )
+                                    if (downEvent.type !=
+                                        PointerEventType.Press ||
+                                        !downEvent.buttons.isPrimaryPressed
+                                    ) {
+                                        continue
+                                    }
+                                    val down = downEvent.changes
+                                        .firstOrNull() ?: continue
+                                    val tracker = WidgetDragTracker(
+                                        down.position.x, down.position.y
+                                    )
+                                    var released = false
+                                    while (!released) {
+                                        val event = awaitPointerEvent(
+                                            PointerEventPass.Initial
+                                        )
+                                        val change = event.changes
+                                            .firstOrNull { it.id == down.id }
+                                            ?: break
+                                        if (!change.pressed) {
+                                            released = true
+                                            break
+                                        }
+                                        if (tracker.move(
+                                                change.position.x,
+                                                change.position.y
+                                            )
+                                        ) {
+                                            change.consume()
+                                            dragXPx.floatValue =
+                                                change.position.x -
+                                                    down.position.x
+                                        }
+                                    }
+                                    when (tracker.finish(cancelled = !released)) {
+                                        WidgetDragOutcome.TAP ->
+                                            currentOnTap()
+
+                                        WidgetDragOutcome.PERSIST ->
+                                            currentOnDock(dragXPx.floatValue >= 0f)
+
+                                        else -> Unit
+                                    }
+                                    dragXPx.floatValue = 0f
+                                }
+                            }
+                        }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            when {
+                                summary.downloadingCount > 0 &&
+                                    summary.uploadingCount == 0 ->
+                                    Icons.Filled.ArrowDownward
+
+                                summary.uploadingCount > 0 &&
+                                    summary.downloadingCount == 0 ->
+                                    Icons.Filled.ArrowUpward
+
+                                else -> Icons.Filled.SwapVert
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = content
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (summary.visible) {
+                                stringResource(
+                                    Res.string.bubble_active_count,
+                                    summary.activeCount + summary.pausedCount
+                                )
+                            } else {
+                                stringResource(Res.string.bubble_idle)
+                            },
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        if (summary.totalBytes > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                // The overall percent, once (2.1.2
+                                // showed it twice: "27%·%").
+                                text = "${summary.percent}%",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = muted
+                            )
+                        }
+                    }
+                    Text(
+                        text = when {
+                            summary.totalBytes > 0 ->
+                                Formatters.bytes(summary.transferredBytes) +
+                                    " of " +
+                                    Formatters.bytes(summary.totalBytes) +
+                                    if (summary.speedBytesPerSecond > 0) {
+                                        " · " + Formatters.speed(
+                                            summary.speedBytesPerSecond
+                                        )
+                                    } else {
+                                        ""
+                                    }
+
+                            summary.queuedCount > 0 -> stringResource(
+                                Res.string.bubble_queue_waiting,
+                                summary.queuedCount
+                            )
+
+                            summary.pausedCount > 0 ->
+                                "${summary.pausedCount} paused"
+
+                            else -> idleSummaryLine(summary)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (summary.retryingCount > 0) {
+                        Text(
+                            text = stringResource(
+                                Res.string.bubble_retrying,
+                                summary.retryingCount
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted
+                        )
+                    } else if (summary.stalledCount > 0) {
+                        Text(
+                            text = stringResource(Res.string.bubble_stalled),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted
+                        )
+                    }
+                    if (summary.queuedCount > 0 &&
+                        summary.runningCount > 0
+                    ) {
+                        Text(
+                            text = stringResource(
+                                Res.string.bubble_queue_waiting,
+                                summary.queuedCount
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted
+                        )
+                    }
+                }
+                if (summary.activeCount > 0) {
+                    TooltipIconButton(
+                        onClick = onPauseAll,
+                        tooltip = stringResource(Res.string.bubble_pause_all)
+                    ) {
+                        Icon(
+                            Icons.Filled.Pause,
+                            contentDescription =
+                                stringResource(Res.string.bubble_pause_all)
+                        )
+                    }
+                }
+                if (summary.pausedCount > 0) {
+                    TooltipIconButton(
+                        onClick = onResumeAll,
+                        tooltip = stringResource(Res.string.bubble_resume_all)
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription =
+                                stringResource(Res.string.bubble_resume_all)
+                        )
+                    }
+                }
+                if (summary.visible) {
+                    TooltipIconButton(
+                        onClick = onCancelAll,
+                        tooltip = stringResource(Res.string.bubble_cancel_all)
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription =
+                                stringResource(Res.string.bubble_cancel_all)
+                        )
+                    }
+                }
+                TooltipIconButton(
+                    onClick = onHide,
+                    tooltip = stringResource(Res.string.bubble_hide)
                 ) {
                     Icon(
-                        Icons.Filled.SwapVert,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(Res.string.bubble_show),
-                        style = MaterialTheme.typography.labelLarge
+                        Icons.Filled.KeyboardArrowDown,
+                        contentDescription =
+                            stringResource(Res.string.bubble_hide)
                     )
                 }
             }
-            return@BoxWithConstraints
+            if (summary.totalBytes > 0) {
+                LinearProgressIndicator(
+                    progress = { summary.progress },
+                    color = content,
+                    trackColor = content.copy(alpha = 0.28f),
+                    modifier = Modifier
+                        .padding(end = 10.dp, top = 8.dp)
+                        .fillMaxWidth()
+                )
+            }
         }
-        val idle = !summary.visible
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        // 88dp: "Transfers idle" was clipped inside the old 72dp
-        // circle (2.1.2). The text below is short lines that fit.
-        val bubbleSize = 88.dp
-        // Always fully on-screen with a margin (field test B9: it
-        // parked half-clipped in the corner). Saved fractions map
-        // onto the margined range, never the raw window edge.
-        val margin = 12.dp
-        val maxX = (maxWidth - bubbleSize - margin).coerceAtLeast(margin)
-        val maxY = (maxHeight - bubbleSize - margin).coerceAtLeast(margin)
-        val saved = position.split(',').mapNotNull { it.toFloatOrNull() }
-        var offsetX by remember(position) {
-            mutableStateOf(
-                if (saved.size == 2) {
-                    margin + (maxX - margin) * saved[0].coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * The draggable bubble. Position is pixel state applied through
+ * graphicsLayer translation only — no relayout or redraw of the
+ * tree per mouse-move (the old Modifier.offset Dp state did both,
+ * which is why it "behaved very badly"). Clamping is a display
+ * value; the stored position is written exactly once, on release.
+ */
+@Composable
+private fun TransferBubble(
+    summary: TransferStripSummary,
+    colorIndex: Int,
+    customColorArgb: Int,
+    savedPosition: String,
+    offsetXPx: androidx.compose.runtime.MutableFloatState,
+    offsetYPx: androidx.compose.runtime.MutableFloatState,
+    onTap: () -> Unit,
+    onPositionChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val idle = !summary.visible
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnPosition by rememberUpdatedState(onPositionChange)
+
+    BoxWithConstraints(modifier = modifier) {
+        val bubbleSizePx = with(density) { 88.dp.toPx() }
+        val marginPx = with(density) { 12.dp.toPx() }
+        val maxXPx = (constraints.maxWidth - bubbleSizePx - marginPx)
+            .coerceAtLeast(marginPx)
+        val maxYPx = (constraints.maxHeight - bubbleSizePx - marginPx)
+            .coerceAtLeast(marginPx)
+
+        // Seed once from the saved fractions (margined range, never
+        // the raw window edge); later prefs emissions must not
+        // reset a live position.
+        LaunchedEffect(maxXPx, maxYPx) {
+            if (offsetXPx.floatValue < 0f && constraints.maxWidth > 0) {
+                val saved = savedPosition.split(',')
+                    .mapNotNull { it.toFloatOrNull() }
+                val x = if (saved.size == 2) {
+                    marginPx + (maxXPx - marginPx) *
+                        saved[0].coerceIn(0f, 1f)
                 } else {
-                    maxX
+                    maxXPx
                 }
-            )
-        }
-        var offsetY by remember(position) {
-            mutableStateOf(
-                if (saved.size == 2) {
-                    margin + (maxY - margin) * saved[1].coerceIn(0f, 1f)
+                val y = if (saved.size == 2) {
+                    marginPx + (maxYPx - marginPx) *
+                        saved[1].coerceIn(0f, 1f)
                 } else {
-                    maxY
+                    maxYPx
                 }
-            )
+                offsetXPx.floatValue = x
+                offsetYPx.floatValue = y
+            }
         }
-        // A window resize must never leave the bubble half off the
-        // edge: clamp the live offset into the new bounds.
-        LaunchedEffect(maxX, maxY) {
-            offsetX = clampBubbleOffset(offsetX, margin, maxX)
-            offsetY = clampBubbleOffset(offsetY, margin, maxY)
-        }
-        val currentMaxX by androidx.compose.runtime.rememberUpdatedState(maxX)
-        val currentMaxY by androidx.compose.runtime.rememberUpdatedState(maxY)
-        val currentOnOpen by
-            androidx.compose.runtime.rememberUpdatedState(onOpenTransfers)
-        val currentOnPosition by
-            androidx.compose.runtime.rememberUpdatedState(onPositionChange)
+        if (offsetXPx.floatValue < 0f) return@BoxWithConstraints
+
+        val currentMaxX by rememberUpdatedState(maxXPx)
+        val currentMaxY by rememberUpdatedState(maxYPx)
 
         Surface(
-            shape = androidx.compose.foundation.shape.CircleShape,
+            shape = CircleShape,
             color = transferWidgetColor(colorIndex, customColorArgb),
             contentColor = transferWidgetContentColor(colorIndex),
             shadowElevation = 8.dp,
             modifier = Modifier
-                .offset(x = offsetX, y = offsetY)
                 .graphicsLayer {
+                    // Display clamp only: a window resize never
+                    // destroys the stored position.
+                    translationX = offsetXPx.floatValue
+                        .coerceIn(marginPx, maxXPx)
+                    translationY = offsetYPx.floatValue
+                        .coerceIn(marginPx, maxYPx)
                     alpha = if (idle) 0.92f else 1f
                 }
-                .size(bubbleSize)
-                .onDesktopContextClickAt { anchor.openAt(it) }
-                .pointerInput(density) {
-                    // Live-follow drag (2.1.2: "not following my
-                    // mouse at all… it should work live"). The old
-                    // detectDragGestures waited out the touch slop
-                    // and then applied incremental amounts, so fast
-                    // moves lagged and jumped. This tracks the
-                    // pointer's absolute position minus the grab
-                    // point from the first move event, no slop.
+                .size(88.dp)
+                .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
                             val downEvent = awaitPointerEvent(
-                                androidx.compose.ui.input.pointer
-                                    .PointerEventPass.Initial
+                                PointerEventPass.Initial
                             )
-                            if (downEvent.type !=
-                                androidx.compose.ui.input.pointer
-                                    .PointerEventType.Press ||
+                            if (downEvent.type != PointerEventType.Press ||
                                 !downEvent.buttons.isPrimaryPressed
                             ) {
                                 continue
@@ -679,14 +1251,13 @@ private fun TransferBubble(
                                 ?: continue
                             val grabX = down.position.x
                             val grabY = down.position.y
-                            val startX = offsetX
-                            val startY = offsetY
-                            var moved = false
+                            val startX = offsetXPx.floatValue
+                            val startY = offsetYPx.floatValue
+                            val tracker = WidgetDragTracker(grabX, grabY)
                             var released = false
                             while (!released) {
                                 val event = awaitPointerEvent(
-                                    androidx.compose.ui.input.pointer
-                                        .PointerEventPass.Initial
+                                    PointerEventPass.Initial
                                 )
                                 val change = event.changes
                                     .firstOrNull { it.id == down.id }
@@ -695,52 +1266,54 @@ private fun TransferBubble(
                                     released = true
                                     break
                                 }
-                                val dxPx = change.position.x - grabX
-                                val dyPx = change.position.y - grabY
-                                if (!moved &&
-                                    kotlin.math.abs(dxPx) +
-                                    kotlin.math.abs(dyPx) > 4f
+                                if (tracker.move(
+                                        change.position.x,
+                                        change.position.y
+                                    )
                                 ) {
-                                    moved = true
-                                }
-                                if (moved) {
                                     change.consume()
-                                    offsetX = clampBubbleOffset(
-                                        startX + with(density) { dxPx.toDp() },
-                                        margin,
-                                        currentMaxX
-                                    )
-                                    offsetY = clampBubbleOffset(
-                                        startY + with(density) { dyPx.toDp() },
-                                        margin,
-                                        currentMaxY
-                                    )
+                                    offsetXPx.floatValue =
+                                        (startX + change.position.x - grabX)
+                                            .coerceIn(marginPx, currentMaxX)
+                                    offsetYPx.floatValue =
+                                        (startY + change.position.y - grabY)
+                                            .coerceIn(marginPx, currentMaxY)
                                 }
                             }
-                            if (!moved) {
-                                currentOnOpen()
-                            } else if (currentMaxX > margin &&
-                                currentMaxY > margin
-                            ) {
-                                currentOnPosition(
-                                    "${((offsetX - margin) /
-                                        (currentMaxX - margin))
-                                        .coerceIn(0f, 1f)}," +
-                                        "${((offsetY - margin) /
-                                            (currentMaxY - margin))
-                                            .coerceIn(0f, 1f)}"
-                                )
+                            when (tracker.finish(cancelled = !released)) {
+                                WidgetDragOutcome.TAP -> currentOnTap()
+                                WidgetDragOutcome.PERSIST -> {
+                                    if (currentMaxX > marginPx &&
+                                        currentMaxY > marginPx
+                                    ) {
+                                        currentOnPosition(
+                                            "${((offsetXPx.floatValue - marginPx) /
+                                                (currentMaxX - marginPx))
+                                                .coerceIn(0f, 1f)}," +
+                                                "${((offsetYPx.floatValue - marginPx) /
+                                                    (currentMaxY - marginPx))
+                                                    .coerceIn(0f, 1f)}"
+                                        )
+                                    }
+                                }
+
+                                WidgetDragOutcome.RESTORE -> {
+                                    offsetXPx.floatValue = startX
+                                    offsetYPx.floatValue = startY
+                                }
+
+                                WidgetDragOutcome.NONE -> Unit
                             }
                         }
                     }
                 }
         ) {
-            androidx.compose.foundation.layout.Box(
+            Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.padding(8.dp)
             ) {
-                if (summary.runningCount > 0 && summary.totalBytes > 0) {
-                    androidx.compose.material3.CircularProgressIndicator(
+                if (summary.totalBytes > 0) {
+                    CircularProgressIndicator(
                         progress = { summary.progress },
                         modifier = Modifier.size(72.dp),
                         color = transferWidgetContentColor(colorIndex),
@@ -755,9 +1328,11 @@ private fun TransferBubble(
                             summary.downloadingCount > 0 &&
                                 summary.uploadingCount == 0 ->
                                 Icons.Filled.ArrowDownward
+
                             summary.uploadingCount > 0 &&
                                 summary.downloadingCount == 0 ->
                                 Icons.Filled.ArrowUpward
+
                             else -> Icons.Filled.SwapVert
                         },
                         contentDescription =
@@ -765,37 +1340,24 @@ private fun TransferBubble(
                         modifier = Modifier.size(20.dp)
                     )
                     if (idle) {
-                        // The same information mobile shows, in
-                        // lines that fit the circle: state, then
-                        // completed/failed/paused counts.
-                        Text(
-                            text = "Transfers",
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
                         Text(
                             text = "Idle",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1
                         )
-                        if (summary.completedCount > 0 ||
-                            summary.failedCount > 0 ||
-                            summary.pausedCount > 0
-                        ) {
+                        idleCountLines(summary).forEach { line ->
                             Text(
-                                text = idleSummaryLine(summary),
+                                text = line,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.widthIn(max = 68.dp)
                             )
                         }
                     } else {
                         Text(
-                            text = if (summary.runningCount > 0 &&
-                                summary.totalBytes > 0
-                            ) {
+                            text = if (summary.totalBytes > 0) {
                                 "${summary.percent}%"
                             } else {
                                 (summary.activeCount +
@@ -803,9 +1365,17 @@ private fun TransferBubble(
                                     " active"
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            softWrap = false
+                            maxLines = 1
                         )
+                        if (summary.totalBytes > 0) {
+                            Text(
+                                text = stringResource(
+                                    Res.string.bubble_overall
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
                         if (summary.speedBytesPerSecond > 0) {
                             Text(
                                 text = Formatters.speed(
@@ -813,56 +1383,19 @@ private fun TransferBubble(
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 68.dp)
                             )
                         } else if (summary.queuedCount > 0) {
                             Text(
                                 text = "${summary.queuedCount} waiting",
                                 style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
         }
-        com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu(
-            anchor = anchor,
-            actions = buildList {
-                if (summary.activeCount > 0) {
-                    add(
-                        com.drdisagree.teledrive.presentation.components.MenuAction(
-                            label = stringResource(Res.string.bubble_pause_all),
-                            icon = Icons.Filled.Pause
-                        ) { scope.launch { transferRepository.pauseAll() } }
-                    )
-                }
-                if (summary.pausedCount > 0) {
-                    add(
-                        com.drdisagree.teledrive.presentation.components.MenuAction(
-                            label = stringResource(Res.string.bubble_resume_all),
-                            icon = Icons.Filled.PlayArrow
-                        ) { scope.launch { transferRepository.resumeAll() } }
-                    )
-                }
-                add(
-                    com.drdisagree.teledrive.presentation.components.MenuAction(
-                        label = stringResource(Res.string.bubble_cancel_all),
-                        icon = Icons.Filled.Close
-                    ) { scope.launch { transferRepository.cancelAll() } }
-                )
-                add(
-                    com.drdisagree.teledrive.presentation.components.MenuAction(
-                        label = stringResource(Res.string.bubble_hide),
-                        icon = Icons.Filled.KeyboardArrowDown
-                    ) { hiddenForSession = true }
-                )
-            }
-        )
     }
 }
-
-/** Bubble offset clamped fully inside the window with its margin. */
-fun clampBubbleOffset(value: Dp, margin: Dp, max: Dp): Dp =
-    value.coerceIn(margin, max.coerceAtLeast(margin))
