@@ -64,14 +64,12 @@ internal class PlayerSession(
         val repeatOne: Boolean
     )
 
-    // Facade commands serialize here, exactly as they serialized on the
-    // single player's vlcj executor before: a command that blocks (a
-    // media start waiting for the playing report) blocks later commands
-    // the same way it always did, and commands never run concurrently
-    // against the native player.
-    private val commands = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "PlayerSession-commands").apply { isDaemon = true }
-    }
+    // Facade commands serialize here, and commands never run
+    // concurrently against the native player. 2.1.4: the queue
+    // coalesces seeks in place (latest seek wins) instead of the
+    // unbounded FIFO that executed every stale scrub seek in order
+    // and made commit/play/pause wait ~20 s behind them.
+    private val commands = CoalescingCommandQueue("PlayerSession-commands")
     private val swapExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PlayerSession-swap").apply { isDaemon = true }
     }
@@ -139,12 +137,20 @@ internal class PlayerSession(
     /** Serializes [task] with this session's other commands. */
     fun submit(task: Runnable) {
         if (released) return
-        runCatching {
-            commands.execute {
-                // A command that fails must not kill the executor thread;
-                // the call sites treat native failures as best-effort.
-                runCatching { task.run() }
-            }
+        // A command that fails must not kill the queue thread; the
+        // call sites treat native failures as best-effort.
+        commands.submit { task.run() }
+    }
+
+    /**
+     * A seek to [targetMs] (scrub tick or commit). Coalesced:
+     * only the latest pending target ever executes, so a commit
+     * and a following play/pause never wait behind stale scrubs.
+     */
+    fun submitSeek(targetMs: Long) {
+        if (released) return
+        commands.submitSeek(targetMs) { target ->
+            runCatching { controls().setTime(target) }
         }
     }
 
@@ -392,7 +398,7 @@ internal class PlayerSession(
         // shutdownNow, not shutdown: a command blocked in a media
         // start must not keep the session (and its stream) alive
         // after the viewer has left.
-        runCatching { commands.shutdownNow() }
+        commands.shutdownNow()
     }
 
     private fun createPlayer(

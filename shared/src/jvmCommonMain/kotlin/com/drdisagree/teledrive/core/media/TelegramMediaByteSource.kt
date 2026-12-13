@@ -32,17 +32,18 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   macroblock corruption he recorded. Now a read only returns when
  *   the download provably covers the whole range, and a short read
  *   inside the file is treated as not-ready, never as data.
- * - Waiting used to time out after 30 s, which killed the HTTP
- *   response mid-stream (a truncated body under a promised
- *   Content-Length) and wedged the player. Now the wait has no hard
- *   deadline: it re-checks, and if the download stalls or dies it
- *   re-requests the window (keep-alive) until the bytes land, the
- *   viewer leaves ([close]), or the read is cancelled.
  *
- * Reads are concurrent-safe: players probe with parallel connections,
- * and serializing every connection behind one waiting read starved
- * the others. Only resolving and window bookkeeping take a lock, and
- * never while waiting for bytes.
+ * 2.1.3 then removed the read serialization that had kept transport
+ * working, and every concurrent reader (VLC connections, read-ahead,
+ * abandoned seek connections) re-targeted the one window against
+ * each other forever — frozen frames at ~19 KB/s, play/pause
+ * starved. 2.1.4 restores single ownership through
+ * [StreamWindowArbiter] without serializing: only the newest
+ * foreground reader may move the window, superseded readers return
+ * empty promptly instead of fighting, background read-ahead never
+ * re-targets, and every wait is bounded so an abandoned connection
+ * cannot become a zombie. The bounded window, hole gating and fast
+ * Preparing from 2.1.3 stay.
  */
 class TelegramMediaByteSource(
     private val telegramClient: TelegramClient,
@@ -59,11 +60,7 @@ class TelegramMediaByteSource(
     private var totalSize: Long = -1
 
     private val resolveLock = Mutex()
-    private val windowLock = Any()
-
-    /** The window last requested from Telegram: [windowOffset, windowEnd). */
-    private var windowOffset: Long = -1L
-    private var windowEnd: Long = -1L
+    private val arbiter = StreamWindowArbiter()
 
     override suspend fun size(): Long {
         resolve()
@@ -71,9 +68,19 @@ class TelegramMediaByteSource(
     }
 
     override suspend fun progress(): StreamProgress? {
-        if (fileId == 0) return null
+        // Numbers whenever they are knowable: once the size is known
+        // the readout gets a true snapshot from the first poll, even
+        // before any byte has landed — never stage-text-only because
+        // the first poll raced the first frame (2.1.3 problem 8).
+        if (totalSize <= 0L) return null
+        if (fileId == 0) {
+            return StreamProgress(0L, totalSize, 0L, downloading = false, completed = false)
+        }
         val info = runCatching { telegramClient.getFileInfo(fileId) }.getOrNull()
-            ?: return null
+            ?: return StreamProgress(
+                0L, totalSize, arbiter.currentWindow()?.first ?: 0L,
+                downloading = false, completed = false
+            )
         return StreamProgress(
             downloadedBytes = if (info.isDownloadingCompleted) {
                 info.sizeBytes
@@ -87,12 +94,29 @@ class TelegramMediaByteSource(
         )
     }
 
-    override suspend fun read(position: Long, count: Int): ByteArray {
+    override suspend fun read(position: Long, count: Int): ByteArray =
+        read(position, count, background = false)
+
+    override suspend fun read(
+        position: Long,
+        count: Int,
+        background: Boolean
+    ): ByteArray {
         if (closed || count <= 0) return ByteArray(0)
         resolve()
         if (closed || position < 0L || position >= totalSize) return ByteArray(0)
         val toRead = minOf(count.toLong(), totalSize - position)
 
+        // Claim before waiting: a foreground claim outside the live
+        // window is the seek taking ownership; every older reader
+        // sees itself superseded on its next check and leaves.
+        val claim = arbiter.claim(position, toRead, totalSize, background)
+        val observedGeneration = claim?.generation ?: arbiter.currentGeneration()
+        if (claim != null && claim.mustRequest) {
+            requestWindow(claim.windowOffset, claim.windowEnd)
+        }
+        val deadline = System.currentTimeMillis() +
+            if (background) BACKGROUND_WAIT_MS else OWNER_WAIT_MS
         var lastProgressBytes = -1L
         var lastProgressAt = System.currentTimeMillis()
         while (!closed) {
@@ -113,18 +137,36 @@ class TelegramMediaByteSource(
                 // the decoder a truncated or zero-filled chunk.
             }
 
-            val now = System.currentTimeMillis()
-            val progressBytes = info.downloadedPrefixSize
-            if (progressBytes != lastProgressBytes) {
-                lastProgressBytes = progressBytes
-                lastProgressAt = now
+            // Superseded by a newer foreground reader (a seek): this
+            // connection is abandoned. Leave now — returning empty
+            // ends the HTTP response — instead of re-targeting the
+            // one download back to this stale position.
+            if (!arbiter.isCurrent(observedGeneration)) {
+                return ByteArray(0)
             }
-            val stalled = now - lastProgressAt >= STALL_RECHECK_MS
-            ensureDownload(info, position, toRead, force = stalled)
-            if (stalled) lastProgressAt = now
+            val now = System.currentTimeMillis()
+            if (now >= deadline) return ByteArray(0)
+
+            if (claim != null && !info.isDownloadingCompleted) {
+                val progressBytes = info.downloadedPrefixSize
+                if (progressBytes != lastProgressBytes) {
+                    lastProgressBytes = progressBytes
+                    lastProgressAt = now
+                }
+                val stalled = now - lastProgressAt >= STALL_RECHECK_MS
+                if (stalled || !info.isDownloadingActive) {
+                    // Keep-alive by the owner only, for the window it
+                    // already owns: revives a dead download without
+                    // ever moving it to a stale position.
+                    if (arbiter.isCurrent(claim.generation)) {
+                        requestWindow(claim.windowOffset, claim.windowEnd)
+                    }
+                    if (stalled) lastProgressAt = now
+                }
+            }
 
             // Wake on the next file update that covers the read, or
-            // after a short interval to re-check stall/closed state.
+            // after a short interval to re-check superseded/closed.
             withTimeoutOrNull(RECHECK_INTERVAL_MS.milliseconds) {
                 telegramClient.fileUpdates(fileId)
                     .firstOrNull { covers(it, position, toRead) }
@@ -134,33 +176,21 @@ class TelegramMediaByteSource(
     }
 
     /**
-     * Asks Telegram for the window this read needs, unless the live
-     * download already covers it. A read inside the requested window
-     * while the download is active never re-targets it — that
-     * re-targeting was the Preparing/network-collapse loop. [force]
-     * re-requests the same window when progress has stalled, which is
-     * the keep-alive that revives a dead download instead of waiting
-     * on it forever.
+     * Starvation recovery: re-request the live window once, in
+     * place. The window does not move, so this cannot fight the
+     * live reader; it only revives a download that died under it.
      */
-    private suspend fun ensureDownload(
-        info: TelegramFileInfo,
-        position: Long,
-        count: Long,
-        force: Boolean
-    ) {
-        if (closed || info.isDownloadingCompleted) return
-        val (offset, limit) = streamDownloadWindow(position, count, totalSize)
-        val wantedEnd = if (limit == 0L) totalSize else offset + limit
-        val alreadyRequested = synchronized(windowLock) {
-            windowOffset >= 0L && position >= windowOffset &&
-                position + count <= windowEnd
-        }
-        if (!force && alreadyRequested && info.isDownloadingActive) return
-        if (!force && alreadyRequested && covers(info, position, count)) return
-        synchronized(windowLock) {
-            windowOffset = offset
-            windowEnd = wantedEnd
-        }
+    override suspend fun recoverWindow() {
+        if (closed || fileId == 0) return
+        val (offset, end) = arbiter.currentWindow() ?: return
+        val info = runCatching { telegramClient.getFileInfo(fileId) }.getOrNull()
+        if (info?.isDownloadingCompleted == true) return
+        requestWindow(offset, end)
+    }
+
+    private suspend fun requestWindow(offset: Long, end: Long) {
+        if (closed) return
+        val limit = (end - offset).coerceAtLeast(0L)
         runCatching { telegramClient.requestFileRange(fileId, offset, limit) }
     }
 
@@ -196,9 +226,20 @@ class TelegramMediaByteSource(
     }
 
     private companion object {
-        const val RECHECK_INTERVAL_MS = 500L
+        const val RECHECK_INTERVAL_MS = 250L
 
-        /** No prefix growth for this long = stalled; re-request. */
+        /** No prefix growth for this long = stalled; owner re-requests. */
         const val STALL_RECHECK_MS = 4_000L
+
+        /**
+         * A live foreground read waits at most this long, then
+         * returns empty so the player reconnects (http-reconnect)
+         * and claims again — bounded, never a zombie connection
+         * fighting for the window forever.
+         */
+        const val OWNER_WAIT_MS = 30_000L
+
+        /** Background read-ahead gives up quickly; foreground refetches. */
+        const val BACKGROUND_WAIT_MS = 8_000L
     }
 }

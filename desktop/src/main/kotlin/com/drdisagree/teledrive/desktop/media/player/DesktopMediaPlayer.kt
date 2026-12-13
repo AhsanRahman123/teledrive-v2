@@ -89,7 +89,9 @@ fun DesktopMediaPlayer(
     currentVideoQueueItemId: String? = null,
     onSelectVideoQueueItem: ((String) -> Unit)? = null,
     /** True stream progress for the Preparing readout. */
-    streamProgress: (suspend () -> StreamProgress?)? = null
+    streamProgress: (suspend () -> StreamProgress?)? = null,
+    /** Starvation recovery: re-request the live stream window once. */
+    onStreamRecovery: (() -> Unit)? = null
 ) {
     if (isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available &&
         fileId.isNotBlank()
@@ -358,7 +360,8 @@ fun DesktopMediaPlayer(
         seekPreviewFile = File(currentMrl).takeIf { it.isFile }
             ?: seekPreviewFile?.takeIf { it.absolutePath == currentMrl },
         onClose = onClose,
-        streamProgress = streamProgress
+        streamProgress = streamProgress,
+        onStreamRecovery = onStreamRecovery
     )
 }
 

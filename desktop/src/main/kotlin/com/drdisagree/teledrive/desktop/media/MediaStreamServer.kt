@@ -84,10 +84,15 @@ class MediaStreamServer {
     }
 
     /**
-     * Prefetches a neighbour: registers its stream (or reuses the
-     * live one) and warms head+tail chunks in the background, bounded
-     * to [PREFETCH_HEAD_BYTES] + [PREFETCH_TAIL_BYTES]. Switching to
-     * it then starts from cache instead of a fresh Preparing wait.
+     * Registers a neighbour's stream (or reuses the live one) so
+     * switching to it reuses its source instead of reopening
+     * Telegram. 2.1.4: it deliberately does NOT warm/download the
+     * neighbour while a video is playing — neighbour warming at full
+     * priority competed for the same network/TDLib throughput
+     * exactly while the playing file was trying to hold its one
+     * download window (both 2.1.3 recordings froze after seeks).
+     * The playing file gets all the bandwidth; a switch pays the
+     * short Preparing (~3 s) instead of freezing playback.
      */
     @Synchronized
     fun prefetch(
@@ -96,9 +101,7 @@ class MediaStreamServer {
         fileMimeType: String,
         factory: () -> MediaByteSource
     ): String {
-        val url = serve(key, fileName, fileMimeType, factory)
-        streams[key]?.warm(PREFETCH_HEAD_BYTES, PREFETCH_TAIL_BYTES)
-        return url
+        return serve(key, fileName, fileMimeType, factory)
     }
 
     /** True when [key]'s stream is live and reusable. */
@@ -109,6 +112,15 @@ class MediaStreamServer {
     suspend fun progressFor(key: String): StreamProgress? {
         val stream = synchronized(this) { streams[key] } ?: return null
         return stream.progress()
+    }
+
+    /**
+     * Starvation recovery for [key]: re-request its live download
+     * window once, in place, without moving it.
+     */
+    @Synchronized
+    fun recover(key: String) {
+        streams[key]?.recover()
     }
 
     /** Bytes already handed to the player for [key]. */
@@ -241,6 +253,10 @@ class MediaStreamServer {
                 // must stop here, not after one more write.
                 if (data.isEmpty() || stream.closed) break
                 output.write(data)
+                // Flush per chunk: buffered bytes sitting in the
+                // server are indistinguishable from a stalled
+                // stream to the player.
+                output.flush()
                 position += data.size
             }
             output.flush()
@@ -256,8 +272,6 @@ class MediaStreamServer {
 
         /** Current file + its two neighbours; beyond that, evict. */
         const val MAX_STREAMS = 3
-        const val PREFETCH_HEAD_BYTES: Long = 2L * 1024 * 1024
-        const val PREFETCH_TAIL_BYTES: Long = 512L * 1024
     }
 }
 

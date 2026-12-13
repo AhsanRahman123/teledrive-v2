@@ -82,15 +82,33 @@ internal class DebouncedIntWriter(
  */
 internal class LatestAudioStateDispatcher(
     private val enqueue: (() -> Unit) -> Unit,
-    private val apply: (volume: Int, muted: Boolean) -> Unit
+    private val apply: (volume: Int, muted: Boolean) -> Unit,
+    /**
+     * Called after each native apply returns, with the applied
+     * state and how long submit→applied took. 2.1.4 measures the
+     * volume latency instead of guessing where it sits; the
+     * readout can only claim what was actually applied.
+     */
+    private val onApplied: (volume: Int, muted: Boolean, latencyMs: Long) -> Unit =
+        { _, _, _ -> }
 ) {
-    private data class AudioState(val volume: Int, val muted: Boolean)
+    private data class AudioState(
+        val volume: Int,
+        val muted: Boolean,
+        val submittedAtMs: Long
+    )
 
     private val pending = AtomicReference<AudioState?>(null)
     private val drainScheduled = AtomicBoolean(false)
 
     fun submit(volume: Int, muted: Boolean) {
-        pending.set(AudioState(volume.coerceIn(0, 200), muted || volume <= 0))
+        pending.set(
+            AudioState(
+                volume.coerceIn(0, 200),
+                muted || volume <= 0,
+                System.currentTimeMillis()
+            )
+        )
         scheduleDrain()
     }
 
@@ -108,6 +126,13 @@ internal class LatestAudioStateDispatcher(
             while (true) {
                 val next = pending.getAndSet(null) ?: break
                 runCatching { apply(next.volume, next.muted) }
+                runCatching {
+                    onApplied(
+                        next.volume,
+                        next.muted,
+                        System.currentTimeMillis() - next.submittedAtMs
+                    )
+                }
             }
         } finally {
             drainScheduled.set(false)

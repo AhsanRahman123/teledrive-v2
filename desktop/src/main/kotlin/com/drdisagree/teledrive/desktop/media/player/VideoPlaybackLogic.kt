@@ -47,10 +47,22 @@ internal fun preparingStatusText(
         progress != null && progress.completed ->
             parts += "Downloaded — starting playback"
         progress != null && progress.totalBytes > 0L -> {
-            parts += "Buffering — fetched " +
-                "${Formatters.bytes(progress.downloadedBytes)} of " +
-                "${Formatters.bytes(progress.totalBytes)} " +
-                "(${progress.percentOfFile}%)"
+            // Honest percent (2.1.4): downloadedBytes is the prefix
+            // of the current download window. After a far seek or a
+            // resume that window starts deep into the file, so a
+            // bare percent-of-file would lie. Name the window point
+            // instead; percent only when the window starts at 0.
+            parts += if (progress.windowOffset > 0L) {
+                "Buffering — fetched " +
+                    "${Formatters.bytes(progress.downloadedBytes)} " +
+                    "at the ${Formatters.bytes(progress.windowOffset)} " +
+                    "point of ${Formatters.bytes(progress.totalBytes)}"
+            } else {
+                "Buffering — fetched " +
+                    "${Formatters.bytes(progress.downloadedBytes)} of " +
+                    "${Formatters.bytes(progress.totalBytes)} " +
+                    "(${progress.percentOfFile}%)"
+            }
             if (speedBytesPerSecond > 0L) {
                 parts += "${Formatters.bytes(speedBytesPerSecond)}/s"
             } else if (!progress.downloading && elapsedMs > 4_000L) {
@@ -61,7 +73,9 @@ internal fun preparingStatusText(
             parts += "Buffering — cache ${bufferCachePercent.toInt()}% full"
         elapsedMs > 4_000L ->
             parts += "Still preparing — waiting for the stream"
-        else -> parts += "Buffering…"
+        // Numbers not knowable yet (source unresolved): say so
+        // plainly instead of silently omitting them.
+        else -> parts += "Buffering — checking the stream…"
     }
     if (elapsedMs >= 10_000L) {
         parts += "${elapsedMs / 1_000L}s so far"

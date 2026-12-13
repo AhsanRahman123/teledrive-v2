@@ -10,10 +10,17 @@ class BufferedMediaByteSource(
 
     override suspend fun size(): Long = source.size()
 
-    override suspend fun read(position: Long, count: Int): ByteArray {
+    override suspend fun read(position: Long, count: Int): ByteArray =
+        read(position, count, background = false)
+
+    override suspend fun read(
+        position: Long,
+        count: Int,
+        background: Boolean
+    ): ByteArray {
         if (count <= 0) return ByteArray(0)
         if (!holds(position)) {
-            val chunk = source.read(position, maxOf(count, chunkSize))
+            val chunk = source.read(position, maxOf(count, chunkSize), background)
             if (chunk.isEmpty()) return chunk
             buffer = chunk
             bufferStart = position
@@ -24,6 +31,8 @@ class BufferedMediaByteSource(
 
     private fun holds(position: Long): Boolean =
         bufferStart >= 0 && position >= bufferStart && position < bufferStart + buffer.size
+
+    override suspend fun recoverWindow() = source.recoverWindow()
 
     override fun close() {
         buffer = ByteArray(0)

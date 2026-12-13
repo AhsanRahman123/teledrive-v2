@@ -1525,12 +1525,14 @@ private fun PreviewPane(
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
 
-    // Neighbour prefetch (2.1.2: Preparing repeated on every switch):
-    // while a video plays, warm the next/previous videos' streams —
-    // bounded head+tail only — so switching starts from cache. The
-    // current file gets the bandwidth first (short delay), local
-    // neighbours need nothing, and leaving the preview shuts every
-    // stream down (see DesktopPreviewScreen's exit effect).
+    // Neighbour registration (2.1.4): while a video plays, register
+    // the next/previous videos' streams so switching reuses their
+    // sources — but do NOT download/warm them. Neighbour warming
+    // competed for bandwidth while the playing file held its one
+    // Telegram download window and helped freeze playback after
+    // seeks (both 2.1.3 recordings). The playing file gets all the
+    // bandwidth; local neighbours need nothing, and leaving the
+    // preview shuts every stream down.
     val prefetchTelegramClient = koinInject<TelegramClient>()
     val prefetchStreamCrypto = koinInject<StreamCrypto>()
     val prefetchWrappedKeys = koinInject<WrappedKeyRepository>()
@@ -2467,7 +2469,8 @@ internal fun InlineStreamPlayer(
         videoQueueItems = videoQueueItems,
         currentVideoQueueItemId = currentVideoQueueItemId,
         onSelectVideoQueueItem = onSelectVideoQueueItem,
-        streamProgress = { streamServer.progressFor(file.id) }
+        streamProgress = { streamServer.progressFor(file.id) },
+        onStreamRecovery = { streamServer.recover(file.id) }
     )
 }
 

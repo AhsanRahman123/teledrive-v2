@@ -18,6 +18,27 @@ interface MediaByteSource : AutoCloseable {
     suspend fun read(position: Long, count: Int): ByteArray
 
     /**
+     * A background read (read-ahead, neighbour warming) is strictly
+     * subordinate to the live reader: it must never re-target the
+     * file's one Telegram download window, only use coverage the
+     * foreground window already provides, and give up promptly
+     * (empty) when it cannot. 2.1.3's read-ahead competed as
+     * independent re-targeting readers and helped collapse the
+     * stream after every seek.
+     */
+    suspend fun read(position: Long, count: Int, background: Boolean): ByteArray =
+        read(position, count)
+
+    /**
+     * Re-requests the live download window once, without moving it:
+     * the recovery step when playback is starved after the first
+     * frame and the download has died under the current window.
+     * Never re-targets to a new position, so it cannot fight the
+     * live reader. No-op for sources with no download window.
+     */
+    suspend fun recoverWindow() = Unit
+
+    /**
      * True download progress for the Preparing/buffering readout, or null
      * when the source cannot know it. [StreamProgress.downloadedBytes] is
      * the contiguous downloaded prefix from [StreamProgress.windowOffset],
