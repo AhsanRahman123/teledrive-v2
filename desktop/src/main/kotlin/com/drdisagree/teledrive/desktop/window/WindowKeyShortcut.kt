@@ -129,9 +129,9 @@ internal class WindowKeyShortcut(
         }
     )
 
-    private val releasePoller = Timer(RELEASE_POLL_INTERVAL_MS) {
+    private val releasePoller = Timer(RELEASE_POLL_INTERVAL_MS) { event ->
         if (latch.poll(isF11PhysicallyDown(), window.isActive)) {
-            releasePoller.stop()
+            (event.source as Timer).stop()
         }
     }.apply {
         isRepeats = true
