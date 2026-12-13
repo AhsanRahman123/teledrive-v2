@@ -3131,6 +3131,8 @@ private val PLAYBACK_RATE_PRESETS = listOf(
 
 private const val PLAYER_NATIVE_CALL_TIMEOUT_MS = 2_500L
 
+private const val MOVE_THRESHOLD_PX = 4f
+private const val SHORT_KEY_SEEK_STEP_MS = 5_000L
 private const val SEEK_FEEDBACK_DURATION_MS = 1_500L
 private const val VOLUME_STEP = 5
 private const val MAX_VOLUME = 200

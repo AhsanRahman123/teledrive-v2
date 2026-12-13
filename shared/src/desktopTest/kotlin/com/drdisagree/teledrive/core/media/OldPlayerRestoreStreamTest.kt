@@ -45,7 +45,7 @@ class OldPlayerRestoreStreamTest {
             )
             var position = 0L
             repeat(4) {
-                val data = withTimeout(10_000) { source.read(position, 256 * 1024) }
+                val data = readFully(source, position, 256 * 1024)
                 assertEquals(256 * 1024, data.size)
                 position += data.size
             }
@@ -60,11 +60,11 @@ class OldPlayerRestoreStreamTest {
         val source = TelegramMediaByteSource(telegram, "remote")
         try {
             source.size()
-            val first = withTimeout(10_000) { source.read(0L, 256 * 1024) }
+            val first = readFully(source, 0L, 256 * 1024)
             assertEquals(256 * 1024, first.size)
             // Seek click to 1:19:30 of a 2.2 GB movie, roughly.
             val seekAt = 1_400L * 1024 * 1024
-            val seekData = withTimeout(10_000) { source.read(seekAt, 256 * 1024) }
+            val seekData = readFully(source, seekAt, 256 * 1024)
             assertEquals("seek lands with data", 256 * 1024, seekData.size)
             assertEquals(
                 "download re-targeted to the seek position, unlimited",
@@ -72,9 +72,7 @@ class OldPlayerRestoreStreamTest {
             )
             // Playback continues from there without another re-target
             // fight: the next sequential read lands too.
-            val next = withTimeout(10_000) {
-                source.read(seekAt + 256 * 1024, 256 * 1024)
-            }
+            val next = readFully(source, seekAt + 256 * 1024, 256 * 1024)
             assertEquals(256 * 1024, next.size)
         } finally {
             source.close()
@@ -94,7 +92,7 @@ class OldPlayerRestoreStreamTest {
                 telegram.rangeRequests.isEmpty()
             )
             val tail = 499L * 1024 * 1024
-            val data = withTimeout(10_000) { source.read(tail, 64 * 1024) }
+            val data = readFully(source, tail, 64 * 1024)
             assertEquals(64 * 1024, data.size)
             assertEquals(tail to 0L, telegram.rangeRequests.last())
         } finally {
@@ -117,10 +115,10 @@ class OldPlayerRestoreStreamTest {
         )
         try {
             assertEquals(partSize * 3, source.size())
-            val first = withTimeout(10_000) { source.read(0L, 256 * 1024) }
+            val first = readFully(source, 0L, 256 * 1024)
             assertEquals(256 * 1024, first.size)
             val seekAt = partSize * 2 + 10L * 1024 * 1024
-            val seekData = withTimeout(10_000) { source.read(seekAt, 256 * 1024) }
+            val seekData = readFully(source, seekAt, 256 * 1024)
             assertEquals("parted seek lands with data", 256 * 1024, seekData.size)
             assertTrue(
                 "a download was requested for the seek part",
@@ -147,6 +145,30 @@ class OldPlayerRestoreStreamTest {
         } finally {
             source.close()
         }
+    }
+
+    /**
+     * Fills [count] bytes the way the stream server does: old reads
+     * return whatever is downloaded immediately, so a partial read
+     * is normal and the caller loops.
+     */
+    private suspend fun readFully(
+        source: MediaByteSource,
+        position: Long,
+        count: Int
+    ): ByteArray = withTimeout(15_000) {
+        val out = ByteArray(count)
+        var filled = 0
+        while (filled < count) {
+            val data = source.read(position + filled, count - filled)
+            if (data.isEmpty()) {
+                kotlinx.coroutines.delay(25L)
+                continue
+            }
+            System.arraycopy(data, 0, out, filled, data.size)
+            filled += data.size
+        }
+        out
     }
 
     /**
