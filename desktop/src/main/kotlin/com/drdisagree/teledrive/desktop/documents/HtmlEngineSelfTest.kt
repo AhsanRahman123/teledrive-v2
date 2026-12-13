@@ -8,7 +8,6 @@ import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import kotlin.system.exitProcess
 
 /**
  * Packaged-runtime proof for the HTML engine, run by the
@@ -40,7 +39,11 @@ object HtmlEngineSelfTest {
         } catch (failure: Throwable) {
             println("HTML_ENGINE_FAILED ${failure.javaClass.name}: ${failure.message}")
             failure.printStackTrace()
-            exitProcess(1)
+            System.out.flush()
+            // halt, not exitProcess: the native peer's teardown
+            // access-violates on Windows JVM shutdown (after the
+            // proof already printed), which would mask the verdict.
+            Runtime.getRuntime().halt(1)
         }
     }
 
@@ -179,19 +182,16 @@ object HtmlEngineSelfTest {
             )
             println("HTML_ENGINE_OK count=$counter color=$color zoom=$zoom")
         } finally {
-            // Synchronous teardown on the EDT before exitProcess:
-            // the async dispose raced process exit and the native
-            // peer crashed the JVM (0xC0000005) after HTML_ENGINE_OK
-            // had already printed on Windows CI.
-            runCatching {
-                SwingUtilities.invokeAndWait {
-                    holder.dispose()
-                    frame?.dispose()
-                }
-            }
             runCatching { file.delete() }
         }
-        exitProcess(0)
+        System.out.flush()
+        // No dispose, no exitProcess: disposing the native peer (or
+        // JVM shutdown hooks reaching it) access-violates on
+        // Windows after HTML_ENGINE_OK printed — proven twice on CI
+        // (exit 0xC0000005, sync and async teardown alike). The
+        // proof is complete at this point; halt lets the OS reclaim
+        // the peer. The app itself never exits this way.
+        Runtime.getRuntime().halt(0)
     }
 
     private fun eval(holder: HtmlEngineHolder, script: String): String? {
