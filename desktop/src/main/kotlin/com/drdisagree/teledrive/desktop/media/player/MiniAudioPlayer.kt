@@ -94,25 +94,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
     }
 
-    // Cover-adaptive like the full face (Limusic standard):
-    // accent and pill tint come from the album art everywhere
-    // the player appears, not just on the big face.
-    val coverColor by produceState<androidx.compose.ui.graphics.Color?>(
-        null, coverBytes
-    ) {
-        value = withContext(Dispatchers.Default) {
-            CoverColour.dominant(coverBytes)
-        }
-    }
-    val coverAccent = coverColor?.let {
-        CoverColour.accent(it, MaterialTheme.colorScheme.surface)
-    } ?: MaterialTheme.colorScheme.primary
-    val coverTint = coverColor?.let {
-        CoverColour.backgroundTint(
-            it, MaterialTheme.colorScheme.surface,
-            MaterialTheme.colorScheme.onSurface
-        )
-    }
+    // Same one token set as the full face: accent is the theme
+    // primary, the pill is an opaque theme surface — the cover
+    // never recolours controls (2.1.5 colour laws).
+    val tokens = AudioPlayerTokens.from(MaterialTheme.colorScheme)
 
     if (session.hasSession && current != null && fullPlayerSurfaces == 0) {
         Row(
@@ -120,11 +105,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(
-                    (coverTint
-                        ?: MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .copy(alpha = 0.72f)
-                )
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -190,7 +171,8 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             }
             PlayCircleButton(
                 playing = engineState.playing,
-                accent = coverAccent,
+                accent = tokens.accent,
+                onAccent = tokens.onAccent,
                 tooltip = stringResource(Res.string.player_play_pause),
                 onClick = { service.togglePlay() }
             )
@@ -209,10 +191,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 onValueChangeFinished = { volumeDragging = false },
                 valueRange = 0f..200f,
                 colors = androidx.compose.material3.SliderDefaults.colors(
-                    thumbColor = coverAccent,
-                    activeTrackColor = coverAccent,
-                    inactiveTrackColor = MaterialTheme.colorScheme
-                        .onSurface.copy(alpha = 0.18f)
+                    thumbColor = tokens.seekThumb,
+                    activeTrackColor = tokens.accent,
+                    inactiveTrackColor = tokens.seekTrack
                 ),
                 modifier = Modifier.width(120.dp).height(24.dp)
             )
@@ -250,7 +231,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     title = current.title,
                     queueItems = session.queue,
                     startIndex = session.currentIndex,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    // The dialog's close button owns the top strip;
+                    // the face reserves it like the preview header.
+                    topReserveDp = 56
                 )
                 SlimIconButton(
                     tooltip = stringResource(Res.string.player_close_player),

@@ -179,6 +179,29 @@ internal class AudioPlaybackService internal constructor(
             (_fullPlayerSurfaces.value - 1).coerceAtLeast(0)
     }
 
+    /**
+     * The full face's lyrics/queue panel geometry, published by
+     * the face so the preview shell can keep its side arrows out
+     * of the panel region (2.1.5: the right arrow sat on the
+     * lyrics column for many builds because the shell knew
+     * nothing about the panel). The shell only reads this on an
+     * audio page; the face republishes on mount and on every
+     * panel change, so a stale value never outlives the page.
+     */
+    data class AudioFacePanelState(
+        val open: Boolean = true,
+        val modal: Boolean = false,
+        val widthDp: Int = 400
+    )
+
+    private val _audioFacePanel = MutableStateFlow(AudioFacePanelState())
+    val audioFacePanel: StateFlow<AudioFacePanelState> =
+        _audioFacePanel.asStateFlow()
+
+    fun publishAudioFacePanel(open: Boolean, modal: Boolean, widthDp: Int) {
+        _audioFacePanel.value = AudioFacePanelState(open, modal, widthDp)
+    }
+
     private fun ensureEngine(): MpvEngine? {
         engine?.let { return it }
         val created = engineFactory() ?: return null

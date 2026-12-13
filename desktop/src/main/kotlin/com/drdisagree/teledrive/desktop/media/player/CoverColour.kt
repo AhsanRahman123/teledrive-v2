@@ -8,24 +8,37 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Cover-adaptive player colours (audit item 166): the dominant colour
- * of the cover art, made safe to sit behind the player's text.
- *
- * Dominant, not average: pixels vote in coarse colour buckets weighted
- * by saturation, so a red cover with a white border reads red instead
- * of muddy pink-grey. The winning bucket's own average is the colour.
+ * The cover's one job on the audio face (Android `AudioStage`,
+ * 2.1.5): a soft vertical gradient of the artwork's average
+ * colour at low alpha — 0.16 in light theme, 0.32 in dark —
+ * fading into the theme's stage surface. Nothing else derives
+ * from the cover: the play disc, sliders, pills, icons and
+ * lyric sweep are theme-coloured through [AudioPlayerTokens]
+ * and do not change per song. The old dominant-colour pipeline
+ * (65% blend, blurred full-bleed cover, cover-derived accent)
+ * is deleted — four colour systems on one screen was the
+ * "none of the colors match" verdict.
  */
 internal object CoverColour {
 
-    /** The cover's dominant colour, or null when the bytes are not an image. */
-    fun dominant(bytes: ByteArray?): Color? {
+    /**
+     * The artwork's plain average colour, sampled on a grid of
+     * at most 32x32 like Android's `averageColor`, or null when
+     * the bytes are not an image. Average, not dominant: a red
+     * cover with a white border tints pink-grey, quietly, which
+     * is the point — the tint is a whisper over the theme
+     * surface and text colours never change per song.
+     */
+    fun average(bytes: ByteArray?): Color? {
         if (bytes == null) return null
         val image = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }
             .getOrNull() ?: return null
-        // bucket -> [weight, rSum, gSum, bSum, count]
-        val buckets = HashMap<Int, DoubleArray>()
         val stepX = (image.width / 32).coerceAtLeast(1)
         val stepY = (image.height / 32).coerceAtLeast(1)
+        var red = 0L
+        var green = 0L
+        var blue = 0L
+        var count = 0L
         var x = 0
         while (x < image.width) {
             var y = 0
@@ -33,82 +46,33 @@ internal object CoverColour {
                 val rgb = image.getRGB(x, y)
                 val alpha = (rgb ushr 24) and 0xFF
                 if (alpha >= 128) {
-                    val r = (rgb shr 16) and 0xFF
-                    val g = (rgb shr 8) and 0xFF
-                    val b = rgb and 0xFF
-                    val saturation = saturation(r, g, b)
-                    // Grey/white/black pixels still vote, but a vivid
-                    // colour outvotes a larger dull area.
-                    val weight = 0.25 + saturation * 1.75
-                    val key = ((r shr 5) shl 6) or ((g shr 5) shl 3) or (b shr 5)
-                    val bucket = buckets.getOrPut(key) { DoubleArray(5) }
-                    bucket[0] += weight
-                    bucket[1] += r.toDouble()
-                    bucket[2] += g.toDouble()
-                    bucket[3] += b.toDouble()
-                    bucket[4] += 1.0
+                    red += (rgb shr 16) and 0xFF
+                    green += (rgb shr 8) and 0xFF
+                    blue += rgb and 0xFF
+                    count++
                 }
                 y += stepY
             }
             x += stepX
         }
-        val winner = buckets.values.maxByOrNull { it[0] } ?: return null
-        val count = winner[4]
+        if (count == 0L) return null
         return Color(
-            (winner[1] / count).toInt().coerceIn(0, 255),
-            (winner[2] / count).toInt().coerceIn(0, 255),
-            (winner[3] / count).toInt().coerceIn(0, 255)
+            (red / count).toInt().coerceIn(0, 255),
+            (green / count).toInt().coerceIn(0, 255),
+            (blue / count).toInt().coerceIn(0, 255)
         )
     }
 
-    /**
-     * [cover] blended toward [surface] until text in [onSurface] keeps
-     * readable contrast on it. The tint stays recognisably the cover's
-     * colour; it just never gets to fight the words.
-     */
-    fun backgroundTint(cover: Color, surface: Color, onSurface: Color): Color {
-        var fraction = 0.65f // album colour first; the contrast loop below only pulls it back as far as readable text requires (2.1.3 glassy direction)
-        while (fraction > 0.05f) {
-            val blended = blend(surface, cover, fraction)
-            if (contrastRatio(blended, onSurface) >= MIN_CONTRAST) return blended
-            fraction -= 0.05f
-        }
-        return surface
-    }
+    /** Android's stage tint alphas, exactly. */
+    fun tintAlpha(darkTheme: Boolean): Float = if (darkTheme) 0.32f else 0.16f
 
-    /** [cover] adjusted so it can carry text/accent duty on [surface]. */
-    fun accent(cover: Color, surface: Color): Color {
-        // Walk the cover colour toward black or white — whichever side
-        // the surface is not on — until it reads clearly on the surface.
-        val target = if (surface.luminance() > 0.5f) Color.Black else Color.White
-        var fraction = 0f
-        while (fraction <= 0.8f) {
-            val adjusted = blend(cover, target, fraction)
-            if (contrastRatio(adjusted, surface) >= MIN_CONTRAST) return adjusted
-            fraction += 0.1f
-        }
-        return blend(cover, target, 0.8f)
-    }
+    /** [average] at the stage tint alpha for the theme. */
+    fun stageTint(average: Color, darkTheme: Boolean): Color =
+        average.copy(alpha = tintAlpha(darkTheme))
 
     internal fun contrastRatio(first: Color, second: Color): Float {
         val lighter = max(first.luminance(), second.luminance())
         val darker = min(first.luminance(), second.luminance())
         return (lighter + 0.05f) / (darker + 0.05f)
     }
-
-    private fun blend(from: Color, to: Color, fraction: Float): Color = Color(
-        red = from.red + (to.red - from.red) * fraction,
-        green = from.green + (to.green - from.green) * fraction,
-        blue = from.blue + (to.blue - from.blue) * fraction,
-        alpha = 1f
-    )
-
-    private fun saturation(r: Int, g: Int, b: Int): Double {
-        val maxChannel = maxOf(r, g, b).toDouble()
-        val minChannel = minOf(r, g, b).toDouble()
-        return if (maxChannel == 0.0) 0.0 else (maxChannel - minChannel) / maxChannel
-    }
-
-    /** WCAG AA for large text / UI accents; body text sits on the surface end. */
-    private const val MIN_CONTRAST = 3.0f
 }

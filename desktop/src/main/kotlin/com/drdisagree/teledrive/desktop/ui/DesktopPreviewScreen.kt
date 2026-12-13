@@ -10,9 +10,13 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,6 +117,9 @@ import com.drdisagree.teledrive.desktop.documents.books.BookBlock
 import com.drdisagree.teledrive.desktop.documents.books.HtmlTextParser
 import com.drdisagree.teledrive.desktop.media.ExternalMediaPlayer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
+import com.drdisagree.teledrive.desktop.media.player.AudioFaceIdentity
+import com.drdisagree.teledrive.desktop.media.player.AudioFaceLayout
+import com.drdisagree.teledrive.desktop.media.player.AudioPlayerTokens
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
@@ -351,6 +358,25 @@ fun DesktopPreviewScreen(
     // pane registers its entry navigation here; null = file paging.
     var entryNavigation by remember { mutableStateOf<EntryNavigation?>(null) }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
+    // One owner of "current song" (2.1.5): on an audio page the
+    // header, its share/info/more targets and the side arrows
+    // follow the audio session's current item — the same
+    // identity the stage, bar, queue and lyrics read — instead
+    // of the file that was opened while transport next/previous
+    // moved the queue underneath a stuck title.
+    val audioService = AudioPlaybackService.instance
+    val audioSession by audioService.session.collectAsState()
+    val audioFacePanel by audioService.audioFacePanel.collectAsState()
+    val isAudioPage = file != null && entryNavigation == null &&
+        MimeTypes.isAudio(file.mimeType)
+    val playingFile = if (isAudioPage) {
+        state.files.firstOrNull {
+            it.id == audioSession.currentItem?.fileId
+        }
+    } else {
+        null
+    }
+    val headerFile = playingFile ?: file
     // Any Compose menu/dialog above the viewer: the HTML heavyweight
     // surface stands down while one is up (see HtmlViewer).
     val overlayOpen = showOverflow || infoTarget != null ||
@@ -358,11 +384,25 @@ fun DesktopPreviewScreen(
         copyTarget != null || moveTarget != null
     fun switchFile(direction: Int) {
         val nav = entryNavigation
-        if (nav != null) {
-            if (direction < 0 && nav.canPrevious) nav.onPrevious()
-            if (direction > 0 && nav.canNext) nav.onNext()
-        } else {
-            index = (index + direction).coerceIn(0, state.files.lastIndex.coerceAtLeast(0))
+        when {
+            nav != null -> {
+                if (direction < 0 && nav.canPrevious) nav.onPrevious()
+                if (direction > 0 && nav.canNext) nav.onNext()
+            }
+            // One "next" meaning on an audio page: the arrows
+            // and transport next/previous move within the audio
+            // queue and the header follows the playing song.
+            isAudioPage && audioSession.hasSession -> {
+                if (direction < 0) {
+                    audioService.previous()
+                } else {
+                    audioService.next()
+                }
+            }
+            else -> {
+                index = (index + direction)
+                    .coerceIn(0, state.files.lastIndex.coerceAtLeast(0))
+            }
         }
     }
 
@@ -397,8 +437,13 @@ fun DesktopPreviewScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val entryNav = entryNavigation
                         Text(
-                            text = entryNav?.entryName?.takeIf { it.isNotEmpty() }
-                                ?: file?.name.orEmpty(),
+                            text = AudioFaceIdentity.headerTitle(
+                                entryName = entryNav?.entryName,
+                                openedName = file?.name.orEmpty(),
+                                isAudioPage = isAudioPage,
+                                currentItemTitle =
+                                    audioSession.currentItem?.title
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -420,7 +465,7 @@ fun DesktopPreviewScreen(
                         // The viewer marker (Part 10.4): this file is
                         // available offline, shown wherever the state is
                         // known — here, beside the name in the viewer.
-                        if (file?.isAvailableOffline == true) {
+                        if (headerFile?.isAvailableOffline == true) {
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.Filled.OfflinePin,
@@ -449,7 +494,9 @@ fun DesktopPreviewScreen(
                     }
                 },
                 actions = {
-                    file?.let { currentFile ->
+                    // Share/info/more act on the playing song on
+                    // an audio page, not the opened file.
+                    headerFile?.let { currentFile ->
                         // HTML switching lives in the header, before
                         // Share / File info / More, with a little
                         // spacing (his design, 2.1.2: side arrows
@@ -566,7 +613,15 @@ fun DesktopPreviewScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                    // Opaque theme surface on the audio face: the
+                    // player reserves this header's height and
+                    // nothing shows through it. Other viewers keep
+                    // the translucent chrome over their content.
+                    containerColor = if (isAudioPage) {
+                        MaterialTheme.colorScheme.surface
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                    }
                 )
             )
         }
@@ -584,26 +639,28 @@ fun DesktopPreviewScreen(
                         return@onPreviewKeyEvent false
                     }
                     when (event.key) {
+                        // On an audio page Left/Right are the
+                        // player's seek keys; W/E walk the queue.
+                        // Returning false lets the player's own
+                        // preview handler take them.
                         Key.DirectionLeft -> {
-                            slideshow.onUserInteraction()
-                            val nav = entryNavigation
-                            if (nav != null) {
-                                if (nav.canPrevious) nav.onPrevious()
-                            } else if (index > 0) {
-                                index--
+                            if (isAudioPage) {
+                                false
+                            } else {
+                                slideshow.onUserInteraction()
+                                switchFile(-1)
+                                true
                             }
-                            true
                         }
 
                         Key.DirectionRight -> {
-                            slideshow.onUserInteraction()
-                            val nav = entryNavigation
-                            if (nav != null) {
-                                if (nav.canNext) nav.onNext()
-                            } else if (index < state.files.lastIndex) {
-                                index++
+                            if (isAudioPage) {
+                                false
+                            } else {
+                                slideshow.onUserInteraction()
+                                switchFile(1)
+                                true
                             }
-                            true
                         }
 
                         else -> false
@@ -632,28 +689,18 @@ fun DesktopPreviewScreen(
                         // Bubble phase: a focused text field (PDF find)
                         // consumes these first, so typing never navigates.
                         Key.W -> {
-                            val nav = entryNavigation
-                            if (nav != null) {
-                                if (nav.canPrevious) nav.onPrevious()
-                            } else if (index > 0) {
-                                index--
-                            }
+                            switchFile(-1)
                             true
                         }
                         Key.E -> {
-                            val nav = entryNavigation
-                            if (nav != null) {
-                                if (nav.canNext) nav.onNext()
-                            } else if (index < state.files.lastIndex) {
-                                index++
-                            }
+                            switchFile(1)
                             true
                         }
                         Key.Delete -> {
-                            if (file != null && trashTarget == null) {
-                                trashTarget = file
+                            if (headerFile != null && trashTarget == null) {
+                                trashTarget = headerFile
                             }
-                            file != null
+                            headerFile != null
                         }
                         else -> false
                     }
@@ -739,57 +786,113 @@ fun DesktopPreviewScreen(
             // test problem 14) — never in the top area — and they
             // are part of the viewer chrome: when the controls are
             // hidden (H, click, auto-hide) the arrows hide too.
-            // Each button sits in its own aligned Box so the edge
-            // placement cannot be lost through a tooltip wrapper.
-            // When an archive entry is open the same side pager
-            // switches sibling ENTRIES; otherwise it pages files.
+            // On an audio page they obey the face's calculated
+            // layout instead: queue previous/next (the same
+            // "next" as transport), centred in the stage region,
+            // the right arrow ending 16 dp left of the lyrics/
+            // queue panel so it can never sit on its text, and
+            // standing down while the panel is a modal sheet.
             val nav = entryNavigation
             // HTML pages get header arrows instead of side arrows.
-            if ((nav != null || state.files.size > 1) &&
+            if ((nav != null || state.files.size > 1 ||
+                    (isAudioPage && audioSession.queue.size > 1)) &&
                 file?.let { !isHtmlPreviewFile(it) } != false
             ) {
-                AnimatedVisibility(
-                    visible = playerChromeVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterStart)
-                ) {
-                    Box(modifier = Modifier.padding(start = 16.dp)) {
-                        PreviewPagerButton(
-                            icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = stringResource(Res.string.preview_previous),
-                            enabled = nav?.canPrevious ?: (index > 0),
-                            onClick = {
-                                if (nav != null) {
-                                    nav.onPrevious()
-                                } else {
-                                    slideshow.onUserInteraction()
-                                    index--
-                                }
-                            }
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val audioPlan = if (isAudioPage) {
+                        AudioFaceLayout.plan(
+                            widthDp = maxWidth.value.toInt(),
+                            heightDp = maxHeight.value.toInt(),
+                            panelOpen = audioFacePanel.open
                         )
+                    } else {
+                        null
                     }
-                }
-                AnimatedVisibility(
-                    visible = playerChromeVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                ) {
-                    Box(modifier = Modifier.padding(end = 16.dp)) {
-                        PreviewPagerButton(
-                            icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = stringResource(Res.string.preview_next),
-                            enabled = nav?.canNext ?: (index < state.files.lastIndex),
-                            onClick = {
-                                if (nav != null) {
-                                    nav.onNext()
-                                } else {
-                                    slideshow.onUserInteraction()
-                                    index++
-                                }
+                    val tokens = if (isAudioPage) {
+                        AudioPlayerTokens.from(MaterialTheme.colorScheme)
+                    } else {
+                        null
+                    }
+                    val arrowCentreOffsetY = if (audioPlan != null) {
+                        (audioPlan.leftArrow.top + AudioFaceLayout.ARROW_DP / 2 -
+                            maxHeight.value.toInt() / 2).dp
+                    } else {
+                        0.dp
+                    }
+                    if (audioPlan?.arrowsVisible != false) {
+                        AnimatedVisibility(
+                            visible = playerChromeVisible,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        ) {
+                            Box(
+                                modifier = Modifier.offset(
+                                    x = (audioPlan?.leftArrow?.left
+                                        ?: AudioFaceLayout.ARROW_EDGE_DP).dp,
+                                    y = arrowCentreOffsetY
+                                )
+                            ) {
+                                PreviewPagerButton(
+                                    icon = Icons.AutoMirrored.Filled
+                                        .KeyboardArrowLeft,
+                                    contentDescription = stringResource(
+                                        Res.string.preview_previous
+                                    ),
+                                    enabled = when {
+                                        nav != null -> nav.canPrevious
+                                        isAudioPage ->
+                                            audioSession.queue.size > 1
+                                        else -> index > 0
+                                    },
+                                    onClick = {
+                                        slideshow.onUserInteraction()
+                                        switchFile(-1)
+                                    },
+                                    containerColor = tokens?.discSurface,
+                                    contentColor = tokens?.content,
+                                    borderColor = tokens?.border
+                                )
                             }
-                        )
+                        }
+                        AnimatedVisibility(
+                            visible = playerChromeVisible,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        ) {
+                            Box(
+                                modifier = Modifier.offset(
+                                    x = -((maxWidth.value.toInt() -
+                                        (audioPlan?.rightArrow?.right
+                                            ?: (maxWidth.value.toInt() -
+                                                AudioFaceLayout
+                                                    .ARROW_EDGE_DP)))).dp,
+                                    y = arrowCentreOffsetY
+                                )
+                            ) {
+                                PreviewPagerButton(
+                                    icon = Icons.AutoMirrored.Filled
+                                        .KeyboardArrowRight,
+                                    contentDescription = stringResource(
+                                        Res.string.preview_next
+                                    ),
+                                    enabled = when {
+                                        nav != null -> nav.canNext
+                                        isAudioPage ->
+                                            audioSession.queue.size > 1
+                                        else -> index < state.files.lastIndex
+                                    },
+                                    onClick = {
+                                        slideshow.onUserInteraction()
+                                        switchFile(1)
+                                    },
+                                    containerColor = tokens?.discSurface,
+                                    contentColor = tokens?.content,
+                                    borderColor = tokens?.border
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1095,20 +1198,35 @@ private fun PreviewPagerButton(
     contentDescription: String,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    containerColor: Color? = null,
+    contentColor: Color? = null,
+    borderColor: Color? = null
 ) {
     TooltipAnchor(tooltip = contentDescription, modifier = modifier) {
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(48.dp).then(
+            if (borderColor != null) {
+                Modifier.border(1.dp, borderColor, CircleShape)
+            } else {
+                Modifier
+            }
+        ),
         colors = IconButtonDefaults.filledIconButtonColors(
-            // Dark scrim + white glyph: visible over white pages and
-            // bright pictures alike (the white/invisible buttons).
-            containerColor = Color.Black.copy(alpha = 0.55f),
-            contentColor = Color.White,
-            disabledContainerColor = Color.Black.copy(alpha = 0.25f),
-            disabledContentColor = Color.White.copy(alpha = 0.5f)
+            // Default: dark scrim + white glyph, visible over
+            // white pages and bright pictures alike. On the
+            // audio face the caller passes the token glass disc
+            // (discSurface + border + content) instead — no
+            // foreign hard-coded colour on the tinted stage.
+            containerColor = containerColor
+                ?: Color.Black.copy(alpha = 0.55f),
+            contentColor = contentColor ?: Color.White,
+            disabledContainerColor = (containerColor
+                ?: Color.Black.copy(alpha = 0.55f)).copy(alpha = 0.25f),
+            disabledContentColor = (contentColor ?: Color.White)
+                .copy(alpha = 0.38f)
         )
     ) {
         Icon(imageVector = icon, contentDescription = contentDescription)

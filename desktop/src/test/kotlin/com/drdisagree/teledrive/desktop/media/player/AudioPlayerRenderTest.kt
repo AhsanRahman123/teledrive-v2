@@ -1,10 +1,16 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.media.MediaPart
@@ -150,6 +156,129 @@ class AudioPlayerRenderTest {
         assertBarFits(width = 480, height = 600)
         // 480 px minimum window at 150% interface scale.
         assertBarFits(width = 320, height = 600)
+        root.deleteRecursively()
+    }
+
+    /**
+     * The 2.1.5 screenshots as a render gate: at his window the
+     * panel opens by default, its Queue|Lyrics pill sits fully
+     * below the reserved 64 dp header region, the artwork card
+     * never touches the panel or the bar, and the panel is a
+     * real region beside the stage — nothing overlays anything.
+     */
+    @Test
+    fun `panel pill and artwork never overlap header panel or bar`() {
+        System.setProperty("teledrive.disableMpv", "true")
+        val root = Files.createTempDirectory("audio-face-render-test").toFile()
+        startFakes(root)
+        runDesktopComposeUiTest(width = 1920, height = 1080) {
+            setContent {
+                MaterialTheme {
+                    MpvAudioPlayer(
+                        fileId = "face-song",
+                        title = "Face Song.mp3",
+                        queueItems = listOf(
+                            AudioQueueItem("face-song", "Face Song.mp3", 200_000)
+                        ),
+                        startIndex = 0
+                    )
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithContentDescription("Play or pause")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            fun bounds(description: String): Rect =
+                onNodeWithContentDescription(description)
+                    .fetchSemanticsNode().boundsInRoot
+            val pill = onNodeWithText("Lyrics").fetchSemanticsNode().boundsInRoot
+            val panel = bounds("Lyrics and queue panel")
+            val artwork = bounds("Album artwork")
+            val play = bounds("Play or pause")
+            // Pill fully below the reserved header region and
+            // inside the panel region.
+            assertTrue("pill top ${pill.top}", pill.top >= 64f)
+            assertTrue(pill.left >= panel.left && pill.right <= panel.right)
+            assertTrue(pill.top >= panel.top && pill.bottom <= panel.bottom)
+            // Panel is the right region: 400 dp, header-bottom to
+            // bar-top, opaque surface of its own.
+            assertTrue("panel width ${panel.width}", abs(panel.width - 400f) <= 2f)
+            assertTrue("panel top ${panel.top}", abs(panel.top - 64f) <= 2f)
+            assertTrue(
+                "panel bottom ${panel.bottom}",
+                abs(panel.bottom - (1080f - 88f)) <= 2f
+            )
+            // Artwork card: PC-sized, clear of panel, header, bar.
+            assertTrue(
+                "artwork ${artwork.width}x${artwork.height}",
+                artwork.width in 380f..420f &&
+                    abs(artwork.width - artwork.height) <= 2f
+            )
+            assertTrue(artwork.top >= 64f)
+            assertTrue(artwork.right <= panel.left)
+            assertTrue(artwork.bottom <= 1080f - 88f)
+            assertTrue(play.top >= panel.bottom - 1f)
+            setContent { }
+        }
+        root.deleteRecursively()
+    }
+
+    /**
+     * Header identity: the shell header reads the same
+     * session.currentItem the player plays (AudioFaceIdentity),
+     * so advancing the queue renames the header in the same
+     * recomposition — the stuck "DAN DA DAN" title cannot recur.
+     */
+    @Test
+    fun `header title follows the playing song after next`() {
+        System.setProperty("teledrive.disableMpv", "true")
+        val root = Files.createTempDirectory("audio-header-test").toFile()
+        startFakes(root)
+        runDesktopComposeUiTest(width = 1280, height = 800) {
+            setContent {
+                MaterialTheme {
+                    val service =
+                        com.drdisagree.teledrive.desktop.media.player.audio
+                            .AudioPlaybackService.instance
+                    val session by service.session.collectAsState()
+                    Column {
+                        Text(
+                            "HEADER:" + AudioFaceIdentity.headerTitle(
+                                entryName = null,
+                                openedName = "Opened Song.mp3",
+                                isAudioPage = true,
+                                currentItemTitle = session.currentItem?.title
+                            )
+                        )
+                        MpvAudioPlayer(
+                            fileId = "header-a",
+                            title = "Opened Song.mp3",
+                            queueItems = listOf(
+                                AudioQueueItem("header-a", "Opened Song.mp3", 100_000),
+                                AudioQueueItem("header-b", "Next Song.mp3", 100_000)
+                            ),
+                            startIndex = 0
+                        )
+                    }
+                }
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithContentDescription("Next")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            onNodeWithText("HEADER:Opened Song.mp3").assertExists()
+            onNodeWithContentDescription("Next").performClick()
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithContentDescription("Next Song.mp3")
+                    .fetchSemanticsNodes().isNotEmpty() ||
+                    runCatching {
+                        onNodeWithText("HEADER:Next Song.mp3")
+                            .fetchSemanticsNode()
+                    }.isSuccess
+            }
+            onNodeWithText("HEADER:Next Song.mp3").assertExists()
+            setContent { }
+        }
         root.deleteRecursively()
     }
 }

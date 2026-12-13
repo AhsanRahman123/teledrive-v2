@@ -7,8 +7,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +49,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -78,9 +77,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,14 +91,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -106,6 +106,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -154,14 +156,9 @@ import com.drdisagree.teledrive.desktop.resources.player_effects_karaoke
 import com.drdisagree.teledrive.desktop.resources.player_forward
 import com.drdisagree.teledrive.desktop.resources.player_karaoke
 import com.drdisagree.teledrive.desktop.resources.player_karaoke_cache
-import com.drdisagree.teledrive.desktop.resources.player_kind_instrumental
 import com.drdisagree.teledrive.desktop.resources.player_later
-import com.drdisagree.teledrive.desktop.resources.player_checking_cover
 import com.drdisagree.teledrive.desktop.resources.player_search_again
 import com.drdisagree.teledrive.desktop.resources.player_searching_lyrics_source
-import com.drdisagree.teledrive.desktop.resources.player_searching_cover_deezer
-import com.drdisagree.teledrive.desktop.resources.player_searching_cover_itunes
-import com.drdisagree.teledrive.desktop.resources.player_searching_cover_musicbrainz
 import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_loudness
 import com.drdisagree.teledrive.desktop.resources.player_lyrics
@@ -234,22 +231,25 @@ private enum class AudioPanel { NONE, LYRICS, QUEUE, EFFECTS }
 private enum class CoverStatus { LOADING, FOUND, NONE }
 
 /**
- * The audio player face (Limusic form, behaviour study §8):
- * artwork left over a blurred-cover background, one right column
- * (360–400 dp) shared by Queue | Lyrics, and a slim fixed 72 dp
- * bottom bar in three zones. Play is the only filled circle
- * (36 dp); every other control is an 18 dp glyph in a 32 dp target;
- * nothing exceeds 40 dp, zones truncate or drop to overflow in a set
- * order, and nothing overlaps or wraps.
+ * The audio player face: the Android stock player's design at
+ * PC screen size (2.1.5), keeping only the Limusic bottom-bar
+ * button layout he likes ([AudioBarLayout], frozen). Calculated
+ * regions from [AudioFaceLayout] — reserved header, artwork
+ * card anchored to the top of its region, title/artist/album,
+ * plain space, opaque lyrics/queue panel region, resume row,
+ * bottom bar — never overlays, so the pill cannot sit under
+ * the header and the side arrows cannot sit on the lyrics.
+ * One token set ([AudioPlayerTokens], accent = theme primary);
+ * the cover's only job is the quiet average-colour stage
+ * gradient (0.16 light / 0.32 dark). No blurred cover, no
+ * lyrics on the main screen, no current-lyric line under the
+ * title. The panel opens by default at wide windows and
+ * becomes a modal sheet below 900 dp; the bar never hides.
  *
  * Playback lives in [AudioPlaybackService]; closing this surface
  * never stops the song (background playback + mini player).
- * The bottom bar NEVER hides on this face (Limusic rule; hiding
- * is a theater/fullscreen behaviour): field-test problem 9 was
- * "there is no play pause icon over here" because auto-hide /
- * a persisted manual hide could take the whole bar away. H and
- * a left-click on the artwork toggle the side column instead —
- * visible, two-way, and play/pause stays put.
+ * H and a left-click on the artwork toggle the panel — visible,
+ * two-way, and play/pause stays put.
  */
 @Composable
 internal fun MpvAudioPlayer(
@@ -258,7 +258,10 @@ internal fun MpvAudioPlayer(
     queueItems: List<AudioQueueItem>,
     startIndex: Int,
     modifier: Modifier = Modifier,
-    onControlsVisibilityChange: (Boolean) -> Unit = {}
+    onControlsVisibilityChange: (Boolean) -> Unit = {},
+    /** Height the shell header owns above this face; the stage
+     *  starts below it, never under it (Android top reserve). */
+    topReserveDp: Int = AudioFaceLayout.HEADER_DP
 ) {
     val service = AudioPlaybackService.instance
     // While this full face is on screen the shell mini pill
@@ -455,18 +458,18 @@ internal fun MpvAudioPlayer(
             }
         }
     }
-    // The album colour is retained across a song change until the
-    // new art's colour is ready: the glassy background must never
-    // flash back to a black/grey panel between songs (2.1.3).
-    var coverColor by remember { mutableStateOf<Color?>(null) }
+    // The cover's average colour for the stage gradient — its
+    // only job. Per song: a new song's stage is plain theme
+    // surface until its own art lands, never the last song's tint.
+    var coverAverage by remember(currentFileId) { mutableStateOf<Color?>(null) }
     LaunchedEffect(songToken, coverBytes) {
         val bytes = coverBytes ?: return@LaunchedEffect
         val token = songToken
-        val colour = withContext(Dispatchers.Default) {
-            CoverColour.dominant(bytes)
+        val average = withContext(Dispatchers.Default) {
+            CoverColour.average(bytes)
         }
-        if (service.session.value.token == token && colour != null) {
-            coverColor = colour
+        if (service.session.value.token == token && average != null) {
+            coverAverage = average
         }
     }
 
@@ -567,13 +570,20 @@ internal fun MpvAudioPlayer(
                 ((frame - anchorFrame) * engineState.rate).toLong()
         }
     }
-    val activeLineIndex = displayDocument?.activeLineIndex(
-        displayPositionMs, effectiveOffsetMs
-    ) ?: -1
-    val activeLine = displayDocument?.lines?.getOrNull(activeLineIndex)
 
-    var panel by remember { mutableStateOf(AudioPanel.LYRICS) }
+    // Null = undecided: the panel opens by default where the
+    // window has the room (wide), closed below it, until the
+    // user touches it — then their choice sticks.
+    var panel by remember { mutableStateOf<AudioPanel?>(null) }
     var panelClosedByUser by remember { mutableStateOf(false) }
+    var faceWidthDp by remember { mutableFloatStateOf(0f) }
+    fun effectivePanelFor(widthDp: Float): AudioPanel = when {
+        panelClosedByUser -> AudioPanel.NONE
+        panel != null -> panel!!
+        AudioFaceLayout.panelOpenByDefault(widthDp.toInt()) ->
+            AudioPanel.LYRICS
+        else -> AudioPanel.NONE
+    }
     var showSourcePicker by remember { mutableStateOf(false) }
     var showRematch by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
@@ -609,7 +619,7 @@ internal fun MpvAudioPlayer(
     LaunchedEffect(Unit) { onControlsVisibilityChange(true) }
     var interactionTick by remember { mutableIntStateOf(0) }
     val toggleSideColumn = {
-        if (panelClosedByUser || panel == AudioPanel.NONE) {
+        if (effectivePanelFor(faceWidthDp) == AudioPanel.NONE) {
             panelClosedByUser = false
             panel = AudioPanel.LYRICS
         } else {
@@ -632,30 +642,14 @@ internal fun MpvAudioPlayer(
         service.setVolume(volumeUi)
     }
 
-    val coverTint = coverColor?.let {
-        CoverColour.backgroundTint(
-            it, MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface
-        )
-    }
-    val coverAccent = coverColor?.let {
-        CoverColour.accent(it, MaterialTheme.colorScheme.surface)
-    } ?: MaterialTheme.colorScheme.primary
+    // One token set for the whole face; accent is the theme
+    // primary and never changes with the song.
+    val tokens = AudioPlayerTokens.from(MaterialTheme.colorScheme)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        (coverTint
-                            ?: MaterialTheme.colorScheme.surfaceVariant)
-                            .copy(alpha = 0.92f),
-                        (coverTint
-                            ?: MaterialTheme.colorScheme.surface)
-                            .copy(alpha = 0.78f)
-                    )
-                )
-            )
+            .background(tokens.stageBackground)
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
@@ -695,76 +689,148 @@ internal fun MpvAudioPlayer(
             }
     ) {
         val widthDp = maxWidth
-        // Blurred-cover background; artwork and text sit over a scrim.
-        if (coverBytes != null) {
-            AsyncImage(
-                model = coverBytes,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize().blur(64.dp),
-                contentScale = ContentScale.Crop
-            )
-            // A light glass wash over the blurred album art —
-            // enough for readable text, never a black shadow.
+        SideEffect { faceWidthDp = widthDp.value }
+        // The Android stage: a soft vertical gradient of the
+        // artwork's average colour at 0.16/0.32, fading into the
+        // stage surface. No blurred cover image behind text.
+        coverAverage?.let { average ->
             Box(
-                Modifier.fillMaxSize()
-                    .background(
-                        (coverTint ?: MaterialTheme.colorScheme.surface)
-                            .copy(alpha = 0.38f)
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            CoverColour.stageTint(average, tokens.darkTheme),
+                            Color.Transparent
+                        )
                     )
+                )
             )
         }
-        val panelWidth = when {
-            widthDp >= 1250.dp -> 400.dp
-            widthDp >= 900.dp -> 360.dp
-            else -> 320.dp
-        }
-        val effectivePanel = when {
-            panelClosedByUser -> AudioPanel.NONE
-            panel == AudioPanel.NONE && widthDp < 700.dp -> AudioPanel.NONE
-            panel == AudioPanel.NONE -> AudioPanel.LYRICS
-            else -> panel
+        val effectivePanel = effectivePanelFor(widthDp.value)
+        val plan = AudioFaceLayout.plan(
+            widthDp = widthDp.value.toInt(),
+            heightDp = maxHeight.value.toInt(),
+            panelOpen = effectivePanel != AudioPanel.NONE,
+            resumeShown = session.resumedPositionMs != null,
+            topReserveDp = topReserveDp
+        )
+        // The shell keeps its side arrows out of the panel
+        // region from this geometry.
+        LaunchedEffect(effectivePanel, plan.panelModal, plan.panel?.width) {
+            service.publishAudioFacePanel(
+                open = effectivePanel != AudioPanel.NONE,
+                modal = plan.panelModal,
+                widthDp = plan.panel?.width ?: 0
+            )
         }
         val openPanel = { target: AudioPanel ->
-            panelClosedByUser = false
-            panel = if (panel == target && effectivePanel == target) {
+            if (effectivePanel == target) {
                 panelClosedByUser = true
-                AudioPanel.NONE
+                panel = AudioPanel.NONE
             } else {
-                target
+                panelClosedByUser = false
+                panel = target
             }
             interactionTick++
         }
 
+        @Composable
+        fun SidePanel(modifier: Modifier = Modifier) {
+            AudioSideColumn(
+                panel = effectivePanel,
+                tokens = tokens,
+                onPanel = { openPanel(it) },
+                onClose = {
+                    panelClosedByUser = true
+                    panel = AudioPanel.NONE
+                },
+                lyricsContent = {
+                    LyricsPanel(
+                        document = displayDocument,
+                        rawDocument = rawDocument,
+                        resolution = resolution,
+                        searchingSource = lyricsSearchingSource,
+                        onRetrySearch = {
+                            // A retry clears the old verdict first:
+                            // searching XOR none-found, never both.
+                            resolution = null
+                            lyricsRetryTick++
+                        },
+                        positionMs = displayPositionMs,
+                        effectiveOffsetMs = effectiveOffsetMs,
+                        nudgeMs = nudgeMs,
+                        onNudge = { delta ->
+                            nudgeMs = (nudgeMs + delta)
+                                .coerceIn(-30_000, 30_000)
+                            lyricsStore.setTimingOffsetMs(currentFileId, nudgeMs)
+                        },
+                        onResetNudge = {
+                            nudgeMs = 0
+                            lyricsStore.setTimingOffsetMs(currentFileId, 0)
+                        },
+                        onSeekLine = { line ->
+                            service.seekTo(line.startMs + effectiveOffsetMs)
+                        },
+                        onOpenSourcePicker = { showSourcePicker = true },
+                        onOpenRematch = { showRematch = true },
+                        onOpenEditor = { showEditor = true },
+                        accent = tokens.accentText,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                queueContent = {
+                    QueuePanel(
+                        service = service,
+                        playlistStore = playlistStore,
+                        accent = tokens.accentText,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                effectsContent = {
+                    EffectsPanel(
+                        service = service,
+                        presetStore = presetStore,
+                        vocalService = vocalService,
+                        accent = tokens.accent,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                },
+                modifier = modifier
+            )
+        }
+
         Column(modifier = Modifier.fillMaxSize()) {
+            // Reserved header region: the stage starts below the
+            // shell header, never under it.
+            Spacer(Modifier.height(topReserveDp.dp))
             Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                // -- Left: artwork, title, current lyric line. --
-                BoxWithConstraints(
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                        .padding(horizontal = 24.dp, vertical = 16.dp)
+                // -- Stage: artwork card, title, artist, album,
+                // plain space. Anchored to the top of its region
+                // and centred in the stage span the plan decided,
+                // so the panel opening re-centres it and nothing
+                // can push it under the header or the arrows.
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    // Reserve the title/artist/current-line block
-                    // under the art: sizing the card off height
-                    // alone squeezed that block (and the card read
-                    // oversized) at shorter windows.
-                    val artSize = minOf(
-                        maxWidth - 16.dp,
-                        maxHeight - 190.dp,
-                        540.dp
-                    ).coerceIn(96.dp, 540.dp)
                     Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        modifier = Modifier
+                            .width(plan.artworkBlock.width.dp)
+                            .padding(
+                                top = AudioFaceLayout.ARTWORK_TOP_PAD_DP.dp
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
-                            modifier = Modifier.size(artSize)
-                                .clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.size(plan.cardEdgeDp.dp)
+                                .shadow(3.dp, RoundedCornerShape(28.dp))
+                                .clip(RoundedCornerShape(28.dp))
                                 .background(
-                                    (coverTint
-                                        ?: MaterialTheme.colorScheme
-                                            .surfaceContainerHigh)
-                                        .copy(alpha = 0.55f)
+                                    MaterialTheme.colorScheme
+                                        .surfaceContainerHigh
                                 )
+                                .semantics {
+                                    contentDescription = "Album artwork"
+                                }
                                 .pointerInput(Unit) {
                                     detectTapGestures(
                                         onTap = { toggleSideColumn() },
@@ -782,217 +848,129 @@ internal fun MpvAudioPlayer(
                                 )
                             } else {
                                 Icon(
-                                    Icons.Filled.Audiotrack,
+                                    Icons.Filled.MusicNote,
                                     contentDescription = null,
-                                    modifier = Modifier.size(72.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    modifier = Modifier.size(
+                                        (plan.cardEdgeDp * 0.4f).dp
+                                    ),
+                                    tint = tokens.muted
                                 )
                             }
                         }
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(28.dp))
                         Text(
                             text = meta.title.ifBlank { currentTitle },
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = tokens.content,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        val tagLine = listOf(meta.artist, meta.album)
-                            .filter { it.isNotBlank() }.joinToString(" · ")
-                        if (tagLine.isNotBlank()) {
+                        if (meta.artist.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                text = tagLine,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = meta.artist,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tokens.muted,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        if (coverStatus != CoverStatus.FOUND) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (coverStatus == CoverStatus.LOADING) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 1.5.dp
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                }
-                                Text(
-                                    text = stringResource(
-                                        when {
-                                            coverStatus == CoverStatus.NONE ->
-                                                Res.string.player_no_cover
-                                            coverStage == CoverSearchStage.ITUNES ->
-                                                Res.string.player_searching_cover_itunes
-                                            coverStage == CoverSearchStage.DEEZER ->
-                                                Res.string.player_searching_cover_deezer
-                                            coverStage ==
-                                                CoverSearchStage.MUSICBRAINZ ->
-                                                Res.string
-                                                    .player_searching_cover_musicbrainz
-                                            else ->
-                                                Res.string.player_checking_cover
-                                        }
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (coverStatus == CoverStatus.NONE) {
-                                    TextButton(
-                                        onClick = {
-                                            coverArtStore.clearMiss(currentFileId)
-                                            coverRetryTick++
-                                        }
-                                    ) {
-                                        Text(
-                                            stringResource(Res.string.player_search_again),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { openPanel(AudioPanel.LYRICS) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        if (meta.album.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = when {
-                                    rawDocument?.instrumental == true ->
-                                        stringResource(Res.string.player_kind_instrumental)
-                                    activeLine != null -> activeLine.text
-                                    rawDocument != null ->
-                                        rawDocument.lines.firstOrNull()?.text.orEmpty()
-                                    resolution == null ->
-                                        stringResource(Res.string.player_looking_lyrics)
-                                    else -> stringResource(Res.string.player_lyrics)
-                                },
+                                text = meta.album,
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (activeLine != null) coverAccent
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
+                                color = tokens.muted,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                         if (engineState.failed) {
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                text = stringResource(Res.string.player_song_unplayable),
+                                text = stringResource(
+                                    Res.string.player_song_unplayable
+                                ),
                                 color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
 
-                // -- Right column: Queue | Lyrics (one at a time). --
-                if (effectivePanel != AudioPanel.NONE && widthDp >= 700.dp) {
-                    AudioSideColumn(
-                        panel = effectivePanel,
-                        accent = coverAccent,
-                        background = (coverTint
-                            ?: MaterialTheme.colorScheme.surface)
-                            .copy(alpha = 0.52f),
-                        onPanel = { openPanel(it) },
-                        onClose = {
-                            panelClosedByUser = true
-                            panel = AudioPanel.NONE
-                        },
-                        lyricsContent = {
-                            LyricsPanel(
-                                document = displayDocument,
-                                rawDocument = rawDocument,
-                                resolution = resolution,
-                                searchingSource = lyricsSearchingSource,
-                                onRetrySearch = { lyricsRetryTick++ },
-                                positionMs = displayPositionMs,
-                                effectiveOffsetMs = effectiveOffsetMs,
-                                nudgeMs = nudgeMs,
-                                onNudge = { delta ->
-                                    nudgeMs = (nudgeMs + delta).coerceIn(-30_000, 30_000)
-                                    lyricsStore.setTimingOffsetMs(currentFileId, nudgeMs)
-                                },
-                                onResetNudge = {
-                                    nudgeMs = 0
-                                    lyricsStore.setTimingOffsetMs(currentFileId, 0)
-                                },
-                                onSeekLine = { line ->
-                                    service.seekTo(line.startMs + effectiveOffsetMs)
-                                },
-                                onOpenSourcePicker = { showSourcePicker = true },
-                                onOpenRematch = { showRematch = true },
-                                onOpenEditor = { showEditor = true },
-                                accent = coverAccent,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        },
-                        queueContent = {
-                            QueuePanel(
-                                service = service,
-                                playlistStore = playlistStore,
-                                accent = coverAccent,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        },
-                        effectsContent = {
-                            EffectsPanel(
-                                service = service,
-                                presetStore = presetStore,
-                                vocalService = vocalService,
-                                accent = coverAccent,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        },
-                        modifier = Modifier.width(panelWidth).fillMaxHeight()
+                // -- Panel region: Queue | Lyrics | Effects, one
+                // at a time, opaque, beside the stage. --
+                if (effectivePanel != AudioPanel.NONE && !plan.panelModal) {
+                    SidePanel(
+                        modifier = Modifier
+                            .width((plan.panel?.width ?: 0).dp)
+                            .fillMaxHeight()
                     )
                 }
             }
 
             session.resumedPositionMs?.let { resumedAt ->
+                Box(
+                    Modifier.fillMaxWidth().height(1.dp)
+                        .background(tokens.divider)
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .background(
-                            (coverTint ?: MaterialTheme.colorScheme.surface)
-                                .copy(alpha = 0.55f)
-                        )
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                        .height(AudioFaceLayout.RESUME_DP.dp)
+                        .background(tokens.sheetContainer)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = stringResource(
-                            Res.string.player_resumed_at, Formatters.duration(resumedAt)
+                            Res.string.player_resumed_at,
+                            Formatters.duration(resumedAt)
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.muted
                     )
                     TextButton(onClick = { service.restartCurrent() }) {
-                        Text(stringResource(Res.string.player_restart))
+                        Text(
+                            stringResource(Res.string.player_restart),
+                            color = tokens.accentText
+                        )
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_restart),
                         onClick = { service.dismissResumeNotice() }
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = null)
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = tokens.muted
+                        )
                     }
                 }
             }
 
-            // -- Slim bottom bar: 72 dp, three fixed zones. Zone
-            // pieces drop to overflow in AudioBarLayout's set
-            // order as width shrinks; nothing overlaps or wraps.
+            // -- Bottom bar: the kept Limusic layout, 88 dp,
+            // three fixed zones (AudioBarLayout frozen). Only its
+            // colours join the token set: opaque sheet surface,
+            // divider above, accent play disc.
+            if (session.resumedPositionMs == null) {
+                Box(
+                    Modifier.fillMaxWidth().height(1.dp)
+                        .background(tokens.divider)
+                )
+            }
             val barLayout = AudioBarLayout.forWidth(widthDp.value)
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .height(AudioBarLayout.BAR_HEIGHT_DP.dp)
-                        .background(
-                            (coverTint ?: MaterialTheme.colorScheme.surface)
-                                .copy(alpha = 0.52f)
-                        )
+                        .background(tokens.sheetContainer)
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1005,10 +983,8 @@ internal fun MpvAudioPlayer(
                             modifier = Modifier.size(AudioBarLayout.COVER_THUMB_DP.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    (coverTint
-                                        ?: MaterialTheme.colorScheme
-                                            .surfaceContainerHigh)
-                                        .copy(alpha = 0.55f)
+                                    MaterialTheme.colorScheme
+                                        .surfaceContainerHigh
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1024,7 +1000,7 @@ internal fun MpvAudioPlayer(
                                     Icons.Filled.Audiotrack,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    tint = tokens.muted
                                 )
                             }
                         }
@@ -1035,6 +1011,7 @@ internal fun MpvAudioPlayer(
                                     text = meta.title.ifBlank { currentTitle },
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
+                                    color = tokens.content,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1068,6 +1045,7 @@ internal fun MpvAudioPlayer(
                                     } else {
                                         Icons.Filled.Fullscreen
                                     },
+                                    tint = tokens.muted,
                                     contentDescription = if (inFullscreen) {
                                         "Exit fullscreen"
                                     } else {
@@ -1081,7 +1059,11 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_more_controls),
                                 onClick = { showOverflow = true }
                             ) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = null)
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = null,
+                                    tint = tokens.muted
+                                )
                             }
                             AudioOverflowMenu(
                                 expanded = showOverflow,
@@ -1101,7 +1083,13 @@ internal fun MpvAudioPlayer(
                                 onQueue = { openPanel(AudioPanel.QUEUE) },
                                 onSeekBy = { service.seekBy(it) },
                                 seekStepMs = seekStepMs,
-                                onVolume = { setVolume(it) }
+                                onVolume = { setVolume(it) },
+                                showCoverRetry =
+                                    coverStatus == CoverStatus.NONE,
+                                onCoverRetry = {
+                                    coverArtStore.clearMiss(currentFileId)
+                                    coverRetryTick++
+                                }
                             )
                         }
                     }
@@ -1123,8 +1111,11 @@ internal fun MpvAudioPlayer(
                                     Icon(
                                         Icons.Filled.Shuffle,
                                         contentDescription = stringResource(Res.string.player_shuffle),
-                                        tint = if (session.shuffle) coverAccent
-                                        else MaterialTheme.colorScheme.onSurface
+                                        tint = if (session.shuffle) {
+                                            tokens.accentText
+                                        } else {
+                                            tokens.muted
+                                        }
                                     )
                                 }
                             }
@@ -1134,7 +1125,8 @@ internal fun MpvAudioPlayer(
                             ) {
                                 Icon(
                                     Icons.Filled.SkipPrevious,
-                                    contentDescription = stringResource(Res.string.player_previous)
+                                    contentDescription = stringResource(Res.string.player_previous),
+                                    tint = tokens.content
                                 )
                             }
                             if (session.podcastMode && widthDp >= 560.dp) {
@@ -1142,12 +1134,17 @@ internal fun MpvAudioPlayer(
                                     tooltip = stringResource(Res.string.player_back),
                                     onClick = { service.seekBy(-seekStepMs) }
                                 ) {
-                                    Icon(Icons.Filled.Replay10, contentDescription = null)
+                                    Icon(
+                                        Icons.Filled.Replay10,
+                                        contentDescription = null,
+                                        tint = tokens.content
+                                    )
                                 }
                             }
                             PlayCircleButton(
                                 playing = engineState.playing,
-                                accent = coverAccent,
+                                accent = tokens.accent,
+                                onAccent = tokens.onAccent,
                                 tooltip = stringResource(Res.string.player_play_pause),
                                 onClick = togglePlay
                             )
@@ -1156,7 +1153,11 @@ internal fun MpvAudioPlayer(
                                     tooltip = stringResource(Res.string.player_forward),
                                     onClick = { service.seekBy(seekStepMs) }
                                 ) {
-                                    Icon(Icons.Filled.Forward10, contentDescription = null)
+                                    Icon(
+                                        Icons.Filled.Forward10,
+                                        contentDescription = null,
+                                        tint = tokens.content
+                                    )
                                 }
                             }
                             SlimIconButton(
@@ -1165,7 +1166,8 @@ internal fun MpvAudioPlayer(
                             ) {
                                 Icon(
                                     Icons.Filled.SkipNext,
-                                    contentDescription = stringResource(Res.string.player_next)
+                                    contentDescription = stringResource(Res.string.player_next),
+                                    tint = tokens.content
                                 )
                             }
                             if (barLayout.showShuffleRepeat) {
@@ -1182,10 +1184,12 @@ internal fun MpvAudioPlayer(
                                             Icons.Filled.Repeat
                                         },
                                         contentDescription = null,
-                                        tint = if (session.repeatMode == RepeatMode.OFF) {
-                                            MaterialTheme.colorScheme.onSurface
+                                        tint = if (
+                                            session.repeatMode == RepeatMode.OFF
+                                        ) {
+                                            tokens.muted
                                         } else {
-                                            coverAccent
+                                            tokens.accentText
                                         }
                                     )
                                 }
@@ -1199,7 +1203,7 @@ internal fun MpvAudioPlayer(
                             Text(
                                 text = Formatters.duration(scrubMs ?: displayEnginePositionMs),
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = tokens.muted,
                                 modifier = Modifier.width(44.dp),
                                 textAlign = TextAlign.End
                             )
@@ -1214,11 +1218,9 @@ internal fun MpvAudioPlayer(
                                 valueRange = 0f..displayDurationMs
                                     .coerceAtLeast(1).toFloat(),
 colors = SliderDefaults.colors(
-                                    thumbColor = coverAccent,
-                                    activeTrackColor = coverAccent,
-                                    inactiveTrackColor =
-                                        MaterialTheme.colorScheme.onSurface
-                                            .copy(alpha = 0.18f)
+                                    thumbColor = tokens.seekThumb,
+                                    activeTrackColor = tokens.accent,
+                                    inactiveTrackColor = tokens.seekTrack
                                 ),
                                 modifier = Modifier.weight(1f).height(24.dp)
                                     .padding(horizontal = 8.dp)
@@ -1227,7 +1229,7 @@ colors = SliderDefaults.colors(
                                 Text(
                                     text = Formatters.duration(displayDurationMs),
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = tokens.muted,
                                     modifier = Modifier.width(38.dp)
                                 )
                             }
@@ -1251,7 +1253,8 @@ colors = SliderDefaults.colors(
                                 } else {
                                     Icons.AutoMirrored.Filled.VolumeUp
                                 },
-                                contentDescription = null
+                                contentDescription = null,
+                                tint = tokens.muted
                             )
                         }
                         if (barLayout.showVolumeSlider) {
@@ -1265,11 +1268,9 @@ colors = SliderDefaults.colors(
                                 onValueChangeFinished = { volumeDragging = false },
                                 valueRange = 0f..200f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = coverAccent,
-                                    activeTrackColor = coverAccent,
-                                    inactiveTrackColor =
-                                        MaterialTheme.colorScheme.onSurface
-                                            .copy(alpha = 0.18f)
+                                    thumbColor = tokens.seekThumb,
+                                    activeTrackColor = tokens.accent,
+                                    inactiveTrackColor = tokens.seekTrack
                                 ),
                                 modifier = Modifier.width(
                                     AudioBarLayout.VOLUME_SLIDER_DP.dp
@@ -1280,8 +1281,8 @@ colors = SliderDefaults.colors(
                                 fontSize = 11.sp,
                                 fontWeight = if (volumeDragging) FontWeight.Bold
                                 else FontWeight.Normal,
-                                color = if (volumeDragging) coverAccent
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (volumeDragging) tokens.accentText
+                                else tokens.muted,
                                 modifier = Modifier.width(
                                     AudioBarLayout.VOLUME_READOUT_DP.dp
                                 ),
@@ -1295,10 +1296,12 @@ colors = SliderDefaults.colors(
                             ) {
                                 Icon(
                                     Icons.Filled.Tune, contentDescription = null,
-                                    tint = if (effectivePanel == AudioPanel.EFFECTS) {
-                                        coverAccent
+                                    tint = if (
+                                        effectivePanel == AudioPanel.EFFECTS
+                                    ) {
+                                        tokens.accentText
                                     } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                        tokens.muted
                                     }
                                 )
                             }
@@ -1310,8 +1313,13 @@ colors = SliderDefaults.colors(
                             Icon(
                                 Icons.Filled.Lyrics,
                                     contentDescription = stringResource(Res.string.player_lyrics),
-                                tint = if (effectivePanel == AudioPanel.LYRICS) coverAccent
-                                else MaterialTheme.colorScheme.onSurface
+                                tint = if (
+                                    effectivePanel == AudioPanel.LYRICS
+                                ) {
+                                    tokens.accentText
+                                } else {
+                                    tokens.muted
+                                }
                             )
                         }
                         if (barLayout.showQueueButton) SlimIconButton(
@@ -1321,8 +1329,13 @@ colors = SliderDefaults.colors(
                             Icon(
                                 Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = stringResource(Res.string.player_queue),
-                                tint = if (effectivePanel == AudioPanel.QUEUE) coverAccent
-                                else MaterialTheme.colorScheme.onSurface
+                                tint = if (
+                                    effectivePanel == AudioPanel.QUEUE
+                                ) {
+                                    tokens.accentText
+                                } else {
+                                    tokens.muted
+                                }
                             )
                         }
                         if (barLayout.showPanelChevron) SlimIconButton(
@@ -1342,77 +1355,44 @@ colors = SliderDefaults.colors(
                                 } else {
                                     Icons.Filled.KeyboardArrowRight
                                 },
-                                contentDescription = null
+                                contentDescription = null,
+                                tint = tokens.muted
                             )
                         }
                     }
                 }
         }
 
-        // Narrow window: the side column overlays the artwork instead
-        // of squeezing it; the bar below is never overlapped.
-        if (effectivePanel != AudioPanel.NONE && widthDp < 700.dp) {
-            AudioSideColumn(
-                panel = effectivePanel,
-                accent = coverAccent,
-                background = (coverTint
-                    ?: MaterialTheme.colorScheme.surface)
-                    .copy(alpha = 0.62f),
-                onPanel = { openPanel(it) },
-                onClose = {
-                    panelClosedByUser = true
-                    panel = AudioPanel.NONE
-                },
-                lyricsContent = {
-                    LyricsPanel(
-                        document = displayDocument,
-                        rawDocument = rawDocument,
-                        resolution = resolution,
-                        searchingSource = lyricsSearchingSource,
-                        onRetrySearch = { lyricsRetryTick++ },
-                        positionMs = displayPositionMs,
-                        effectiveOffsetMs = effectiveOffsetMs,
-                        nudgeMs = nudgeMs,
-                        onNudge = { delta ->
-                            nudgeMs = (nudgeMs + delta).coerceIn(-30_000, 30_000)
-                            lyricsStore.setTimingOffsetMs(currentFileId, nudgeMs)
-                        },
-                        onResetNudge = {
-                            nudgeMs = 0
-                            lyricsStore.setTimingOffsetMs(currentFileId, 0)
-                        },
-                        onSeekLine = { line ->
-                            service.seekTo(line.startMs + effectiveOffsetMs)
-                        },
-                        onOpenSourcePicker = { showSourcePicker = true },
-                        onOpenRematch = { showRematch = true },
-                        onOpenEditor = { showEditor = true },
-                        accent = coverAccent,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                },
-                queueContent = {
-                    QueuePanel(
-                        service = service,
-                        playlistStore = playlistStore,
-                        accent = coverAccent,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                },
-                effectsContent = {
-                    EffectsPanel(
-                        service = service,
-                        presetStore = presetStore,
-                        vocalService = vocalService,
-                        accent = coverAccent,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-                    .width(minOf(360.dp, widthDp * 0.92f))
-                    .fillMaxHeight()
-                    .padding(bottom = AudioBarLayout.BAR_HEIGHT_DP.dp)
-            )
+        // Narrow window: Android's modal sheet — opaque panel
+        // over a scrim, right anchored, between the reserved
+        // header and the bar. The scrim closes it; the header
+        // and bar stay usable and are never covered.
+        if (effectivePanel != AudioPanel.NONE && plan.panelModal) {
+            Box(
+                modifier = Modifier.fillMaxSize().padding(
+                    top = topReserveDp.dp,
+                    bottom = (AudioBarLayout.BAR_HEIGHT_DP +
+                        if (session.resumedPositionMs != null) {
+                            AudioFaceLayout.RESUME_DP
+                        } else {
+                            0
+                        }).dp
+                )
+            ) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .clickable {
+                            panelClosedByUser = true
+                            panel = AudioPanel.NONE
+                        }
+                )
+                SidePanel(
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                        .width((plan.panel?.width ?: 0).dp)
+                        .fillMaxHeight()
+                )
+            }
         }
     }
 
@@ -1511,13 +1491,14 @@ internal fun SlimIconButton(
     }
 }
 
-/** The one filled circle: 36 dp, hierarchy by fill, not size. */
+/** The one filled circle: 44 dp accent disc, guarded glyph. */
 @Composable
 internal fun PlayCircleButton(
     playing: Boolean,
     accent: Color,
     tooltip: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onAccent: Color? = null
 ) {
     TooltipAnchor(tooltip = tooltip) {
         Box(
@@ -1530,7 +1511,7 @@ internal fun PlayCircleButton(
             Icon(
                 imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = tooltip,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = onAccent ?: MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -1540,8 +1521,7 @@ internal fun PlayCircleButton(
 @Composable
 private fun AudioSideColumn(
     panel: AudioPanel,
-    accent: Color,
-    background: Color,
+    tokens: AudioPlayerTokens,
     onPanel: (AudioPanel) -> Unit,
     onClose: () -> Unit,
     lyricsContent: @Composable () -> Unit,
@@ -1549,80 +1529,105 @@ private fun AudioSideColumn(
     effectsContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Cover-adaptive column over the blurred art — never the
-    // plain white card of field-test problem 9. The tint is
-    // contrast-checked by CoverColour.backgroundTint, so the
-    // lyric text stays readable on it.
-    Column(
+    // Android's sheet, PC form: an opaque surfaceContainerLow
+    // region with a divider — text never sits on artwork, tint
+    // or alpha, and the pill row lives inside the region below
+    // the reserved header.
+    Row(
         modifier = modifier
-            .background(background)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .background(tokens.sheetContainer)
+            .semantics { contentDescription = "Lyrics and queue panel" }
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // Queue | Lyrics pill: one column, one panel at a time.
-            Row(
-                modifier = Modifier.clip(RoundedCornerShape(50))
-                    .background(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                    )
-                    .padding(3.dp)
-            ) {
-                listOf(
-                    AudioPanel.QUEUE to stringResource(Res.string.player_queue),
-                    AudioPanel.LYRICS to stringResource(Res.string.player_lyrics)
-                ).forEach { (target, label) ->
-                    val selected = panel == target
-                    Box(
-                        modifier = Modifier.clip(RoundedCornerShape(50))
-                            .background(
-                                if (selected) accent else Color.Transparent
-                            )
-                            .clickable(role = Role.Button) { onPanel(target) }
-                            .padding(horizontal = 16.dp, vertical = 5.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold
-                            else FontWeight.Normal,
-                            color = when {
-                                !selected ->
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                accent.luminance() > 0.5f -> Color.Black
-                                else -> Color.White
-                            }
+        Box(
+            Modifier.width(1.dp).fillMaxHeight()
+                .background(tokens.divider)
+        )
+        Column(
+            modifier = Modifier.weight(1f).fillMaxHeight()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Queue | Lyrics pill: one panel at a time.
+                Row(
+                    modifier = Modifier.clip(RoundedCornerShape(50))
+                        .background(
+                            MaterialTheme.colorScheme.surfaceContainerHigh
                         )
+                        .padding(3.dp)
+                ) {
+                    listOf(
+                        AudioPanel.QUEUE to
+                            stringResource(Res.string.player_queue),
+                        AudioPanel.LYRICS to
+                            stringResource(Res.string.player_lyrics)
+                    ).forEach { (target, label) ->
+                        val selected = panel == target
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selected) {
+                                        tokens.accent
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable(role = Role.Button) {
+                                    onPanel(target)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                color = if (selected) {
+                                    tokens.onAccent
+                                } else {
+                                    tokens.muted
+                                }
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                SlimIconButton(
+                    tooltip = stringResource(
+                        Res.string.player_effects_karaoke
+                    ),
+                    onClick = { onPanel(AudioPanel.EFFECTS) }
+                ) {
+                    Icon(
+                        Icons.Filled.Tune, contentDescription = null,
+                        tint = if (panel == AudioPanel.EFFECTS) {
+                            tokens.accentText
+                        } else {
+                            tokens.muted
+                        }
+                    )
+                }
+                SlimIconButton(
+                    tooltip = stringResource(Res.string.player_close_player),
+                    onClick = onClose
+                ) {
+                    Icon(
+                        Icons.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = tokens.muted
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
-            SlimIconButton(
-                tooltip = stringResource(Res.string.player_effects_karaoke),
-                onClick = { onPanel(AudioPanel.EFFECTS) }
-            ) {
-                Icon(
-                    Icons.Filled.Tune, contentDescription = null,
-                    tint = if (panel == AudioPanel.EFFECTS) {
-                        accent
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-            }
-            SlimIconButton(
-                tooltip = stringResource(Res.string.player_close_player),
-                onClick = onClose
-            ) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            when (panel) {
-                AudioPanel.LYRICS -> lyricsContent()
-                AudioPanel.QUEUE -> queueContent()
-                AudioPanel.EFFECTS -> effectsContent()
-                AudioPanel.NONE -> Unit
+            Spacer(Modifier.height(6.dp))
+            Box(modifier = Modifier.weight(1f)) {
+                when (panel) {
+                    AudioPanel.LYRICS -> lyricsContent()
+                    AudioPanel.QUEUE -> queueContent()
+                    AudioPanel.EFFECTS -> effectsContent()
+                    AudioPanel.NONE -> Unit
+                }
             }
         }
     }
@@ -1652,9 +1657,25 @@ private fun AudioOverflowMenu(
     onQueue: () -> Unit = {},
     onSeekBy: (Long) -> Unit,
     seekStepMs: Long,
-    onVolume: (Int) -> Unit
+    onVolume: (Int) -> Unit,
+    showCoverRetry: Boolean = false,
+    onCoverRetry: () -> Unit = {}
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        // Cover searching lives here, not on the stage (Android
+        // main screen is art, title, artist, album, plain space).
+        if (showCoverRetry) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        stringResource(Res.string.player_no_cover) +
+                            " — " +
+                            stringResource(Res.string.player_search_again)
+                    )
+                },
+                onClick = { onDismiss(); onCoverRetry() }
+            )
+        }
         if (widthDp < 700f) {
             DropdownMenuItem(
                 text = { Text(stringResource(Res.string.player_shuffle)) },
@@ -1780,14 +1801,30 @@ private fun LyricsPanel(
     onRetrySearch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // One honest state at a time: searching XOR instrumental
+    // XOR found XOR none-found-with-retry. The screenshots
+    // showed "No lyrics found" and "Searching…" together.
+    val hasLyrics = document != null && document.lines.isNotEmpty() &&
+        rawDocument?.instrumental != true
+    val searching = !hasLyrics && rawDocument?.instrumental != true &&
+        (searchingSource != null || resolution == null)
     Column(modifier = modifier.padding(horizontal = 4.dp)) {
         Box(modifier = Modifier.weight(1f)) {
             when {
-                resolution == null && document == null -> Row(
+                rawDocument?.instrumental == true -> Text(
+                    text = stringResource(Res.string.player_track_instrumental),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(8.dp)
+                )
+                searching -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(8.dp)
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = accent
+                    )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = if (searchingSource != null) {
@@ -1802,49 +1839,26 @@ private fun LyricsPanel(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                rawDocument?.instrumental == true -> Text(
-                    text = stringResource(Res.string.player_track_instrumental),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(8.dp)
-                )
-                document == null || document.lines.isEmpty() -> Column(
+                !hasLyrics -> Column(
                     modifier = Modifier.padding(8.dp)
                 ) {
-                    if (searchingSource != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(
-                                    Res.string.player_searching_lyrics_source,
-                                    LyricsSourceIds.label(searchingSource)
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme
-                                    .onSurfaceVariant
-                            )
-                        }
-                    } else {
+                    Text(
+                        text = stringResource(
+                            Res.string.player_no_lyrics_yet
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TextButton(onClick = onRetrySearch) {
                         Text(
-                            text = stringResource(
-                                Res.string.player_no_lyrics_yet
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            stringResource(Res.string.player_search_again),
+                            color = accent
                         )
-                        TextButton(onClick = onRetrySearch) {
-                            Text(
-                                stringResource(
-                                    Res.string.player_search_again
-                                )
-                            )
-                        }
                     }
                 }
                 else -> {
+                    // hasLyrics above guarantees the document.
+                    val document = requireNotNull(document)
                     val listState = remember(
                         document.sourceId,
                         document.lines.firstOrNull()?.text,
@@ -1930,20 +1944,26 @@ private fun LyricsPanel(
             TextButton(onClick = onOpenSourcePicker, modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
-                        rawDocument == null && searchingSource != null ->
-                            stringResource(
-                                Res.string.player_searching_lyrics_source,
-                                LyricsSourceIds.label(searchingSource)
-                            )
-                        rawDocument == null ->
-                            stringResource(Res.string.player_lyrics_searching)
-                        else -> stringResource(
+                        rawDocument != null && hasLyrics -> stringResource(
                             Res.string.player_lyrics_from,
                             lyricsSourceText(rawDocument.sourceId),
                             lyricsKindText(LyricsSelector.kindKey(rawDocument))
                         )
+                        searching && searchingSource != null ->
+                            stringResource(
+                                Res.string.player_searching_lyrics_source,
+                                LyricsSourceIds.label(searchingSource)
+                            )
+                        searching ->
+                            stringResource(Res.string.player_lyrics_searching)
+                        else -> stringResource(Res.string.player_lyrics)
                     },
                     fontSize = 12.sp,
+                    color = if (rawDocument != null && hasLyrics) {
+                        accent
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1952,7 +1972,11 @@ private fun LyricsPanel(
                 tooltip = stringResource(Res.string.player_lyrics_improve),
                 onClick = onOpenEditor
             ) {
-                Icon(Icons.Filled.Edit, contentDescription = null)
+                Icon(
+                    Icons.Filled.Edit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1968,20 +1992,36 @@ private fun LyricsPanel(
                 tooltip = stringResource(Res.string.player_earlier),
                 onClick = { onNudge(-250) }
             ) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             TextButton(onClick = onResetNudge) {
-                Text("%+.2f s".format(nudgeMs / 1000.0), fontSize = 12.sp)
+                Text(
+                    "%+.2f s".format(nudgeMs / 1000.0),
+                    fontSize = 12.sp,
+                    color = accent
+                )
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_later),
                 onClick = { onNudge(250) }
             ) {
-                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null)
+                Icon(
+                    Icons.Filled.KeyboardArrowUp,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
         TextButton(onClick = onOpenRematch) {
-            Text(stringResource(Res.string.player_wrong_song), fontSize = 12.sp)
+            Text(
+                stringResource(Res.string.player_wrong_song),
+                fontSize = 12.sp,
+                color = accent
+            )
         }
     }
 }
@@ -1994,23 +2034,17 @@ private fun LyricsLineRow(
     activeWordIndex: Int,
     onClick: () -> Unit
 ) {
-    // Accent comes from the album art (Limusic standard), not
-    // the app theme. The active line eases in — alpha and a
-    // slight scale — instead of snapping between dim and bright.
+    // Android lyrics sheet style at PC size: 18 sp lines,
+    // regular weight, active line SemiBold onSurface, inactive
+    // at 0.45 alpha on the opaque panel, sung words accent,
+    // current word accent SemiBold — no background box on the
+    // current word (that grey box was a PC invention).
     val base = MaterialTheme.colorScheme.onSurface
     val dim = base.copy(alpha = 0.45f)
-    val emphasis by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 220),
-        label = "lyricLineEmphasis"
-    )
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .graphicsLayer {
-                alpha = 0.75f + 0.25f * emphasis
-            }
             .padding(horizontal = 8.dp, vertical = 7.dp)
     ) {
         line.singer?.let { singer ->
@@ -2024,26 +2058,31 @@ private fun LyricsLineRow(
         if (words.isEmpty()) {
             Text(
                 text = line.text,
-                fontSize = 20.sp,
-                lineHeight = 28.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                lineHeight = 26.sp,
+                fontWeight = if (isActive) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Normal
+                },
                 color = if (isActive) base else dim
             )
         } else {
-            // Word-by-word sweep (real or estimated timings): sung
-            // words full, current word accent, ahead dim.
+            // Word-by-word sweep (real or estimated timings):
+            // sung words accent, current word accent SemiBold,
+            // ahead onSurface on the active line, dim elsewhere.
             Text(
                 text = buildAnnotatedString {
                     words.forEachIndexed { index, word ->
                         val style = when {
                             !isActive -> SpanStyle(color = dim)
-                            index < activeWordIndex -> SpanStyle(color = base)
+                            index < activeWordIndex ->
+                                SpanStyle(color = accent)
                             index == activeWordIndex -> SpanStyle(
                                 color = accent,
-                                fontWeight = FontWeight.ExtraBold,
-                                background = accent.copy(alpha = 0.16f)
+                                fontWeight = FontWeight.SemiBold
                             )
-                            else -> SpanStyle(color = dim)
+                            else -> SpanStyle(color = base)
                         }
                         withStyle(style) { append(word.text) }
                         if (index < words.lastIndex &&
@@ -2054,9 +2093,13 @@ private fun LyricsLineRow(
                         }
                     }
                 },
-                fontSize = 20.sp,
-                lineHeight = 28.sp,
-                fontWeight = FontWeight.Bold
+                fontSize = 18.sp,
+                lineHeight = 26.sp,
+                fontWeight = if (isActive) {
+                    FontWeight.SemiBold
+                } else {
+                    FontWeight.Normal
+                }
             )
         }
         line.translation?.let { translation ->
@@ -2126,29 +2169,44 @@ private fun QueuePanel(
             ) { index, item ->
                 val isCurrent = index == session.currentIndex &&
                     item.fileId == session.currentItem?.fileId
+                val rowInteraction = remember {
+                    MutableInteractionSource()
+                }
+                val rowHovered by rowInteraction.collectIsHoveredAsState()
                 Row(
                     modifier = Modifier.fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (isCurrent) {
-                                accent.copy(alpha = 0.18f)
+                            if (rowHovered) {
+                                MaterialTheme.colorScheme
+                                    .surfaceContainerHigh
                             } else {
                                 Color.Transparent
                             }
                         )
+                        .hoverable(rowInteraction)
                         .clickable { service.jumpTo(index) }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = item.title,
+                            text = if (isCurrent) {
+                                "▶ " + item.title
+                            } else {
+                                item.title
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isCurrent) {
-                                FontWeight.Bold
+                                FontWeight.SemiBold
                             } else {
                                 FontWeight.Normal
+                            },
+                            color = if (isCurrent) {
+                                accent
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -2184,18 +2242,38 @@ private fun QueuePanel(
                         tooltip = stringResource(Res.string.player_move_up),
                         enabled = index > 0,
                         onClick = { service.moveItem(index, index - 1) }) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = stringResource(Res.string.player_move_up))
+                        Icon(
+                            Icons.Filled.KeyboardArrowUp,
+                            contentDescription = stringResource(
+                                Res.string.player_move_up
+                            ),
+                            tint = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_move_down),
                         enabled = index < session.queue.lastIndex,
                         onClick = { service.moveItem(index, index + 1) }) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(Res.string.player_move_down))
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = stringResource(
+                                Res.string.player_move_down
+                            ),
+                            tint = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_remove_from_queue),
                         onClick = { service.removeItem(index) }) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_remove_from_queue))
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(
+                                Res.string.player_remove_from_queue
+                            ),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -2474,7 +2552,9 @@ private fun EffectsPanel(
             valueRange = 50f..150f,
             colors = SliderDefaults.colors(
                 thumbColor = accent,
-                activeTrackColor = accent
+                activeTrackColor = accent,
+                inactiveTrackColor = MaterialTheme.colorScheme.onSurface
+                    .copy(alpha = 0.55f)
             )
         )
 
