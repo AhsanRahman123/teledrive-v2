@@ -170,7 +170,7 @@ class ViewerOpenRenderTest {
                     // "LocalInteropContainer not provided" as it did
                     // on Windows CI. The real engine (scripted counter
                     // fixture) is proven by HtmlViewerFixtureTest
-                    // where a JavaFX toolkit can start.
+                    // where the system web engine can start.
                     waitUntil(timeoutMillis = 15_000) {
                         onAllNodesWithText("Open in browser")
                             .fetchSemanticsNodes().isNotEmpty()

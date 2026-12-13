@@ -10,7 +10,7 @@ import org.junit.Test
  * The HTML fixture (field-test #15): a scripted page like
  * app_reinstall_tracker.html must run its script and update its
  * counter in the real engine — the old text flattening left it at 0.
- * Skips honestly where no JavaFX toolkit can start (headless CI),
+ * Skips honestly where no system web engine can start (headless CI),
  * except where CI declares a display exists
  * (TELEDRIVE_HTML_ENGINE_REQUIRED=1, set on the Windows job): there
  * an engine that cannot start is a failure, never a skip. A missing
@@ -36,7 +36,7 @@ class HtmlViewerFixtureTest {
                 result != null
             )
         } else {
-            assumeTrue("JavaFX toolkit unavailable headless", result != null)
+            assumeTrue("system web engine unavailable headless", result != null)
         }
         assertEquals("Showing apps3 visible", result)
     }
@@ -44,7 +44,7 @@ class HtmlViewerFixtureTest {
     @Test
     fun renderingStageShowsTrueSizeNeverPercent() {
         // bookmarks.html from the field test: 16.7 MB, named stage,
-        // no invented percent while WebKit renders it.
+        // no invented percent while the engine renders it.
         assertEquals("16.7 MB", formatHtmlSize(17_500_000L))
         assertEquals("512 B", formatHtmlSize(512L))
     }

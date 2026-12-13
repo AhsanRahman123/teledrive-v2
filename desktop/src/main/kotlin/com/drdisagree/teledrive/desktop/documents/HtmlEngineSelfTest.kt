@@ -1,13 +1,13 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import java.awt.BorderLayout
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javafx.application.Platform
-import javafx.concurrent.Worker
-import javafx.embed.swing.JFXPanel
-import javafx.scene.Scene
-import javafx.scene.web.WebView
+import javax.swing.JFrame
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
 
 /**
@@ -15,22 +15,21 @@ import kotlin.system.exitProcess
  * `verifyHtmlEngineRuntime` Gradle task in CI with the app image's
  * own java binary and jars — never by the app itself.
  *
- * HTML failed three rounds because every check ran on a full JDK
- * while Pranto's PC runs the jlink image: first the JavaFX jars were
- * empty stubs, then the runtime lacked the JDK modules JavaFX
- * requires (`jdk.unsupported.desktop` and friends) and
- * `JFXPanel.setScene` died on `jdk/swing/interop/SwingInterOpUtils`.
- * This main walks the exact path the viewer walks — JFXPanel, Scene,
- * WebView, scripted styled page — and asserts the rendered result:
- * the script mutated the counter, the CSS computed, and the
- * JSObject/DOM bridges (jdk.jsobject / jdk.xml.dom) answer. Each
- * stage prints its name first, so a CI failure says which piece of
- * the closure is missing instead of just "engine broken".
+ * The engine is the system Chromium (WebView2 on Windows) through
+ * ca.weblite:webview. This main walks the exact path the viewer
+ * walks — holder, embedded component in a real window, scripted
+ * styled page — and asserts the rendered result: the script mutated
+ * the counter, the CSS computed, the bridge reported the page shown,
+ * CSS zoom applied, and a web navigation was refused out of the
+ * viewer to the external handler instead of taking the page away.
+ * Each stage prints its name first, so a CI failure says which piece
+ * is missing instead of just "engine broken".
  *
  * Exit 0 and `HTML_ENGINE_OK ... count=3` only when every stage
  * passed; any failure prints the stage and the throwable and exits 1
- * (2 on timeout). Needs a display: Windows/macOS CI desktop session,
- * Linux CI under xvfb-run.
+ * (2 on timeout). Needs a display and the system engine: Windows
+ * runner (WebView2 ships with the image), macOS (WKWebView), Linux
+ * under xvfb with WebKitGTK installed.
  */
 object HtmlEngineSelfTest {
 
@@ -46,101 +45,140 @@ object HtmlEngineSelfTest {
     }
 
     private fun run() {
-        // Stage 1: the closure classes, named. A missing JDK module
-        // fails here with the class name, before any toolkit noise.
+        // Stage 1: the engine jar and its Windows native, named. A
+        // missing piece fails here, before any window noise.
         println("HTML_ENGINE_STAGE closure-classes")
-        listOf(
-            "javafx.scene.control.Control", // javafx-controls jar
-            "javafx.scene.media.MediaPlayer", // javafx-media jar
-            "javafx.scene.web.WebView", // javafx-web jar
-            "javafx.embed.swing.JFXPanel", // javafx-swing jar
-            "jdk.swing.interop.SwingInterOpUtils", // jdk.unsupported.desktop
-            "netscape.javascript.JSObject", // jdk.jsobject
-            "org.w3c.dom.html.HTMLDocument", // jdk.xml.dom
-            "java.net.http.HttpClient" // java.net.http
-        ).forEach { name ->
-            Class.forName(name, false, HtmlEngineSelfTest::class.java.classLoader)
-            println("HTML_ENGINE_CLASS_OK $name")
+        Class.forName(
+            "ca.weblite.webview.swing.WebViewComponent",
+            false,
+            HtmlEngineSelfTest::class.java.classLoader
+        )
+        println("HTML_ENGINE_CLASS_OK ca.weblite.webview.swing.WebViewComponent")
+        check(
+            HtmlEngineSelfTest::class.java
+                .getResource("/windows_64/webview.dll") != null
+        ) { "windows_64/webview.dll missing from the webview jar" }
+        println("HTML_ENGINE_CLASS_OK windows_64/webview.dll")
+
+        val file = File.createTempFile("html-engine-selftest", ".html")
+        file.writeText(SELF_TEST_PAGE)
+        val holder = HtmlEngineHolder()
+        val externalUrls = ConcurrentLinkedQueue<String>()
+        val shown = CountDownLatch(1)
+        var startFailure: Throwable? = null
+        var frame: JFrame? = null
+        try {
+            // Stage 2: the exact embedded surface the viewer hosts,
+            // in a real showing window (the native peer needs one).
+            println("HTML_ENGINE_STAGE embedded-view")
+            SwingUtilities.invokeAndWait {
+                val panel = JPanel(BorderLayout())
+                val window = JFrame("HTML engine self-test")
+                frame = window
+                window.contentPane.add(panel, BorderLayout.CENTER)
+                window.setSize(900, 650)
+                window.isVisible = true
+                holder.attach(
+                    panel = panel,
+                    file = file,
+                    zoom = 1f,
+                    onOpenUrl = { url -> externalUrls.add(url) },
+                    onLoadStageChange = { stage ->
+                        if (stage == HtmlLoadStage.SHOWN_STILL_LOADING ||
+                            stage == HtmlLoadStage.DONE
+                        ) {
+                            shown.countDown()
+                        }
+                    }
+                ) { failure ->
+                    startFailure = failure
+                    shown.countDown()
+                }
+            }
+            if (!shown.await(60, TimeUnit.SECONDS)) {
+                println("HTML_ENGINE_FAILED timeout waiting for the page to show")
+                exitProcess(2)
+            }
+            startFailure?.let { throw it }
+
+            // Stage 3: script + style really ran in the engine.
+            println("HTML_ENGINE_STAGE script-result")
+            val counter = eval(
+                holder,
+                "return document.getElementById('count').textContent;"
+            )
+            val color = eval(
+                holder,
+                "return getComputedStyle(document.getElementById('count')).color;"
+            )
+            check(counter == "3") { "page script did not run: count=$counter" }
+            check(color == "rgb(255, 0, 0)") {
+                "page style did not compute: $color"
+            }
+
+            // Stage 4: CSS zoom applies and reads back truthfully.
+            println("HTML_ENGINE_STAGE zoom")
+            holder.setZoom(1.61f)
+            var zoom: String? = null
+            var attempts = 0
+            while (zoom != "1.61" && attempts < 50) {
+                zoom = eval(
+                    holder,
+                    "return document.documentElement.style.zoom;"
+                )
+                if (zoom != "1.61") Thread.sleep(100)
+                attempts++
+            }
+            check(zoom == "1.61") { "CSS zoom did not apply: zoom=$zoom" }
+
+            // Stage 5: a web navigation is handed out, the viewer
+            // stays on the file.
+            println("HTML_ENGINE_STAGE navigation")
+            holder.evalText(
+                "location.href='https://example.com/'; return 'sent';"
+            ) {}
+            val deadline = System.currentTimeMillis() + 15_000
+            while (externalUrls.isEmpty() &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(100)
+            }
+            check(externalUrls.any { it.startsWith("https://example.com") }) {
+                "web navigation was not handed to the external " +
+                    "handler: $externalUrls"
+            }
+            val stillThere = eval(
+                holder,
+                "return document.getElementById('count').textContent;"
+            )
+            check(stillThere == "3") {
+                "viewer left the file on web navigation: count=$stillThere"
+            }
+
+            println(
+                "HTML_ENGINE_RESULT count=$counter color=$color " +
+                    "zoom=$zoom external=${externalUrls.size}"
+            )
+            println("HTML_ENGINE_OK count=$counter color=$color zoom=$zoom")
+        } finally {
+            runCatching { holder.dispose() }
+            runCatching { SwingUtilities.invokeLater { frame?.dispose() } }
+            runCatching { file.delete() }
         }
+        exitProcess(0)
+    }
 
-        // Stage 2: the exact Swing-interop surface the viewer hosts.
-        // Constructing the panel starts the JavaFX toolkit;
-        // setScene below is where 2.1.1 died.
-        println("HTML_ENGINE_STAGE jfxpanel")
-        val panel = JPanel()
-        val fxPanel = JFXPanel()
-        panel.add(fxPanel)
-        Platform.setImplicitExit(false)
-
+    private fun eval(holder: HtmlEngineHolder, script: String): String? {
         val latch = CountDownLatch(1)
         var result: String? = null
-        var failure: Throwable? = null
-        Platform.runLater {
-            try {
-                println("HTML_ENGINE_STAGE webview")
-                val view = WebView()
-                view.isContextMenuEnabled = true
-                val engine = view.engine
-                engine.isJavaScriptEnabled = true
-                engine.loadWorker.stateProperty().addListener { _, _, state ->
-                    when (state) {
-                        Worker.State.SUCCEEDED -> {
-                            try {
-                                println("HTML_ENGINE_STAGE script-result")
-                                val counter = engine.executeScript(
-                                    "document.getElementById('count').textContent"
-                                ) as? String
-                                val color = engine.executeScript(
-                                    "getComputedStyle(document.getElementById('count')).color"
-                                ) as? String
-                                // JSObject bridge (jdk.jsobject) and
-                                // DOM bridge (jdk.xml.dom): both are
-                                // separate JDK modules that were also
-                                // absent from the 2.1.1 runtime.
-                                val window = engine.executeScript("window")
-                                val domText = engine.document
-                                    ?.getElementById("count")?.textContent
-                                result = "count=$counter color=$color " +
-                                    "jsobject=${window?.javaClass?.name} dom=$domText"
-                            } catch (error: Throwable) {
-                                failure = error
-                            } finally {
-                                latch.countDown()
-                            }
-                        }
-                        Worker.State.FAILED -> {
-                            failure = engine.loadWorker.exception
-                                ?: IllegalStateException("page load failed")
-                            latch.countDown()
-                        }
-                        else -> Unit
-                    }
-                }
-                fxPanel.scene = Scene(view)
-                engine.loadContent(SELF_TEST_PAGE)
-            } catch (error: Throwable) {
-                failure = error
-                latch.countDown()
-            }
+        holder.evalText(script) { text ->
+            result = text
+            latch.countDown()
         }
-        if (!latch.await(60, TimeUnit.SECONDS)) {
-            println("HTML_ENGINE_FAILED timeout waiting for the page to render")
-            exitProcess(2)
+        check(latch.await(20, TimeUnit.SECONDS)) {
+            "eval did not answer: $script"
         }
-        failure?.let { throw it }
-        val rendered = result ?: error("engine produced no result")
-        println("HTML_ENGINE_RESULT $rendered")
-        check("count=3" in rendered) {
-            "page script did not run to completion: $rendered"
-        }
-        check("rgb(255, 0, 0)" in rendered) {
-            "page style did not compute: $rendered"
-        }
-        check("dom=3" in rendered) {
-            "DOM bridge did not answer: $rendered"
-        }
-        println("HTML_ENGINE_OK $rendered")
-        exitProcess(0)
+        return result
     }
 
     // A tracker-shaped page: the counter starts at 0 and only the

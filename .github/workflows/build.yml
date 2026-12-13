@@ -158,7 +158,7 @@ jobs:
       # virtual display (and libXtst for AWT) for the engine.
       - name: Verify HTML engine in packaged runtime
         run: |
-          sudo apt-get install -y xvfb libxtst6
+          sudo apt-get install -y xvfb libxtst6 libwebkit2gtk-4.1-0
           xvfb-run -a ./gradlew :desktop:verifyHtmlEngineRuntime
 
       - uses: actions/upload-artifact@v7

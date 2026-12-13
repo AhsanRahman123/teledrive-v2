@@ -40,21 +40,24 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.domain.model.DriveFile
+import ca.weblite.webview.WebViewPopupEvent
+import ca.weblite.webview.WebViewPopupHandler
+import ca.weblite.webview.swing.WebViewComponent
+import com.drdisagree.teledrive.desktop.files.DesktopStoragePaths
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.WString
 import kotlinx.coroutines.delay
 import java.awt.BorderLayout
 import java.awt.Desktop
+import java.awt.GraphicsEnvironment
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javafx.application.Platform
-import javafx.concurrent.Worker
-import javafx.embed.swing.JFXPanel
-import javafx.scene.Scene
-import javafx.scene.input.KeyCode
-import javafx.scene.input.KeyEvent
-import javafx.scene.input.ScrollEvent
-import javafx.scene.web.WebView
+import javax.swing.JFrame
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
+import javax.swing.Timer
 
 /**
  * True only inside a real AWT window composition, where Compose
@@ -80,11 +83,18 @@ internal fun ProvideSwingInteropHost(content: @Composable () -> Unit) {
  * styling and real scripts — app_reinstall_tracker.html must render with
  * working counters, not raw text.
  *
- * Engine choice, by evidence: JavaFX WebView (WebKit). The win jar is
- * ~33 MB and ships inside the installer, so it works offline on his PC.
- * JCEF/Chromium would add a ~150 MB native download at first run —
- * exactly the kind of silent online dependency this app must not have.
- * WebView is a heavyweight AWT surface (like the video canvas), so it
+ * Engine choice, by evidence (2.1.5 study): the system Chromium —
+ * Microsoft Edge WebView2 on Windows, already installed with Windows
+ * 11 and drawn by the GPU — embedded through ca.weblite:webview
+ * (swingwebview, MIT, one ~2 MB jar). The previous engine, JavaFX
+ * WebView, was an old WebKit painted on the CPU through JFXPanel:
+ * seconds to open simple pages, scroll/zoom as full-page CPU
+ * repaints, and a "Rendering page…" label driven by a load worker
+ * that a single hanging subresource pinned forever. JCEF would give
+ * the same Chromium for +100–150 MB of bundled natives we would own
+ * updates for; WebView2 is already on his PC, so nothing downloads
+ * and the installer gets smaller. The surface is a heavyweight AWT
+ * surface (like the video canvas), so it
  * fills the pane and the toolbar lives in its own row above it, never
  * floating over the page. Selection, copy (Ctrl+C), links and click
  * inside/outside are the engine's own browser behaviour; external
@@ -117,11 +127,12 @@ fun HtmlViewer(
 ) {
     val interopHost = LocalSwingInteropHost.current
     var engineError by remember(path) { mutableStateOf<String?>(null) }
-    // Named stage while WebKit parses/renders (a 16.7 MB bookmarks
-    // file takes real seconds): true file size, no invented percent —
-    // the engine gives no trustworthy total for a local page, so none
-    // is shown (honest-progress rule; the old build pinned at 99%).
-    var rendering by remember(path) { mutableStateOf(true) }
+    // Named load stage (a 16.7 MB bookmarks file takes real time):
+    // true file size, no invented percent, and the stage is driven
+    // by the page's own DOM-ready/load signals with a hard timeout —
+    // never the old load-worker state that hung at "Rendering page…"
+    // forever behind one slow subresource (honest-progress rule).
+    var loadStage by remember(path) { mutableStateOf(HtmlLoadStage.RENDERING) }
     var zoom by remember(path) { mutableStateOf(textScale.coerceIn(0.5f, 3f)) }
     // Find-in-page, the browser/Android-WebView behaviour: Ctrl+F in
     // the page or the Find button opens it, Close/Esc dismisses it
@@ -174,10 +185,11 @@ fun HtmlViewer(
                 modifier = Modifier.weight(1f),
                 maxLines = 1
             )
-            if (rendering && engineError == null && interopHost) {
+            val loadLabel = htmlLoadLabel(loadStage, file.sizeBytes)
+            if (loadLabel != null && engineError == null && interopHost) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                 Text(
-                    text = "Rendering page… (${formatHtmlSize(file.sizeBytes)})",
+                    text = loadLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
@@ -228,7 +240,7 @@ fun HtmlViewer(
                     )
                 }
                 TextButton(onClick = {
-                    rendering = true
+                    loadStage = HtmlLoadStage.RENDERING
                     copyResult = null
                     holder.reload()
                 }) { Text("Reload") }
@@ -293,7 +305,7 @@ fun HtmlViewer(
         if (error != null || !interopHost) {
             // Named degradation, never a crash: no interop host (test
             // scene / preview / a window that did not declare one) or
-            // JavaFX itself failed to start on this PC.
+            // the system web engine failed to start on this PC.
             Column(
                 modifier = Modifier.fillMaxSize().padding(32.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -318,7 +330,7 @@ fun HtmlViewer(
                     if (error != null) {
                         OutlinedButton(onClick = {
                             engineError = null
-                            rendering = true
+                            loadStage = HtmlLoadStage.RENDERING
                         }) { Text("Try again") }
                     }
                     Button(onClick = {
@@ -337,7 +349,7 @@ fun HtmlViewer(
                                 file = File(path),
                                 zoom = zoom,
                                 onOpenUrl = onOpenUrl,
-                                onRenderingChange = { active -> rendering = active },
+                                onLoadStageChange = { stage -> loadStage = stage },
                                 onZoomChange = { next -> zoom = next },
                                 // Esc closes find first when it is
                                 // open; only then does it leave the
@@ -353,14 +365,25 @@ fun HtmlViewer(
                                 onFindRequest = { findOpen = true },
                                 onSwitchFile = { direction ->
                                     currentOnSwitchFile(direction)
+                                },
+                                // No fullscreen host API in the
+                                // embedding library: the page's
+                                // request is refused in-page and
+                                // the file opens in his browser,
+                                // where fullscreen works — never a
+                                // stuck black pane.
+                                onFullscreenRequest = {
+                                    copyResult =
+                                        "Fullscreen opens in your browser"
+                                    onOpenUrl(File(path).toURI().toString())
                                 }
                             ) { failure ->
-                                rendering = false
+                                loadStage = HtmlLoadStage.DONE
                                 engineError = failure.message
                                     ?: failure.javaClass.simpleName
                             }
                         }.onFailure { failure ->
-                            rendering = false
+                            loadStage = HtmlLoadStage.DONE
                             engineError = failure.message ?: failure.javaClass.simpleName
                         }
                         panel
@@ -382,126 +405,14 @@ fun HtmlViewer(
     }
 }
 
-/** True size for the rendering stage label; never a percent. */
-internal fun formatHtmlSize(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
-}
-
-/**
- * Coalesces rapid zoom steps: while one apply is pending, newer
- * steps only replace the target — the pending apply picks up the
- * latest value. Steps are never dropped (the old queue replayed
- * every intermediate full-page re-layout) and never stale.
- */
-internal class ZoomCoalescer {
-    private var pending = false
-    private var latest: Float? = null
-
-    /** True when the caller must schedule the apply runnable. */
-    @Synchronized
-    fun offer(zoom: Float): Boolean {
-        latest = zoom
-        if (pending) return false
-        pending = true
-        return true
-    }
-
-    @Synchronized
-    fun drain(): Float? {
-        val value = latest
-        latest = null
-        pending = false
-        return value
-    }
-}
-
-/**
- * W/E file switching from inside the page. Null while typing in a
- * page field (search boxes in his HTML files are real inputs) or
- * with a modifier held — those keys belong to the page.
- */
-internal fun htmlSwitchDirection(
-    key: String,
-    ctrl: Boolean,
-    alt: Boolean,
-    editable: Boolean
-): Int? {
-    if (ctrl || alt || editable) return null
-    return when (key.uppercase()) {
-        "W" -> -1
-        "E" -> 1
-        else -> null
-    }
-}
-
-/**
- * Browser zoom, done as CSS zoom so layout reflows: gaps scale,
- * sticky headers stay glued, selection stays on its own line. The
- * old WebView.zoom transform scaled a stale layout — bookmark links
- * cramped together with their gaps gone, and stayed cramped after
- * zooming back (2.1.2 verdict). Scroll stays proportional.
- */
-internal fun htmlZoomScript(zoom: Float): String {
-    val z = "%.4f".format(java.util.Locale.ROOT, zoom.coerceIn(0.5f, 3f))
-    return "(function(){var d=document.documentElement;" +
-        "var old=parseFloat(d.style.zoom)||1;var next=$z;" +
-        "if(Math.abs(old-next)<0.0001)return;" +
-        "var x=window.scrollX/old,y=window.scrollY/old;" +
-        "document.documentElement.style.zoom=next;" +
-        "window.scrollTo(x*next,y*next);})()"
-}
-
-/**
- * Drag-select / right-click on a card face must not fire the card's
- * click (2.1.2 App Atlas verdict: selecting a line then
- * right-clicking opened the detail modal instead of copying).
- * A drag past a few px, or a right-click with a selection up,
- * suppresses the following click/contextmenu handlers on the page —
- * never the native context menu itself, so Copy still appears.
- * Plain clicks are untouched.
- */
-internal fun htmlSelectionGuardScript(): String = """
-(function(){
-if(window.__prantoSelectionGuard)return;
-window.__prantoSelectionGuard=true;
-var downX=0,downY=0,downButton=0,suppressClickUntil=0;
-document.addEventListener('mousedown',function(e){
-  downX=e.clientX;downY=e.clientY;downButton=e.button;
-},true);
-document.addEventListener('mouseup',function(e){
-  var dx=e.clientX-downX,dy=e.clientY-downY;
-  if(dx*dx+dy*dy>25)suppressClickUntil=Date.now()+400;
-  if(e.button===2&&window.getSelection&&String(window.getSelection()).length>0){
-    e.stopPropagation();
-  }
-},true);
-document.addEventListener('click',function(e){
-  if(Date.now()<suppressClickUntil){
-    suppressClickUntil=0;
-    e.stopPropagation();e.preventDefault();
-  }
-},true);
-document.addEventListener('contextmenu',function(e){
-  if(window.getSelection&&String(window.getSelection()).length>0){
-    e.stopPropagation();
-  }
-},true);
-})()
-""".trimIndent()
-
-private const val HTML_EDITABLE_SCRIPT =
-    "(function(){var a=document.activeElement;" +
-        "return !!(a&&(a.isContentEditable||" +
-        "/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)))})()"
-
 /**
  * Bounded cache of live HTML engines, keyed by file path. Switching
- * to the next file and back used to destroy the WebView and
- * re-parse the whole page behind a Preparing screen every time;
- * now the last [MAX_CACHED] pages stay alive and reattach as-is
- * (scroll, selection and script state intact). Eviction disposes.
+ * to the next file and back used to destroy the view and re-parse
+ * the whole page behind a Preparing screen every time; now the last
+ * [MAX_CACHED] pages stay alive and reattach as-is (scroll, selection
+ * and script state intact). Eviction disposes. Both cached views
+ * share one WebView2 browser process (same user-data folder), so the
+ * second page costs a renderer, not a whole browser.
  */
 internal object HtmlEngineCache {
     private const val MAX_CACHED = 2
@@ -522,26 +433,34 @@ internal object HtmlEngineCache {
     }
 }
 
-/** Owns one WebView; all engine calls hop to the JavaFX thread. */
+/**
+ * Owns one embedded system-Chromium view (WebView2 on Windows).
+ * Swing-side work runs on the EDT; bridge and navigation callbacks
+ * arrive on native threads and are marshalled there.
+ */
 internal class HtmlEngineHolder {
-    private var webView: WebView? = null
-    private var fxPanel: JFXPanel? = null
+    private var component: WebViewComponent? = null
     private var fileUri: String? = null
     @Volatile
     private var disposed = false
     @Volatile
+    private var failed = false
+    @Volatile
     private var currentZoom = 1f
     private val zoomCoalescer = ZoomCoalescer()
+    private var loadStage = HtmlLoadStage.DONE
+    private var loadTimer: Timer? = null
 
     // Callbacks are fields, not attach-time captures: a cached
     // engine reattaches to a new composition and must report to it,
     // not to the disposed one.
     @Volatile private var onOpenUrlCb: (String) -> Unit = {}
-    @Volatile private var onRenderingChangeCb: (Boolean) -> Unit = {}
+    @Volatile private var onLoadStageChangeCb: (HtmlLoadStage) -> Unit = {}
     @Volatile private var onZoomChangeCb: (Float) -> Unit = {}
     @Volatile private var onEscapeCb: () -> Unit = {}
     @Volatile private var onFindRequestCb: () -> Unit = {}
     @Volatile private var onSwitchFileCb: (Int) -> Unit = {}
+    @Volatile private var onFullscreenRequestCb: () -> Unit = {}
     @Volatile private var onErrorCb: (Throwable) -> Unit = {}
 
     fun attach(
@@ -549,189 +468,182 @@ internal class HtmlEngineHolder {
         file: File,
         zoom: Float,
         onOpenUrl: (String) -> Unit,
-        onRenderingChange: (Boolean) -> Unit = {},
+        onLoadStageChange: (HtmlLoadStage) -> Unit = {},
         onZoomChange: (Float) -> Unit = {},
         onEscape: () -> Unit = {},
         onFindRequest: () -> Unit = {},
         onSwitchFile: (Int) -> Unit = {},
+        onFullscreenRequest: () -> Unit = {},
         onError: (Throwable) -> Unit
     ) {
         disposed = false
         onOpenUrlCb = onOpenUrl
-        onRenderingChangeCb = onRenderingChange
+        onLoadStageChangeCb = onLoadStageChange
         onZoomChangeCb = onZoomChange
         onEscapeCb = onEscape
         onFindRequestCb = onFindRequest
         onSwitchFileCb = onSwitchFile
+        onFullscreenRequestCb = onFullscreenRequest
         onErrorCb = onError
-        ensureToolkit()
         val uri = file.toURI().toString()
         currentZoom = zoom.coerceIn(0.5f, 3f)
-        val existingPanel = fxPanel
-        if (existingPanel != null && webView != null && fileUri == uri) {
+        val existing = component
+        if (existing != null && !failed && fileUri == uri) {
             // Cached engine: reparent the live surface, no reload,
             // no Preparing screen. AWT reparenting is EDT work; the
             // SwingPanel factory already runs there.
-            existingPanel.parent?.remove(existingPanel)
-            panel.add(existingPanel, BorderLayout.CENTER)
+            existing.parent?.remove(existing)
+            panel.add(existing, BorderLayout.CENTER)
             panel.revalidate()
             panel.repaint()
-            onRenderingChange(false)
-            runFx {
-                webView?.requestFocus()
-                applyZoomScript()
-            }
+            onLoadStageChangeCb(loadStage)
+            applyZoomScript()
+            existing.requestFocusInWindow()
             return
         }
+        // A different file, or Try again after a failed start: the
+        // old surface goes away whole, never half-alive.
+        disposeComponent()
+        failed = false
         fileUri = uri
-        val fxPanel = JFXPanel()
-        // No Swing double-buffer copy of a full-window surface on
-        // every pulse: JFXPanel already blits its own image.
-        fxPanel.isDoubleBuffered = false
-        fxPanel.isOpaque = true
-        this.fxPanel = fxPanel
-        panel.isDoubleBuffered = false
-        panel.add(fxPanel, BorderLayout.CENTER)
-        // WebView creation happens on the JavaFX thread, after the
-        // caller's runCatching has returned: report its failure
-        // through onError so a broken JavaFX install lands in the
-        // named fallback state instead of dying on the FX thread.
-        runFx(onError) {
-            val view = WebView()
-            webView = view
-            // Zoom is CSS zoom (see htmlZoomScript); the view
-            // transform stays at 1 so layout is never stale-scaled.
-            view.zoom = 1.0
-            // Browser behaviour, explicitly on: right-click menu with
-            // Copy / Select All (this menu is javafx-controls — the
-            // module whose absence killed the engine in 2.1.0), text
-            // selection and Ctrl+C / Ctrl+A are the engine's own.
-            view.isContextMenuEnabled = true
-            view.isFocusTraversable = true
-            val engine = view.engine
-            engine.isJavaScriptEnabled = true
-            // Named rendering stage + named failure: the load worker
-            // is the truth about parsing/rendering. No percent is
-            // derived from it (no trustworthy total for a local page).
-            engine.loadWorker.stateProperty().addListener { _, _, state ->
-                when (state) {
-                    Worker.State.RUNNING, Worker.State.SCHEDULED ->
-                        onRenderingChangeCb(true)
-                    Worker.State.SUCCEEDED -> {
-                        onRenderingChangeCb(false)
-                        runCatching {
-                            engine.executeScript(htmlSelectionGuardScript())
-                            applyZoomScript()
-                        }
-                    }
-                    Worker.State.CANCELLED -> onRenderingChangeCb(false)
-                    Worker.State.FAILED -> {
-                        onRenderingChangeCb(false)
-                        val failure = engine.loadWorker.exception
-                        // A load interrupted by our own external-link
-                        // reload reports FAILED for the http(s) page;
-                        // only a failure of the file itself is an error.
-                        val location = engine.location
-                        if (!disposed && (location == null || location == uri)) {
-                            onErrorCb(
-                                failure ?: IllegalStateException("The page could not be loaded")
-                            )
-                        }
-                    }
-                    else -> Unit
-                }
+        try {
+            ensureUserDataFolder()
+            val view = WebViewComponent.create()
+            component = view
+            // Browser behaviour, explicitly on: the engine's own
+            // right-click menu (Copy / Select All), text selection
+            // and Ctrl+C / Ctrl+A are Chromium's own.
+            view.setDefaultContextMenuEnabled(true)
+            view.addJavascriptCallback("__prantoHtmlBridge") { arg ->
+                handleBridge(arg)
             }
-            // Zoom the browser way while the page has focus: Ctrl+wheel,
-            // Ctrl + / − / 0. The toolbar buttons stay the visible path;
-            // both write the same zoom state (two-way doors).
-            fun applyZoom(next: Float) {
-                val clamped = next.coerceIn(0.5f, 3f)
-                currentZoom = clamped
-                onZoomChangeCb(clamped)
-                scheduleZoomScript()
-            }
-            view.addEventFilter(ScrollEvent.SCROLL) { event ->
-                if (event.isControlDown) {
-                    applyZoom(
-                        currentZoom * if (event.deltaY > 0) 1.1f else 1f / 1.1f
-                    )
-                    event.consume()
-                }
-            }
-            view.addEventFilter(KeyEvent.KEY_PRESSED) { event ->
-                val switch = htmlSwitchDirection(
-                    key = event.code.name,
-                    ctrl = event.isControlDown || event.isMetaDown,
-                    alt = event.isAltDown,
-                    editable = false
-                )
-                when {
-                    event.code == KeyCode.ESCAPE -> {
-                        onEscapeCb()
-                        event.consume()
-                    }
-                    event.isControlDown && event.code == KeyCode.F -> {
-                        onFindRequestCb()
-                        event.consume()
-                    }
-                    event.isControlDown && event.code in
-                        setOf(KeyCode.PLUS, KeyCode.EQUALS, KeyCode.ADD) -> {
-                        applyZoom(currentZoom * 1.1f)
-                        event.consume()
-                    }
-                    event.isControlDown && event.code in
-                        setOf(KeyCode.MINUS, KeyCode.SUBTRACT) -> {
-                        applyZoom(currentZoom / 1.1f)
-                        event.consume()
-                    }
-                    event.isControlDown && event.code in
-                        setOf(KeyCode.DIGIT0, KeyCode.NUMPAD0) -> {
-                        applyZoom(1f)
-                        event.consume()
-                    }
-                    switch != null -> {
-                        // Typing in the page's own search box must
-                        // never switch files; anywhere else W/E is
-                        // the viewer's, at every zoom level.
-                        val editable = runCatching {
-                            engine.executeScript(HTML_EDITABLE_SCRIPT) as? Boolean
-                        }.getOrNull() ?: false
-                        if (!editable) {
-                            onSwitchFileCb(switch)
-                            event.consume()
-                        }
-                    }
-                    else -> Unit
-                }
-            }
+            view.addOnBeforeLoad(htmlBridgeScript())
             // External links go to his real browser; the viewer stays
-            // on the file (two-way door: Reload always returns).
-            engine.locationProperty().addListener { _, _, location ->
-                if (location != null &&
-                    (location.startsWith("http://") || location.startsWith("https://"))
-                ) {
-                    onOpenUrlCb(location)
-                    runFx { engine.load(uri) }
+            // on the file. Refusal leaves the page exactly as it was.
+            view.setNavigationHandler { event ->
+                when (htmlNavigationDecision(
+                    event.url(), event.applicationInitiated()
+                )) {
+                    HtmlNavigationDecision.ALLOW -> {
+                        val target = event.url()
+                        if (!event.applicationInitiated() &&
+                            target.startsWith("file:") &&
+                            target.substringBefore('#') !=
+                            fileUri?.substringBefore('#')
+                        ) {
+                            // A relative file link: the viewer moved;
+                            // Reload and the load label follow it.
+                            fileUri = target
+                            onEdt { onLoadEvent(HtmlLoadEvent.START) }
+                        }
+                        true
+                    }
+                    HtmlNavigationDecision.OPEN_EXTERNAL -> {
+                        val target = event.url()
+                        onEdt { onOpenUrlCb(target) }
+                        false
+                    }
+                    HtmlNavigationDecision.REFUSE -> false
                 }
             }
-            fxPanel.scene = Scene(view)
-            // Click inside works like a browser: the page takes focus
-            // on open (selection, Ctrl+C, Esc all live there), and
-            // clicking the toolbar takes it back.
-            view.requestFocus()
-            engine.load(uri)
+            // window.open / target=_blank: same rule as links, never
+            // an engine-owned window wandering off on its own.
+            view.setPopupHandler(object : WebViewPopupHandler {
+                override fun popupRequested(event: WebViewPopupEvent): Boolean {
+                    val target = event.targetUrl()
+                    if (htmlNavigationDecision(target, false) ==
+                        HtmlNavigationDecision.OPEN_EXTERNAL
+                    ) {
+                        onEdt { onOpenUrlCb(target) }
+                    }
+                    return false
+                }
+            })
+            panel.add(view, BorderLayout.CENTER)
+            panel.revalidate()
+            panel.repaint()
+            onLoadEvent(HtmlLoadEvent.START)
+            view.setUrl(uri)
+            view.requestFocusInWindow()
+        } catch (failure: Throwable) {
+            // No WebView2 runtime (stripped Windows), no WebKitGTK,
+            // native load failure: the named fallback state with
+            // Open in browser, never a crash and never a silent
+            // download of a runtime.
+            failed = true
+            onLoadEvent(HtmlLoadEvent.LOAD_COMPLETE)
+            onErrorCb(engineStartFailure(failure))
         }
     }
 
-    private fun applyZoomScript() {
-        runCatching {
-            webView?.engine?.executeScript(htmlZoomScript(currentZoom))
+    private fun engineStartFailure(failure: Throwable): Throwable {
+        val os = System.getProperty("os.name").orEmpty().lowercase()
+        val detail = failure.message ?: failure.javaClass.simpleName
+        return if (os.contains("win")) {
+            IllegalStateException(
+                "Microsoft Edge WebView2 could not start ($detail). " +
+                    "It is part of Windows 11; if it was removed, " +
+                    "installing Microsoft Edge brings it back.",
+                failure
+            )
+        } else {
+            failure
         }
+    }
+
+    private fun handleBridge(arg: String) {
+        val message = parseHtmlBridgeMessage(arg) ?: return
+        onEdt {
+            if (disposed) return@onEdt
+            when (message.kind) {
+                HtmlBridgeKind.SWITCH -> onSwitchFileCb(message.value)
+                HtmlBridgeKind.ESCAPE -> onEscapeCb()
+                HtmlBridgeKind.FIND -> onFindRequestCb()
+                HtmlBridgeKind.ZOOM_IN -> applyZoom(currentZoom * 1.1f)
+                HtmlBridgeKind.ZOOM_OUT -> applyZoom(currentZoom / 1.1f)
+                HtmlBridgeKind.ZOOM_RESET -> applyZoom(1f)
+                HtmlBridgeKind.DOM_READY -> {
+                    onLoadEvent(HtmlLoadEvent.DOM_READY)
+                    // A fresh document starts at CSS zoom 1; put the
+                    // viewer's zoom back before it is read.
+                    applyZoomScript()
+                }
+                HtmlBridgeKind.LOAD_COMPLETE ->
+                    onLoadEvent(HtmlLoadEvent.LOAD_COMPLETE)
+                HtmlBridgeKind.FULLSCREEN -> onFullscreenRequestCb()
+            }
+        }
+    }
+
+    /** EDT only. Every stage change re-arms or stops the timeout. */
+    private fun onLoadEvent(event: HtmlLoadEvent) {
+        loadStage = htmlLoadStageAfter(loadStage, event)
+        onLoadStageChangeCb(loadStage)
+        loadTimer?.stop()
+        if (loadStage != HtmlLoadStage.DONE) {
+            val timer = Timer(HTML_LOAD_TIMEOUT_MS) {
+                onLoadEvent(HtmlLoadEvent.TIMEOUT)
+            }
+            timer.isRepeats = false
+            loadTimer = timer
+            timer.start()
+        }
+    }
+
+    private fun applyZoom(next: Float) {
+        val clamped = next.coerceIn(0.5f, 3f)
+        currentZoom = clamped
+        onZoomChangeCb(clamped)
+        scheduleZoomScript()
+    }
+
+    private fun applyZoomScript() {
+        runCatching { component?.eval(htmlZoomScript(currentZoom)) }
     }
 
     private fun scheduleZoomScript() {
         if (!zoomCoalescer.offer(currentZoom)) return
-        runFx {
+        onEdt {
             zoomCoalescer.drain()?.let { target ->
                 currentZoom = target
                 applyZoomScript()
@@ -745,25 +657,41 @@ internal class HtmlEngineHolder {
     }
 
     fun reload() {
-        val uri = fileUri ?: return
-        runFx { webView?.engine?.load(uri) }
-    }
-
-    fun selectedText(onResult: (String?) -> Unit) {
-        runFx {
-            val text = runCatching {
-                webView?.engine?.executeScript("window.getSelection().toString()") as? String
-            }.getOrNull()
-            onResult(text)
+        val view = component ?: return
+        onEdt {
+            onLoadEvent(HtmlLoadEvent.START)
+            // location.reload keeps the page the viewer is actually
+            // on (a relative file link may have moved it).
+            runCatching { view.eval("location.reload()") }
+                .onFailure { fileUri?.let { view.setUrl(it) } }
         }
     }
 
+    /**
+     * Runs [script] (which must `return` its value) in the page and
+     * reports the string result, or null. evalAsync resolves with the
+     * JSON.stringify'd value, hence the unquoting.
+     */
+    internal fun evalText(script: String, onResult: (String?) -> Unit) {
+        val view = component
+        if (view == null) {
+            onResult(null)
+            return
+        }
+        view.evalAsync(script).whenComplete { json, _ ->
+            onEdt { onResult(parseJsonStringOrNull(json)) }
+        }
+    }
+
+    fun selectedText(onResult: (String?) -> Unit) {
+        evalText("return window.getSelection().toString();", onResult)
+    }
+
     fun selectAll() {
-        runFx {
-            runCatching {
-                webView?.engine?.executeScript("document.execCommand('selectAll')")
-            }
-            webView?.requestFocus()
+        val view = component ?: return
+        onEdt {
+            runCatching { view.eval("document.execCommand('selectAll')") }
+            view.requestFocusInWindow()
         }
     }
 
@@ -773,208 +701,173 @@ internal class HtmlEngineHolder {
             onResult(false)
             return
         }
-        runFx {
-            val found = runCatching {
-                webView?.engine?.executeScript(htmlFindScript(query, backwards)) as? Boolean
-            }.getOrNull() ?: false
-            onResult(found)
+        val view = component
+        if (view == null) {
+            onResult(false)
+            return
         }
+        view.evalAsync(htmlFindScript(query, backwards))
+            .whenComplete { json, _ ->
+                onEdt { onResult(json?.trim() == "true") }
+            }
     }
 
     fun dispose() {
         disposed = true
-        // Release the page and the scene: a 16.7 MB bookmarks page
-        // must not stay resident after the viewer closes (the cheap
-        // phone handles this; the PC must too, memory included).
-        runFx {
-            runCatching { webView?.engine?.load(null) }
-            runCatching { fxPanel?.scene = null }
-            webView = null
-            fxPanel = null
-        }
+        onEdt { disposeComponent() }
     }
 
-    /**
-     * Runs [block] on the JavaFX thread, or not at all when the
-     * toolkit never started ([Platform.runLater] itself throws then,
-     * which would crash toolbar clicks in the fallback state).
-     */
-    private fun runFx(onError: ((Throwable) -> Unit)? = null, block: () -> Unit) {
-        if (!toolkitStarted) {
-            onError?.invoke(IllegalStateException("JavaFX toolkit did not start"))
-            return
+    private fun disposeComponent() {
+        loadTimer?.stop()
+        loadTimer = null
+        loadStage = HtmlLoadStage.DONE
+        val view = component ?: return
+        component = null
+        // Release the page whole: a 16.7 MB bookmarks page must not
+        // stay resident after the viewer closes (the cheap phone
+        // handles this; the PC must too, memory included).
+        runCatching { view.parent?.remove(view) }
+        runCatching { view.dispose() }
+    }
+
+    private fun onEdt(block: () -> Unit) {
+        if (SwingUtilities.isEventDispatchThread()) {
+            block()
+        } else {
+            SwingUtilities.invokeLater(block)
         }
-        runCatching {
-            Platform.runLater {
-                runCatching(block).onFailure { failure -> onError?.invoke(failure) }
-            }
-        }.onFailure { failure -> onError?.invoke(failure) }
     }
 
     companion object {
         @Volatile
-        private var toolkitStarted = false
+        private var userDataFolderSet = false
 
         /**
-         * Starts the JavaFX toolkit once; safe to call from any thread.
-         * Throws when the toolkit truly cannot start, so the caller
-         * lands in the named fallback instead of claiming success and
-         * dying later on the FX thread (the old code counted any
-         * startup failure as "already started").
+         * WebView2 keeps cookies/localStorage (the tracker's saved
+         * state) in its user-data folder. Point it at the app's own
+         * data directory so storage lives and dies with the app,
+         * instead of the library default under %LOCALAPPDATA%.
+         * The library reads WEBVIEW2_USER_DATA_FOLDER when the first
+         * view is created, so set it in-process before that; if this
+         * fails the default folder still persists storage.
          */
-        fun ensureToolkit() {
-            if (toolkitStarted) return
+        fun ensureUserDataFolder() {
+            if (userDataFolderSet) return
             synchronized(this) {
-                if (toolkitStarted) return
-                // Embedded-surface rendering (2.1.2 "0.01% FPS"): a
-                // JFXPanel blits a CPU image into Swing every pulse.
-                // With the default hardware pipeline (d3d) each frame
-                // is rendered on the GPU and then read back to CPU
-                // memory for that blit — a full-window readback per
-                // frame, which is the lag. The software pipeline
-                // renders straight into the blit image and is the
-                // fast path for an embedded panel; a standalone
-                // JavaFX window would be the hardware path, and this
-                // viewer is not one. Set before startup, only when
-                // nobody else chose a pipeline.
-                if (System.getProperty("prism.order") == null) {
-                    System.setProperty("prism.order", "sw")
+                if (userDataFolderSet) return
+                userDataFolderSet = true
+                val os = System.getProperty("os.name").orEmpty().lowercase()
+                if (!os.contains("win")) return
+                if (!System.getenv("WEBVIEW2_USER_DATA_FOLDER")
+                        .isNullOrBlank()
+                ) {
+                    return
                 }
-                if (System.getProperty("prism.lcdtext") == null) {
-                    System.setProperty("prism.lcdtext", "false")
-                }
-                val latch = CountDownLatch(1)
-                var startupFailure: Throwable? = null
                 runCatching {
-                    Platform.startup { latch.countDown() }
-                }.onFailure { failure ->
-                    // Only "already initialized" means an earlier
-                    // viewer won the race; anything else (missing
-                    // module, no display) is a real failure.
-                    if (failure is IllegalStateException &&
-                        failure.message?.contains("already", ignoreCase = true) == true
-                    ) {
-                        latch.countDown()
-                    } else {
-                        startupFailure = failure
-                        latch.countDown()
-                    }
-                }
-                val cameUp = latch.await(10, TimeUnit.SECONDS)
-                startupFailure?.let { failure ->
-                    throw IllegalStateException(
-                        failure.message ?: failure.javaClass.simpleName, failure
+                    val dir = File(
+                        DesktopStoragePaths().filesDir.parentFile,
+                        "webview2"
+                    ).apply { mkdirs() }
+                    Kernel32Env.INSTANCE.SetEnvironmentVariableW(
+                        WString("WEBVIEW2_USER_DATA_FOLDER"),
+                        WString(dir.absolutePath)
                     )
                 }
-                if (!cameUp) {
-                    throw IllegalStateException("JavaFX toolkit did not start in time")
-                }
-                runCatching { Platform.setImplicitExit(false) }
-                toolkitStarted = true
             }
         }
     }
 }
 
-/**
- * The find script, with the query escaped as a JS string literal —
- * a query containing a quote or backslash must search for itself,
- * never break (or inject into) the script.
- */
-internal fun htmlFindScript(query: String, backwards: Boolean): String {
-    val escaped = buildString {
-        query.forEach { char ->
-            when (char) {
-                '\\' -> append("\\\\")
-                '\'' -> append("\\'")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                else -> append(char)
-            }
+/** The one kernel32 call the WebView2 user-data folder needs. */
+private interface Kernel32Env : Library {
+    fun SetEnvironmentVariableW(name: WString, value: WString): Boolean
+
+    companion object {
+        val INSTANCE: Kernel32Env by lazy {
+            Native.load("kernel32", Kernel32Env::class.java)
         }
     }
-    return "window.find('$escaped', false, $backwards, true)"
 }
 
 /**
- * Headless probe used by the fixture test: loads [html] in a real
- * WebEngine and returns the text of the element with id "count" after
- * its script ran — proof the engine executes page scripts, which the
- * old text flattening never could. Null when no toolkit can start
- * (headless CI without a display), so tests can skip honestly.
+ * Probe used by the fixture test: loads [html] in the real system
+ * engine, through the same holder the viewer uses, and returns the
+ * text of the element with id "count" after its script ran — proof
+ * the engine executes page scripts, which the old text flattening
+ * never could. Null when no engine can start here (headless, no
+ * WebView2/WebKitGTK), so tests can skip honestly; a missing jar is
+ * a packaging bug and throws, never a skip.
  */
 internal object HtmlEngineProbe {
     fun counterTextAfterScript(html: String): String? {
-        // A missing JavaFX module is a packaging bug, never a reason
-        // to skip: let it throw so the fixture fails red. (In 2.1.0
-        // this probe swallowed the missing javafx-controls module as
-        // "toolkit unavailable" and CI stayed green.) Only a toolkit
-        // that cannot start for environmental reasons (headless, no
-        // display) returns null below.
-        listOf(
-            "javafx.scene.control.Control",
-            "javafx.scene.media.MediaPlayer",
-            "javafx.scene.web.WebView",
-            "javafx.embed.swing.JFXPanel",
-            // The JDK-module closure behind the 2.1.1 failure: these
-            // classes live in JDK modules the jlink image must carry,
-            // not in any JavaFX jar.
-            "jdk.swing.interop.SwingInterOpUtils",
-            "netscape.javascript.JSObject",
-            "org.w3c.dom.html.HTMLDocument",
-            "java.net.http.HttpClient"
-        ).forEach { name ->
-            Class.forName(name, false, HtmlEngineProbe::class.java.classLoader)
-        }
+        Class.forName(
+            "ca.weblite.webview.swing.WebViewComponent",
+            false,
+            HtmlEngineProbe::class.java.classLoader
+        )
+        if (GraphicsEnvironment.isHeadless()) return null
+        val file = File.createTempFile("html-engine-probe", ".html")
+        val holder = HtmlEngineHolder()
+        var frame: JFrame? = null
         return try {
-            HtmlEngineHolder.ensureToolkit()
-            val latch = CountDownLatch(1)
-            var result: String? = null
-            var failure: Throwable? = null
-            Platform.runLater {
-                try {
-                    val view = WebView()
-                    val engine = view.engine
-                    engine.isJavaScriptEnabled = true
-                    engine.loadWorker.stateProperty().addListener { _, _, state ->
-                        if (state == javafx.concurrent.Worker.State.SUCCEEDED) {
-                            result = runCatching {
-                                engine.executeScript(
-                                    "document.getElementById('count').textContent"
-                                ) as? String
-                            }.getOrNull()
-                            latch.countDown()
-                        } else if (state == javafx.concurrent.Worker.State.FAILED) {
-                            failure = engine.loadWorker.exception
-                            latch.countDown()
+            file.writeText(html)
+            val shown = CountDownLatch(1)
+            var startFailure: Throwable? = null
+            SwingUtilities.invokeAndWait {
+                val panel = JPanel(BorderLayout())
+                val window = JFrame("HTML engine probe")
+                frame = window
+                window.contentPane.add(panel, BorderLayout.CENTER)
+                window.setSize(800, 600)
+                window.isVisible = true
+                holder.attach(
+                    panel = panel,
+                    file = file,
+                    zoom = 1f,
+                    onOpenUrl = {},
+                    onLoadStageChange = { stage ->
+                        if (stage == HtmlLoadStage.SHOWN_STILL_LOADING ||
+                            stage == HtmlLoadStage.DONE
+                        ) {
+                            shown.countDown()
                         }
                     }
-                    engine.loadContent(html)
-                } catch (error: Throwable) {
-                    // A linkage failure here (missing jar/module) is a
-                    // packaging bug: surface it below, never let the
-                    // latch time out into a silent skip.
-                    failure = error
-                    latch.countDown()
+                ) { failure ->
+                    startFailure = failure
+                    shown.countDown()
                 }
             }
-            if (!latch.await(20, TimeUnit.SECONDS)) {
-                null
-            } else {
-                failure?.let { error ->
-                    if (error is LinkageError || error is ClassNotFoundException) {
-                        throw error
-                    }
+            if (!shown.await(20, TimeUnit.SECONDS)) return null
+            startFailure?.let { failure ->
+                if (failure is LinkageError ||
+                    failure is ClassNotFoundException
+                ) {
+                    throw failure
                 }
-                result
+                return null
             }
+            val resultLatch = CountDownLatch(1)
+            var result: String? = null
+            holder.evalText(
+                "return document.getElementById('count').textContent;"
+            ) { text ->
+                result = text
+                resultLatch.countDown()
+            }
+            if (!resultLatch.await(20, TimeUnit.SECONDS)) null else result
         } catch (error: LinkageError) {
             throw error
         } catch (error: ClassNotFoundException) {
             throw error
         } catch (error: Exception) {
-            // Environmental only: no display / headless toolkit.
+            // Environmental only: no display / no system engine.
             null
+        } finally {
+            runCatching { holder.dispose() }
+            runCatching {
+                SwingUtilities.invokeLater { frame?.dispose() }
+            }
+            runCatching { file.delete() }
         }
     }
 }

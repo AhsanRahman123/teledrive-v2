@@ -385,7 +385,7 @@ fun main() {
                 LocalDirectLookOpener provides directLookHost::open,
                 LocalDensity provides scaledDensity,
                 // This is a real AWT window: SwingPanel interop (the
-                // HTML viewer's JavaFX surface) can host here. Hosts
+                // HTML viewer's WebView2 surface) can host here. Hosts
                 // that do not declare this get HtmlViewer's named
                 // fallback instead of an interop crash.
                 LocalSwingInteropHost provides true
