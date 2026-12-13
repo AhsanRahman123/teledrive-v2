@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,9 +31,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.mpv.PlaybackOrder
 import com.drdisagree.teledrive.desktop.media.player.mpv.RepeatMode
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 /**
  * Routes media to its engine and owns the queue-level behaviour
@@ -89,9 +86,7 @@ fun DesktopMediaPlayer(
     currentVideoQueueItemId: String? = null,
     onSelectVideoQueueItem: ((String) -> Unit)? = null,
     /** True stream progress for the Preparing readout. */
-    streamProgress: (suspend () -> StreamProgress?)? = null,
-    /** Starvation recovery: re-request the live stream window once. */
-    onStreamRecovery: (() -> Unit)? = null
+    streamProgress: (suspend () -> StreamProgress?)? = null
 ) {
     if (isAudio && com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback.available &&
         fileId.isNotBlank()
@@ -120,81 +115,34 @@ fun DesktopMediaPlayer(
     }
 
     // -- Video (and audio fallback when libmpv is unavailable). --
-    // Engine readiness is cached process-wide: reopening or switching
-    // videos must not flash the Preparing state again while a known
-    // answer is re-checked (Preparing repeating on every switch).
-    var vlcReady by remember { mutableStateOf(cachedVlcReady) }
-    LaunchedEffect(Unit) {
-        if (vlcReady == null) {
-            vlcReady = withContext(Dispatchers.IO) { VlcPlayback.available }
-                .also { cachedVlcReady = it }
-        }
-    }
-    when (vlcReady) {
-        null -> {
-            Box(
-                modifier = modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center
+    // Engine availability is checked synchronously, exactly as the
+    // old app did (restored 2.1.5): no "Starting the video engine"
+    // gate screen — that gate held for ~25 s on his PC in 2.1.4.
+    // The lazy factory is created on first open and cached after.
+    if (!VlcPlayback.available) {
+        Box(
+            modifier = modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 32.dp)
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 32.dp)
-                ) {
-                    CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
-                    Text(
-                        text = if (title.isBlank()) {
-                            "Preparing video…"
-                        } else {
-                            "Preparing $title…"
-                        },
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Starting the video engine…",
-                        color = Color.White.copy(alpha = 0.75f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    onClose?.let { close ->
-                        TextButton(onClick = close) {
-                            Text("Cancel", color = Color.White)
-                        }
+                Text(
+                    text = "The built-in video player could not start on this PC.",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center
+                )
+                onClose?.let { close ->
+                    TextButton(onClick = close) {
+                        Text("Close", color = Color.White)
                     }
                 }
             }
-            return
         }
-        false -> {
-            Box(
-                modifier = modifier.fillMaxSize().background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 32.dp)
-                ) {
-                    Text(
-                        text = "The built-in video player could not start on this PC.",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center
-                    )
-                    onClose?.let { close ->
-                        TextButton(onClick = close) {
-                            Text("Close", color = Color.White)
-                        }
-                    }
-                }
-            }
-            return
-        }
-        true -> Unit
+        return
     }
 
     val playlist = remember(videoPlaylist, mrl) {
@@ -360,11 +308,7 @@ fun DesktopMediaPlayer(
         seekPreviewFile = File(currentMrl).takeIf { it.isFile }
             ?: seekPreviewFile?.takeIf { it.absolutePath == currentMrl },
         onClose = onClose,
-        streamProgress = streamProgress,
-        onStreamRecovery = onStreamRecovery
+        streamProgress = streamProgress
     )
 }
 
-/** Process-wide libVLC readiness; see the Preparing-flash note above. */
-@Volatile
-private var cachedVlcReady: Boolean? = null

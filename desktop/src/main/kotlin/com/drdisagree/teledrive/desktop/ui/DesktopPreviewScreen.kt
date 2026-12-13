@@ -1302,7 +1302,10 @@ private fun PreviewPane(
                     )
                     else -> TelegramMediaByteSource(
                         telegramClientForArchive,
-                        remoteFileId
+                        remoteFileId,
+                        // Range-only archive reader: never prime a
+                        // whole-file download from byte 0.
+                        primeFromStart = false
                     )
                 }
             }
@@ -1524,49 +1527,6 @@ private fun PreviewPane(
     }
     val activeSession by sessionManager.active.collectAsState()
     val heavyReady = kind == null || (session != null && activeSession === session)
-
-    // Neighbour registration (2.1.4): while a video plays, register
-    // the next/previous videos' streams so switching reuses their
-    // sources — but do NOT download/warm them. Neighbour warming
-    // competed for bandwidth while the playing file held its one
-    // Telegram download window and helped freeze playback after
-    // seeks (both 2.1.3 recordings). The playing file gets all the
-    // bandwidth; local neighbours need nothing, and leaving the
-    // preview shuts every stream down.
-    val prefetchTelegramClient = koinInject<TelegramClient>()
-    val prefetchStreamCrypto = koinInject<StreamCrypto>()
-    val prefetchWrappedKeys = koinInject<WrappedKeyRepository>()
-    LaunchedEffect(file.id, isCurrent, previousVideoId, nextVideoId) {
-        if (!isCurrent || entryFile != null) return@LaunchedEffect
-        if (!MimeTypes.isVideo(file.mimeType)) return@LaunchedEffect
-        delay(2_000L)
-        for (neighbourId in listOfNotNull(nextVideoId, previousVideoId)) {
-            val target = folderVideos.firstOrNull { it.id == neighbourId }
-                ?: continue
-            if (target.localPath?.let { java.io.File(it).exists() } == true) continue
-            if (streamServer.isServing(target.id)) continue
-            val resolved = runCatching {
-                viewModel.contentFor(target, PreviewFetchPolicy.DESKTOP_VIEWER)
-                    .first { candidate ->
-                        candidate is PreviewContent.StreamedMedia ||
-                            candidate is PreviewContent.LocalMedia ||
-                            candidate is PreviewContent.Failed ||
-                            candidate is PreviewContent.Unsupported ||
-                            candidate is PreviewContent.RequiresDownload
-                    }
-            }.getOrNull()
-            if (resolved is PreviewContent.StreamedMedia && !resolved.isAudio) {
-                streamServer.prefetch(target.id, target.name, target.mimeType) {
-                    streamByteSource(
-                        prefetchTelegramClient,
-                        prefetchStreamCrypto,
-                        prefetchWrappedKeys,
-                        resolved
-                    )
-                }
-            }
-        }
-    }
 
     // Entry-to-entry switching: the owner archive state knows the
     // sibling list; switching replaces the top frame, so Back still
@@ -2427,8 +2387,8 @@ internal fun InlineStreamPlayer(
     val telegramClient = koinInject<TelegramClient>()
     val streamCrypto = koinInject<StreamCrypto>()
     val wrappedKeyRepository = koinInject<WrappedKeyRepository>()
-    // Keyed serve: a prefetched neighbour (or switching back) reuses
-    // its live stream and chunk cache instead of reopening Telegram.
+    // One active stream, the old way: serving this file replaces
+    // whatever was served before; serving it again reuses it.
     val url = remember(file.id) {
         streamServer.serve(file.id, file.name, file.mimeType) {
             streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
@@ -2469,8 +2429,7 @@ internal fun InlineStreamPlayer(
         videoQueueItems = videoQueueItems,
         currentVideoQueueItemId = currentVideoQueueItemId,
         onSelectVideoQueueItem = onSelectVideoQueueItem,
-        streamProgress = { streamServer.progressFor(file.id) },
-        onStreamRecovery = { streamServer.recover(file.id) }
+        streamProgress = { streamServer.progressFor(file.id) }
     )
 }
 

@@ -80,7 +80,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -165,14 +164,18 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * The restored old-app player (2.1.2, Pranto's order): libVLC through
- * vlcj's callback surface, frames conflated into Compose, controls
- * overlaid in the same Compose tree — the mechanism that worked in
- * the first app, with its named issues fixed (instant volume via the
- * latest-wins dispatcher the old code left unwired, preparing state
- * with cancel instead of a blank freeze, seek that acts while
- * dragging, the seek-interval setting). The 2.1.1 libmpv deck player
- * is retired; libmpv remains the audio engine only.
+ * The old-app player, restored faithfully in 2.1.5 at Pranto's
+ * order: libVLC through vlcj's callback surface, frames conflated
+ * into Compose, controls overlaid in the same Compose tree, media
+ * started with `media().start(mrl)` and no options, transport /
+ * seek / volume all on the session's one FIFO executor, seek
+ * committed once on release. Approved tweaks kept: black overlay,
+ * resume, subtitles, speed, next/prev, custom seek interval,
+ * instant controls (intent toggle, latest-wins volume), brightness,
+ * volume past 100%, honest Preparing numbers. The 2.1.3/2.1.4
+ * layers (bounded stream windows, watchdog restarts, scrub-while-
+ * dragging, coalescing queue, separate audio thread) are removed.
+ * libmpv remains the audio engine only.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -217,13 +220,7 @@ internal fun RestoredVideoPlayer(
      * Preparing/buffering so the state names its reason, fetched
      * bytes and speed instead of spinning alone (2.1.2 verdict).
      */
-    streamProgress: (suspend () -> StreamProgress?)? = null,
-    /**
-     * Starvation recovery (2.1.4): re-request the live stream
-     * window once, in place, when playback stalls after the first
-     * frame. Never moves the window, so it cannot fight readers.
-     */
-    onStreamRecovery: (() -> Unit)? = null
+    streamProgress: (suspend () -> StreamProgress?)? = null
 ) {
     // Subtitle appearance (PC-19, report 20): appearance is LibVLC
     // instance configuration — the only channel that demonstrably reaches
@@ -249,19 +246,16 @@ internal fun RestoredVideoPlayer(
     var finished by remember { mutableStateOf(false) }
     var buffering by remember { mutableStateOf(true) }
     var bufferCachePercent by remember { mutableStateOf<Float?>(null) }
-    // Preparing readout + watchdog + decoder fallback (2.1.3): when
-    // this media started preparing, the last true download progress,
-    // and whether the one software-decode restart has been spent.
+    // Preparing readout: when this media started preparing and the
+    // last true download progress, so the state names its reason
+    // and fetched numbers instead of spinning alone.
     var preparingSinceMs by remember(mrl) { mutableLongStateOf(System.currentTimeMillis()) }
     var preparingElapsedMs by remember(mrl) { mutableLongStateOf(0L) }
     var streamProgressSnapshot by remember(mrl) { mutableStateOf<StreamProgress?>(null) }
     var streamSpeedBps by remember(mrl) { mutableLongStateOf(0L) }
-    var softwareDecode by remember(mrl) { mutableStateOf(false) }
-    var decoderRestartSpent by remember(mrl) { mutableStateOf(false) }
+    // Replay from finished/errored restarts the media through the
+    // same start effect; nothing else bumps this.
     var restartTick by remember(mrl) { mutableIntStateOf(0) }
-    var restartPositionMs by remember(mrl) { mutableLongStateOf(0L) }
-    var firstFrameWidth by remember(mrl) { mutableIntStateOf(0) }
-    var firstFrameHeight by remember(mrl) { mutableIntStateOf(0) }
     var timeMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var muted by remember { mutableStateOf(false) }
@@ -292,10 +286,6 @@ internal fun RestoredVideoPlayer(
     // shows the intent and events reconcile it.
     val playbackIntent = remember(isAudio) { PlaybackIntent() }
     var intendedPlaying by remember { mutableStateOf<Boolean?>(null) }
-    // Latest seek target not yet confirmed by the position readout,
-    // so the readout names where playback is heading instead of
-    // lying frozen at the old position while a seek fetches.
-    var pendingSeekMs by remember { mutableStateOf<Long?>(null) }
     var appliedVolume by remember { mutableIntStateOf(-1) }
     var resumeSavedPosition by remember(mrl) { mutableStateOf<Long?>(null) }
     var resumeTarget by remember(mrl) { mutableStateOf<Long?>(null) }
@@ -336,53 +326,15 @@ internal fun RestoredVideoPlayer(
     val frameUpdates = remember(isAudio) {
         Channel<Pair<Long, VideoFramePixels>>(capacity = Channel.CONFLATED)
     }
-    // Consecutive corrupt/shrunken frames before the decoder fallback
-    // restart is spent; a single odd frame during a seek is not a
-    // verdict on the decoder.
-    val frameStreaks = remember(mrl) { intArrayOf(0, 0) }
     LaunchedEffect(frameUpdates) {
         for ((generation, nextFrame) in frameUpdates) {
             if (generation != eventGate.generation()) continue
-            if (!isAudio && !softwareDecode && !decoderRestartSpent) {
-                val green = isGreenCorruptionFrame(
-                    nextFrame.pixels, nextFrame.width,
-                    nextFrame.height, nextFrame.rowBytes
-                )
-                val shrunken = firstFrameWidth > 0 && isShrunkenFrame(
-                    firstFrameWidth, firstFrameHeight,
-                    nextFrame.width, nextFrame.height
-                )
-                frameStreaks[0] = if (green) frameStreaks[0] + 1 else 0
-                frameStreaks[1] = if (shrunken) frameStreaks[1] + 1 else 0
-                if (green) {
-                    // Never publish the green frame: keep the last
-                    // good picture while the fallback restart runs.
-                    if (frameStreaks[0] >= CORRUPT_FRAME_LIMIT) {
-                        decoderRestartSpent = true
-                        softwareDecode = true
-                        restartPositionMs = timeMs
-                        restartTick++
-                    }
-                    continue
-                }
-                if (frameStreaks[1] >= SHRUNKEN_FRAME_LIMIT) {
-                    decoderRestartSpent = true
-                    softwareDecode = true
-                    restartPositionMs = timeMs
-                    restartTick++
-                    frameStreaks[1] = 0
-                }
-            }
             // Bitmap installation can be expensive for full-resolution frames. Keep that work
             // off the UI dispatcher; only publish a frame if it still belongs to this MRL.
             val image = withContext(Dispatchers.Default) {
                 nextFrame.toImageBitmap()
             } ?: continue
             if (generation == eventGate.generation()) {
-                if (firstFrameWidth == 0) {
-                    firstFrameWidth = nextFrame.width
-                    firstFrameHeight = nextFrame.height
-                }
                 frame = image
                 hasCurrentMediaFrame = true
                 buffering = false
@@ -682,17 +634,15 @@ internal fun RestoredVideoPlayer(
         // instance configuration, already built into the current player's
         // instance (see PlayerSession).
         //
-        // The start itself is non-blocking (media().play, not
-        // media().start): start() waits for the playing report on the
-        // session's one command thread, so on a slow stream every
-        // transport, seek and volume command queued behind it for
-        // seconds — the dead buttons he recorded on small MP4s.
-        // play() returns at once; the event gate, the Preparing
-        // readout and the watchdog own the wait from here.
+        // The start is the old app's, exactly (restored 2.1.5):
+        // media().start(mrl), no media options, blocking on the
+        // session's one command executor until playing or error.
+        // 2.1.3/2.1.4's non-blocking play() with :network-caching,
+        // :http-reconnect and :start-time options stretched Preparing
+        // to ~25 s and delayed volume/seek audibly on his PC.
         val isRestart = restartTick > 0
         playbackIntent.reset()
         intendedPlaying = null
-        pendingSeekMs = null
         val mediaGeneration = eventGate.beginMedia()
         hasCurrentMediaFrame = false
         while (frameUpdates.tryReceive().isSuccess) Unit
@@ -705,42 +655,24 @@ internal fun RestoredVideoPlayer(
         bufferCachePercent = null
         preparingSinceMs = System.currentTimeMillis()
         preparingElapsedMs = 0L
+        timeMs = 0L
+        durationMs = 0L
         if (isRestart) {
-            // Decoder-fallback restart: same media, same position,
-            // resume already settled — only the decoder changes.
-            timeMs = restartPositionMs
+            // Replay from finished: start over, no resume.
             resumeSavedPosition = null
             resumeTarget = null
             resumeSettled = true
-            firstFrameWidth = 0
-            firstFrameHeight = 0
+            resumeSeekRetried = false
+            lastObservedTimeMs = 0L
         } else {
-            durationMs = 0L
             val savedResume = VideoResumeStore.loadPosition(mediaId)
             resumeSavedPosition = if (savedResume > 0L) savedResume else null
-            // Resume rides the start (2.1.4): the saved position is
-            // the media's start time on first open and reopen alike,
-            // instead of a post-start seek racing duration events,
-            // the command queue and the stream window (2.1.3 started
-            // at 0:00 despite a stored position). The target stays
-            // armed for confirmation; until it settles, no early
-            // position may overwrite the stored one.
-            resumeTarget = if (savedResume > 0L) savedResume else null
+            resumeTarget = null
             resumeSettled = savedResume <= 0L
             resumeSeekRetried = false
             lastObservedTimeMs = 0L
-            timeMs = if (savedResume > 0L) savedResume else 0L
         }
         trackTick++
-        val options = videoStartOptions(
-            mrl = mrl,
-            softwareDecode = softwareDecode,
-            startTimeMs = if (isRestart) {
-                restartPositionMs
-            } else {
-                resumeTarget ?: 0L
-            }
-        )
         player.submit {
             // A newer selection can arrive while this command is waiting in the session's
             // serial executor. Never start an obsolete MRL after a newer generation was
@@ -750,6 +682,8 @@ internal fun RestoredVideoPlayer(
             if (eventGate.generation() == mediaGeneration) {
                 val nativePlayer = player.currentPlayerOrNull()
                 if (nativePlayer != null) {
+                    // Stop the outgoing source before attaching another item. MediaApi.start()
+                    // waits until the incoming source reports playing or an error.
                     runCatching { nativePlayer.controls().stop() }
                 }
                 if (eventGate.generation() == mediaGeneration && nativePlayer != null) {
@@ -758,21 +692,23 @@ internal fun RestoredVideoPlayer(
                     // this source's render callbacks into the generation-tagged frame channel.
                     eventGate.setAcceptsFrames(true)
                     val started = runCatching {
-                        nativePlayer.media().play(mrl, *options.toTypedArray())
+                        nativePlayer.media().start(mrl)
                     }.getOrDefault(false)
                     val stillCurrent = eventGate.generation() == mediaGeneration
                     if (!started || !stillCurrent) {
                         if (!stillCurrent) {
-                            // The generation moved on. Clean up ONLY when
-                            // this task's player still owns the gate: if an
-                            // appearance swap flipped the facade to a
-                            // candidate meanwhile, the gate belongs to the
-                            // candidate now and a stale task must never
-                            // close it — that was the PC-11 trap.
+                            // The generation moved on while start() was waiting. Clean up
+                            // ONLY when this task's player still owns the gate: if an
+                            // appearance swap flipped the facade to a candidate meanwhile,
+                            // the gate (and its open state) belongs to the candidate now and
+                            // a stale task must never close it — that was the PC-11 trap.
+                            // A newer MRL start on this same player manages the gate itself.
                             if (eventGate.isCurrent(nativePlayer)) {
                                 eventGate.closeEvents()
                                 eventGate.setAcceptsFrames(false)
                                 eventGate.clearExpected(mediaGeneration)
+                                // Stop this stale source before the next queued command
+                                // attaches its media.
                                 runCatching { nativePlayer.controls().stop() }
                             }
                         } else {
@@ -788,29 +724,19 @@ internal fun RestoredVideoPlayer(
                             }
                         }
                     }
-                    // No initial volume submit here (2.1.4): a native
-                    // setVolume queued before an audio output exists
-                    // could block the single audio thread and delay
-                    // every later volume change behind it. The
-                    // playing-event reapply (latest-wins dispatcher)
-                    // restores volume as soon as audio exists.
                 }
             }
         }
     }
 
-    // Preparing readout + watchdog: while no frame has arrived, poll
-    // the stream's true progress (fetched bytes, speed) for the
-    // named Preparing state, and spend the one software-decode
-    // restart if the start is genuinely stuck — the small MP4 that
-    // would not start until poked. Commands stay live throughout
-    // because nothing here blocks the command thread.
+    // Preparing readout: while buffering, poll the stream's true
+    // progress (fetched bytes, speed) so the named Preparing state
+    // tells the truth instead of spinning alone. No watchdog, no
+    // restart — the old player simply starts.
     LaunchedEffect(mrl, buffering, restartTick) {
         if (!buffering || isAudio) return@LaunchedEffect
         var lastBytes = -1L
         var lastAt = 0L
-        // Poll while Preparing AND while starved after the first
-        // frame: both states show honest fetched numbers/speed.
         while (isActive && buffering) {
             val now = System.currentTimeMillis()
             preparingElapsedMs = now - preparingSinceMs
@@ -825,63 +751,7 @@ internal fun RestoredVideoPlayer(
                 lastAt = now
                 streamProgressSnapshot = progress
             }
-            if (!hasCurrentMediaFrame && preparingWatchdogAction(
-                    elapsedMs = preparingElapsedMs,
-                    hasFrame = hasCurrentMediaFrame,
-                    playing = playing,
-                    finished = finished,
-                    alreadyRestarted = decoderRestartSpent
-                ) == PreparingWatchdogAction.RESTART_SOFTWARE_DECODE
-            ) {
-                decoderRestartSpent = true
-                softwareDecode = true
-                restartPositionMs = timeMs
-                restartTick++
-                break
-            }
             delay(500L)
-        }
-    }
-
-    // Post-first-frame buffering truth (2.1.4): when playback is
-    // wanted but the position stops advancing (starved seek,
-    // pause-resume into a dead window), raise the buffering state
-    // with fetched numbers and spend one in-place window recovery
-    // per episode. 2.1.3 showed a frozen frame with a Pause icon,
-    // no numbers and no recovery, indefinitely.
-    val starvationDetector = remember(mrl) { StarvationDetector() }
-    LaunchedEffect(mrl, restartTick) {
-        if (isAudio) return@LaunchedEffect
-        var lastSeenTimeMs = -1L
-        while (isActive) {
-            delay(500L)
-            if (!hasCurrentMediaFrame || finished) continue
-            val wantsPlay = intendedPlaying ?: playing
-            val advanced = lastSeenTimeMs >= 0L && timeMs != lastSeenTimeMs
-            lastSeenTimeMs = timeMs
-            val starved = starvationDetector.sample(
-                nowMs = System.currentTimeMillis(),
-                timeMs = timeMs,
-                wantsPlay = wantsPlay,
-                finished = finished,
-                durationMs = durationMs
-            )
-            if (starved) {
-                if (!buffering) {
-                    preparingSinceMs = System.currentTimeMillis()
-                    preparingElapsedMs = 0L
-                    buffering = true
-                }
-                if (starvationDetector.consumeRecovery()) {
-                    onStreamRecovery?.invoke()
-                }
-            } else if (buffering && (advanced || !wantsPlay)) {
-                // Position is advancing again (or pause was asked):
-                // the buffering state has told its truth and ends.
-                // A seek that just raised buffering is not cleared
-                // until its position actually moves.
-                buffering = false
-            }
         }
     }
 
@@ -909,31 +779,28 @@ internal fun RestoredVideoPlayer(
         }
     }
 
+    // Resume the old way: once duration is known, one setTime to
+    // the saved position. Until restoration settles, no early
+    // position may overwrite the stored one.
     LaunchedEffect(player, durationMs) {
         if (durationMs <= 0L) return@LaunchedEffect
         val saved = resumeSavedPosition ?: return@LaunchedEffect
         resumeSavedPosition = null
-        // Resume already rode the start as :start-time. This effect
-        // is only the backstop for a saved position that turns out
-        // to be at/past the end once duration is known.
-        if (videoResumeTarget(saved, durationMs) == null &&
-            saved >= durationMs - 1_500L
-        ) {
-            resumeTarget = null
+        val target = videoResumeTarget(saved, durationMs)
+        if (target == null) {
             resumeSettled = true
-            player.submitSeek(0L)
+        } else {
+            resumeTarget = target
+            player.submit { runCatching { player.controls().setTime(target) } }
         }
     }
 
     LaunchedEffect(timeMs) {
         val target = resumeTarget
         if (target != null) {
-            // No abandonment on position jumps (2.1.4): delayed or
-            // conflated time events legitimately jump >2 s, and
-            // 2.1.3 read that as a manual seek, abandoned the
-            // resume and overwrote the stored position with the
-            // early one. A real manual seek clears the target at
-            // the seek site instead.
+            // A manual seek clears the target at the seek site; here
+            // only confirm, or retry once if playback is running well
+            // below the target (the resume seek did not land).
             when (
                 resumeDecision(
                     timeMs = timeMs,
@@ -951,19 +818,13 @@ internal fun RestoredVideoPlayer(
 
                 ResumeDecision.RETRY -> {
                     resumeSeekRetried = true
-                    player.submitSeek(target)
+                    player.submit { runCatching { player.controls().setTime(target) } }
                 }
 
                 ResumeDecision.WAIT -> Unit
             }
         }
         lastObservedTimeMs = timeMs
-        val pending = pendingSeekMs
-        if (pending != null &&
-            kotlin.math.abs(timeMs - pending) < 1_500L
-        ) {
-            pendingSeekMs = null
-        }
         if (shouldSaveResumePosition(resumeSettled, timeMs)) {
             VideoResumeStore.savePosition(mediaId, timeMs, durationMs)
         }
@@ -1042,16 +903,13 @@ internal fun RestoredVideoPlayer(
                 finished = false
                 playbackIntent.set(true)
                 intendedPlaying = true
-                restartPositionMs = 0L
                 restartTick++
             }
             else -> {
-                // Toggle the intent, not the last engine event
-                // (2.1.4): pressing again before the event returns
-                // must toggle again, never re-send the same command
-                // and swallow the press. Play/pause also never wait
-                // behind stale seeks — the command queue coalesces
-                // seeks to at most one pending entry.
+                // Toggle the intent, not the last engine event:
+                // pressing again before the event returns must
+                // toggle again, never re-send the same command and
+                // swallow the press (truthful play/pause, kept).
                 val next = playbackIntent.toggle(playing)
                 intendedPlaying = next
                 if (next) {
@@ -1064,10 +922,11 @@ internal fun RestoredVideoPlayer(
     }
     val audioDispatcher = remember(player) {
         LatestAudioStateDispatcher(
-            // The audio thread, never the command queue: volume must
-            // land instantly even while a start/seek occupies the
-            // commands (2.1.2: brightness instant, volume seconds late).
-            enqueue = { task -> player.submitAudio { task() } },
+            // The session's one FIFO executor, as in the old app:
+            // volume serializes with transport and seek, and the
+            // latest-wins dispatcher means a drag applies only its
+            // newest value instead of queueing every tick.
+            enqueue = { task -> player.submit { task() } },
             apply = { requestedVolume, requestedMuted ->
                 runCatching {
                     player.audio().setVolume(requestedVolume)
@@ -1075,7 +934,7 @@ internal fun RestoredVideoPlayer(
                 }
             },
             onApplied = { applied, _, _ ->
-                // Measured submit→applied, on the audio thread;
+                // Measured submit→applied, on the command thread;
                 // publish for the readout/reconciliation.
                 playerScope.launch { appliedVolume = applied }
             }
@@ -1205,19 +1064,6 @@ internal fun RestoredVideoPlayer(
                 player.snapshots().save()
             }
         }
-    }
-    val seekUpdates = remember(player) { Channel<Long>(Channel.CONFLATED) }
-    LaunchedEffect(seekUpdates) {
-        for (target in seekUpdates) {
-            // Drag scrub: throttled, latest-only engine seek. The
-            // queue coalesces further, so a slow native setTime can
-            // never build a backlog of stale targets (2.1.4).
-            player.submitSeek(target)
-            delay(SEEK_DRAG_THROTTLE_MS)
-        }
-    }
-    DisposableEffect(seekUpdates) {
-        onDispose { seekUpdates.cancel() }
     }
     fun setPlaybackRate(value: Float) {
         val requestedRate = normalizePlaybackRate(value)
@@ -1952,7 +1798,6 @@ internal fun RestoredVideoPlayer(
                 // buffering shows as buffering, not fake playing.
                 playing = intendedPlaying ?: playing,
                 buffering = buffering && hasCurrentMediaFrame,
-                pendingSeekMs = pendingSeekMs,
                 appliedVolume = appliedVolume,
                 finished = finished,
                 timeMs = timeMs,
@@ -1998,30 +1843,15 @@ internal fun RestoredVideoPlayer(
                 onInteraction = { interactionTick++ },
                 onPlayPause = togglePlayback,
                 onSeekTo = { millis ->
-                    // A manual seek ends resume restoration truthfully
-                    // (instead of the old >2 s jump guess) and commits
-                    // at once through the coalescing queue.
+                    // The old seek, exactly: one setTime on the
+                    // session executor when the slider is released
+                    // or clicked. A manual seek ends resume
+                    // restoration truthfully.
                     if (resumeTarget != null) {
                         resumeTarget = null
                         resumeSettled = true
                     }
-                    pendingSeekMs = millis
-                    if ((intendedPlaying ?: playing) &&
-                        kotlin.math.abs(millis - timeMs) > 2_000L
-                    ) {
-                        preparingSinceMs = System.currentTimeMillis()
-                        preparingElapsedMs = 0L
-                        buffering = true
-                    }
-                    player.submitSeek(millis)
-                },
-                onSeekScrub = { millis ->
-                    if (resumeTarget != null) {
-                        resumeTarget = null
-                        resumeSettled = true
-                    }
-                    pendingSeekMs = millis
-                    seekUpdates.trySend(millis)
+                    player.submit { runCatching { player.controls().setTime(millis) } }
                 },
                 seekIntervalSeconds = seekIntervalSeconds,
                 onSeekIntervalChange = onSeekIntervalChange,
@@ -2097,7 +1927,6 @@ private fun PlayerControlsBar(
     isAudio: Boolean,
     playing: Boolean,
     buffering: Boolean = false,
-    pendingSeekMs: Long? = null,
     appliedVolume: Int = -1,
     finished: Boolean,
     timeMs: Long,
@@ -2123,7 +1952,6 @@ private fun PlayerControlsBar(
     onInteraction: () -> Unit,
     onPlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onSeekScrub: (Long) -> Unit,
     seekIntervalSeconds: Int,
     onSeekIntervalChange: (Int) -> Unit,
     seekPreviewFile: File?,
@@ -2302,7 +2130,7 @@ private fun PlayerControlsBar(
             )
             .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
-        val displayedTimeMs = (scrubTarget?.toLong() ?: pendingSeekMs ?: timeMs)
+        val displayedTimeMs = (scrubTarget?.toLong() ?: timeMs)
             .coerceAtLeast(0L)
             .let { position -> if (durationMs > 0L) position.coerceAtMost(durationMs) else position }
         Row(
@@ -2391,24 +2219,15 @@ private fun PlayerControlsBar(
                 }
             }
         }
-        var seekPointerPressed by remember { mutableStateOf(false) }
-        var seekFocused by remember { mutableStateOf(false) }
         Slider(
-            value = scrubTarget ?: pendingSeekMs?.toFloat()
-                ?: if (durationMs > 0) timeMs.toFloat() else 0f,
+            value = scrubTarget ?: if (durationMs > 0) timeMs.toFloat() else 0f,
             onValueChange = { value ->
-                // Hover isolation (2.1.4): only an actual press/drag
-                // or keyboard focus may scrub the engine. Hover
-                // shows the chip only, never seeks.
-                if (!seekScrubAllowed(seekPointerPressed, seekFocused)) {
-                    return@Slider
-                }
+                // Old behaviour: dragging only moves the thumb and
+                // readout; the engine seek commits once, on release
+                // or click (onValueChangeFinished below). Hover
+                // never touches the value — it shows the chip only.
                 onInteraction()
                 scrubTarget = value
-                // Throttled latest-only while dragging (coalesced
-                // in the parent and the command queue), commit on
-                // release at once.
-                onSeekScrub(value.toLong())
             },
             onValueChangeFinished = {
                 scrubTarget?.let { target -> onSeekTo(target.toLong()) }
@@ -2426,7 +2245,6 @@ private fun PlayerControlsBar(
                 )
             },
             modifier = Modifier.fillMaxWidth()
-                .onFocusChanged { seekFocused = it.isFocused }
                 .pointerInput(durationMs, seekPreviewFile) {
                     if (durationMs <= 0L) return@pointerInput
                     awaitPointerEventScope {
@@ -2435,9 +2253,6 @@ private fun PlayerControlsBar(
                             val change = event.changes.firstOrNull() ?: continue
                             when (event.type) {
                                 PointerEventType.Move, PointerEventType.Press -> {
-                                    if (event.type == PointerEventType.Press) {
-                                        seekPointerPressed = true
-                                    }
                                     if (size.width > 0) {
                                         val fraction = (change.position.x / size.width)
                                             .coerceIn(0f, 1f)
@@ -2465,7 +2280,6 @@ private fun PlayerControlsBar(
                                     }
                                 }
                                 PointerEventType.Exit, PointerEventType.Release -> {
-                                    seekPointerPressed = false
                                     hoverFraction = null
                                     hoverPreview = null
                                     seekWorker?.cancel()
@@ -3317,14 +3131,6 @@ private val PLAYBACK_RATE_PRESETS = listOf(
 
 private const val PLAYER_NATIVE_CALL_TIMEOUT_MS = 2_500L
 
-/** Consecutive green frames before the software-decode restart. */
-private const val CORRUPT_FRAME_LIMIT = 3
-
-/** Consecutive shrunken frames before the software-decode restart. */
-private const val SHRUNKEN_FRAME_LIMIT = 5
-private const val MOVE_THRESHOLD_PX = 4f
-private const val SHORT_KEY_SEEK_STEP_MS = 5_000L
-private const val SEEK_DRAG_THROTTLE_MS = 250L
 private const val SEEK_FEEDBACK_DURATION_MS = 1_500L
 private const val VOLUME_STEP = 5
 private const val MAX_VOLUME = 200

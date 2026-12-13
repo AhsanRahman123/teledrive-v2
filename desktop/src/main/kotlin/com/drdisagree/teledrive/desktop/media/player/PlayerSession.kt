@@ -64,26 +64,17 @@ internal class PlayerSession(
         val repeatOne: Boolean
     )
 
-    // Facade commands serialize here, and commands never run
-    // concurrently against the native player. 2.1.4: the queue
-    // coalesces seeks in place (latest seek wins) instead of the
-    // unbounded FIFO that executed every stale scrub seek in order
-    // and made commit/play/pause wait ~20 s behind them.
-    private val commands = CoalescingCommandQueue("PlayerSession-commands")
+    // Facade commands serialize here, exactly as they serialized on
+    // the single player's vlcj executor in the old app (restored
+    // 2.1.5): a command that blocks (a media start waiting for the
+    // playing report) blocks later commands the same way it always
+    // did, and commands never run concurrently against the native
+    // player. Transport, seek and volume all share this one FIFO.
+    private val commands = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PlayerSession-commands").apply { isDaemon = true }
+    }
     private val swapExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PlayerSession-swap").apply { isDaemon = true }
-    }
-
-    // Volume/mute run on their own thread, never behind the command
-    // queue: a media start or seek can occupy that queue for seconds
-    // on a slow stream, and volume queued behind it was the "few
-    // seconds of delay" he recorded in 2.1.2 — brightness, which has
-    // its own channel, was instant. libVLC's audio calls are safe
-    // from this dedicated thread; they still never run on the UI
-    // thread, where a Windows audio-device hot-plug can hold native
-    // locks.
-    private val audioCommands = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "PlayerSession-audio").apply { isDaemon = true }
     }
     private val machine = AppearanceSwapMachine()
 
@@ -137,28 +128,13 @@ internal class PlayerSession(
     /** Serializes [task] with this session's other commands. */
     fun submit(task: Runnable) {
         if (released) return
-        // A command that fails must not kill the queue thread; the
-        // call sites treat native failures as best-effort.
-        commands.submit { task.run() }
-    }
-
-    /**
-     * A seek to [targetMs] (scrub tick or commit). Coalesced:
-     * only the latest pending target ever executes, so a commit
-     * and a following play/pause never wait behind stale scrubs.
-     */
-    fun submitSeek(targetMs: Long) {
-        if (released) return
-        commands.submitSeek(targetMs) { target ->
-            runCatching { controls().setTime(target) }
-        }
-    }
-
-    /** Serializes [task] with audio commands only — instant volume. */
-    fun submitAudio(task: Runnable) {
-        if (released) return
         runCatching {
-            audioCommands.execute { runCatching { task.run() } }
+            commands.execute {
+                // A command that fails must not kill the executor
+                // thread; the call sites treat native failures as
+                // best-effort.
+                runCatching { task.run() }
+            }
         }
     }
 
@@ -394,11 +370,10 @@ internal class PlayerSession(
             retirePlayer(player, dedicated)
         }
         runCatching { swapExecutor.shutdownNow() }
-        runCatching { audioCommands.shutdownNow() }
         // shutdownNow, not shutdown: a command blocked in a media
         // start must not keep the session (and its stream) alive
         // after the viewer has left.
-        commands.shutdownNow()
+        runCatching { commands.shutdownNow() }
     }
 
     private fun createPlayer(

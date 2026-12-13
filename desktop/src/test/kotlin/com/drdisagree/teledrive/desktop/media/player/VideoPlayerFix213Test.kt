@@ -1,17 +1,9 @@
 package com.drdisagree.teledrive.desktop.media.player
 
-import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.StreamProgress
-import com.drdisagree.teledrive.desktop.media.ActiveStream
-import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.parseStreamRange
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.prefs.Preferences
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,12 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 2.1.3 video slice: the 2.1.2 field-test verdicts — long Preparing
- * with collapsing network, Preparing on every switch, dead
- * next/previous and transport, green corruption on small MP4s,
- * non-instant volume, slider hover creep with no readout, low
- * resolution after glitch recovery, black overlay as an option,
- * custom seek interval, and data flowing after exit.
+ * Kept decisions from the 2.1.3 video slice that survive the 2.1.5
+ * old-player restore: honest Preparing numbers, transport
+ * next/previous walking folder videos, frame-corruption detection
+ * helpers, slider hover isolation, custom seek interval, black
+ * overlay option, and honest HTTP range parsing.
  */
 class VideoPlayerFix213Test {
 
@@ -66,43 +57,6 @@ class VideoPlayerFix213Test {
         assertEquals(1_000L, streamSpeedBytesPerSecond(0L, 0L, 2_000L, 2_000L))
         assertEquals(0L, streamSpeedBytesPerSecond(5_000L, 0L, 2_000L, 2_000L))
         assertEquals(0L, streamSpeedBytesPerSecond(0L, 2_000L, 2_000L, 2_000L))
-    }
-
-    // -- Stuck start restarts once with software decode. --
-
-    @Test
-    fun `watchdog restarts a stuck start once and only once`() {
-        assertEquals(
-            PreparingWatchdogAction.RESTART_SOFTWARE_DECODE,
-            preparingWatchdogAction(9_000L, hasFrame = false, playing = false, finished = false, alreadyRestarted = false)
-        )
-        assertEquals(
-            PreparingWatchdogAction.NONE,
-            preparingWatchdogAction(9_000L, hasFrame = false, playing = false, finished = false, alreadyRestarted = true)
-        )
-        assertEquals(
-            PreparingWatchdogAction.NONE,
-            preparingWatchdogAction(9_000L, hasFrame = true, playing = false, finished = false, alreadyRestarted = false)
-        )
-        assertEquals(
-            PreparingWatchdogAction.NONE,
-            preparingWatchdogAction(2_000L, hasFrame = false, playing = false, finished = false, alreadyRestarted = false)
-        )
-    }
-
-    @Test
-    fun `start options cache streamed media and fall back to software decode`() {
-        val streamed = videoStartOptions("http://127.0.0.1:9/stream/x/a.mp4", false, 0L)
-        assertTrue(streamed.contains(":network-caching=3000"))
-        assertTrue(streamed.contains(":http-reconnect=true"))
-        assertFalse(streamed.contains(":avcodec-hw=none"))
-
-        val fallback = videoStartOptions("http://127.0.0.1:9/stream/x/a.mp4", true, 61_500L)
-        assertTrue(fallback.contains(":avcodec-hw=none"))
-        assertTrue(fallback.contains(":start-time=61.5"))
-
-        val local = videoStartOptions("C:/videos/a.mkv", false, 0L)
-        assertTrue(local.contains(":file-caching=1000"))
     }
 
     // -- Transport next/previous walk folder videos, streamed included. --
@@ -206,145 +160,4 @@ class VideoPlayerFix213Test {
         assertNull(parseStreamRange(null, 1_000L))
     }
 
-    // -- Keyed streams: reuse, prefetch, per-file and full shutdown. --
-
-    @Test
-    fun `serving a prefetched neighbour reuses its stream`() {
-        val server = MediaStreamServer()
-        try {
-            val factories = AtomicInteger(0)
-            val source = { countingSource(2L * 1024 * 1024, AtomicInteger(0)) }
-            server.prefetch("next", "next.mp4", "video/mp4") {
-                factories.incrementAndGet()
-                source()
-            }
-            val url = server.serve("next", "next.mp4", "video/mp4") {
-                factories.incrementAndGet()
-                source()
-            }
-            assertEquals("factory must run once for a reused stream", 1, factories.get())
-            assertTrue(server.isServing("next"))
-            assertTrue(url.contains("/stream/"))
-        } finally {
-            server.stop()
-        }
-    }
-
-    @Test
-    fun `shutdown of one file keeps neighbours and full shutdown ends all`() {
-        val server = MediaStreamServer()
-        val closedA = AtomicBoolean(false)
-        val closedB = AtomicBoolean(false)
-        try {
-            server.serve("a", "a.mp4", "video/mp4") { closingSource(closedA) }
-            server.serve("b", "b.mp4", "video/mp4") { closingSource(closedB) }
-            server.shutdownStream("a")
-            assertTrue(closedA.get())
-            assertFalse("neighbour stays warm on switch", closedB.get())
-            assertTrue(server.isServing("b"))
-            server.shutdownActive()
-            assertTrue("exit ends every stream", closedB.get())
-            assertFalse(server.isServing("b"))
-        } finally {
-            server.stop()
-        }
-    }
-
-    @Test
-    fun `stream registry evicts beyond current plus neighbours`() {
-        val server = MediaStreamServer()
-        try {
-            for (id in listOf("1", "2", "3", "4")) {
-                server.serve(id, "$id.mp4", "video/mp4") {
-                    countingSource(1024L, AtomicInteger(0))
-                }
-            }
-            assertFalse(server.isServing("1"))
-            assertTrue(server.isServing("4"))
-        } finally {
-            server.stop()
-        }
-    }
-
-    @Test
-    fun `http range beyond end answers 416 not the whole file`() {
-        val server = MediaStreamServer()
-        try {
-            val url = server.serve("v", "v.mp4", "video/mp4") {
-                countingSource(100_000L, AtomicInteger(0))
-            }
-            val connection = URL(url).openConnection() as HttpURLConnection
-            connection.setRequestProperty("Range", "bytes=200000-")
-            assertEquals(416, connection.responseCode)
-            connection.disconnect()
-
-            val ok = URL(url).openConnection() as HttpURLConnection
-            ok.setRequestProperty("Range", "bytes=0-99")
-            assertEquals(206, ok.responseCode)
-            assertEquals(100, ok.inputStream.readBytes().size)
-            ok.disconnect()
-        } finally {
-            server.stop()
-        }
-    }
-
-    // -- Chunk cache: revisits are free, read-ahead keeps flowing. --
-
-    @Test
-    fun `chunk cache serves revisits without re-reading the source`() = runBlocking {
-        val reads = AtomicInteger(0)
-        val positions = java.util.Collections.synchronizedList(mutableListOf<Long>())
-        val source = object : MediaByteSource {
-            override suspend fun size(): Long = 4L * 1024 * 1024
-            override suspend fun read(position: Long, count: Int): ByteArray {
-                reads.incrementAndGet()
-                positions += position
-                val toRead = minOf(count.toLong(), size() - position).toInt()
-                if (toRead <= 0) return ByteArray(0)
-                return ByteArray(toRead) { ((position + it) % 251).toByte() }
-            }
-            override fun close() = Unit
-        }
-        val stream = ActiveStream("v", source, "video/mp4")
-        try {
-            val first = stream.read(0L, 100_000)
-            assertEquals(100_000, first.size)
-            val afterFirst = reads.get()
-            val again = stream.read(0L, 100_000)
-            assertTrue(first.contentEquals(again))
-            assertEquals(
-                "cached chunk must not re-read its own range",
-                1, positions.count { it == 0L }
-            )
-            // Read-ahead: the next chunk is fetched without being asked.
-            val deadline = System.currentTimeMillis() + 3_000L
-            while (reads.get() <= afterFirst && System.currentTimeMillis() < deadline) {
-                Thread.sleep(25L)
-            }
-            assertTrue("read-ahead should fetch the next chunk", reads.get() > afterFirst)
-        } finally {
-            stream.shutdown()
-        }
-    }
-
-    private fun countingSource(size: Long, reads: AtomicInteger) =
-        object : MediaByteSource {
-            override suspend fun size(): Long = size
-            override suspend fun read(position: Long, count: Int): ByteArray {
-                reads.incrementAndGet()
-                val toRead = minOf(count.toLong(), size - position).toInt()
-                if (toRead <= 0) return ByteArray(0)
-                return ByteArray(toRead) { ((position + it) % 251).toByte() }
-            }
-            override fun close() = Unit
-        }
-
-    private fun closingSource(closed: AtomicBoolean) = object : MediaByteSource {
-        override suspend fun size(): Long = 1024L
-        override suspend fun read(position: Long, count: Int): ByteArray =
-            ByteArray(minOf(count, 1024))
-        override fun close() {
-            closed.set(true)
-        }
-    }
 }

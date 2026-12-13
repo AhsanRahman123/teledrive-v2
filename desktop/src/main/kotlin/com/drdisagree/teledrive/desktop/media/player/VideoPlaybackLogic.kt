@@ -4,36 +4,12 @@ import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.presentation.common.Formatters
 
 /**
- * Pure decisions behind the 2.1.3 video fixes, kept out of the
- * composable so each one is testable: how a media start is optioned,
- * what the Preparing state says, when the watchdog restarts a stuck
- * start, and which files transport next/previous walk to.
+ * Pure decisions kept beside the restored old player: what the
+ * Preparing state says, how download speed is derived honestly,
+ * and which files transport next/previous walk to. The media start
+ * itself takes no options — `media().start(mrl)`, as the old app
+ * did (2.1.5 restore).
  */
-
-/**
- * libVLC options for one media start.
- *
- * Streamed media gets a real network cache and reconnect: with the
- * defaults a slow first window starved the demuxer, which is part of
- * why small MP4s glitched and would not start until poked. Software
- * decoding is the fallback restart after green/shrunken frames —
- * never the default, because his Vega 11 hardware-decodes VP9/HEVC
- * and 4K needs it.
- */
-internal fun videoStartOptions(
-    mrl: String,
-    softwareDecode: Boolean,
-    startTimeMs: Long
-): List<String> = buildList {
-    if (mrl.startsWith("http://") || mrl.startsWith("https://")) {
-        add(":network-caching=3000")
-        add(":http-reconnect=true")
-    } else {
-        add(":file-caching=1000")
-    }
-    if (softwareDecode) add(":avcodec-hw=none")
-    if (startTimeMs > 1_000L) add(":start-time=${startTimeMs / 1000.0}")
-}
 
 /** What the Preparing/buffering state tells him — never spinner-only. */
 internal fun preparingStatusText(
@@ -47,11 +23,11 @@ internal fun preparingStatusText(
         progress != null && progress.completed ->
             parts += "Downloaded — starting playback"
         progress != null && progress.totalBytes > 0L -> {
-            // Honest percent (2.1.4): downloadedBytes is the prefix
-            // of the current download window. After a far seek or a
-            // resume that window starts deep into the file, so a
-            // bare percent-of-file would lie. Name the window point
-            // instead; percent only when the window starts at 0.
+            // Honest percent: downloadedBytes is the prefix of the
+            // current download. After a far seek that download
+            // starts deep into the file, so a bare percent-of-file
+            // would lie. Name the point instead; percent only when
+            // the download starts at 0.
             parts += if (progress.windowOffset > 0L) {
                 "Buffering — fetched " +
                     "${Formatters.bytes(progress.downloadedBytes)} " +
@@ -99,33 +75,6 @@ internal fun streamSpeedBytesPerSecond(
     if (elapsed <= 0L || moved <= 0L) return 0L
     return moved * 1_000L / elapsed
 }
-
-internal enum class PreparingWatchdogAction { NONE, RESTART_SOFTWARE_DECODE }
-
-/**
- * A start that has produced no frame and is not playing after
- * [PREPARING_RESTART_AFTER_MS] is restarted once with software
- * decoding at the same position — the "won't start until poked"
- * small-MP4 verdict. One restart only: a second failure stays in
- * the named Preparing state with its reason and Cancel, and the
- * transport stays live because commands never queue behind a start.
- */
-internal fun preparingWatchdogAction(
-    elapsedMs: Long,
-    hasFrame: Boolean,
-    playing: Boolean,
-    finished: Boolean,
-    alreadyRestarted: Boolean
-): PreparingWatchdogAction =
-    if (!hasFrame && !playing && !finished && !alreadyRestarted &&
-        elapsedMs >= PREPARING_RESTART_AFTER_MS
-    ) {
-        PreparingWatchdogAction.RESTART_SOFTWARE_DECODE
-    } else {
-        PreparingWatchdogAction.NONE
-    }
-
-internal const val PREPARING_RESTART_AFTER_MS: Long = 8_000L
 
 /**
  * Transport next/previous walk the folder's videos in order —
