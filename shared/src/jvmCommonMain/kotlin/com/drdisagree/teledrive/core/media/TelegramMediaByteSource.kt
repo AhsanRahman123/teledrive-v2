@@ -4,6 +4,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
@@ -171,6 +172,9 @@ class TelegramMediaByteSource(
                 telegramClient.fileUpdates(fileId)
                     .firstOrNull { covers(it, position, toRead) }
             }
+            // If the update flow ever completes instantly, this
+            // keeps the wait a wait instead of a busy spin.
+            delay(25L)
         }
         return ByteArray(0)
     }

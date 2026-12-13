@@ -8,7 +8,7 @@ import java.util.Collections
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -220,7 +220,10 @@ class StreamWindowFix214Test {
             cancelled = true
         }
 
-        override fun fileUpdates(fileId: Int): Flow<TelegramFileInfo> = emptyFlow()
+        // Never emits: readers wake on their recheck interval,
+        // like a quiet TDLib file with no updates yet.
+        override fun fileUpdates(fileId: Int): Flow<TelegramFileInfo> =
+            MutableSharedFlow()
 
         private fun info(): TelegramFileInfo {
             val prefix = prefix()

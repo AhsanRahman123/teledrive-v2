@@ -6,6 +6,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
 import java.io.IOException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.runBlocking
@@ -222,6 +223,9 @@ class PartedMediaByteSource(
                 telegramClient.fileUpdates(fileId)
                     .firstOrNull { covers(it, position, count) }
             }
+            // If the update flow ever completes instantly, this
+            // keeps the wait a wait instead of a busy spin.
+            delay(25L)
         }
         return ByteArray(0)
     }
