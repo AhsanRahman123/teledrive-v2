@@ -559,11 +559,16 @@ internal class HtmlEngineHolder {
                     return false
                 }
             })
+            onLoadEvent(HtmlLoadEvent.START)
+            // URL before the surface joins the window: the native
+            // peer attaches asynchronously on addNotify, and a
+            // setUrl issued into that gap can be lost (the Windows
+            // CI fixture sat on a blank page for exactly this).
+            // Queued first, it is the peer's first navigation.
+            view.setUrl(uri)
             panel.add(view, BorderLayout.CENTER)
             panel.revalidate()
             panel.repaint()
-            onLoadEvent(HtmlLoadEvent.START)
-            view.setUrl(uri)
             view.requestFocusInWindow()
         } catch (failure: Throwable) {
             // No WebView2 runtime (stripped Windows), no WebKitGTK,
@@ -837,8 +842,11 @@ internal object HtmlEngineProbe {
                     shown.countDown()
                 }
             }
-            if (!shown.await(20, TimeUnit.SECONDS)) return null
+            val bridgeShown = shown.await(20, TimeUnit.SECONDS)
             startFailure?.let { failure ->
+                System.err.println(
+                    "HtmlEngineProbe start failure: $failure"
+                )
                 if (failure is LinkageError ||
                     failure is ClassNotFoundException
                 ) {
@@ -846,15 +854,29 @@ internal object HtmlEngineProbe {
                 }
                 return null
             }
-            val resultLatch = CountDownLatch(1)
+            // Poll the counter itself: the bridge report and the
+            // rendered page are separate proofs, and a failure must
+            // say which one never arrived.
+            val deadline = System.currentTimeMillis() + 20_000
             var result: String? = null
-            holder.evalText(
-                "return document.getElementById('count').textContent;"
-            ) { text ->
-                result = text
-                resultLatch.countDown()
+            while (result == null &&
+                System.currentTimeMillis() < deadline
+            ) {
+                val resultLatch = CountDownLatch(1)
+                holder.evalText(
+                    "return document.getElementById('count')" +
+                        "?.textContent;"
+                ) { text ->
+                    result = text
+                    resultLatch.countDown()
+                }
+                resultLatch.await(5, TimeUnit.SECONDS)
+                if (result == null) Thread.sleep(250)
             }
-            if (!resultLatch.await(20, TimeUnit.SECONDS)) null else result
+            System.err.println(
+                "HtmlEngineProbe bridgeShown=$bridgeShown result=$result"
+            )
+            result
         } catch (error: LinkageError) {
             throw error
         } catch (error: ClassNotFoundException) {

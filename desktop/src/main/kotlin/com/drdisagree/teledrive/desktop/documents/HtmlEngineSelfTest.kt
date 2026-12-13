@@ -84,6 +84,7 @@ object HtmlEngineSelfTest {
                     zoom = 1f,
                     onOpenUrl = { url -> externalUrls.add(url) },
                     onLoadStageChange = { stage ->
+                        println("HTML_ENGINE_STAGE load-$stage")
                         if (stage == HtmlLoadStage.SHOWN_STILL_LOADING ||
                             stage == HtmlLoadStage.DONE
                         ) {
@@ -95,11 +96,12 @@ object HtmlEngineSelfTest {
                     shown.countDown()
                 }
             }
-            if (!shown.await(60, TimeUnit.SECONDS)) {
-                println("HTML_ENGINE_FAILED timeout waiting for the page to show")
-                exitProcess(2)
-            }
+            val bridgeShown = shown.await(60, TimeUnit.SECONDS)
             startFailure?.let { throw it }
+            check(bridgeShown) {
+                "bridge never reported the page shown " +
+                    "(DOM-ready message lost)"
+            }
 
             // Stage 3: script + style really ran in the engine.
             println("HTML_ENGINE_STAGE script-result")
