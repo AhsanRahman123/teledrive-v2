@@ -126,7 +126,9 @@ class StreamWindowFix214Test {
         )
         try {
             // Dead read in part 0 holding the mutex, waiting coverage.
-            val dead = async { source.read(0L, 512 * 1024) }
+            // Larger than the prefix can cover before the seek claims,
+            // so only supersession can release it.
+            val dead = async { source.read(0L, 4 * 1024 * 1024) }
             withTimeout(5_000) {
                 while (telegram.rangeRequests.isEmpty()) delay(10)
             }
@@ -172,34 +174,50 @@ class StreamWindowFix214Test {
     ) : TelegramClient by unused() {
         val rangeRequests: MutableList<Pair<Long, Long>> =
             Collections.synchronizedList(mutableListOf())
-        @Volatile private var downloadOffset = 0L
-        @Volatile private var windowLimit = 0L
-        @Volatile private var requestedAtMs = 0L
-        @Volatile private var cancelled = false
 
-        private fun prefix(): Long {
-            if (rangeRequests.isEmpty() || cancelled) return 0L
-            val elapsed = System.currentTimeMillis() - requestedAtMs
+        // One download per file, as TDLib runs it: parted files
+        // each have their own window state.
+        private class Download {
+            @Volatile var offset = 0L
+            @Volatile var limit = 0L
+            @Volatile var requestedAtMs = 0L
+            @Volatile var cancelled = false
+            @Volatile var requested = false
+        }
+
+        private val downloads =
+            java.util.concurrent.ConcurrentHashMap<Int, Download>()
+
+        private fun download(fileId: Int): Download =
+            downloads.getOrPut(fileId) { Download() }
+
+        private fun prefix(fileId: Int): Long {
+            val dl = download(fileId)
+            if (!dl.requested || dl.cancelled) return 0L
+            val elapsed = System.currentTimeMillis() - dl.requestedAtMs
             val grown = elapsed * bytesPerSecond / 1_000L
-            val cap = if (windowLimit == 0L) {
-                totalSize - downloadOffset
+            val cap = if (dl.limit == 0L) {
+                totalSize - dl.offset
             } else {
-                minOf(windowLimit, totalSize - downloadOffset)
+                minOf(dl.limit, totalSize - dl.offset)
             }
             return minOf(grown, cap).coerceAtLeast(0L)
         }
 
         override suspend fun resolveFile(remoteFileId: String): TelegramFileInfo =
-            info()
+            info(remoteFileId.hashCode())
 
-        override suspend fun getFileInfo(fileId: Int): TelegramFileInfo = info()
+        override suspend fun getFileInfo(fileId: Int): TelegramFileInfo =
+            info(fileId)
 
         override suspend fun requestFileRange(fileId: Int, offset: Long, limit: Long) {
             rangeRequests += offset to limit
-            downloadOffset = offset
-            windowLimit = limit
-            requestedAtMs = System.currentTimeMillis()
-            cancelled = false
+            val dl = download(fileId)
+            dl.offset = offset
+            dl.limit = limit
+            dl.requestedAtMs = System.currentTimeMillis()
+            dl.cancelled = false
+            dl.requested = true
         }
 
         override suspend fun readFilePart(
@@ -207,8 +225,9 @@ class StreamWindowFix214Test {
             offset: Long,
             count: Long
         ): ByteArray {
-            val covered = offset >= downloadOffset &&
-                offset + count <= downloadOffset + prefix()
+            val dl = download(fileId)
+            val covered = offset >= dl.offset &&
+                offset + count <= dl.offset + prefix(fileId)
             return if (covered) {
                 ByteArray(count.toInt()) { 0x2A }
             } else {
@@ -217,7 +236,7 @@ class StreamWindowFix214Test {
         }
 
         override suspend fun cancelFileDownload(fileId: Int) {
-            cancelled = true
+            download(fileId).cancelled = true
         }
 
         // Never emits: readers wake on their recheck interval,
@@ -225,16 +244,17 @@ class StreamWindowFix214Test {
         override fun fileUpdates(fileId: Int): Flow<TelegramFileInfo> =
             MutableSharedFlow()
 
-        private fun info(): TelegramFileInfo {
-            val prefix = prefix()
+        private fun info(fileId: Int): TelegramFileInfo {
+            val dl = download(fileId)
+            val prefix = prefix(fileId)
             return TelegramFileInfo(
-                fileId = 7,
+                fileId = fileId,
                 sizeBytes = totalSize,
                 localPath = null,
                 isDownloadingCompleted = prefix > 0L &&
-                    downloadOffset + prefix >= totalSize,
-                isDownloadingActive = rangeRequests.isNotEmpty() && !cancelled,
-                downloadOffset = downloadOffset,
+                    dl.offset + prefix >= totalSize,
+                isDownloadingActive = dl.requested && !dl.cancelled,
+                downloadOffset = dl.offset,
                 downloadedPrefixSize = prefix
             )
         }
