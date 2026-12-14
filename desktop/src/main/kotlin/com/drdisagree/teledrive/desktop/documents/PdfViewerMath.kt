@@ -76,6 +76,51 @@ object PdfViewerMath {
         pointerY.coerceIn(0f, max(0f, pageDisplayHeight))
     )
 
+    /**
+     * A page-fraction rect mapped into the page box's display pixels:
+     * the ONE fraction->px mapping bands, find highlights and the
+     * rect selection all draw through, so they stay glued to the
+     * glyphs at every zoom by construction.
+     */
+    fun fractionRectToPx(
+        rect: PdfRectF,
+        displayWidth: Int,
+        displayHeight: Int
+    ): PdfRectF = PdfRectF(
+        left = rect.left * displayWidth,
+        top = rect.top * displayHeight,
+        right = rect.right * displayWidth,
+        bottom = rect.bottom * displayHeight
+    )
+
+    /**
+     * A page-fraction rect (display orientation, [rotationQuarter]
+     * applied) back to page points with a top-left origin on the
+     * UNROTATED page — the annotation record space. Equivalent to
+     * [displayRectToPagePoints] on the same rect in display pixels,
+     * without depending on the current zoom.
+     */
+    fun fractionRectToPagePoints(
+        rect: PdfRectF,
+        rotationQuarter: Int,
+        pageWidthPoints: Float,
+        pageHeightPoints: Float
+    ): PdfRectF {
+        val q = ((rotationQuarter % 4) + 4) % 4
+        fun point(fx: Float, fy: Float): Pair<Float, Float> = when (q) {
+            0 -> (fx * pageWidthPoints) to (fy * pageHeightPoints)
+            // Display is the page rotated 90° CW: fx = 1 - py/pageH,
+            // fy = px/pageW.
+            1 -> (fy * pageWidthPoints) to ((1f - fx) * pageHeightPoints)
+            2 -> ((1f - fx) * pageWidthPoints) to ((1f - fy) * pageHeightPoints)
+            // 270° CW: fx = py/pageH, fy = 1 - px/pageW.
+            else -> ((1f - fy) * pageWidthPoints) to (fx * pageHeightPoints)
+        }
+        val (ax, ay) = point(rect.left, rect.top)
+        val (bx, by) = point(rect.right, rect.bottom)
+        return dragRect(ax, ay, bx, by)
+    }
+
     /** A normalised rect (left <= right, top <= bottom) from two drag corners. */
     fun dragRect(x1: Float, y1: Float, x2: Float, y2: Float): PdfRectF = PdfRectF(
         left = min(x1, x2),

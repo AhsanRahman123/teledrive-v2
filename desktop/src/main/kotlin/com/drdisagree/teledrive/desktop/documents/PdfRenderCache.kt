@@ -2,18 +2,6 @@ package com.drdisagree.teledrive.desktop.documents
 
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRenderedPage
 
-/** Identity of one rendered page bitmap in [PdfRenderCache]. */
-data class PdfCacheKey(
-    val documentKey: String,
-    val pageIndex: Int,
-    val pixelWidth: Int,
-    val pixelHeight: Int,
-    val startX: Int,
-    val startY: Int,
-    val rotationQuarter: Int,
-    val annotations: Boolean
-)
-
 /**
  * Thread-safe bounded LRU bitmap cache (spec Part 8.4: a hard entry cap —
  * SumatraPDF's 128 — and a hard byte ceiling at the same time). An entry

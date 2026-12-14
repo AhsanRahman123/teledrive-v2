@@ -1,15 +1,20 @@
 package com.drdisagree.teledrive.desktop.documents.pdfium
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** A page size in PDF points (1/72 inch). */
 data class PdfSizeF(val width: Float, val height: Float)
 
 /**
- * A rectangle in DISPLAY space: origin at the top-left, y growing downwards,
- * so [top] < [bottom] for a well-formed rect. (PDF user space is bottom-left
- * origin; conversion happens at the PDFium seam, never in these models.)
+ * A rectangle. In the selection layer every rect is in PAGE FRACTIONS
+ * (0..1 across the displayed page, origin top-left, y down) unless a
+ * name says otherwise (annotation records are page points). Fractions
+ * are the one glued geometry: glyphs, bands, find highlights and the
+ * rect selection all derive from them, so zoom can never move a band
+ * off its glyphs (2.1.5, ported from Android vc221/vc229).
  */
 data class PdfRectF(
     val left: Float,
@@ -33,39 +38,93 @@ data class PdfRectF(
         x >= left && x <= right && y >= top && y <= bottom
 }
 
-/** One extracted character: its index in the page text, value, display-space box and line. */
-data class PdfChar(
-    val index: Int,
-    val ch: Char,
-    val bounds: PdfRectF,
-    val line: Int
-)
+/**
+ * One extracted character with its OWN page-fraction glyph box (from
+ * FPDFText char boxes). Raw cells arrive in PDF content-stream order,
+ * which is not visual reading order in table/CV PDFs; [PdfTextPage.build]
+ * canonicalises them geometrically.
+ */
+data class PdfCharCell(
+    val char: Char,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+
+    fun contains(x: Float, y: Float): Boolean =
+        x >= left && x <= right && y >= top && y <= bottom
+
+    /** Distance from a point to this rect (0 when inside). */
+    fun distanceTo(x: Float, y: Float): Float {
+        val dx = when {
+            x < left -> left - x
+            x > right -> x - right
+            else -> 0f
+        }
+        val dy = when {
+            y < top -> top - y
+            y > bottom -> y - bottom
+            else -> 0f
+        }
+        return sqrt(dx * dx + dy * dy)
+    }
+}
 
 /**
- * The text layer of one page. Invariant: [text] is exactly the characters of
- * [chars] in order (`text[i] == chars[i].ch`, `chars[i].index == i`), so a
- * range into [text] is also a range over [chars]. Line breaks are NOT stored
- * in [text]; they are re-derived from [PdfChar.line] by [textFor]/[reflow].
+ * How the displayed page is turned relative to reading order. Cell
+ * boxes are extracted in DISPLAY fractions (the rotation already
+ * applied), so line grouping must know which way lines run:
+ *  - NORMAL: lines are rows, top-to-bottom, cells left-to-right.
+ *  - ROTATED_CW (90°): lines are columns; the first line is the
+ *    RIGHT column, cells run top-to-bottom.
+ *  - UPSIDE_DOWN (180°): rows bottom-to-top, cells right-to-left.
+ *  - ROTATED_CCW (270° CW): columns left-to-right, cells
+ *    bottom-to-top.
  */
-data class PdfTextPage(
-    val pageIndex: Int,
-    val text: String,
-    val chars: List<PdfChar>,
-    /**
-     * True when the page is displayed rotated a quarter turn, so text
-     * lines run vertically (columns) and nearest-line maths must use
-     * the x axis. Selection stays glued to glyphs at every rotation.
-     */
-    val verticalLines: Boolean = false
-) {
-    // Placed glyphs grouped by line, computed once: charIndexAt runs
-    // on every drag-move event, and re-filtering/re-grouping the
-    // whole page there was the drag-selection glitch (frame drops
-    // while the highlight chased the pointer).
-    private val placedLines: Map<Int, List<PdfChar>> by lazy {
-        chars.filter { it.bounds.width > 0f && it.bounds.height > 0f }
-            .groupBy { it.line }
+enum class PdfReadingOrientation {
+    NORMAL, ROTATED_CW, UPSIDE_DOWN, ROTATED_CCW;
+
+    companion object {
+        fun fromRotationQuarter(rotationQuarter: Int): PdfReadingOrientation =
+            when (((rotationQuarter % 4) + 4) % 4) {
+                1 -> ROTATED_CW
+                2 -> UPSIDE_DOWN
+                3 -> ROTATED_CCW
+                else -> NORMAL
+            }
     }
+}
+
+/**
+ * A page's text as canonical cells in page fractions, extracted ONCE
+ * per (page, rotation) — zoom never re-extracts and never rescales a
+ * copy. Indices into [cells] are the selection currency: a selection
+ * is an IntRange over canonical indices, and the bands, the copied
+ * text, find highlights and annotation rects all derive from the same
+ * cells, so they cannot disagree.
+ */
+class PdfTextPage private constructor(
+    val pageIndex: Int,
+    val cells: List<PdfCharCell>,
+    /** Canonical index of the first cell of each line. */
+    val lineStarts: List<Int>,
+    private val cellLine: IntArray,
+    /** Median line height in page fractions (hit-test tolerance). */
+    val medianLineHeight: Float
+) {
+    /** The page's text in canonical order (line breaks NOT stored;
+     * [textFor] re-derives them, so find ranges index [cells]). */
+    val text: String = buildString(cells.size) { cells.forEach { append(it.char) } }
+
+    val charCount: Int get() = cells.size
+    val isEmpty: Boolean get() = cells.isEmpty()
+
+    fun lineOf(cellIndex: Int): Int = cellLine[cellIndex]
 
     /** All (possibly overlapping) occurrences of [query] in [text], in order. */
     fun findAll(query: String, ignoreCase: Boolean = true): List<IntRange> {
@@ -82,151 +141,102 @@ data class PdfTextPage(
     }
 
     /**
-     * Display-space highlight rects for [range]: consecutive characters on
-     * the same line merge into one rect per line segment.
+     * The cell a press at page-fraction ([x], [y]) means: the smallest
+     * cell containing the point; otherwise the nearest cell, accepted
+     * only within [NEAREST_CELL_MAX_LINE_HEIGHTS] median line heights
+     * (a press in open margin selects nothing rather than grabbing a
+     * far-away row). Ties break toward the earlier canonical cell.
      */
+    fun hitCell(x: Float, y: Float): Int? {
+        val nearest = nearestCell(x, y) ?: return null
+        val cell = cells[nearest]
+        if (cell.contains(x, y)) return nearest
+        val limit = NEAREST_CELL_MAX_LINE_HEIGHTS *
+            max(medianLineHeight, MIN_LINE_HEIGHT_FRACTION)
+        return if (cell.distanceTo(x, y) <= limit) nearest else null
+    }
+
+    /**
+     * The cell nearest to ([x], [y]) with no distance limit — the
+     * drag focus, so dragging past a line end or below the last line
+     * still lands on real text. Smallest containing cell wins, so
+     * overlapping row spans cannot hand the point to the wrong row.
+     */
+    fun nearestCell(x: Float, y: Float): Int? {
+        if (cells.isEmpty()) return null
+        var containing = -1
+        var containingArea = Float.POSITIVE_INFINITY
+        var nearest = -1
+        var nearestDistance = Float.POSITIVE_INFINITY
+        for (i in cells.indices) {
+            val c = cells[i]
+            if (c.contains(x, y)) {
+                val area = max(c.width, 0f) * max(c.height, 0f)
+                if (area < containingArea) {
+                    containingArea = area
+                    containing = i
+                }
+            } else if (containing < 0) {
+                val d = c.distanceTo(x, y)
+                if (d < nearestDistance) {
+                    nearestDistance = d
+                    nearest = i
+                }
+            }
+        }
+        return if (containing >= 0) containing else nearest
+    }
+
+    /** One union rect per canonical line the range touches, in page
+     * fractions — the selection band / find highlight. */
     fun rectsFor(range: IntRange): List<PdfRectF> {
-        if (chars.isEmpty() || range.isEmpty()) return emptyList()
-        // chars[i].index == i (class invariant): slice, never scan
-        // the whole page on every drag frame.
-        val from = range.first.coerceIn(0, chars.lastIndex)
-        val to = range.last.coerceIn(from, chars.lastIndex)
-        val selected = chars.subList(from, to + 1)
-        if (selected.isEmpty()) return emptyList()
-        val result = mutableListOf<PdfRectF>()
-        var segment: PdfRectF? = null
-        var segmentLine = -1
-        var previousIndex = -2
-        for (char in selected) {
-            val current = segment
-            segment = if (current != null && char.line == segmentLine &&
-                char.index == previousIndex + 1
-            ) {
-                current.union(char.bounds)
-            } else {
-                current?.let(result::add)
-                segmentLine = char.line
-                char.bounds
+        if (cells.isEmpty() || range.first > range.last) return emptyList()
+        val from = range.first.coerceIn(0, cells.lastIndex)
+        val to = range.last.coerceIn(from, cells.lastIndex)
+        val rects = ArrayList<PdfRectF>()
+        var lineStart = from
+        for (i in from..to) {
+            if (i > from && cellLine[i] != cellLine[lineStart]) {
+                rects += unionRect(lineStart, i - 1)
+                lineStart = i
             }
-            previousIndex = char.index
         }
-        segment?.let(result::add)
-        return result
+        rects += unionRect(lineStart, to)
+        return rects
     }
 
-    /**
-     * Index of the glyph nearest to display point ([x], [y]) — the
-     * text-flow anchor. Line first (nearest line centre), then the
-     * nearest glyph on that line, so dragging below the last line or
-     * past a line end still lands on real text, glued to glyphs at
-     * every zoom because bounds are already display-space.
-     */
-    fun charIndexAt(x: Float, y: Float): Int? {
-        // Zero-size boxes (spaces and synthetic chars PDFium reports
-        // at the origin) must never win "nearest": they used to pull
-        // the anchor to the first character, so a small drag selected
-        // everything above it.
-        val lines = placedLines
-        if (lines.isEmpty()) return null
-        // Nearest line first (by y for horizontal text, by x for the
-        // vertical columns of a quarter-turned page), then the
-        // nearest glyph on that line along the reading axis.
-        val nearestLine = lines.minByOrNull { (_, lineChars) ->
-            if (verticalLines) {
-                val left = lineChars.minOf { it.bounds.left }
-                val right = lineChars.maxOf { it.bounds.right }
-                when {
-                    x < left -> left - x
-                    x > right -> x - right
-                    else -> 0f
-                }
-            } else {
-                val top = lineChars.minOf { it.bounds.top }
-                val bottom = lineChars.maxOf { it.bounds.bottom }
-                when {
-                    y < top -> top - y
-                    y > bottom -> y - bottom
-                    else -> 0f
-                }
-            }
-        }?.value ?: return null
-        return nearestLine.minByOrNull { char ->
-            if (verticalLines) {
-                when {
-                    y < char.bounds.top -> char.bounds.top - y
-                    y > char.bounds.bottom -> y - char.bounds.bottom
-                    else -> 0f
-                }
-            } else {
-                when {
-                    x < char.bounds.left -> char.bounds.left - x
-                    x > char.bounds.right -> x - char.bounds.right
-                    else -> 0f
-                }
-            }
-        }?.index
+    private fun unionRect(from: Int, to: Int): PdfRectF {
+        var l = Float.POSITIVE_INFINITY
+        var t = Float.POSITIVE_INFINITY
+        var r = Float.NEGATIVE_INFINITY
+        var b = Float.NEGATIVE_INFINITY
+        for (i in from..to) {
+            val c = cells[i]
+            l = min(l, c.left); t = min(t, c.top)
+            r = max(r, c.right); b = max(b, c.bottom)
+        }
+        return PdfRectF(l, t, r, b)
     }
 
-    /**
-     * Like [charIndexAt] but null when the point is farther than
-     * [maxDistance] px from the nearest glyph box. A press in the
-     * page margin must not anchor a selection (2.1.1: click selected
-     * everything); the viewer pans instead, SumatraPDF-style.
-     */
-    fun charIndexAtNear(x: Float, y: Float, maxDistance: Float): Int? {
-        val index = charIndexAt(x, y) ?: return null
-        val bounds = chars.getOrNull(index)?.bounds ?: return null
-        val dx = when {
-            x < bounds.left -> bounds.left - x
-            x > bounds.right -> x - bounds.right
-            else -> 0f
-        }
-        val dy = when {
-            y < bounds.top -> bounds.top - y
-            y > bounds.bottom -> y - bounds.bottom
-            else -> 0f
-        }
-        return if (kotlin.math.hypot(dx, dy) <= maxDistance) index else null
-    }
-
-    /** This page's chars with every bound scaled by [factor]. */
-    fun scaled(factor: Float): PdfTextPage =
-        if (factor == 1f) {
-            this
-        } else {
-            copy(
-                chars = chars.map { char ->
-                    char.copy(
-                        bounds = PdfRectF(
-                            char.bounds.left * factor,
-                            char.bounds.top * factor,
-                            char.bounds.right * factor,
-                            char.bounds.bottom * factor
-                        )
-                    )
-                }
-            )
-        }
-
-    /** Text-flow range between two glyph indices, either direction. */
+    /** Text-flow range between two cell indices, either direction. */
     fun flowRange(anchor: Int, focus: Int): IntRange? {
-        if (chars.isEmpty()) return null
-        val a = anchor.coerceIn(0, chars.lastIndex)
-        val b = focus.coerceIn(0, chars.lastIndex)
+        if (cells.isEmpty()) return null
+        val a = anchor.coerceIn(0, cells.lastIndex)
+        val b = focus.coerceIn(0, cells.lastIndex)
         return min(a, b)..max(a, b)
     }
 
     /** The whole word containing [index] (stops at space/punctuation). */
     fun wordRangeAt(index: Int): IntRange? {
-        if (chars.isEmpty() || index !in chars.indices) return null
+        if (cells.isEmpty() || index !in cells.indices) return null
         if (!isWordChar(text[index])) return index..index
         var start = index
         while (start > 0 && isWordChar(text[start - 1]) &&
-            chars[start - 1].line == chars[index].line
+            cellLine[start - 1] == cellLine[index]
         ) start--
         var end = index
         while (end < text.lastIndex && isWordChar(text[end + 1]) &&
-            chars[end + 1].line == chars[index].line
+            cellLine[end + 1] == cellLine[index]
         ) end++
         return start..end
     }
@@ -244,33 +254,160 @@ data class PdfTextPage(
     private fun isWordChar(ch: Char): Boolean =
         ch.isLetterOrDigit() || ch == '_' || ch == '\'' || ch == '-'
 
-    /** The char range whose boxes' centres fall inside [rect], or null. */
+    /** The cell range whose centres fall inside fraction [rect], or null. */
     fun charsInRect(rect: PdfRectF): IntRange? {
-        val inside = chars.filter { rect.containsPoint(it.bounds.centerX, it.bounds.centerY) }
-        if (inside.isEmpty()) return null
-        return inside.first().index..inside.last().index
+        var first = -1
+        var last = -1
+        for (i in cells.indices) {
+            if (rect.containsPoint(cells[i].centerX, cells[i].centerY)) {
+                if (first < 0) first = i
+                last = i
+            }
+        }
+        return if (first < 0) null else first..last
     }
 
-    /** The text of [range], with a newline inserted wherever the line changes. */
+    /** The text of [range], with a newline wherever the line changes. */
     fun textFor(range: IntRange): String {
-        if (chars.isEmpty() || range.isEmpty()) return ""
-        val selected = chars.filter { it.index in range }
-        if (selected.isEmpty()) return ""
+        if (cells.isEmpty() || range.first > range.last) return ""
+        val from = range.first.coerceIn(0, cells.lastIndex)
+        val to = range.last.coerceIn(from, cells.lastIndex)
         val out = StringBuilder()
-        var previousLine = selected.first().line
-        for (char in selected) {
-            if (char.line != previousLine) out.append('\n')
-            out.append(char.ch)
-            previousLine = char.line
+        var previousLine = -1
+        for (i in from..to) {
+            val line = cellLine[i]
+            if (previousLine >= 0 && line != previousLine) out.append('\n')
+            out.append(cells[i].char)
+            previousLine = line
         }
         return out.toString()
     }
 
     companion object {
+        /** A press farther than this (in median line heights) from
+         * every cell means "no text here", not "nearest text". */
+        const val NEAREST_CELL_MAX_LINE_HEIGHTS = 0.75f
+
+        /** Floor for the tolerance when a page's lines are hairline. */
+        const val MIN_LINE_HEIGHT_FRACTION = 0.004f
+
+        fun empty(pageIndex: Int): PdfTextPage =
+            PdfTextPage(pageIndex, emptyList(), emptyList(), IntArray(0), 0f)
+
+        /**
+         * Build the canonical model from raw extracted cells (any
+         * order — the PDFium stream order included). Stream control
+         * characters carry no geometry and are dropped; a degenerate
+         * rect (some space glyphs report a zero box at the origin)
+         * inherits a zero-width box at the previous raw cell's right
+         * edge on that cell's span, so it can never drag a band to
+         * the page origin. Lines are grouped GEOMETRICALLY and
+         * ordered for reading under [orientation].
+         */
+        fun build(
+            pageIndex: Int,
+            rawCells: List<PdfCharCell>,
+            orientation: PdfReadingOrientation = PdfReadingOrientation.NORMAL
+        ): PdfTextPage {
+            // Pass 1: drop control chars, repair degenerate rects in
+            // raw (stream-local) order.
+            val repaired = ArrayList<PdfCharCell>(rawCells.size)
+            var prev: PdfCharCell? = null
+            for (cell in rawCells) {
+                if (cell.char == '\n' || cell.char == '\r' || cell.char == '\u0000') {
+                    continue
+                }
+                val fixed = if (cell.right <= cell.left || cell.bottom <= cell.top) {
+                    val p = prev ?: continue
+                    when (orientation) {
+                        PdfReadingOrientation.ROTATED_CW,
+                        PdfReadingOrientation.ROTATED_CCW ->
+                            PdfCharCell(cell.char, p.left, p.bottom, p.right, p.bottom)
+                        else ->
+                            PdfCharCell(cell.char, p.right, p.top, p.right, p.bottom)
+                    }
+                } else {
+                    cell
+                }
+                repaired += fixed
+                prev = fixed
+            }
+            if (repaired.isEmpty()) return empty(pageIndex)
+
+            // Pass 2: group into lines geometrically. A cell joins the
+            // open line when its centre on the cross axis is within
+            // half the taller extent of the line's running centre.
+            val vertical = orientation == PdfReadingOrientation.ROTATED_CW ||
+                orientation == PdfReadingOrientation.ROTATED_CCW
+            fun cross(cell: PdfCharCell): Float =
+                if (vertical) cell.centerX else cell.centerY
+            fun extent(cell: PdfCharCell): Float =
+                if (vertical) cell.width else cell.height
+            val byCross = repaired.sortedWith(
+                compareBy({ cross(it) }, { if (vertical) it.top else it.left })
+            )
+            val lines = ArrayList<MutableList<PdfCharCell>>()
+            var openLine: MutableList<PdfCharCell>? = null
+            var openCrossSum = 0.0
+            var openExtent = 0f
+            for (cell in byCross) {
+                val line = openLine
+                if (line != null &&
+                    abs(cross(cell) - (openCrossSum / line.size).toFloat()) <
+                    max(openExtent, extent(cell)) / 2f
+                ) {
+                    line += cell
+                    openCrossSum += cross(cell)
+                    openExtent = max(openExtent, extent(cell))
+                } else {
+                    val fresh = mutableListOf(cell)
+                    lines += fresh
+                    openLine = fresh
+                    openCrossSum = cross(cell).toDouble()
+                    openExtent = extent(cell)
+                }
+            }
+
+            // Pass 3: order lines and cells for reading.
+            val orderedLines = when (orientation) {
+                PdfReadingOrientation.NORMAL ->
+                    lines.sortedBy { line -> line.minOf { it.top } }
+                PdfReadingOrientation.UPSIDE_DOWN ->
+                    lines.sortedByDescending { line -> line.maxOf { it.bottom } }
+                PdfReadingOrientation.ROTATED_CW ->
+                    lines.sortedByDescending { line -> line.maxOf { it.right } }
+                PdfReadingOrientation.ROTATED_CCW ->
+                    lines.sortedBy { line -> line.minOf { it.left } }
+            }
+            val cells = ArrayList<PdfCharCell>(repaired.size)
+            val lineStarts = ArrayList<Int>(orderedLines.size)
+            val cellLine = IntArray(repaired.size)
+            orderedLines.forEachIndexed { lineIndex, line ->
+                lineStarts += cells.size
+                val orderedCells = when (orientation) {
+                    PdfReadingOrientation.NORMAL ->
+                        line.sortedBy { it.left }
+                    PdfReadingOrientation.UPSIDE_DOWN ->
+                        line.sortedByDescending { it.right }
+                    PdfReadingOrientation.ROTATED_CW ->
+                        line.sortedBy { it.top }
+                    PdfReadingOrientation.ROTATED_CCW ->
+                        line.sortedByDescending { it.bottom }
+                }
+                for (cell in orderedCells) {
+                    cellLine[cells.size] = lineIndex
+                    cells += cell
+                }
+            }
+            val heights = cells.map { if (vertical) it.width else it.height }.sorted()
+            val median = if (heights.isEmpty()) 0f else heights[heights.size / 2]
+            return PdfTextPage(pageIndex, cells, lineStarts, cellLine, median)
+        }
+
         /**
          * Re-flow extracted text for copying: wrapped lines inside a
-         * paragraph join with a single space; blank lines stay paragraph
-         * breaks ("\n\n").
+         * paragraph join with a single space; blank lines stay
+         * paragraph breaks ("\n\n").
          */
         fun reflow(text: String): String {
             if (text.isEmpty()) return text

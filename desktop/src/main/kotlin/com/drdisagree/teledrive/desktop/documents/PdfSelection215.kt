@@ -1,0 +1,321 @@
+package com.drdisagree.teledrive.desktop.documents
+
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+
+/**
+ * 2.1.5 PDF selection — the pure decision layer under the viewer:
+ * geometry-tagged tiles with an atomic page swap (no per-tile stale
+ * bitmap can ever be drawn), render-generation dropping, the
+ * universal mouse-dismiss decision, scroll-during-drag maths and the
+ * small Copied pill spec. Kept free of Compose so every rule is
+ * host-tested; [PdfViewer] only wires it to pointer events.
+ */
+
+/** Identity of one rendered page bitmap in [PdfRenderCache]. The
+ * documentKey carries the display size, so a tile bitmap is tagged
+ * with the exact geometry it was rendered for. */
+data class PdfCacheKey(
+    val documentKey: String,
+    val pageIndex: Int,
+    val pixelWidth: Int,
+    val pixelHeight: Int,
+    val startX: Int,
+    val startY: Int,
+    val rotationQuarter: Int,
+    val annotations: Boolean
+)
+
+/** Identity of one page geometry: every drawn bitmap is tagged with
+ * the geometry it was rendered for and drawn only on exact match. */
+data class PdfTileGeometry(
+    val documentKey: String,
+    val pageIndex: Int,
+    val displayWidth: Int,
+    val displayHeight: Int,
+    val rotationQuarter: Int,
+    val annotations: Boolean
+) {
+    fun cacheKey(tile: PdfGeometry.PdfTile): PdfCacheKey = PdfCacheKey(
+        documentKey = "$documentKey|${displayWidth}x$displayHeight",
+        pageIndex = pageIndex,
+        pixelWidth = tile.w,
+        pixelHeight = tile.h,
+        startX = -tile.x,
+        startY = -tile.y,
+        rotationQuarter = ((rotationQuarter % 4) + 4) % 4,
+        annotations = annotations
+    )
+}
+
+/**
+ * Double-buffered page tiles. While a new geometry's visible tiles
+ * render, the previous tile set is exposed as ONE underlay (drawn
+ * uniformly scaled, FillBounds top-left, clipped to the page box);
+ * when the visible set is complete the page swaps in one step.
+ * [drawnTiles] only ever returns tiles whose geometry equals the
+ * current geometry — a stale tile arriving late is rejected, which
+ * is the ghosting fix stated as a data rule.
+ */
+class PdfPageSwap<T> {
+
+    enum class Offer { SHOWN, PENDING, SWAPPED, REJECTED_STALE }
+
+    private var current: PdfTileGeometry? = null
+    private var shownGeometry: PdfTileGeometry? = null
+    private val shown = LinkedHashMap<PdfGeometry.PdfTile, T>()
+    private var underlayGeo: PdfTileGeometry? = null
+    private val underlay = LinkedHashMap<PdfGeometry.PdfTile, T>()
+    private val pending = LinkedHashMap<PdfGeometry.PdfTile, T>()
+    private val failed = LinkedHashSet<PdfGeometry.PdfTile>()
+
+    fun currentGeometry(): PdfTileGeometry? = current
+
+    /** Move to [geometry]. The currently shown exact tiles become the
+     * scaled underlay; zooming back to the underlay geometry promotes
+     * it straight back to exact. */
+    fun setGeometry(geometry: PdfTileGeometry) {
+        if (geometry == current) return
+        if (shownGeometry == geometry) {
+            // Already exact (e.g. geometry flip-flop before a swap).
+            underlay.clear()
+            underlayGeo = null
+        } else if (underlayGeo == geometry && underlay.isNotEmpty()) {
+            shown.clear()
+            shown.putAll(underlay)
+            shownGeometry = geometry
+            underlay.clear()
+            underlayGeo = null
+        } else if (shownGeometry != null && shown.isNotEmpty()) {
+            underlay.clear()
+            underlay.putAll(shown)
+            underlayGeo = shownGeometry
+            shown.clear()
+            shownGeometry = null
+        } else {
+            shown.clear()
+            shownGeometry = null
+        }
+        current = geometry
+        pending.clear()
+        failed.clear()
+    }
+
+    /** Offer a finished tile render. [visible] is the tile set the
+     * swap must wait for (the tiles intersecting the window). */
+    fun offer(
+        geometry: PdfTileGeometry,
+        tile: PdfGeometry.PdfTile,
+        value: T,
+        visible: Set<PdfGeometry.PdfTile>
+    ): Offer {
+        if (geometry != current) return Offer.REJECTED_STALE
+        failed.remove(tile)
+        if (shownGeometry != current && underlayGeo == null) {
+            // First load (nothing to underlay): tiles show as they
+            // land over the placeholder instead of waiting for the
+            // whole visible set.
+            shown.clear()
+            shown.putAll(pending)
+            pending.clear()
+            shownGeometry = current
+        }
+        if (shownGeometry == current) {
+            shown[tile] = value
+            return Offer.SHOWN
+        }
+        pending[tile] = value
+        return if (trySwap(visible)) Offer.SWAPPED else Offer.PENDING
+    }
+
+    /** A tile that failed to render must not block the swap forever;
+     * it swaps in as a placeholder with Retry. */
+    fun markFailed(
+        geometry: PdfTileGeometry,
+        tile: PdfGeometry.PdfTile,
+        visible: Set<PdfGeometry.PdfTile>
+    ): Offer {
+        if (geometry != current) return Offer.REJECTED_STALE
+        pending.remove(tile)
+        failed += tile
+        if (shownGeometry != current && underlayGeo == null) {
+            shown.clear()
+            shown.putAll(pending)
+            pending.clear()
+            shownGeometry = current
+        }
+        if (shownGeometry == current) return Offer.SHOWN
+        return if (trySwap(visible)) Offer.SWAPPED else Offer.PENDING
+    }
+
+    /** Swap now if every visible tile is ready or failed (the visible
+     * set can shrink on scroll/resize while renders are in flight). */
+    fun trySwap(visible: Set<PdfGeometry.PdfTile>): Boolean {
+        if (shownGeometry == current) return false
+        if (visible.isEmpty()) return false
+        if (!visible.all { it in pending || it in failed }) return false
+        shown.clear()
+        shown.putAll(pending)
+        shownGeometry = current
+        pending.clear()
+        underlay.clear()
+        underlayGeo = null
+        return true
+    }
+
+    /** Exact-geometry tiles safe to draw at their tile offsets. */
+    fun drawnTiles(): Map<PdfGeometry.PdfTile, T> =
+        if (shownGeometry == current) shown.toMap() else emptyMap()
+
+    /** The previous geometry's tiles, to draw as one scaled layer
+     * under the bands while the swap is pending. Null once swapped. */
+    fun underlayGeometry(): PdfTileGeometry? =
+        if (shownGeometry == current) null else underlayGeo
+
+    fun underlayTiles(): Map<PdfGeometry.PdfTile, T> =
+        if (underlayGeometry() == null) emptyMap() else underlay.toMap()
+
+    fun failedTiles(): Set<PdfGeometry.PdfTile> = failed.toSet()
+
+    /** Retry: a failed tile becomes missing work again. */
+    fun clearFailed(tile: PdfGeometry.PdfTile) {
+        failed.remove(tile)
+    }
+
+    /** Tiles of the current geometry still missing (not shown, not
+     * pending, not failed) among [tiles] — the render work list. */
+    fun missingTiles(
+        tiles: Collection<PdfGeometry.PdfTile>
+    ): List<PdfGeometry.PdfTile> = tiles.filter {
+        it !in shown && it !in pending && it !in failed
+    }
+}
+
+/**
+ * Generation token for render work: every geometry change advances
+ * it, and a queued render whose generation is superseded is skipped
+ * BEFORE native work starts instead of running FIFO to completion
+ * ahead of the current zoom.
+ */
+class PdfRenderGeneration {
+    private val generation = AtomicLong(0)
+    fun current(): Long = generation.get()
+    fun advance(): Long = generation.incrementAndGet()
+    fun isCurrent(token: Long): Boolean = generation.get() == token
+}
+
+/** Where a primary tap landed. The dismiss rule is universal, so the
+ * location is carried for the test matrix and deliberately unused by
+ * the decision: a tap anywhere in the viewport dismisses. */
+enum class PdfTapLocation {
+    TEXT, MARGIN, OTHER_PAGE, SURROUND, GAP, SCANNED_PAGE
+}
+
+enum class PdfReleaseAction {
+    CLEAR_SELECTION, KEEP_SELECTION, KEEP_RECT, OPEN_MENU
+}
+
+/** A press+release within touch slop is a tap, jitter included. */
+fun pdfIsTap(distancePx: Float, slopPx: Float): Boolean =
+    distancePx <= slopPx
+
+/**
+ * Primary-button release decision (Android vc227 pattern): a tap with
+ * no claim clears text + rect selection wherever it landed; a drag
+ * keeps what it selected; a double-click word keeps the word; a
+ * Ctrl+drag keeps the rect, a Ctrl+click that never formed one
+ * clears (the text selection already went on press).
+ */
+fun pdfPrimaryReleaseAction(
+    location: PdfTapLocation,
+    dragged: Boolean,
+    wordMode: Boolean,
+    ctrl: Boolean
+): PdfReleaseAction = when {
+    ctrl && dragged -> PdfReleaseAction.KEEP_RECT
+    ctrl -> PdfReleaseAction.CLEAR_SELECTION
+    wordMode -> PdfReleaseAction.KEEP_SELECTION
+    dragged -> PdfReleaseAction.KEEP_SELECTION
+    else -> PdfReleaseAction.CLEAR_SELECTION
+}
+
+/**
+ * Secondary-button release: right-click inside the selection opens
+ * the menu; right-click outside dismisses and opens nothing;
+ * right-drag is a pan and keeps the selection.
+ */
+fun pdfSecondaryReleaseAction(
+    dragged: Boolean,
+    insideSelection: Boolean
+): PdfReleaseAction = when {
+    dragged -> PdfReleaseAction.KEEP_SELECTION
+    insideSelection -> PdfReleaseAction.OPEN_MENU
+    else -> PdfReleaseAction.CLEAR_SELECTION
+}
+
+/**
+ * Pointer position as page fractions given the page's current
+ * viewport-space bounds. Recomputed on scroll while dragging, so a
+ * wheel-scroll under a still mouse extends the selection to the line
+ * now under the pointer. Fractions may leave 0..1 mid-drag; the
+ * nearest-cell focus clamps by geometry, not by fiat.
+ */
+fun pdfPointerFraction(
+    pointerX: Float,
+    pointerY: Float,
+    pageLeft: Float,
+    pageTop: Float,
+    pageWidth: Float,
+    pageHeight: Float
+): Pair<Float, Float> {
+    if (pageWidth <= 0f || pageHeight <= 0f) return 0f to 0f
+    return ((pointerX - pageLeft) / pageWidth) to
+        ((pointerY - pageTop) / pageHeight)
+}
+
+/**
+ * Edge-autoscroll step while drag-selecting: 0 away from the edges,
+ * ramping to [maxStep] at the very edge. Positive scrolls down
+ * (pointer near the bottom), negative up.
+ */
+fun pdfEdgeAutoscrollStep(
+    pointer: Float,
+    viewportSize: Float,
+    edgePx: Float,
+    maxStep: Float
+): Float {
+    if (viewportSize <= 0f || edgePx <= 0f) return 0f
+    return when {
+        pointer < edgePx -> {
+            val depth = ((edgePx - pointer) / edgePx).coerceIn(0f, 1f)
+            -maxStep * depth
+        }
+        pointer > viewportSize - edgePx -> {
+            val depth = ((pointer - (viewportSize - edgePx)) / edgePx)
+                .coerceIn(0f, 1f)
+            maxStep * depth
+        }
+        else -> 0f
+    }
+}
+
+/** One model per (page, rotation) — zoom is not part of the key, so
+ * zoom-stepping mints no text-layer copies. */
+data class PdfTextModelKey(val page: Int, val rotationQuarter: Int) {
+    companion object {
+        fun of(page: Int, rotationQuarter: Int): PdfTextModelKey =
+            PdfTextModelKey(page, ((rotationQuarter % 4) + 4) % 4)
+    }
+}
+
+/** The Copied confirmation: a one-word pill, never a full-width bar,
+ * gone in about a second, never queued. */
+object PdfToastSpec {
+    const val MAX_WIDTH_DP = 280
+    const val DURATION_MS = 1200L
+}
+
+/** True when [distance] counts as the same press spot for
+ * double-click purposes (kept beside the tap rule it pairs with). */
+fun pdfSameSpot(dx: Float, dy: Float, slopPx: Float): Boolean =
+    abs(dx) <= slopPx && abs(dy) <= slopPx

@@ -2,8 +2,7 @@ package com.drdisagree.teledrive.desktop.documents
 
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
-import com.drdisagree.teledrive.desktop.documents.pdfium.PdfChar
-import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRectF
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfCharCell
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfTextPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,28 +55,33 @@ class TextAndPdfZoomTest {
     @Test
     fun `selection anchor ignores zero-size glyph boxes`() {
         // A space with a zero box at the origin used to win "nearest"
-        // and pull the anchor to the first character.
-        val chars = listOf(
-            PdfChar(0, ' ', PdfRectF(0f, 0f, 0f, 0f), 0),
-            PdfChar(1, 'a', PdfRectF(100f, 100f, 110f, 120f), 0),
-            PdfChar(2, 'b', PdfRectF(112f, 100f, 122f, 120f), 0),
-            PdfChar(3, 'c', PdfRectF(100f, 140f, 110f, 160f), 1)
+        // and pull the anchor to the first character; the canonical
+        // model repairs it against its neighbour instead.
+        val cells = listOf(
+            PdfCharCell(' ', 0f, 0f, 0f, 0f),
+            PdfCharCell('a', 0.10f, 0.10f, 0.11f, 0.12f),
+            PdfCharCell('b', 0.112f, 0.10f, 0.122f, 0.12f),
+            PdfCharCell('c', 0.10f, 0.14f, 0.11f, 0.16f)
         )
-        val page = PdfTextPage(0, " abc", chars)
-        assertEquals(2, page.charIndexAt(117f, 110f))
-        assertEquals(3, page.charIndexAt(105f, 150f))
-        // Dragging within line 0 never selects line 1 or the origin.
-        assertEquals(1..2, page.flowRange(1, page.charIndexAt(117f, 110f)!!))
+        val page = PdfTextPage.build(0, cells)
+        assertEquals("abc", page.text)
+        assertEquals(1, page.nearestCell(0.117f, 0.11f))
+        assertEquals(2, page.nearestCell(0.105f, 0.15f))
+        assertEquals(0..1, page.flowRange(0, page.nearestCell(0.117f, 0.11f)!!))
     }
 
     @Test
-    fun `scaled text page keeps rects glued at the new zoom`() {
-        val chars = listOf(
-            PdfChar(0, 'a', PdfRectF(10f, 10f, 20f, 30f), 0)
+    fun `fraction rects stay glued at every zoom`() {
+        // No per-zoom scaled copy exists any more: the same fraction
+        // rect maps to each display size exactly.
+        val page = PdfTextPage.build(
+            0,
+            listOf(PdfCharCell('a', 0.01f, 0.01f, 0.02f, 0.03f))
         )
-        val page = PdfTextPage(0, "a", chars).scaled(2f)
-        val rect = page.rectsFor(0..0).single()
-        assertEquals(20f, rect.left, 0.01f)
-        assertEquals(60f, rect.bottom, 0.01f)
+        val band = page.rectsFor(0..0).single()
+        val at100 = PdfViewerMath.fractionRectToPx(band, 816, 1056)
+        val at200 = PdfViewerMath.fractionRectToPx(band, 1632, 2112)
+        assertEquals(at100.left * 2f, at200.left, 0.01f)
+        assertEquals(at100.bottom * 2f, at200.bottom, 0.01f)
     }
 }

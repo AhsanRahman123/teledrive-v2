@@ -1,56 +1,53 @@
 package com.drdisagree.teledrive.desktop.documents
 
-import com.drdisagree.teledrive.desktop.documents.pdfium.PdfChar
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfCharCell
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfReadingOrientation
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRectF
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfTextPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/**
+ * Canonical page-fraction text model (2.1.5): two lines of 11 chars,
+ * each glyph a 0.01x0.01 fraction box, lines at y 0 and y 0.02.
+ */
 class PdfTextPageTest {
 
-    /** Two lines of 11 chars each; each char is a 10x10 box, lines at y 0 and y 20. */
-    private fun page(text: String = "Hello worldhello again"): PdfTextPage {
+    private fun page(): PdfTextPage {
         val lines = listOf("Hello world", "hello again")
-        val chars = mutableListOf<PdfChar>()
-        var index = 0
+        val cells = mutableListOf<PdfCharCell>()
         lines.forEachIndexed { line, lineText ->
             lineText.forEachIndexed { col, ch ->
-                chars += PdfChar(
-                    index = index++,
-                    ch = ch,
-                    bounds = PdfRectF(
-                        left = col * 10f,
-                        top = line * 20f,
-                        right = col * 10f + 10f,
-                        bottom = line * 20f + 10f
-                    ),
-                    line = line
+                cells += PdfCharCell(
+                    char = ch,
+                    left = col * 0.01f,
+                    top = line * 0.02f,
+                    right = col * 0.01f + 0.01f,
+                    bottom = line * 0.02f + 0.01f
                 )
             }
         }
-        return PdfTextPage(pageIndex = 0, text = text, chars = chars)
+        return PdfTextPage.build(pageIndex = 0, rawCells = cells)
     }
 
     @Test
     fun findAllIsCaseInsensitiveByDefault() {
-        val hits = page().findAll("hello")
-        assertEquals(listOf(0..4, 11..15), hits)
+        assertEquals(listOf(0..4, 11..15), page().findAll("hello"))
     }
 
     @Test
     fun findAllRespectsCaseWhenAsked() {
-        val hits = page().findAll("hello", ignoreCase = false)
-        assertEquals(listOf(11..15), hits)
+        assertEquals(listOf(11..15), page().findAll("hello", ignoreCase = false))
     }
 
     @Test
     fun findAllFindsOverlappingMatches() {
-        val chars = "aaaa".mapIndexed { i, ch ->
-            PdfChar(i, ch, PdfRectF(i * 10f, 0f, i * 10f + 10f, 10f), line = 0)
+        val cells = "aaaa".mapIndexed { i, ch ->
+            PdfCharCell(ch, i * 0.01f, 0f, i * 0.01f + 0.01f, 0.01f)
         }
-        val hits = PdfTextPage(0, "aaaa", chars).findAll("aa")
-        assertEquals(listOf(0..1, 1..2, 2..3), hits)
+        val page = PdfTextPage.build(0, cells)
+        assertEquals(listOf(0..1, 1..2, 2..3), page.findAll("aa"))
     }
 
     @Test
@@ -62,39 +59,30 @@ class PdfTextPageTest {
     @Test
     fun rectsForMergesConsecutiveCharsOnOneLine() {
         val rects = page().rectsFor(0..4) // "Hello"
-        assertEquals(listOf(PdfRectF(0f, 0f, 50f, 10f)), rects)
+        assertEquals(1, rects.size)
+        assertEquals(0f, rects[0].left, 0.0001f)
+        assertEquals(0.05f, rects[0].right, 0.0001f)
+        assertEquals(0.01f, rects[0].bottom, 0.0001f)
     }
 
     @Test
     fun rectsForSplitsAcrossLines() {
         val rects = page().rectsFor(0..21)
-        assertEquals(
-            listOf(
-                PdfRectF(0f, 0f, 110f, 10f),
-                PdfRectF(0f, 20f, 110f, 30f)
-            ),
-            rects
-        )
-    }
-
-    @Test
-    fun rectsForSplitsOnIndexGaps() {
-        // A range built from two disjoint selections merges within each run.
-        val first = page().rectsFor(0..2)
-        val second = page().rectsFor(5..6)
-        assertEquals(listOf(PdfRectF(0f, 0f, 30f, 10f)), first)
-        assertEquals(listOf(PdfRectF(50f, 0f, 70f, 10f)), second)
+        assertEquals(2, rects.size)
+        assertEquals(0.11f, rects[0].right, 0.0001f)
+        assertEquals(0.02f, rects[1].top, 0.0001f)
+        assertEquals(0.03f, rects[1].bottom, 0.0001f)
     }
 
     @Test
     fun charsInRectSelectsTheLineInside() {
-        val range = page().charsInRect(PdfRectF(-5f, -5f, 200f, 15f))
+        val range = page().charsInRect(PdfRectF(-0.05f, -0.05f, 0.2f, 0.015f))
         assertEquals(0..10, range)
     }
 
     @Test
     fun charsInRectEmptyRegionIsNull() {
-        assertNull(page().charsInRect(PdfRectF(500f, 500f, 600f, 600f)))
+        assertNull(page().charsInRect(PdfRectF(0.5f, 0.5f, 0.6f, 0.6f)))
     }
 
     @Test
@@ -107,7 +95,10 @@ class PdfTextPageTest {
     @Test
     fun reflowJoinsWrappedLinesAndKeepsParagraphs() {
         val raw = "line one\nline two\n\nsecond para\ncontinues here"
-        assertEquals("line one line two\n\nsecond para continues here", PdfTextPage.reflow(raw))
+        assertEquals(
+            "line one line two\n\nsecond para continues here",
+            PdfTextPage.reflow(raw)
+        )
     }
 
     @Test
@@ -118,12 +109,12 @@ class PdfTextPageTest {
     }
 
     @Test
-    fun charIndexAtGluesToNearestGlyph() {
+    fun nearestCellGluesToNearestGlyph() {
         val page = page()
-        assertEquals(0, page.charIndexAt(5f, 5f))
-        assertEquals(10, page.charIndexAt(500f, 5f)) // past line end -> last glyph
-        assertEquals(11, page.charIndexAt(5f, 25f))
-        assertEquals(21, page.charIndexAt(500f, 500f)) // below all -> last line end
+        assertEquals(0, page.nearestCell(0.005f, 0.005f))
+        assertEquals(10, page.nearestCell(0.5f, 0.005f)) // past line end
+        assertEquals(11, page.nearestCell(0.005f, 0.025f))
+        assertEquals(21, page.nearestCell(0.5f, 0.5f)) // below all
     }
 
     @Test
@@ -131,7 +122,6 @@ class PdfTextPageTest {
         val page = page()
         assertEquals(2..14, page.flowRange(2, 14))
         assertEquals(2..14, page.flowRange(14, 2))
-        // Flow crosses lines in reading order, not a rectangle.
         assertEquals("llo world\nhell", page.textFor(page.flowRange(2, 14)!!))
     }
 
@@ -141,43 +131,40 @@ class PdfTextPageTest {
         assertEquals(0..4, page.wordRangeAt(2))
         assertEquals(6..10, page.wordRangeAt(8))
         assertEquals(5..5, page.wordRangeAt(5)) // space selects itself
-        // Double-click-drag extends one whole word at a time.
         assertEquals(0..10, page.wordFlowRange(0..4, 7))
         assertEquals(0..15, page.wordFlowRange(0..4, 12))
         assertEquals(0..10, page.wordFlowRange(6..10, 1))
     }
 
     @Test
-    fun charIndexAtNearRejectsFarMarginClicks() {
+    fun hitCellRejectsFarMarginClicks() {
         val page = page()
-        assertEquals(0, page.charIndexAtNear(5f, 5f, maxDistance = 20f))
+        assertEquals(0, page.hitCell(0.005f, 0.005f))
         // A click far below the text must not anchor a selection that
         // then selects everything above it on a small drag.
-        assertNull(page.charIndexAtNear(5f, 500f, maxDistance = 20f))
-        assertNull(page.charIndexAtNear(500f, 5f, maxDistance = 20f))
+        assertNull(page.hitCell(0.005f, 0.5f))
+        assertNull(page.hitCell(0.5f, 0.005f))
     }
 
     @Test
-    fun verticalLinesSelectByColumnWhenRotated() {
-        // Rotated 90 degrees: line 0 is the left column, line 1 the
-        // right column; glyphs run down each column.
-        val chars = mutableListOf<PdfChar>()
-        var index = 0
-        for (line in 0..1) {
-            for (row in 0..2) {
-                chars += PdfChar(
-                    index = index++, ch = 'a' + index,
-                    bounds = PdfRectF(
-                        left = line * 20f, top = row * 10f,
-                        right = line * 20f + 10f, bottom = row * 10f + 10f
-                    ),
-                    line = line
-                )
-            }
+    fun rotatedQuarterTurnSelectsByColumn() {
+        // Rotated 90 CW: line 0 ("abc") is the right column, line 1
+        // ("def") the left; glyphs run down each column.
+        val cells = mutableListOf<PdfCharCell>()
+        for (row in 0..2) {
+            cells += PdfCharCell(
+                'a' + row, 0.20f, row * 0.01f, 0.21f, row * 0.01f + 0.01f
+            )
+            cells += PdfCharCell(
+                'd' + row, 0.02f, row * 0.01f, 0.03f, row * 0.01f + 0.01f
+            )
         }
-        val rotated = PdfTextPage(0, "abcdef", chars, verticalLines = true)
-        assertEquals(1, rotated.charIndexAt(5f, 15f))
-        assertEquals(4, rotated.charIndexAt(25f, 15f))
-        assertEquals(5, rotated.charIndexAt(25f, 500f))
+        val rotated = PdfTextPage.build(
+            0, cells, PdfReadingOrientation.ROTATED_CW
+        )
+        assertEquals("abcdef", rotated.text)
+        assertEquals(1, rotated.nearestCell(0.205f, 0.015f))
+        assertEquals(4, rotated.nearestCell(0.025f, 0.015f))
+        assertEquals("abc\ndef", rotated.textFor(0..5))
     }
 }

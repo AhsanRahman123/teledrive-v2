@@ -85,7 +85,7 @@ class PdfiumDocument private constructor(
     }
     private val closed = AtomicBoolean(false)
 
-    private data class TextKey(val index: Int, val rotationQuarter: Int, val scaleBits: Int)
+    private data class TextKey(val index: Int, val rotationQuarter: Int)
 
     // Capped LRU (memory rule): a find scan over a 496-page book must
     // not keep every page's text layer for the life of the viewer.
@@ -124,6 +124,10 @@ class PdfiumDocument private constructor(
      */
     fun render(request: PdfRenderRequest, isCancelled: () -> Boolean = { false }): PdfRenderedPage? =
         onNative {
+            // A superseded zoom step queued behind other work is
+            // dropped here, before any native call, instead of
+            // running FIFO to completion ahead of the current zoom.
+            if (isCancelled()) return@onNative null
             if (request.pixelWidth <= 0 || request.pixelHeight <= 0) return@onNative null
             val page = lib.FPDF_LoadPage(document, request.pageIndex) ?: return@onNative null
             var bitmap: Pointer? = null
@@ -195,30 +199,36 @@ class PdfiumDocument private constructor(
         } ?: false
 
     /**
-     * The page's text layer in display space: a bitmap of
-     * pagePoints * [scale] px under [rotationQuarter], converted with
-     * FPDF_PageToDevice. Cached per (index, rotation, scale) until close.
+     * The page's canonical text model in page fractions, extracted
+     * ONCE per (page, rotation) — zoom never re-extracts and never
+     * rescales a copy (2.1.5 one glued layer). Char boxes are read
+     * through FPDF_PageToDevice at a fixed 16x device size so the
+     * fractions carry sub-point precision and match the renderer's
+     * rotation exactly, inherent page rotation included.
      */
-    fun textPage(index: Int, rotationQuarter: Int, scale: Float): PdfTextPage? {
-        val key = TextKey(index, ((rotationQuarter % 4) + 4) % 4, scale.toBits())
+    fun textPage(index: Int, rotationQuarter: Int): PdfTextPage? {
+        val key = TextKey(index, ((rotationQuarter % 4) + 4) % 4)
         synchronized(textCache) { textCache[key]?.let { return it } }
-        val result = onNative { extractTextPage(index, key.rotationQuarter, scale) }
+        val result = onNative { extractTextPage(index, key.rotationQuarter) }
         if (result != null) synchronized(textCache) { textCache[key] = result }
         return result
     }
 
-    private fun extractTextPage(index: Int, rotationQuarter: Int, scale: Float): PdfTextPage? {
+    private fun extractTextPage(index: Int, rotationQuarter: Int): PdfTextPage? {
         val page = lib.FPDF_LoadPage(document, index) ?: return null
         try {
             val pageW = lib.FPDF_GetPageWidthF(page)
             val pageH = lib.FPDF_GetPageHeightF(page)
             val swapped = rotationQuarter % 2 != 0
-            val displayW = ((if (swapped) pageH else pageW) * scale).toInt().coerceAtLeast(1)
-            val displayH = ((if (swapped) pageW else pageH) * scale).toInt().coerceAtLeast(1)
-            val textPage = lib.FPDFText_LoadPage(page) ?: return PdfTextPage(index, "", emptyList())
+            val deviceW = ((if (swapped) pageH else pageW) * TEXT_DEVICE_SCALE)
+                .toInt().coerceAtLeast(1)
+            val deviceH = ((if (swapped) pageW else pageH) * TEXT_DEVICE_SCALE)
+                .toInt().coerceAtLeast(1)
+            val textPage = lib.FPDFText_LoadPage(page)
+                ?: return PdfTextPage.empty(index)
             try {
                 val count = lib.FPDFText_CountChars(textPage)
-                if (count <= 0) return PdfTextPage(index, "", emptyList())
+                if (count <= 0) return PdfTextPage.empty(index)
 
                 // Full text via FPDFText_GetText (UTF-16LE). PDFium inserts
                 // synthetic line-break code units that CountChars does not
@@ -229,7 +239,7 @@ class PdfiumDocument private constructor(
                 val aligned = nativeText?.filter { it != '\r' && it != '\n' }
                 val useNative = aligned != null && aligned.length == count
 
-                val rawChars = ArrayList<PdfChar>(count)
+                val rawCells = ArrayList<PdfCharCell>(count)
                 for (i in 0 until count) {
                     val ch = if (useNative) aligned[i]
                         else lib.FPDFText_GetUnicode(textPage, i).toChar()
@@ -238,22 +248,25 @@ class PdfiumDocument private constructor(
                     val bottom = DoubleByReference()
                     val top = DoubleByReference()
                     val ok = lib.FPDFText_GetCharBox(textPage, i, left, right, bottom, top)
-                    val bounds = if (ok != 0) {
-                        pageBoxToDisplay(
-                            page, displayW, displayH, rotationQuarter,
+                    val cell = if (ok != 0) {
+                        pageBoxToFraction(
+                            page, deviceW, deviceH, rotationQuarter,
                             left.value, right.value, bottom.value, top.value
-                        )
+                        ).let { box ->
+                            PdfCharCell(ch, box.left, box.top, box.right, box.bottom)
+                        }
                     } else {
-                        PdfRectF(0f, 0f, 0f, 0f)
+                        // Degenerate: the canonical builder repairs it
+                        // against the previous cell, never the origin.
+                        PdfCharCell(ch, 0f, 0f, 0f, 0f)
                     }
-                    rawChars += PdfChar(index = i, ch = ch, bounds = bounds, line = 0)
+                    rawCells += cell
                 }
-                val withLines = assignLines(rawChars, vertical = swapped)
-                return PdfTextPage(
+                return PdfTextPage.build(
                     pageIndex = index,
-                    text = buildString(count) { withLines.forEach { append(it.ch) } },
-                    chars = withLines,
-                    verticalLines = swapped
+                    rawCells = rawCells,
+                    orientation = PdfReadingOrientation
+                        .fromRotationQuarter(rotationQuarter)
                 )
             } finally {
                 lib.FPDFText_ClosePage(textPage)
@@ -275,11 +288,12 @@ class PdfiumDocument private constructor(
         return String(bytes, StandardCharsets.UTF_16LE)
     }
 
-    /** Converts a PDF user-space char box (bottom-left origin) to display space. */
-    private fun pageBoxToDisplay(
+    /** Converts a PDF user-space char box (bottom-left origin) to
+     * display page fractions via the fixed-size device mapping. */
+    private fun pageBoxToFraction(
         page: Pointer,
-        displayW: Int,
-        displayH: Int,
+        deviceW: Int,
+        deviceH: Int,
         rotationQuarter: Int,
         left: Double,
         right: Double,
@@ -290,53 +304,14 @@ class PdfiumDocument private constructor(
         val y1 = IntByReference()
         val x2 = IntByReference()
         val y2 = IntByReference()
-        lib.FPDF_PageToDevice(page, 0, 0, displayW, displayH, rotationQuarter, left, top, x1, y1)
-        lib.FPDF_PageToDevice(page, 0, 0, displayW, displayH, rotationQuarter, right, bottom, x2, y2)
+        lib.FPDF_PageToDevice(page, 0, 0, deviceW, deviceH, rotationQuarter, left, top, x1, y1)
+        lib.FPDF_PageToDevice(page, 0, 0, deviceW, deviceH, rotationQuarter, right, bottom, x2, y2)
         return PdfRectF(
-            left = min(x1.value, x2.value).toFloat(),
-            top = min(y1.value, y2.value).toFloat(),
-            right = max(x1.value, x2.value).toFloat(),
-            bottom = max(y1.value, y2.value).toFloat()
+            left = min(x1.value, x2.value).toFloat() / deviceW,
+            top = min(y1.value, y2.value).toFloat() / deviceH,
+            right = max(x1.value, x2.value).toFloat() / deviceW,
+            bottom = max(y1.value, y2.value).toFloat() / deviceH
         )
-    }
-
-    /**
-     * Line numbers by grouping: a char starts a new line when its vertical
-     * centre sits clearly below the previous char's (display space, y down).
-     */
-    private fun assignLines(chars: List<PdfChar>, vertical: Boolean = false): List<PdfChar> {
-        if (chars.isEmpty()) return chars
-        val result = ArrayList<PdfChar>(chars.size)
-        var line = 0
-        var previous: PdfChar? = null
-        for (char in chars) {
-            // Zero-size boxes sit at the origin; letting one set the
-            // line (or become "previous") exploded the line numbering
-            // and broke drag selection. They inherit the current line.
-            if (char.bounds.width <= 0f || char.bounds.height <= 0f) {
-                result += char.copy(line = line)
-                continue
-            }
-            val prev = previous
-            if (prev != null) {
-                // Quarter-turned page: lines are columns, so a new
-                // line starts when the x centre jumps, not y.
-                val tolerance = if (vertical) {
-                    max(2f, 0.6f * max(char.bounds.width, prev.bounds.width))
-                } else {
-                    max(2f, 0.6f * max(char.bounds.height, prev.bounds.height))
-                }
-                val jump = if (vertical) {
-                    abs(char.bounds.centerX - prev.bounds.centerX)
-                } else {
-                    abs(char.bounds.centerY - prev.bounds.centerY)
-                }
-                if (jump > tolerance) line++
-            }
-            result += char.copy(line = line)
-            previous = char
-        }
-        return result
     }
 
     // ---- Outline ----
@@ -536,6 +511,9 @@ class PdfiumDocument private constructor(
     companion object {
         private const val WHITE: Long = 0xFFFFFFFFL
         private const val MAX_TEXT_CACHE_ENTRIES = 32
+
+        /** Device px per point for text extraction fractions. */
+        private const val TEXT_DEVICE_SCALE = 16f
 
         /** Null when PDFium is unavailable or the file cannot be loaded. Never throws. */
         fun open(path: String): PdfiumDocument? {

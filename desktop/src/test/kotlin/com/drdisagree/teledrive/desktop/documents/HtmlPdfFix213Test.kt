@@ -1,7 +1,7 @@
 package com.drdisagree.teledrive.desktop.documents
 
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfAnnotationRecord
-import com.drdisagree.teledrive.desktop.documents.pdfium.PdfChar
+import com.drdisagree.teledrive.desktop.documents.pdfium.PdfCharCell
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfRectF
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfTextPage
 import com.drdisagree.teledrive.desktop.ui.TextInputFocusGuard
@@ -134,20 +134,23 @@ class HtmlPdfFix213Test {
 
     @Test
     fun selectionRectsStayGluedPerLine() {
-        val chars = (0 until 6).map { i ->
-            PdfChar(
-                index = i,
-                ch = 'a' + i,
-                bounds = PdfRectF(i * 10f, if (i < 3) 0f else 20f, i * 10f + 8f, if (i < 3) 12f else 32f),
-                line = if (i < 3) 0 else 1
+        val cells = (0 until 6).map { i ->
+            PdfCharCell(
+                char = 'a' + i,
+                left = (i % 3) * 0.01f,
+                top = if (i < 3) 0f else 0.02f,
+                right = (i % 3) * 0.01f + 0.008f,
+                bottom = if (i < 3) 0.012f else 0.032f
             )
         }
-        val page = PdfTextPage(pageIndex = 0, text = "abcdef", chars = chars)
+        val page = PdfTextPage.build(pageIndex = 0, rawCells = cells)
         val rects = page.rectsFor(1..4)
         assertEquals(2, rects.size)
-        assertEquals(PdfRectF(10f, 0f, 28f, 12f), rects[0])
-        assertEquals(PdfRectF(30f, 20f, 48f, 32f), rects[1])
-        assertEquals(2, page.charIndexAt(24f, 6f))
-        assertEquals(4, page.charIndexAt(44f, 26f))
+        assertEquals(0.01f, rects[0].left, 0.0001f)
+        assertEquals(0.028f, rects[0].right, 0.0001f)
+        assertEquals(0f, rects[1].left, 0.0001f)
+        assertEquals(0.008f, rects[1].right, 0.0001f)
+        assertEquals(2, page.nearestCell(0.024f, 0.006f))
+        assertEquals(4, page.nearestCell(0.014f, 0.026f))
     }
 }
