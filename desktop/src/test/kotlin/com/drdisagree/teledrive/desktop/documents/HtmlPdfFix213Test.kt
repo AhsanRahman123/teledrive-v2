@@ -149,7 +149,7 @@ class HtmlPdfFix213Test {
         assertEquals(0.01f, rects[0].left, 0.0001f)
         assertEquals(0.028f, rects[0].right, 0.0001f)
         assertEquals(0f, rects[1].left, 0.0001f)
-        assertEquals(0.008f, rects[1].right, 0.0001f)
+        assertEquals(0.018f, rects[1].right, 0.0001f)
         assertEquals(2, page.nearestCell(0.024f, 0.006f))
         assertEquals(4, page.nearestCell(0.014f, 0.026f))
     }

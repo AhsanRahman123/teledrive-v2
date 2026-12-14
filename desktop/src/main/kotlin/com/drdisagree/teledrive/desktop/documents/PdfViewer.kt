@@ -2974,6 +2974,7 @@ private fun PdfPage(
                     tile = tile,
                     rendered = drawn[tile],
                     failed = tile in failed,
+                    hasUnderlay = underlay.isNotEmpty(),
                     wholePage = wholePage,
                     pageIndex = pageIndex,
                     invertColours = invertColours,
@@ -3031,6 +3032,7 @@ private fun PdfTileBox(
     tile: PdfGeometry.PdfTile,
     rendered: PdfRenderedPage?,
     failed: Boolean,
+    hasUnderlay: Boolean = false,
     wholePage: Boolean,
     pageIndex: Int,
     invertColours: Boolean,
@@ -3078,7 +3080,7 @@ private fun PdfTileBox(
                     Text(stringResource(DesktopRes.string.pdf_retry))
                 }
             }
-            wholePage -> Box(
+            wholePage && !hasUnderlay -> Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
