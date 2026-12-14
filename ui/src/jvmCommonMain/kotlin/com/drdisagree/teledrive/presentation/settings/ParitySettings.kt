@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -508,9 +509,7 @@ fun StorageByKindSection(viewModel: SettingsViewModel) {
     val usage by viewModel.storageByKind.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier.fillMaxWidth()
-            .androidx.compose.foundation.verticalScroll(
-                androidx.compose.foundation.rememberScrollState()
-            )
+            .verticalScroll(rememberScrollState())
             .padding(bottom = 24.dp)
     ) {
         Text(
@@ -528,11 +527,12 @@ fun StorageByKindSection(viewModel: SettingsViewModel) {
             )
         }
         usage.forEach { channel ->
+            val drive = channel.channel
             SettingsSectionTitle(
                 when {
                     channel.isLocalOnly -> "Local only (no drive)"
-                    channel.channel != null -> channel.channel.title +
-                        if (channel.channel.isActive) " (active)" else ""
+                    drive != null -> drive.title +
+                        if (drive.isActive) " (active)" else ""
                     else -> "Drive " + channel.chatId
                 }
             )

@@ -122,7 +122,31 @@ class TransferExecutor(
         else TransferOutcome.Canceled
     }
 
-    private suspend fun executeUpload(transfer: TransferEntity): TransferOutcome {
+    private suspend fun executeUpload(transfer: TransferEntity): TransferOutcome =
+        try {
+            executeUploadInner(transfer)
+        } catch (control: TransferControlException) {
+            // Cancel/pause during Preparing (the checkControl calls
+            // before the upload flow starts) must clean up exactly
+            // like a cancel inside the flow: a first upload's
+            // already-sent parts are dropped, a file already in the
+            // channel keeps its parts, pause keeps everything for
+            // resume. Without this the early check left sent parts
+            // orphaned in the channel.
+            val fileId = transfer.fileId
+            if (fileId != null) {
+                fileDao.setBackupStateIfLocalOnly(
+                    fileId,
+                    if (control.paused) BackupState.QUEUED else BackupState.NONE
+                )
+                if (!control.paused && fileDao.byId(fileId)?.messageId == null) {
+                    partUploader.discardParts(fileId)
+                }
+            }
+            if (control.paused) TransferOutcome.Paused else TransferOutcome.Canceled
+        }
+
+    private suspend fun executeUploadInner(transfer: TransferEntity): TransferOutcome {
         // Hashing/staging/resolving can take a while on a big file;
         // the row must say so instead of looking stalled at 0%.
         transferDao.setStage(
