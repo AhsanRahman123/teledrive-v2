@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.max
 import kotlin.math.min
+import com.drdisagree.teledrive.domain.model.AccentLevel
 import kotlin.math.pow
 
 /**
@@ -96,3 +97,10 @@ fun Color.rotateHue(degrees: Float): Color {
  * accent option then simply has no effect.
  */
 expect fun systemAccentColorArgb(): Int?
+
+/** Accent intensity: LIGHT softens toward the surface, DEEP deepens. */
+fun Color.atAccentLevel(level: AccentLevel, dark: Boolean): Color = when (level) {
+    AccentLevel.MEDIUM -> this
+    AccentLevel.LIGHT -> lerp(this, if (dark) Color.White else Color.White, 0.28f)
+    AccentLevel.DEEP -> lerp(this, Color.Black, if (dark) 0.12f else 0.22f)
+}

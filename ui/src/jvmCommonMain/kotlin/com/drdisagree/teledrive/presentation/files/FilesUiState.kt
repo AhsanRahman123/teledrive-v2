@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.files
 
+import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -22,8 +23,15 @@ data class FilesUiState(
     val loaded: Boolean = false,
     val capabilities: SelectionCapabilities = SelectionCapabilities(),
     /** Encoded context-menu configuration (Part 11.1), applied to the selection menu. */
-    val contextMenuConfig: String = ""
+    val contextMenuConfig: String = "",
+    /** Item 17 kind chips: counts in scope, selected kind, subtree toggle. */
+    val kindCounts: List<Pair<FileKind, Int>> = emptyList(),
+    val kindFilter: FileKind? = null,
+    val kindIncludeSubfolders: Boolean = true,
+    /** Folder id -> catalogue path, for subtree kind-chip captions. */
+    val folderPaths: Map<String, String> = emptyMap()
 ) {
+    val kindTotal: Int get() = kindCounts.sumOf { it.second }
     val selectionMode: Boolean get() = selection.isNotEmpty() || folderSelection.isNotEmpty()
     val selectionCount: Int get() = selection.size + folderSelection.size
     val folderInSelection: Boolean get() = folderSelection.isNotEmpty()

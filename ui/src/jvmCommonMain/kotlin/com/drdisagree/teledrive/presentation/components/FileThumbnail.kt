@@ -46,7 +46,9 @@ fun FileThumbnail(
      * would generate and save a thumbnail, defeating the filter
      * being viewed (field test #28). The placeholder shows instead.
      */
-    generateThumbnail: Boolean = true
+    generateThumbnail: Boolean = true,
+    /** Item 15: 1-based position in the current listing; null = no pill. */
+    pillNumber: Int? = null
 ) {
     // Text can carry one too: a note holding a link previews as that link.
     val supportsThumbnail = file.category == FileCategory.IMAGE ||
@@ -75,6 +77,10 @@ fun FileThumbnail(
         val shortestSide = minOf(maxWidth, maxHeight)
         val badgeSize = (shortestSide * BADGE_RATIO).coerceIn(18.dp, 44.dp)
         val showDuration = shortestSide >= DURATION_MIN_SIDE
+        val showPills = LocalShowThumbnailPills.current && pillNumber != null
+        val realThumbnail = generateThumbnail && supportsThumbnail &&
+            (file.hasLocalCopy || file.hasRemoteCopy) && !failed
+        val iconColor = fileIconColorFor(file)
 
         if (generateThumbnail && supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
             val context = LocalPlatformContext.current
@@ -103,14 +109,14 @@ fun FileThumbnail(
         } else {
             Box(
                 modifier = Modifier.fillMaxSize()
-                    .background(fileIconColor(file.name, file.category).copy(alpha = 0.14f)),
+                    .background(iconColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = iconForFile(file.name, file.category),
                     contentDescription = contentDescription,
                     modifier = Modifier.size(28.dp),
-                    tint = fileIconColor(file.name, file.category)
+                    tint = iconColor
                 )
             }
         }
@@ -129,7 +135,8 @@ fun FileThumbnail(
                     tint = Color.White
                 )
             }
-            file.durationMs?.takeIf { it > 0 && showDuration }?.let { duration ->
+            // The pill carries duration; don't say it twice.
+            file.durationMs?.takeIf { it > 0 && showDuration && !showPills }?.let { duration ->
                 Text(
                     text = Formatters.duration(duration),
                     style = MaterialTheme.typography.labelSmall,
@@ -139,6 +146,27 @@ fun FileThumbnail(
                         .padding(4.dp)
                         .background(color = SCRIM, shape = RoundedCornerShape(4.dp))
                         .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
+
+        if (showPills) {
+            val spec = thumbnailPillSpec(
+                number = pillNumber!!,
+                file = file,
+                tileDp = shortestSide.value,
+                realThumbnail = realThumbnail
+            )
+            ThumbnailPill(
+                spec = spec,
+                modifier = Modifier
+                    .align(if (realThumbnail) Alignment.BottomStart else Alignment.TopStart)
+                    .padding(spec.insetDp.dp)
+            )
+            if (file.isAvailableOffline && shortestSide >= 64.dp) {
+                OfflinePill(
+                    tileDp = shortestSide.value,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                 )
             }
         }

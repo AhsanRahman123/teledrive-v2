@@ -15,7 +15,12 @@ import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.core.files.FileKind
+import com.drdisagree.teledrive.core.files.fileKindCounts
+import com.drdisagree.teledrive.domain.model.ChannelKindUsage
 import com.drdisagree.teledrive.domain.model.StorageSlice
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
 
 interface FileRepository {
@@ -66,6 +71,13 @@ interface FileRepository {
     ): Flow<List<DriveFolder>>
 
     fun observeStorageByCategory(): Flow<List<StorageSlice>>
+
+    /** Item 22: raw per-channel kind usage (trash split). Default: none. */
+    fun observeChannelKindUsage(): Flow<List<ChannelKindUsage>> = flowOf(emptyList())
+
+    /** Item 17: kind counts inside [spec]'s scope, chip order, zeros omitted. */
+    fun observeKindCounts(spec: FileQuerySpec): Flow<List<Pair<FileKind, Int>>> =
+        observeFiles(spec).map { fileKindCounts(it) }
 
     fun observeFolder(id: String): Flow<DriveFolder?>
 

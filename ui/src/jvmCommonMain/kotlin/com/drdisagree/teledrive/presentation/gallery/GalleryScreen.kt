@@ -332,6 +332,7 @@ private fun AlbumGrid(
             ) { index, album ->
                 AlbumListItem(
                     album = album,
+                    pillNumber = index + 1,
                     onClick = { onOpenAlbum(album) },
                     modifier = Modifier
                         .keyboardCollectionItem(listKeyboard, index)
@@ -372,6 +373,7 @@ private fun AlbumGrid(
         ) { index, album ->
             AlbumCard(
                 album = album,
+                pillNumber = index + 1,
                 onClick = { onOpenAlbum(album) },
                 modifier = Modifier
                     .keyboardCollectionItem(keyboard, index)
@@ -399,6 +401,13 @@ fun GalleryScreen(
     val touchSelection =
         LocalPlatformCapabilities.current.supportsTouchSelectionActionBar
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
+    // Item 15 live numbering: media only, day headers do not count.
+    val mediaNumbers = remember(media.itemSnapshotList) {
+        var count = 0
+        media.itemSnapshotList.items.map { item ->
+            if (item is GalleryListItem.Media) ++count else 0
+        }
+    }
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
     var showCreateAlbum by remember { mutableStateOf(false) }
@@ -671,25 +680,25 @@ fun GalleryScreen(
                             icon = Icons.Filled.ContentCopy
                         ) { showCopyPicker = true }
                     )
-                    if (state.selection.size == 1) {
-                        add(
-                            MenuAction(
-                                label = stringResource(
-                                    Res.string.files_copy_link
-                                ),
-                                icon = Icons.Filled.Link
-                            ) {
-                                scope.launch {
-                                    val link = viewModel.linkForSelection()
-                                    if (link != null) {
-                                        clipboardManager.setText(
-                                            AnnotatedString(link)
-                                        )
-                                    }
-                                    viewModel.notifyLinkCopied(link != null)
+                    add(
+                        MenuAction(
+                            label = if (state.selection.size == 1) {
+                                stringResource(Res.string.files_copy_link)
+                            } else {
+                                "Copy links"
+                            },
+                            icon = Icons.Filled.Link
+                        ) {
+                            scope.launch {
+                                val plan = viewModel.linksForSelection()
+                                if (!plan.isEmpty) {
+                                    clipboardManager.setText(AnnotatedString(plan.text))
                                 }
+                                viewModel.notifyLinksCopied(plan)
                             }
-                        )
+                        }
+                    )
+                    if (state.selection.size == 1) {
                         add(
                             MenuAction(
                                 label = stringResource(Res.string.info_details),
@@ -967,7 +976,7 @@ fun GalleryScreen(
                     requestFocusOnPress = false
                 )
         ) {
-            if (!selectionMode) {
+            if (!selectionMode && !state.headerCollapsed) {
                 OutlinedTextField(
                     value = state.filters.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
@@ -1001,7 +1010,7 @@ fun GalleryScreen(
                 )
             }
 
-            if (!selectionMode && state.tab != GalleryTab.ALBUMS) {
+            if (!selectionMode && !state.headerCollapsed && state.tab != GalleryTab.ALBUMS) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1081,7 +1090,7 @@ fun GalleryScreen(
                 }
             }
 
-            if (!selectionMode && advancedFiltersExpanded && state.tab != GalleryTab.ALBUMS) {
+            if (!selectionMode && !state.headerCollapsed && advancedFiltersExpanded && state.tab != GalleryTab.ALBUMS) {
                 // One slim row (field test #29: this was ~140dp of
                 // chrome). Small fields, no helper paragraph; the
                 // placeholders say the format.
@@ -1144,7 +1153,7 @@ fun GalleryScreen(
 
             if (!state.isAlbumView) {
                 AnimatedVisibility(
-                    visible = tabsVisible,
+                    visible = !state.headerCollapsed,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
@@ -1152,6 +1161,20 @@ fun GalleryScreen(
                         selected = state.tab,
                         onSelect = viewModel::setTab,
                         itemCount = media.observedItemCount
+                    )
+                }
+            }
+
+            // vc233: the manual Hide/Show filters strip. It stays
+            // where he left it; scrolling never changes it.
+            if (!selectionMode) {
+                TextButton(
+                    onClick = viewModel::toggleHeaderCollapsed,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (state.headerCollapsed) "Show filters" else "Hide filters",
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
@@ -1355,6 +1378,7 @@ fun GalleryScreen(
                                         com.drdisagree.teledrive.presentation.components
                                             .FileDetailsItem(
                                                 file = file,
+                                                pillNumber = mediaNumbers.getOrNull(index),
                                                 generateThumbnail =
                                                     !state.filters.missingThumbnailOnly,
                                                 selected = file.id in state.selection,
@@ -1404,6 +1428,7 @@ fun GalleryScreen(
                                     }
                                     FileListItem(
                                         file = file,
+                                        pillNumber = mediaNumbers.getOrNull(index),
                                         generateThumbnail =
                                             !state.filters.missingThumbnailOnly,
                                         selected = file.id in state.selection,
@@ -1509,6 +1534,7 @@ fun GalleryScreen(
                                     val file = item.file
                                     FileGridItem(
                                         file = file,
+                                        pillNumber = mediaNumbers.getOrNull(index),
                                         generateThumbnail =
                                             !state.filters.missingThumbnailOnly,
                                         selected = file.id in state.selection,

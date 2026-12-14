@@ -52,6 +52,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.Composable
@@ -906,6 +907,26 @@ private fun ImageToolbar(
                     }
                 }
             }
+        )
+        // Item 13: horizontal zoom bar in the same band. Dragging
+        // zooms about the centre both ways; wheel/pinch/button
+        // zoom moves the thumb because it reads transform.zoom.
+        Slider(
+            value = ImageTransformState.zoomBarFraction(transform.zoom),
+            onValueChange = { fraction ->
+                slideshow.onUserInteraction()
+                transform.setZoomCentre(
+                    ImageTransformState.zoomForBarFraction(fraction)
+                )
+                val size = dims
+                if (size != null) {
+                    transform.clampOffsets(
+                        viewport.width, viewport.height, size.first, size.second
+                    )
+                }
+            },
+            valueRange = 0f..1f,
+            modifier = Modifier.width(150.dp)
         )
         val percent = dims?.let { (w, h) ->
             transform.zoomPercent(viewport.width, viewport.height, w, h)

@@ -25,6 +25,8 @@ import com.drdisagree.teledrive.resources.files_archived_done
 import com.drdisagree.teledrive.resources.files_hidden_done
 import com.drdisagree.teledrive.resources.files_favorite_removed
 import com.drdisagree.teledrive.resources.files_favorite_added
+import com.drdisagree.teledrive.presentation.files.LinkPlan
+import com.drdisagree.teledrive.presentation.files.planLinks
 import com.drdisagree.teledrive.presentation.files.planShare
 import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.common_drive_root
@@ -347,9 +349,13 @@ class GalleryViewModel(
         )
     }.distinctUntilChanged()
 
+    private val albumSort = settingsRepository.preferences
+        .map { it.albumSortField to it.albumSortDirection }
+        .distinctUntilChanged()
+
     private val albums: Flow<List<MediaAlbum>> = combine(
         debouncedFilters.map { it.searchQuery }.distinctUntilChanged(),
-        sort
+        albumSort
     ) { query, sortValue -> query to sortValue }
         .flatMapLatest { (query, sortValue) ->
             if (isAlbumView) {
@@ -362,8 +368,12 @@ class GalleryViewModel(
                                 query.isBlank() ||
                                         album.name?.contains(query, ignoreCase = true) == true
                             }
-                            .sortedWith(albumComparator(sortValue.first, sortValue.second))
                             .toList()
+                            .let {
+                                com.drdisagree.teledrive.domain.model.sortAlbums(
+                                    it, sortValue.first, sortValue.second
+                                )
+                            }
                         labelDuplicateAlbums(filtered)
                     }
             }
@@ -396,7 +406,13 @@ class GalleryViewModel(
             modifiedAfter = currentFilters.modifiedAfterDate.toStartOfDayMillis(),
             modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
             sortField = field,
-            sortDirection = dir
+            sortDirection = dir,
+            // Item 12: album queues stay image+audio+video.
+            queueScope = if (isAlbumView) {
+                com.drdisagree.teledrive.domain.model.QueueScope.ALBUM
+            } else {
+                null
+            }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PreviewSequence())
 
@@ -418,7 +434,7 @@ class GalleryViewModel(
         sort,
         selectionCapabilities,
         settingsRepository.preferences
-            .map { galleryView(it).gridSize to it.albumGridSize }
+            .map { Triple(galleryView(it).gridSize, it.albumGridSize, it.galleryHeaderCollapsed) }
             .distinctUntilChanged(),
         combine(
             albums,
@@ -429,7 +445,7 @@ class GalleryViewModel(
     ) { (currentTab, currentFilters), (field, direction), selectionState, sizes, extras ->
         val (selected, capabilities) = selectionState
         val (albumList, mode) = extras
-        val (gridSize, albumGridSize) = sizes
+        val (gridSize, albumGridSize, headerCollapsed) = sizes
         GalleryUiState(
             tab = currentTab,
             albums = albumList,
@@ -443,6 +459,7 @@ class GalleryViewModel(
             filters = currentFilters,
             selection = selected,
             capabilities = capabilities,
+            headerCollapsed = headerCollapsed,
             loaded = true
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GalleryUiState())
@@ -513,6 +530,24 @@ class GalleryViewModel(
             val elapsed = System.currentTimeMillis() - startedAt
             if (elapsed < MIN_REFRESH_VISIBLE_MS) delay((MIN_REFRESH_VISIBLE_MS - elapsed).milliseconds)
             _refreshing.update { false }
+        }
+    }
+
+    /** vc233: manual strip toggle; scrolling never changes it. */
+    fun toggleHeaderCollapsed() {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(galleryHeaderCollapsed = !it.galleryHeaderCollapsed) }
+        }
+    }
+
+    fun setAlbumSort(
+        field: com.drdisagree.teledrive.domain.model.AlbumSortField,
+        direction: SortDirection
+    ) {
+        viewModelScope.launch {
+            settingsRepository.update {
+                it.copy(albumSortField = field, albumSortDirection = direction)
+            }
         }
     }
 
@@ -846,6 +881,28 @@ class GalleryViewModel(
         val fileId = selection.value.singleOrNull() ?: return null
         val file = fileRepository.getFile(fileId) ?: return null
         return TelegramMessageLink.of(file)
+    }
+
+    /** Item 1: Copy links for the whole selection, deduped, left-outs counted. */
+    suspend fun linksForSelection(): LinkPlan {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return LinkPlan(emptyList(), emptyList())
+        return planLinks(fileRepository.getFiles(ids))
+    }
+
+    fun notifyLinksCopied(plan: LinkPlan) {
+        _messages.tryEmit(
+            UiText.Plain(
+                when {
+                    plan.isEmpty -> "No link yet for the selected files"
+                    plan.leftOutNames.isEmpty() ->
+                        if (plan.links.size == 1) "Link copied"
+                        else "${plan.links.size} links copied"
+                    else -> "${plan.links.size} links copied, " +
+                        "${plan.leftOutNames.size} left out (no link yet)"
+                }
+            )
+        )
     }
 
     fun notifyLinkCopied(copied: Boolean) {

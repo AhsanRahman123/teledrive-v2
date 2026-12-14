@@ -97,6 +97,8 @@ import com.drdisagree.teledrive.domain.model.ThemeResolution
 import com.drdisagree.teledrive.presentation.applock.LockScreen
 import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.components.LocalCompactLayout
+import com.drdisagree.teledrive.presentation.components.LocalFileIconColors
+import com.drdisagree.teledrive.presentation.components.LocalShowThumbnailPills
 import com.drdisagree.teledrive.presentation.components.SessionBrokenDialog
 import com.drdisagree.teledrive.presentation.components.UpdateDialog
 import com.drdisagree.teledrive.presentation.navigation.AppNavHost
@@ -242,11 +244,14 @@ fun TeleDriveApp(
         resolvedTheme = resolvedTheme,
         dynamicColor = state.dynamicColor,
         accentColorArgb = state.accentColorArgb,
-        followSystemAccent = state.followSystemAccent
+        followSystemAccent = state.followSystemAccent,
+        accentLevel = state.accentLevel
     ) {
         CompositionLocalProvider(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
-            LocalCompactLayout provides state.compactLayout
+            LocalCompactLayout provides state.compactLayout,
+            LocalShowThumbnailPills provides state.showThumbnailPills,
+            LocalFileIconColors provides state.fileIconColors
         ) {
             when {
                 state.loading -> Box(

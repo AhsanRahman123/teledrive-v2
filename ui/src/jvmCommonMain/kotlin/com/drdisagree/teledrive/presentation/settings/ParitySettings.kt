@@ -1,0 +1,594 @@
+package com.drdisagree.teledrive.presentation.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.domain.model.AccentLevel
+import com.drdisagree.teledrive.domain.model.AlbumSortField
+import com.drdisagree.teledrive.domain.model.FileIconColorsCodec
+import com.drdisagree.teledrive.domain.model.FileIconKind
+import com.drdisagree.teledrive.domain.model.PlayerBackingStrength
+import com.drdisagree.teledrive.domain.model.PlayerCustomColorsCodec
+import com.drdisagree.teledrive.domain.model.PlayerIconColor
+import com.drdisagree.teledrive.domain.model.PlayerTheme
+import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.domain.model.ThumbnailSize
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.model.ensureReadableArgb
+import com.drdisagree.teledrive.presentation.components.ApkIconColor
+import com.drdisagree.teledrive.presentation.components.FolderIconColor
+import com.drdisagree.teledrive.presentation.components.ProgramIconColor
+import com.drdisagree.teledrive.presentation.components.ThumbnailPill
+import com.drdisagree.teledrive.presentation.components.ThumbnailPillSpec
+import com.drdisagree.teledrive.presentation.components.iconFor
+import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.presentation.components.iconColor
+
+private val SWATCHES = listOf(
+    0xFF4F86F7L, 0xFF9B5DE5L, 0xFF00A896L, 0xFFD97706L, 0xFFF2617AL,
+    0xFF3FA34DL, 0xFF5B7FA6L, 0xFFF4A62AL, 0xFFE5484DL, 0xFF12A594L,
+    0xFF6E56CFL, 0xFF8A93A6L
+)
+
+@Composable
+private fun <T> ChipRow(
+    title: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit
+) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Row(
+            modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { (value, label) ->
+                FilterChip(
+                    selected = value == selected,
+                    onClick = { onSelect(value) },
+                    label = { Text(label) }
+                )
+            }
+        }
+    }
+}
+
+private fun defaultIconColor(kind: FileIconKind): Color = when (kind) {
+    FileIconKind.PHOTO -> FileCategory.IMAGE.iconColor()
+    FileIconKind.VIDEO -> FileCategory.VIDEO.iconColor()
+    FileIconKind.AUDIO -> FileCategory.AUDIO.iconColor()
+    FileIconKind.PDF, FileIconKind.DOCUMENT -> FileCategory.DOCUMENT.iconColor()
+    FileIconKind.ARCHIVE -> FileCategory.ARCHIVE.iconColor()
+    FileIconKind.APK -> ApkIconColor
+    FileIconKind.PROGRAM -> ProgramIconColor
+    FileIconKind.OTHER -> FileCategory.OTHER.iconColor()
+    FileIconKind.FOLDER -> FolderIconColor
+}
+
+private fun iconForKind(kind: FileIconKind) = when (kind) {
+    FileIconKind.PHOTO -> iconFor(FileCategory.IMAGE)
+    FileIconKind.VIDEO -> iconFor(FileCategory.VIDEO)
+    FileIconKind.AUDIO -> iconFor(FileCategory.AUDIO)
+    FileIconKind.PDF, FileIconKind.DOCUMENT -> iconFor(FileCategory.DOCUMENT)
+    FileIconKind.ARCHIVE -> iconFor(FileCategory.ARCHIVE)
+    FileIconKind.APK, FileIconKind.PROGRAM, FileIconKind.OTHER -> iconFor(FileCategory.OTHER)
+    FileIconKind.FOLDER -> Icons.Filled.Folder
+}
+
+/**
+ * 2.1.6 slice 4 Appearance parity: thumbnail pills toggle, accent
+ * level, per-file-type icon colours (his example), album sort and
+ * archive thumbnail size.
+ */
+@Composable
+fun AppearanceParitySection(
+    prefs: UserPreferences,
+    update: ((UserPreferences) -> UserPreferences) -> Unit
+) {
+    SettingsSectionTitle("Thumbnails and icons")
+    SettingsGroup {
+        add {
+            SettingsSwitchRow(
+                title = "Thumbnail number pills",
+                subtitle = "Number and kind on every thumbnail, renumbered live. " +
+                    "Offline files say Offline.",
+                checked = prefs.showThumbnailPills,
+                onChange = { value -> update { it.copy(showThumbnailPills = value) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Accent level",
+                options = listOf(
+                    AccentLevel.LIGHT to "Light",
+                    AccentLevel.MEDIUM to "Medium",
+                    AccentLevel.DEEP to "Deep"
+                ),
+                selected = prefs.accentLevel,
+                onSelect = { level -> update { it.copy(accentLevel = level) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Album sort",
+                options = listOf(
+                    AlbumSortField.NAME to "Name",
+                    AlbumSortField.DATE_MODIFIED to "Date",
+                    AlbumSortField.ITEM_COUNT to "Item count"
+                ),
+                selected = prefs.albumSortField,
+                onSelect = { field -> update { it.copy(albumSortField = field) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Album sort direction",
+                options = listOf(
+                    SortDirection.ASCENDING to "Ascending",
+                    SortDirection.DESCENDING to "Descending"
+                ),
+                selected = prefs.albumSortDirection,
+                onSelect = { dir -> update { it.copy(albumSortDirection = dir) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Archive thumbnail size",
+                options = listOf(
+                    ThumbnailSize.SMALL to "Small",
+                    ThumbnailSize.MEDIUM to "Medium",
+                    ThumbnailSize.BIG to "Big"
+                ),
+                selected = prefs.archiveThumbnailSize,
+                onSelect = { size -> update { it.copy(archiveThumbnailSize = size) } }
+            )
+        }
+    }
+
+    SettingsSectionTitle("File icons")
+    val custom = FileIconColorsCodec.parse(prefs.fileIconColors)
+    SettingsGroup {
+        // Live preview row: every kind at its current colour.
+        add {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                FileIconKind.entries.forEach { kind ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier.size(52.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    (custom[kind]?.let { Color(it) } ?: defaultIconColor(kind))
+                                        .copy(alpha = 0.14f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = iconForKind(kind),
+                                contentDescription = kind.label,
+                                tint = custom[kind]?.let { Color(it) } ?: defaultIconColor(kind),
+                                modifier = Modifier.size(28.dp)
+                            )
+                            if (prefs.showThumbnailPills) {
+                                ThumbnailPill(
+                                    spec = ThumbnailPillSpec(
+                                        text = "1 " + kind.label,
+                                        fontSizeSp = 8.5f,
+                                        horizontalPaddingDp = 5f,
+                                        verticalPaddingDp = 1.5f,
+                                        insetDp = 4f
+                                    ),
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                        .padding(3.dp)
+                                )
+                            }
+                        }
+                        Text(kind.label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+        FileIconKind.entries.forEach { kind ->
+            add {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = iconForKind(kind),
+                            contentDescription = null,
+                            tint = custom[kind]?.let { Color(it) } ?: defaultIconColor(kind),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            kind.label + " colour",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (kind in custom) {
+                            TextButton(onClick = {
+                                update {
+                                    it.copy(
+                                        fileIconColors = FileIconColorsCodec.withValue(
+                                            it.fileIconColors, kind, null
+                                        )
+                                    )
+                                }
+                            }) { Text("Reset") }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.padding(top = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SWATCHES.forEach { argb ->
+                            Box(
+                                modifier = Modifier.size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .then(
+                                        if (custom[kind] == argb) {
+                                            Modifier.border(
+                                                2.dp,
+                                                MaterialTheme.colorScheme.onSurface,
+                                                CircleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable {
+                                        update {
+                                            it.copy(
+                                                fileIconColors = FileIconColorsCodec.withValue(
+                                                    it.fileIconColors, kind, argb
+                                                )
+                                            )
+                                        }
+                                    }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        add {
+            SettingsClickRow(
+                title = "Reset all file icon colours",
+                subtitle = "Back to the built-in palette everywhere",
+                onClick = { update { it.copy(fileIconColors = "") } }
+            )
+        }
+    }
+}
+
+/**
+ * Item 8 player customisation core + item 4 contrast guard preview +
+ * lyrics Settings surface. Per-button colours ride the same codec;
+ * the guard substitutes a readable glyph when a pick would vanish.
+ */
+@Composable
+fun PlaybackParitySection(
+    prefs: UserPreferences,
+    update: ((UserPreferences) -> UserPreferences) -> Unit
+) {
+    SettingsSectionTitle("Player look")
+    SettingsGroup {
+        add {
+            ChipRow(
+                title = "Player theme",
+                options = listOf(
+                    PlayerTheme.AUTO to "Auto (follow app)",
+                    PlayerTheme.DARK to "Dark",
+                    PlayerTheme.LIGHT to "Light",
+                    PlayerTheme.TRANSPARENT to "Transparent"
+                ),
+                selected = prefs.playerTheme,
+                onSelect = { theme -> update { it.copy(playerTheme = theme) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Player icon colour",
+                options = listOf(
+                    PlayerIconColor.THEME_DEFAULT to "Theme",
+                    PlayerIconColor.BLACK to "Black",
+                    PlayerIconColor.WHITE to "White"
+                ),
+                selected = prefs.playerIconColor,
+                onSelect = { color -> update { it.copy(playerIconColor = color) } }
+            )
+        }
+        add {
+            ChipRow(
+                title = "Control backing",
+                options = listOf(
+                    PlayerBackingStrength.SOFT to "Soft",
+                    PlayerBackingStrength.STRONG to "Strong"
+                ),
+                selected = prefs.playerBackingStrength,
+                onSelect = { strength -> update { it.copy(playerBackingStrength = strength) } }
+            )
+        }
+        add {
+            // White/black scene preview with the contrast guard applied.
+            val backingAlpha = if (prefs.playerBackingStrength == PlayerBackingStrength.STRONG) {
+                0.90f
+            } else {
+                0.55f
+            }
+            val customIcon = PlayerCustomColorsCodec.parse(prefs.playerCustomColors)["dark.icon"]
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Preview on white and black scenes", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(Color.White, Color.Black).forEach { scene ->
+                        val backingArgb = if (prefs.playerTheme == PlayerTheme.LIGHT) {
+                            0xFFFFFFFFL
+                        } else {
+                            0xFF000000L
+                        }
+                        val composited = com.drdisagree.teledrive.domain.model.compositeArgbOver(
+                            (backingAlpha * 255).toLong().shl(24) or (backingArgb and 0xFFFFFFL),
+                            if (scene == Color.White) 0xFFFFFFFFL else 0xFF000000L
+                        )
+                        val wanted = customIcon ?: when (prefs.playerIconColor) {
+                            PlayerIconColor.BLACK -> 0xFF000000L
+                            PlayerIconColor.WHITE -> 0xFFFFFFFFL
+                            PlayerIconColor.THEME_DEFAULT ->
+                                if (prefs.playerTheme == PlayerTheme.LIGHT) {
+                                    0xFF000000L
+                                } else {
+                                    0xFFFFFFFFL
+                                }
+                        }
+                        val glyph = Color(ensureReadableArgb(wanted, composited))
+                        Box(
+                            modifier = Modifier.weight(1f).height(64.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scene)
+                                .border(
+                                    1.dp, MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(10.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(Color(composited))
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            ) {
+                                Text("▶  1.5x  ⏭", color = glyph)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Icons are kept readable on every scene; a colour that " +
+                        "would vanish is replaced automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+        add {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Player icon colour (custom)", style = MaterialTheme.typography.bodyLarge)
+                Row(
+                    modifier = Modifier.padding(top = 6.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SWATCHES.forEach { argb ->
+                        Box(
+                            modifier = Modifier.size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .clickable {
+                                    update {
+                                        it.copy(
+                                            playerCustomColors =
+                                                PlayerCustomColorsCodec.withValue(
+                                                    it.playerCustomColors, "dark.icon", argb
+                                                )
+                                        )
+                                    }
+                                }
+                        )
+                    }
+                    TextButton(onClick = {
+                        update {
+                            it.copy(
+                                playerCustomColors = PlayerCustomColorsCodec.withValue(
+                                    it.playerCustomColors, "dark.icon", null
+                                )
+                            )
+                        }
+                    }) { Text("Reset") }
+                }
+            }
+        }
+    }
+
+    SettingsSectionTitle("Lyrics")
+    SettingsGroup {
+        add {
+            SettingsSwitchRow(
+                title = "Show lyrics",
+                subtitle = "Synced lyrics on the audio player",
+                checked = prefs.showLyrics,
+                onChange = { value -> update { it.copy(showLyrics = value) } }
+            )
+        }
+        add {
+            SettingsSliderRow(
+                title = "Lyrics sync offset (ms)",
+                value = prefs.lyricsSyncOffsetMs.toInt().coerceIn(-5000, 5000),
+                range = -5000..5000,
+                onChange = { value ->
+                    update { it.copy(lyricsSyncOffsetMs = (value / 100 * 100).toLong()) }
+                },
+                valueLabel = { it.toString() + " ms" }
+            )
+        }
+        add {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("Romanization", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Latin reading under Chinese, Japanese and Korean lines",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("zh" to "Chinese", "ja" to "Japanese", "ko" to "Korean")
+                        .forEach { (code, label) ->
+                            FilterChip(
+                                selected = code in prefs.lyricsRomanizationLanguages,
+                                onClick = {
+                                    update {
+                                        val next = if (code in it.lyricsRomanizationLanguages) {
+                                            it.lyricsRomanizationLanguages - code
+                                        } else {
+                                            it.lyricsRomanizationLanguages + code
+                                        }
+                                        it.copy(lyricsRomanizationLanguages = next)
+                                    }
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                }
+            }
+        }
+    }
+}
+
+/** Item 22: per-channel counts+sizes by kind, trash split, from the index. */
+@Composable
+fun StorageByKindSection(viewModel: SettingsViewModel) {
+    val usage by viewModel.storageByKind.collectAsStateWithLifecycle()
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .androidx.compose.foundation.verticalScroll(
+                androidx.compose.foundation.rememberScrollState()
+            )
+            .padding(bottom = 24.dp)
+    ) {
+        Text(
+            "From the local index. A drive that was never indexed on this " +
+                "PC can only show the files the index knows.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        if (usage.isEmpty()) {
+            Text(
+                "No indexed files yet.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(16.dp)
+            )
+        }
+        usage.forEach { channel ->
+            SettingsSectionTitle(
+                when {
+                    channel.isLocalOnly -> "Local only (no drive)"
+                    channel.channel != null -> channel.channel.title +
+                        if (channel.channel.isActive) " (active)" else ""
+                    else -> "Drive " + channel.chatId
+                }
+            )
+            SettingsGroup {
+                add {
+                    SettingsInfoRow(
+                        title = channel.totalFiles.toString() + " files · " +
+                            com.drdisagree.teledrive.presentation.common.Formatters
+                                .bytes(channel.totalBytes)
+                    )
+                }
+                channel.kinds.filter { it.fileCount > 0 }.forEach { kind ->
+                    add {
+                        SettingsInfoRow(
+                            title = kind.category.name.lowercase()
+                                .replaceFirstChar { it.uppercase() } +
+                                " · " + kind.fileCount + " files",
+                            trailing = {
+                                Text(
+                                    com.drdisagree.teledrive.presentation.common.Formatters
+                                        .bytes(kind.totalBytes) + " (" +
+                                        (kind.shareOf(channel.totalBytes) * 100).toInt() + "%)",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        )
+                    }
+                }
+                if (channel.trashedFiles > 0) {
+                    add {
+                        SettingsInfoRow(
+                            title = "Trash · " + channel.trashedFiles + " files",
+                            trailing = {
+                                Text(
+                                    com.drdisagree.teledrive.presentation.common.Formatters
+                                        .bytes(channel.trashedBytes),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        )
+                    }
+                }
+                if (channel.indexMayBeIncomplete) {
+                    add {
+                        Text(
+                            "This drive is not fully indexed here yet, so these " +
+                                "numbers may be lower than the real total.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

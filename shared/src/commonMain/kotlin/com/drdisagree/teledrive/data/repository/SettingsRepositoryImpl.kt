@@ -13,6 +13,8 @@ import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import kotlin.io.encoding.Base64
 import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
+import com.drdisagree.teledrive.data.local.preferences.SettingsBackup
+import com.drdisagree.teledrive.domain.repository.SettingsBackupPreview
 import com.drdisagree.teledrive.domain.model.AppLanguage
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.model.WindowMaterial
@@ -246,7 +248,40 @@ class SettingsRepositoryImpl(
             favoritePresentation = this[PreferenceKeys.FAVORITE_PRESENTATION]
                 ?: defaults.favoritePresentation,
             contextMenuConfig = this[PreferenceKeys.CONTEXT_MENU_CONFIG]
-                ?: defaults.contextMenuConfig
+                ?: defaults.contextMenuConfig,
+            showThumbnailPills = this[PreferenceKeys.SHOW_THUMBNAIL_PILLS]
+                ?: defaults.showThumbnailPills,
+            fileIconColors = this[PreferenceKeys.FILE_ICON_COLORS]
+                ?: defaults.fileIconColors,
+            accentLevel = enumOrDefault(this[PreferenceKeys.ACCENT_LEVEL], defaults.accentLevel),
+            galleryHeaderCollapsed = this[PreferenceKeys.GALLERY_HEADER_COLLAPSED]
+                ?: defaults.galleryHeaderCollapsed,
+            playerTheme = enumOrDefault(this[PreferenceKeys.PLAYER_THEME], defaults.playerTheme),
+            playerIconColor = enumOrDefault(
+                this[PreferenceKeys.PLAYER_ICON_COLOR], defaults.playerIconColor
+            ),
+            playerBackingStrength = enumOrDefault(
+                this[PreferenceKeys.PLAYER_BACKING_STRENGTH], defaults.playerBackingStrength
+            ),
+            playerCustomColors = this[PreferenceKeys.PLAYER_CUSTOM_COLORS]
+                ?: defaults.playerCustomColors,
+            albumSortField = enumOrDefault(
+                this[PreferenceKeys.ALBUM_SORT_FIELD], defaults.albumSortField
+            ),
+            albumSortDirection = enumOrDefault(
+                this[PreferenceKeys.ALBUM_SORT_DIRECTION], defaults.albumSortDirection
+            ),
+            archiveThumbnailSize = enumOrDefault(
+                this[PreferenceKeys.ARCHIVE_THUMBNAIL_SIZE], defaults.archiveThumbnailSize
+            ),
+            showLyrics = this[PreferenceKeys.SHOW_LYRICS] ?: defaults.showLyrics,
+            lyricsSyncOffsetMs = this[PreferenceKeys.LYRICS_SYNC_OFFSET_MS]
+                ?: defaults.lyricsSyncOffsetMs,
+            lyricsRomanizationLanguages = this[PreferenceKeys.LYRICS_ROMANIZATION_LANGUAGES]
+                ?: defaults.lyricsRomanizationLanguages,
+            recentDismissedIds = this[PreferenceKeys.RECENT_DISMISSED_IDS]
+                ?: defaults.recentDismissedIds,
+            searchMemory = this[PreferenceKeys.SEARCH_MEMORY] ?: defaults.searchMemory
         )
     }
 
@@ -336,102 +371,140 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.SHELL_SESSION] = prefs.shellSession
         this[PreferenceKeys.FAVORITE_PRESENTATION] = prefs.favoritePresentation
         this[PreferenceKeys.CONTEXT_MENU_CONFIG] = prefs.contextMenuConfig
+        this[PreferenceKeys.SHOW_THUMBNAIL_PILLS] = prefs.showThumbnailPills
+        this[PreferenceKeys.FILE_ICON_COLORS] = prefs.fileIconColors
+        this[PreferenceKeys.ACCENT_LEVEL] = prefs.accentLevel.name
+        this[PreferenceKeys.GALLERY_HEADER_COLLAPSED] = prefs.galleryHeaderCollapsed
+        this[PreferenceKeys.PLAYER_THEME] = prefs.playerTheme.name
+        this[PreferenceKeys.PLAYER_ICON_COLOR] = prefs.playerIconColor.name
+        this[PreferenceKeys.PLAYER_BACKING_STRENGTH] = prefs.playerBackingStrength.name
+        this[PreferenceKeys.PLAYER_CUSTOM_COLORS] = prefs.playerCustomColors
+        this[PreferenceKeys.ALBUM_SORT_FIELD] = prefs.albumSortField.name
+        this[PreferenceKeys.ALBUM_SORT_DIRECTION] = prefs.albumSortDirection.name
+        this[PreferenceKeys.ARCHIVE_THUMBNAIL_SIZE] = prefs.archiveThumbnailSize.name
+        this[PreferenceKeys.SHOW_LYRICS] = prefs.showLyrics
+        this[PreferenceKeys.LYRICS_SYNC_OFFSET_MS] = prefs.lyricsSyncOffsetMs
+        this[PreferenceKeys.LYRICS_ROMANIZATION_LANGUAGES] = prefs.lyricsRomanizationLanguages
+        this[PreferenceKeys.RECENT_DISMISSED_IDS] = prefs.recentDismissedIds
+        this[PreferenceKeys.SEARCH_MEMORY] = prefs.searchMemory
     }
 
+    /**
+     * Item 21: export in Android's versioned format (SettingsBackup)
+     * so one file moves phone<->PC. Secrets excluded there and here.
+     */
     override suspend fun exportSettingsBackup(): String {
         val stored = dataStore.data.first()
-        val values = buildJsonObject {
-            for ((key, value) in stored.asMap()) {
-                if (key.name in CREDENTIAL_KEY_NAMES) continue
-                put(key.name, encodePreferenceValue(value))
-            }
-        }
-        return Json { prettyPrint = true }.encodeToString(
-            JsonObject.serializer(),
-            buildJsonObject {
-                put("format", JsonPrimitive(BACKUP_FORMAT))
-                put("version", JsonPrimitive(BACKUP_VERSION))
-                put("values", values)
-            }
+        val values = stored.asMap().mapNotNull { (key, value) ->
+            if (key.name in SettingsBackup.EXCLUDED_KEYS) null
+            else toBackupValue(value)?.let { key.name to it }
+        }.toMap()
+        return SettingsBackup.encode(
+            preferences = values,
+            extraStores = emptyMap(),
+            exportedAtEpochMs = System.currentTimeMillis(),
+            appVersion = "2.1.6"
         )
     }
 
+    override suspend fun previewSettingsBackup(json: String): SettingsBackupPreview? {
+        val contents = decodeAnyBackup(json) ?: return null
+        val current = dataStore.data.first().asMap().keys.map { it.name }
+        val removeCount = current.count {
+            it !in SettingsBackup.EXCLUDED_KEYS && it !in contents.preferences
+        }
+        return SettingsBackupPreview(
+            restoreCount = contents.preferences.size,
+            skippedCount = contents.skippedCount,
+            removeCount = removeCount,
+            appVersion = contents.appVersion,
+            exportedAtEpochMs = contents.exportedAtEpochMs
+        )
+    }
+
+    /**
+     * Exact replace: settings the backup does not carry are removed
+     * (credentials/PIN never touched). Legacy PC format still imports.
+     */
     override suspend fun importSettingsBackup(json: String): Boolean {
-        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull()
-            ?: return false
-        if (root["format"]?.jsonPrimitive?.content != BACKUP_FORMAT) return false
-        val values = root["values"]?.jsonObject ?: return false
+        val contents = decodeAnyBackup(json) ?: return false
         dataStore.edit { mutable ->
-            for ((name, element) in values) {
-                if (name in CREDENTIAL_KEY_NAMES) continue
-                val entry = element as? JsonObject ?: continue
-                val type = entry["t"]?.jsonPrimitive?.content ?: continue
-                val raw = entry["v"] ?: continue
-                when (type) {
-                    "s" -> mutable[stringPreferencesKey(name)] =
-                        raw.jsonPrimitive.content
-
-                    "b" -> mutable[booleanPreferencesKey(name)] =
-                        raw.jsonPrimitive.boolean
-
-                    "i" -> mutable[intPreferencesKey(name)] =
-                        raw.jsonPrimitive.int
-
-                    "l" -> mutable[longPreferencesKey(name)] =
-                        raw.jsonPrimitive.long
-
-                    "f" -> mutable[floatPreferencesKey(name)] =
-                        raw.jsonPrimitive.float
-
-                    "ss" -> mutable[stringSetPreferencesKey(name)] =
-                        raw.jsonArray.map { it.jsonPrimitive.content }.toSet()
+            val currentKeys = mutable.asMap().keys.map { it.name }
+            currentKeys.forEach { name ->
+                if (name !in SettingsBackup.EXCLUDED_KEYS && name !in contents.preferences) {
+                    mutable.remove(stringPreferencesKey(name))
                 }
             }
+            contents.preferences.forEach { (name, value) -> writeBackupValue(mutable, name, value) }
         }
         return true
     }
 
-    private fun encodePreferenceValue(value: Any): JsonObject = buildJsonObject {
+    private fun decodeAnyBackup(json: String): SettingsBackup.Contents? {
+        when (val decoded = SettingsBackup.decode(json)) {
+            is SettingsBackup.DecodeResult.Ok -> return decoded.contents
+            is SettingsBackup.DecodeResult.Failed -> Unit
+        }
+        // Legacy PC format ("teledrive-v2-settings", t/v entries).
+        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull()
+            ?: return null
+        if (root["format"]?.jsonPrimitive?.content != BACKUP_FORMAT) return null
+        val values = root["values"]?.jsonObject ?: return null
+        var skipped = 0
+        val preferences = LinkedHashMap<String, SettingsBackup.Value>()
+        for ((name, element) in values) {
+            if (name in SettingsBackup.EXCLUDED_KEYS) { skipped++; continue }
+            val entry = element as? JsonObject
+            val type = entry?.get("t")?.jsonPrimitive?.content
+            val raw = entry?.get("v")
+            val value = when (type) {
+                "s" -> raw?.jsonPrimitive?.content?.let { SettingsBackup.Value.StringValue(it) }
+                "b" -> runCatching { raw?.jsonPrimitive?.boolean }.getOrNull()
+                    ?.let { SettingsBackup.Value.Bool(it) }
+                "i" -> runCatching { raw?.jsonPrimitive?.int }.getOrNull()
+                    ?.let { SettingsBackup.Value.IntValue(it) }
+                "l" -> runCatching { raw?.jsonPrimitive?.long }.getOrNull()
+                    ?.let { SettingsBackup.Value.LongValue(it) }
+                "f" -> runCatching { raw?.jsonPrimitive?.float }.getOrNull()
+                    ?.let { SettingsBackup.Value.FloatValue(it) }
+                "ss" -> runCatching {
+                    raw?.jsonArray?.map { it.jsonPrimitive.content }?.toSet()
+                }.getOrNull()?.let { SettingsBackup.Value.StringSetValue(it) }
+                else -> null
+            }
+            if (value == null) skipped++ else preferences[name] = value
+        }
+        return SettingsBackup.Contents(0L, "", preferences, emptyMap(), skipped)
+    }
+
+    private fun toBackupValue(value: Any): SettingsBackup.Value? = when (value) {
+        is Boolean -> SettingsBackup.Value.Bool(value)
+        is Int -> SettingsBackup.Value.IntValue(value)
+        is Long -> SettingsBackup.Value.LongValue(value)
+        is Float -> SettingsBackup.Value.FloatValue(value)
+        is Double -> SettingsBackup.Value.DoubleValue(value)
+        is String -> SettingsBackup.Value.StringValue(value)
+        is Set<*> -> value.filterIsInstance<String>()
+            .takeIf { it.size == value.size }
+            ?.let { SettingsBackup.Value.StringSetValue(it.toSet()) }
+        else -> null
+    }
+
+    private fun writeBackupValue(
+        mutable: androidx.datastore.preferences.core.MutablePreferences,
+        name: String,
+        value: SettingsBackup.Value
+    ) {
         when (value) {
-            is String -> {
-                put("t", JsonPrimitive("s"))
-                put("v", JsonPrimitive(value))
-            }
-
-            is Boolean -> {
-                put("t", JsonPrimitive("b"))
-                put("v", JsonPrimitive(value))
-            }
-
-            is Int -> {
-                put("t", JsonPrimitive("i"))
-                put("v", JsonPrimitive(value))
-            }
-
-            is Long -> {
-                put("t", JsonPrimitive("l"))
-                put("v", JsonPrimitive(value))
-            }
-
-            is Float -> {
-                put("t", JsonPrimitive("f"))
-                put("v", JsonPrimitive(value))
-            }
-
-            is Double -> {
-                put("t", JsonPrimitive("f"))
-                put("v", JsonPrimitive(value.toFloat()))
-            }
-
-            is Set<*> -> {
-                put("t", JsonPrimitive("ss"))
-                put("v", buildJsonArray { value.forEach { add(JsonPrimitive(it.toString())) } })
-            }
-
-            else -> {
-                put("t", JsonPrimitive("s"))
-                put("v", JsonPrimitive(value.toString()))
-            }
+            is SettingsBackup.Value.Bool -> mutable[booleanPreferencesKey(name)] = value.value
+            is SettingsBackup.Value.IntValue -> mutable[intPreferencesKey(name)] = value.value
+            is SettingsBackup.Value.LongValue -> mutable[longPreferencesKey(name)] = value.value
+            is SettingsBackup.Value.FloatValue -> mutable[floatPreferencesKey(name)] = value.value
+            is SettingsBackup.Value.DoubleValue ->
+                mutable[androidx.datastore.preferences.core.doublePreferencesKey(name)] = value.value
+            is SettingsBackup.Value.StringValue -> mutable[stringPreferencesKey(name)] = value.value
+            is SettingsBackup.Value.StringSetValue ->
+                mutable[stringSetPreferencesKey(name)] = value.value
         }
     }
 
@@ -439,10 +512,7 @@ class SettingsRepositoryImpl(
         name?.let { runCatching { enumValueOf<T>(it) }.getOrNull() } ?: default
 
     private companion object {
+        /** Legacy PC backup format id, still accepted on import. */
         const val BACKUP_FORMAT = "teledrive-v2-settings"
-        const val BACKUP_VERSION = 1
-
-        /** Credential keys never enter or leave a backup (spec §3.7). */
-        val CREDENTIAL_KEY_NAMES = setOf("api_id_enc", "api_hash_enc")
     }
 }

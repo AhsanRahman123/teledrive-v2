@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.drdisagree.teledrive.core.media.ThumbnailModel
 import com.drdisagree.teledrive.domain.model.MediaAlbum
+import com.drdisagree.teledrive.presentation.components.LocalShowThumbnailPills
+import com.drdisagree.teledrive.presentation.components.ThumbnailPill
+import com.drdisagree.teledrive.presentation.components.folderPillSpec
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.album_not_in_folder
 import com.drdisagree.teledrive.resources.item_count
@@ -36,7 +39,8 @@ import org.jetbrains.compose.resources.stringResource
 fun AlbumCard(
     album: MediaAlbum,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pillNumber: Int? = null
 ) {
     val albumName = album.name ?: stringResource(Res.string.album_not_in_folder)
     Column(
@@ -70,6 +74,13 @@ fun AlbumCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            if (LocalShowThumbnailPills.current && pillNumber != null) {
+                val spec = folderPillSpec(pillNumber, 160f)
+                ThumbnailPill(
+                    spec = spec.copy(text = pillNumber.toString() + " Album"),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(spec.insetDp.dp)
+                )
+            }
         }
         Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 6.dp)) {
             Text(
@@ -100,7 +111,8 @@ fun AlbumCard(
 fun AlbumListItem(
     album: MediaAlbum,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pillNumber: Int? = null
 ) {
     val albumName = album.name ?: stringResource(Res.string.album_not_in_folder)
     Row(
@@ -133,6 +145,13 @@ fun AlbumListItem(
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (LocalShowThumbnailPills.current && pillNumber != null) {
+                ThumbnailPill(
+                    spec = folderPillSpec(pillNumber, 76f)
+                        .copy(text = pillNumber.toString() + " Album"),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
                 )
             }
         }

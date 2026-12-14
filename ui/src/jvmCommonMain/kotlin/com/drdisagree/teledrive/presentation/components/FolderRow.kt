@@ -47,7 +47,8 @@ fun FolderRow(
     prominentSelectionCheckbox: Boolean = false,
     selectionMode: Boolean = false,
     /** A presentation alias (Part 10.2 favourite rename); the folder's real name is untouched. */
-    displayName: String? = null
+    displayName: String? = null,
+    pillNumber: Int? = null
 ) {
     val compact = LocalCompactLayout.current
     Row(
@@ -81,14 +82,20 @@ fun FolderRow(
             modifier = Modifier
                 .size(if (compact) 38.dp else 48.dp)
                 .clip(MaterialTheme.shapes.medium)
-                .background(FolderIconColor.copy(alpha = 0.16f)),
+                .background(folderIconColor().copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Folder,
                 contentDescription = null,
-                tint = FolderIconColor
+                tint = folderIconColor()
             )
+            if (LocalShowThumbnailPills.current && pillNumber != null) {
+                ThumbnailPill(
+                    spec = folderPillSpec(pillNumber, 48f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(2.dp)
+                )
+            }
         }
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f)) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import com.drdisagree.teledrive.domain.model.AccentLevel
 import com.drdisagree.teledrive.domain.model.ResolvedTheme
 import kotlinx.coroutines.delay
 
@@ -33,6 +34,7 @@ fun TeleDriveTheme(
     dynamicColor: Boolean,
     accentColorArgb: Int = 0,
     followSystemAccent: Boolean = false,
+    accentLevel: AccentLevel = AccentLevel.MEDIUM,
     content: @Composable () -> Unit
 ) {
     val darkTheme = resolvedTheme != ResolvedTheme.LIGHT
@@ -69,7 +71,7 @@ fun TeleDriveTheme(
         else -> systemAccent
     }
     if (accentArgb != null && accentArgb != 0) {
-        colorScheme = colorScheme.withAccent(Color(accentArgb), darkTheme)
+        colorScheme = colorScheme.withAccent(Color(accentArgb).atAccentLevel(accentLevel, darkTheme), darkTheme)
     }
 
     PlatformThemeSideEffects(darkTheme)

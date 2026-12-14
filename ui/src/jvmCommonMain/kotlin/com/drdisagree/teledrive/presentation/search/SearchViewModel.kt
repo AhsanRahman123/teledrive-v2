@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,6 +92,21 @@ class SearchViewModel(
     private val selection = MutableStateFlow<Set<String>>(emptySet())
 
     private val query = MutableStateFlow("")
+
+    init {
+        // Item 20: the last search comes back (query; position rides
+        // the list state). Only the everywhere search remembers —
+        // a folder-scoped search starts clean for that folder.
+        if (route.folderId == null) {
+            viewModelScope.launch {
+                val remembered = com.drdisagree.teledrive.domain.model.SearchMemory
+                    .decode(settingsRepository.preferences.first().searchMemory)
+                if (query.value.isEmpty() && remembered.query.isNotEmpty()) {
+                    query.value = remembered.query
+                }
+            }
+        }
+    }
     private val filters = MutableStateFlow(SearchFilters())
     private val scope = MutableStateFlow(
         if (route.folderId != null) SearchScope.FOLDER else SearchScope.EVERYWHERE
@@ -319,6 +335,36 @@ class SearchViewModel(
     private val _shareRequests = MutableSharedFlow<ShareRequest>(extraBufferCapacity = 2)
     val shareRequests = _shareRequests.asSharedFlow()
 
+    suspend fun linksForSelection():
+        com.drdisagree.teledrive.presentation.files.LinkPlan {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) {
+            return com.drdisagree.teledrive.presentation.files.LinkPlan(
+                emptyList(), emptyList()
+            )
+        }
+        return com.drdisagree.teledrive.presentation.files.planLinks(
+            fileRepository.getFiles(ids)
+        )
+    }
+
+    fun notifyLinksCopied(
+        plan: com.drdisagree.teledrive.presentation.files.LinkPlan
+    ) {
+        _messages.tryEmit(
+            UiText.Plain(
+                when {
+                    plan.isEmpty -> "No link yet for the selected files"
+                    plan.leftOutNames.isEmpty() ->
+                        if (plan.links.size == 1) "Link copied"
+                        else plan.links.size.toString() + " links copied"
+                    else -> plan.links.size.toString() + " links copied, " +
+                        plan.leftOutNames.size + " left out (no link yet)"
+                }
+            )
+        )
+    }
+
     fun shareSelected() {
         val ids = selection.value.toList()
         if (ids.isEmpty()) return
@@ -478,7 +524,19 @@ class SearchViewModel(
         viewModelScope.launch { fileRepository.renameFile(target.id, newName) }
     }
 
-    fun setQuery(value: String) = query.update { value }
+    fun setQuery(value: String) {
+        query.update { value }
+        if (route.folderId == null) {
+            viewModelScope.launch {
+                settingsRepository.update {
+                    it.copy(
+                        searchMemory = com.drdisagree.teledrive.domain.model
+                            .SearchMemory(value, 0).encode()
+                    )
+                }
+            }
+        }
+    }
 
     /** Removes one parsed filter token from the query text (the token chip's close action). */
     fun removeToken(raw: String) {

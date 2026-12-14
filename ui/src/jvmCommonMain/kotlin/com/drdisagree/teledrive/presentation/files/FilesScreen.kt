@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -795,32 +796,29 @@ fun FilesScreen(
                                     }
                                 )
                             }
-                            if (state.selectionCount == 1 &&
-                                state.folderSelection.isEmpty()
-                            ) {
-                                add(
-                                    MenuAction(
-                                        label = stringResource(
-                                            Res.string.files_copy_link
-                                        ),
-                                        id = ContextMenuConfig.COPY_LINK,
-                                        icon = Icons.Filled.Link
-                                    ) {
-                                        scope.launch {
-                                            val link =
-                                                viewModel.linkForSelection()
-                                            if (link != null) {
-                                                clipboardManager.setText(
-                                                    AnnotatedString(link)
-                                                )
-                                            }
-                                            viewModel.notifyLinkCopied(
-                                                link != null
+                            // Item 1: Copy links for any selection,
+                            // folders included (expanded in the VM).
+                            add(
+                                MenuAction(
+                                    label = if (state.selectionCount == 1) {
+                                        stringResource(Res.string.files_copy_link)
+                                    } else {
+                                        "Copy links"
+                                    },
+                                    id = ContextMenuConfig.COPY_LINK,
+                                    icon = Icons.Filled.Link
+                                ) {
+                                    scope.launch {
+                                        val plan = viewModel.linksForSelection()
+                                        if (!plan.isEmpty) {
+                                            clipboardManager.setText(
+                                                AnnotatedString(plan.text)
                                             )
                                         }
+                                        viewModel.notifyLinksCopied(plan)
                                     }
-                                )
-                            }
+                                }
+                            )
                             if (filesOnly) {
                                 add(
                                     MenuAction(
@@ -1223,6 +1221,54 @@ fun FilesScreen(
                 ) {
                     if (state.breadcrumbs.size > 1) {
                         Breadcrumbs(crumbs = state.breadcrumbs, onOpen = onOpenCrumb)
+                    }
+                    // Item 17: kind chips with counts, All first,
+                    // subtree default + This-folder toggle.
+                    if (state.kindCounts.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = state.kindFilter == null,
+                                onClick = { viewModel.setKindFilter(null) },
+                                label = { Text("All " + state.kindTotal) }
+                            )
+                            state.kindCounts.forEach { (kind, count) ->
+                                FilterChip(
+                                    selected = state.kindFilter == kind,
+                                    onClick = {
+                                        viewModel.setKindFilter(
+                                            if (state.kindFilter == kind) null else kind
+                                        )
+                                    },
+                                    label = { Text(kind.pluralLabel + " " + count) }
+                                )
+                            }
+                            if (state.kindFilter != null) {
+                                FilterChip(
+                                    selected = state.kindIncludeSubfolders,
+                                    onClick = {
+                                        viewModel.setKindIncludeSubfolders(
+                                            !state.kindIncludeSubfolders
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            if (state.kindIncludeSubfolders) {
+                                                "Including subfolders"
+                                            } else {
+                                                "This folder only"
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                     if (shelfFiles.isNotEmpty()) {
                         ShelfBar(
@@ -1846,6 +1892,7 @@ private fun FilesContent(
             if (state.viewMode == ViewMode.GRID) {
                 FolderGridItem(
                     folder = folder,
+                    pillNumber = index + 1,
                     selected = folderSelected,
                     selectionMode = selectionMode,
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
@@ -1871,6 +1918,7 @@ private fun FilesContent(
             } else {
                 FolderRow(
                     folder = folder,
+                    pillNumber = index + 1,
                     selected = folderSelected,
                     selectionMode = selectionMode,
                     onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
@@ -1906,6 +1954,14 @@ private fun FilesContent(
             if (state.viewMode == ViewMode.GRID) {
                 FileGridItem(
                     file = file,
+                    pillNumber = state.folders.size + index + 1,
+                    location = if (state.kindFilter != null &&
+                        state.kindIncludeSubfolders && file.folderId != state.folderId
+                    ) {
+                        file.folderId?.let { state.folderPaths[it] }
+                    } else {
+                        null
+                    },
                     selected = selected,
                     selectionMode = selectionMode,
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
@@ -1916,6 +1972,15 @@ private fun FilesContent(
                             PreviewSequence(
                                 folderId = state.folderId,
                                 filterByFolder = true,
+                                categories = state.kindFilter?.categories.orEmpty(),
+                                extensions = state.kindFilter?.extensions.orEmpty(),
+                                excludeExtensions =
+                                    state.kindFilter?.excludeExtensions.orEmpty(),
+                                includeSubfolders = state.kindFilter != null &&
+                                    state.kindIncludeSubfolders,
+                                queueScope = com.drdisagree.teledrive.domain.model
+                                    .QueueScope.ofKind(state.kindFilter)
+                                    .takeIf { state.kindFilter != null },
                                 sortField = state.sortField,
                                 sortDirection = state.sortDirection
                             )
@@ -1945,6 +2010,7 @@ private fun FilesContent(
             } else if (state.viewMode == ViewMode.DETAILS) {
                 FileDetailsItem(
                     file = file,
+                    pillNumber = state.folders.size + index + 1,
                     selected = selected,
                     selectionMode = selectionMode,
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
@@ -1955,6 +2021,15 @@ private fun FilesContent(
                             PreviewSequence(
                                 folderId = state.folderId,
                                 filterByFolder = true,
+                                categories = state.kindFilter?.categories.orEmpty(),
+                                extensions = state.kindFilter?.extensions.orEmpty(),
+                                excludeExtensions =
+                                    state.kindFilter?.excludeExtensions.orEmpty(),
+                                includeSubfolders = state.kindFilter != null &&
+                                    state.kindIncludeSubfolders,
+                                queueScope = com.drdisagree.teledrive.domain.model
+                                    .QueueScope.ofKind(state.kindFilter)
+                                    .takeIf { state.kindFilter != null },
                                 sortField = state.sortField,
                                 sortDirection = state.sortDirection
                             )
@@ -1984,6 +2059,14 @@ private fun FilesContent(
             } else {
                 FileListItem(
                     file = file,
+                    pillNumber = state.folders.size + index + 1,
+                    location = if (state.kindFilter != null &&
+                        state.kindIncludeSubfolders && file.folderId != state.folderId
+                    ) {
+                        file.folderId?.let { state.folderPaths[it] }
+                    } else {
+                        null
+                    },
                     selected = selected,
                     selectionMode = selectionMode,
                     onToggleSelection = { viewModel.toggleSelection(file.id) },
@@ -1994,6 +2077,15 @@ private fun FilesContent(
                             PreviewSequence(
                                 folderId = state.folderId,
                                 filterByFolder = true,
+                                categories = state.kindFilter?.categories.orEmpty(),
+                                extensions = state.kindFilter?.extensions.orEmpty(),
+                                excludeExtensions =
+                                    state.kindFilter?.excludeExtensions.orEmpty(),
+                                includeSubfolders = state.kindFilter != null &&
+                                    state.kindIncludeSubfolders,
+                                queueScope = com.drdisagree.teledrive.domain.model
+                                    .QueueScope.ofKind(state.kindFilter)
+                                    .takeIf { state.kindFilter != null },
                                 sortField = state.sortField,
                                 sortDirection = state.sortDirection
                             )

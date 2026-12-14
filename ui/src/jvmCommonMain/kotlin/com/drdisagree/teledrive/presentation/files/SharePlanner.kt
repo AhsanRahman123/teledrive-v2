@@ -48,3 +48,31 @@ fun planShare(files: List<DriveFile>): SharePlan {
             .map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
     )
 }
+
+/** Item 1 remainder: Copy link for many files / any folder. */
+data class LinkPlan(
+    val links: List<String>,
+    val leftOutNames: List<String>
+) {
+    val isEmpty: Boolean get() = links.isEmpty()
+    val text: String get() = links.joinToString("\n")
+}
+
+/**
+ * One t.me link per line, deduped (a file selected directly and via
+ * its folder counts once), partial left-outs named — never a
+ * whole-selection refusal because one file has no link yet.
+ */
+fun planLinks(files: List<DriveFile>): LinkPlan {
+    val links = mutableListOf<String>()
+    val leftOut = mutableListOf<String>()
+    for (file in files.distinctBy { it.id }) {
+        val link = TelegramMessageLink.of(file.chatId, file.messageId)
+        if (link != null) {
+            if (link !in links) links += link
+        } else {
+            leftOut += file.name
+        }
+    }
+    return LinkPlan(links, leftOut)
+}

@@ -17,7 +17,11 @@ data class FolderViewState(
     val sortField: FileSortField,
     val sortDirection: SortDirection,
     val scrollIndex: Int = 0,
-    val scrollOffset: Int = 0
+    val scrollOffset: Int = 0,
+    /** Item 17: Files kind-chip filter for this place (FileKind name; "" = All). */
+    val kindFilter: String = "",
+    /** Item 17: kind chips gather the whole subtree (default) or this folder only. */
+    val kindIncludeSubfolders: Boolean = true
 )
 
 object FolderViewMemory {
@@ -98,7 +102,7 @@ object FolderViewMemory {
         val result = LinkedHashMap<String, FolderViewState>()
         for (line in encoded.split('\n')) {
             val parts = line.split('\t')
-            if (parts.size != 7) continue
+            if (parts.size != 7 && parts.size != 9) continue
             val viewMode = runCatching { ViewMode.valueOf(parts[1]) }.getOrNull() ?: continue
             val gridSize = parts[2].toIntOrNull() ?: continue
             val sortField = runCatching { FileSortField.valueOf(parts[3]) }.getOrNull() ?: continue
@@ -111,7 +115,9 @@ object FolderViewMemory {
                 sortField = sortField,
                 sortDirection = direction,
                 scrollIndex = index,
-                scrollOffset = offset
+                scrollOffset = offset,
+                kindFilter = parts.getOrNull(7).orEmpty(),
+                kindIncludeSubfolders = parts.getOrNull(8)?.toBooleanStrictOrNull() ?: true
             )
         }
         return result
@@ -130,7 +136,9 @@ object FolderViewMemory {
                     state.sortField.name,
                     state.sortDirection.name,
                     state.scrollIndex.toString(),
-                    state.scrollOffset.toString()
+                    state.scrollOffset.toString(),
+                    state.kindFilter,
+                    state.kindIncludeSubfolders.toString()
                 ).joinToString("\t")
             }
 }

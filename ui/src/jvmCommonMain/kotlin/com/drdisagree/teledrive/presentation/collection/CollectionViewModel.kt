@@ -38,6 +38,8 @@ import com.drdisagree.teledrive.resources.shelf_removed
 import com.drdisagree.teledrive.resources.files_shelf_added
 import com.drdisagree.teledrive.resources.files_favorite_removed
 import com.drdisagree.teledrive.resources.files_favorite_added
+import com.drdisagree.teledrive.presentation.files.LinkPlan
+import com.drdisagree.teledrive.presentation.files.planLinks
 import com.drdisagree.teledrive.presentation.files.planShare
 import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.resources.files_link_copied
@@ -607,6 +609,29 @@ class CollectionViewModel(
         val fileId = _selection.value.singleOrNull() ?: return null
         val file = fileRepository.getFile(fileId) ?: return null
         return TelegramMessageLink.of(file)
+    }
+
+    /** Item 1: Copy links for the whole selection, deduped, left-outs counted. */
+    suspend fun linksForSelection(): LinkPlan {
+        val ids = (_selection.value.toList() +
+            _folderSelection.value.flatMap { fileRepository.fileIdsInTree(it) }).distinct()
+        if (ids.isEmpty()) return LinkPlan(emptyList(), emptyList())
+        return planLinks(fileRepository.getFiles(ids))
+    }
+
+    fun notifyLinksCopied(plan: LinkPlan) {
+        _messages.tryEmit(
+            UiText.Plain(
+                when {
+                    plan.isEmpty -> "No link yet for the selected files"
+                    plan.leftOutNames.isEmpty() ->
+                        if (plan.links.size == 1) "Link copied"
+                        else "${plan.links.size} links copied"
+                    else -> "${plan.links.size} links copied, " +
+                        "${plan.leftOutNames.size} left out (no link yet)"
+                }
+            )
+        )
     }
 
     fun notifyLinkCopied(copied: Boolean) {

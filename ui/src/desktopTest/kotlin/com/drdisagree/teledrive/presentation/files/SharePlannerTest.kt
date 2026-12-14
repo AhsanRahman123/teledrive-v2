@@ -87,3 +87,27 @@ class SharePlannerTest {
         assertEquals(plan.links.distinct(), plan.links)
     }
 }
+
+class LinkPlanTest {
+    private fun file(name: String, chatId: Long? = null, messageId: Long? = null) = DriveFile(
+        id = name, folderId = null, name = name, sizeBytes = 10,
+        mimeType = "video/mp4", category = FileCategory.VIDEO, localPath = null,
+        contentHash = null, chatId = chatId, messageId = messageId,
+        remoteFileId = null, remoteUniqueId = null,
+        backupState = BackupState.BACKED_UP, isHidden = false, isArchived = false,
+        isFavorite = false, isEncrypted = false, width = null, height = null,
+        durationMs = null, trashedAt = null, createdAt = 0, modifiedAt = 0, addedAt = 0
+    )
+
+    @Test
+    fun `copy links dedupes and names left-outs, never refuses all`() {
+        val a = file("a.mp4", chatId = -1001234567890L, messageId = 41)
+        val plan = planLinks(
+            listOf(a, a, file("b.mp4", chatId = -1001234567890L, messageId = 42), file("c.mp4"))
+        )
+        assertEquals(2, plan.links.size)
+        assertEquals(listOf("c.mp4"), plan.leftOutNames)
+        assertEquals(plan.links.joinToString("\n"), plan.text)
+        assertTrue(planLinks(listOf(file("x.mp4"))).isEmpty)
+    }
+}

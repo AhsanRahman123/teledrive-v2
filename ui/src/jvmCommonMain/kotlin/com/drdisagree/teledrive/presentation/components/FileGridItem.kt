@@ -53,7 +53,8 @@ fun FileGridItem(
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
     selectionMode: Boolean = false,
-    generateThumbnail: Boolean = true
+    generateThumbnail: Boolean = true,
+    pillNumber: Int? = null
 ) {
     val selectedLabel = stringResource(Res.string.common_content_description_selected)
     Column(
@@ -79,6 +80,7 @@ fun FileGridItem(
         Box {
             FileThumbnail(
                 file = file,
+                pillNumber = pillNumber,
                 generateThumbnail = generateThumbnail,
                 contentDescription = if (compact) file.name else null,
                 modifier = Modifier

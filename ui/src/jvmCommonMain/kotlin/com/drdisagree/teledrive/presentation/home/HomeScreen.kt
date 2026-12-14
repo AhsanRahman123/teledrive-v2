@@ -249,6 +249,8 @@ fun HomeScreen(
     onOpenCollection: (CollectionType) -> Unit,
     onOpenBackupSettings: () -> Unit,
     onOpenSecuritySettings: () -> Unit,
+    onOpenRecent: () -> Unit = {},
+    onOpenStorageByKind: () -> Unit = {},
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -658,7 +660,14 @@ fun HomeScreen(
             if (state.showRecentSection && state.recentFiles.isNotEmpty()) {
                 item(key = "recent") {
                     Column(Modifier) {
-                        SectionHeader(stringResource(Res.string.home_section_recent))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SectionHeader(stringResource(Res.string.home_section_recent))
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = onOpenRecent) { Text("See all") }
+                        }
                         Spacer(Modifier.height(8.dp))
                         val recentState = rememberLazyListState()
                         val recentKeyboard = rememberKeyboardCollection(recentState, horizontal = true)
@@ -780,6 +789,7 @@ fun HomeScreen(
                                     Box {
                                         FileThumbnail(
                                             file = file,
+                                            pillNumber = index + 1,
                                             contentDescription = null,
                                             modifier = Modifier
                                                 .size(100.dp)
@@ -818,7 +828,10 @@ fun HomeScreen(
                     Column(Modifier) {
                         SectionHeader(stringResource(Res.string.home_section_storage))
                         Spacer(Modifier.height(8.dp))
-                        StorageCard(slices = state.storage)
+                        StorageCard(
+                            slices = state.storage,
+                            modifier = Modifier.clickable { onOpenStorageByKind() }
+                        )
                     }
                 }
             }

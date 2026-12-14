@@ -55,7 +55,8 @@ fun FileListItem(
     onToggleSelection: (() -> Unit)? = null,
     showSelectionCheckbox: Boolean = true,
     prominentSelectionCheckbox: Boolean = false,
-    generateThumbnail: Boolean = true
+    generateThumbnail: Boolean = true,
+    pillNumber: Int? = null
 ) {
     val compact = LocalCompactLayout.current
     val selectedLabel = stringResource(Res.string.common_content_description_selected)
@@ -100,6 +101,7 @@ fun FileListItem(
         Box {
             FileThumbnail(
                 file = file,
+                pillNumber = pillNumber,
                 generateThumbnail = generateThumbnail,
                 contentDescription = null,
                 modifier = Modifier

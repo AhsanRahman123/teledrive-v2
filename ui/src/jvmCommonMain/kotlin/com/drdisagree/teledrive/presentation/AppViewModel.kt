@@ -75,6 +75,10 @@ class AppViewModel(
             compactLayout = prefs.layoutDensity == LayoutDensity.COMPACT,
             locked = locked,
             appLockPinHash = prefs.appLockPinHash,
+            accentLevel = prefs.accentLevel,
+            showThumbnailPills = prefs.showThumbnailPills,
+            fileIconColors = com.drdisagree.teledrive.domain.model
+                .FileIconColorsCodec.parse(prefs.fileIconColors),
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AppUiState())
 

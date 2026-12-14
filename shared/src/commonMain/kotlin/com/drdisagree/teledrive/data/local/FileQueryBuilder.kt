@@ -47,7 +47,9 @@ object FileQueryBuilder {
 
         val folderId = spec.folderId
         if (spec.filterByFolder) {
-            if (folderId == null) {
+            if (folderId == null && spec.includeSubfolders) {
+                // Root subtree = the whole drive: no folder restriction.
+            } else if (folderId == null) {
                 where.append(" AND folderId IS NULL")
             } else if (spec.includeSubfolders) {
                 trees += "scope_folders(id) AS (" +
@@ -80,6 +82,15 @@ object FileQueryBuilder {
                 " AND (" + extensions.joinToString(" OR ") { "name LIKE ? ESCAPE '\\'" } + ")"
             )
             extensions.forEach { args.add("%.${escapeLike(it)}") }
+        }
+        val excludeExtensions = spec.excludeExtensions.filter { it.isNotBlank() }
+        if (excludeExtensions.isNotEmpty()) {
+            where.append(
+                " AND NOT (" + excludeExtensions.joinToString(" OR ") {
+                    "name LIKE ? ESCAPE '\\'"
+                } + ")"
+            )
+            excludeExtensions.forEach { args.add("%.${escapeLike(it)}") }
         }
         spec.minSizeBytes?.let {
             where.append(" AND sizeBytes >= ?")

@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.resources.Res
@@ -10,7 +11,9 @@ import com.drdisagree.teledrive.resources.common_category_documents
 import com.drdisagree.teledrive.resources.common_category_other
 import com.drdisagree.teledrive.resources.common_category_photos
 import com.drdisagree.teledrive.resources.common_category_videos
+import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
+import com.drdisagree.teledrive.domain.model.FileIconKind
 import com.drdisagree.teledrive.presentation.theme.ChartPalette
 import com.drdisagree.teledrive.presentation.theme.harmonizedWithPrimary
 
@@ -68,3 +71,16 @@ fun fileIconColor(name: String, category: FileCategory): Color {
         else -> category.iconColor()
     }
 }
+
+/** Per-file-type icon colours chosen in Settings (empty = built-in palette). */
+val LocalFileIconColors = compositionLocalOf<Map<FileIconKind, Long>> { emptyMap() }
+
+/** Icon colour honouring the user's per-kind choice, else the built-in. */
+@Composable
+fun fileIconColorFor(file: DriveFile): Color =
+    LocalFileIconColors.current[FileIconKind.of(file)]?.let { Color(it) }
+        ?: fileIconColor(file.name, file.category)
+
+@Composable
+fun folderIconColor(): Color =
+    LocalFileIconColors.current[FileIconKind.FOLDER]?.let { Color(it) } ?: FolderIconColor

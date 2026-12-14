@@ -142,6 +142,17 @@ import com.drdisagree.teledrive.resources.player_track
 import com.drdisagree.teledrive.resources.preview_next
 import com.drdisagree.teledrive.resources.preview_previous
 import com.drdisagree.teledrive.resources.player_unmute
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.collectAsState
+import com.drdisagree.teledrive.domain.model.PlayerIconColor
+import com.drdisagree.teledrive.domain.model.PlayerTheme
+import com.drdisagree.teledrive.domain.model.SpeedVerify
+import com.drdisagree.teledrive.domain.model.PlayerBackingStrength
+import com.drdisagree.teledrive.domain.model.PlayerCustomColorsCodec
+import com.drdisagree.teledrive.domain.model.playerChromeTintArgb
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import org.koin.compose.koinInject
 import java.awt.Point
 import java.awt.Toolkit
 import java.awt.image.BufferedImage
@@ -297,6 +308,41 @@ internal fun RestoredVideoPlayer(
     var seekTargetMs by remember(mrl) { mutableStateOf<Long?>(null) }
     var scaling by remember { mutableStateOf(VideoScaling.FIT) }
     var controlsVisible by remember { mutableStateOf(true) }
+    // Items 14/16 player customisation + contrast guard, live from
+    // Settings -> Playback. Auto follows the app theme; the tint is
+    // guarded to read on white and black scenes alike.
+    val settingsRepository = koinInject<SettingsRepository>()
+    val playerPrefs by settingsRepository.preferences.collectAsState(initial = null)
+    val appDark = MaterialTheme.colorScheme.background.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
+    }
+    val playerTheme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO
+    val darkChrome = when (playerTheme) {
+        PlayerTheme.DARK -> true
+        PlayerTheme.LIGHT -> false
+        PlayerTheme.AUTO, PlayerTheme.TRANSPARENT -> appDark
+    }
+    val backingArgb = if (darkChrome) 0xFF000000L else 0xFFFFFFFFL
+    val backingAlpha = when {
+        playerTheme == PlayerTheme.TRANSPARENT -> 0.25f
+        else -> when (playerPrefs?.playerBackingStrength) {
+            PlayerBackingStrength.STRONG -> 0.8f
+            else -> 0.45f
+        }
+    }
+    val customIconArgb = PlayerCustomColorsCodec.parse(
+        playerPrefs?.playerCustomColors.orEmpty()
+    )["dark.icon"]
+    val chosenIconArgb = customIconArgb ?: when (playerPrefs?.playerIconColor) {
+        PlayerIconColor.BLACK -> 0xFF000000L
+        PlayerIconColor.WHITE -> 0xFFFFFFFFL
+        else -> if (darkChrome) 0xFFFFFFFFL else 0xFF000000L
+    }
+    val chromeTint = Color(
+        playerChromeTintArgb(chosenIconArgb, backingArgb, backingAlpha)
+    )
+    val chromeBacking = Color(backingArgb).copy(alpha = backingAlpha)
+    var speedToast by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var controlsPinned by remember { mutableStateOf(false) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
@@ -1101,9 +1147,32 @@ internal fun RestoredVideoPlayer(
     }
     fun setPlaybackRate(value: Float) {
         val requestedRate = normalizePlaybackRate(value)
+        val previousRate = rate
         rate = requestedRate
-        player.submit { runCatching { player.controls().setRate(requestedRate) } }
         interactionTick++
+        // Item 17 speed verify: commit, read the engine's real
+        // rate back, retry once, and if it still did not take,
+        // revert the readout and say so — never show a speed the
+        // engine is not playing.
+        player.submit {
+            fun readBack(): Float? = runCatching { player.controls().rate() }.getOrNull()
+            runCatching { player.controls().setRate(requestedRate) }
+            var actual = readBack()
+            if (actual == null || !SpeedVerify.tookEffect(requestedRate, actual)) {
+                runCatching { player.controls().setRate(requestedRate) }
+                actual = readBack()
+            }
+            if (actual == null || !SpeedVerify.tookEffect(requestedRate, actual)) {
+                System.err.println(
+                    "SpeedVerify: requested $requestedRate, engine reports $actual; reverting"
+                )
+                playerScope.launch {
+                    rate = previousRate
+                    speedToast = "Speed did not change — still " +
+                        formatPlaybackRate(previousRate) + "x"
+                }
+            }
+        }
     }
     fun cycleAudioTrack() {
         player.submit {
@@ -1948,8 +2017,26 @@ internal fun RestoredVideoPlayer(
                 onOpenSubtitleSettings = { showSubtitleSettings = true },
                 onSubtitlesOnChange = { subtitleTrackActive = it },
                 scalePreset = scalePreset,
-                onScalePresetChange = { scalePreset = it }
+                onScalePresetChange = { scalePreset = it },
+                chromeTint = chromeTint,
+                chromeBacking = chromeBacking
             )
+        }
+
+        speedToast?.let { toast ->
+            LaunchedEffect(toast) {
+                delay(2600)
+                speedToast = null
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 18.dp)
+                    .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(toast, color = Color.White)
+            }
         }
 
         if (showSubtitleSettings) {
@@ -2022,7 +2109,9 @@ private fun PlayerControlsBar(
     onOpenSubtitleSettings: () -> Unit,
     onSubtitlesOnChange: (Boolean) -> Unit,
     scalePreset: VideoScalePreset,
-    onScalePresetChange: (VideoScalePreset) -> Unit
+    onScalePresetChange: (VideoScalePreset) -> Unit,
+    chromeTint: Color = Color.White,
+    chromeBacking: Color = Color.Black.copy(alpha = 0.72f)
 ) {
     var showRateMenu by remember { mutableStateOf(false) }
     var showAudioMenu by remember { mutableStateOf(false) }
@@ -2192,7 +2281,7 @@ private fun PlayerControlsBar(
             .fillMaxWidth()
             .background(
                 if (controlPreferences.showBlackOverlay) {
-                    Color.Black.copy(alpha = 0.72f)
+                    chromeBacking
                 } else {
                     Color.Transparent
                 },
@@ -2211,7 +2300,7 @@ private fun PlayerControlsBar(
             Text(
                 text = Formatters.duration(displayedTimeMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White
+                color = chromeTint
             )
             Text(
                 text = if (durationMs > 0L) {
@@ -2220,7 +2309,7 @@ private fun PlayerControlsBar(
                     "--:--"
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White
+                color = chromeTint
             )
         }
         var hoverFraction by remember { mutableStateOf<Float?>(null) }
@@ -2283,7 +2372,7 @@ private fun PlayerControlsBar(
                     }
                     Text(
                         text = Formatters.duration(targetMs),
-                        color = Color.White,
+                        color = chromeTint,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -2519,7 +2608,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.Settings,
                         contentDescription = "Player slider settings",
-                        tint = Color.White
+                        tint = chromeTint
                     )
                 }
                 DropdownMenu(
@@ -2735,7 +2824,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = stringResource(Res.string.preview_previous),
-                        tint = if (hasPrevious) Color.White else Color.White.copy(alpha = 0.35f)
+                        tint = if (hasPrevious) chromeTint else chromeTint.copy(alpha = 0.35f)
                     )
                 }
                 TooltipIconButton(
@@ -2752,7 +2841,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.Replay10,
                         contentDescription = stringResource(Res.string.player_skip_back),
-                        tint = Color.White
+                        tint = chromeTint
                     )
                 }
                 TooltipIconButton(
@@ -2784,7 +2873,7 @@ private fun PlayerControlsBar(
                                 else -> Res.string.player_play
                             }
                         ),
-                        tint = Color.White,
+                        tint = chromeTint,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -2802,7 +2891,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.Forward10,
                         contentDescription = stringResource(Res.string.player_skip_forward),
-                        tint = Color.White
+                        tint = chromeTint
                     )
                 }
                 TooltipIconButton(
@@ -2814,17 +2903,24 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = stringResource(Res.string.preview_next),
-                        tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f)
+                        tint = if (hasNext) chromeTint else chromeTint.copy(alpha = 0.35f)
                     )
                 }
             }
-            // One stable row at desktop widths; below ~720dp the secondary
-            // actions move into a "More" overflow menu instead of wrapping
-            // (the wrapping FlowRow made the bar reflow while in use).
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val wideControls = maxWidth >= 720.dp
+            // Item 15: one right-aligned row at full button size;
+            // when it does not fit it scrolls sideways and starts
+            // scrolled to the right end (never left-packed, never
+            // shrunk). More stays available at every width.
+            val topRowScroll = rememberScrollState()
+            LaunchedEffect(topRowScroll.maxValue) {
+                if (topRowScroll.maxValue > 0 && topRowScroll.value == 0) {
+                    topRowScroll.scrollTo(topRowScroll.maxValue)
+                }
+            }
+            Box(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth()
+                        .horizontalScroll(topRowScroll),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2833,7 +2929,7 @@ private fun PlayerControlsBar(
                         onInteraction()
                         showRateMenu = true
                     }) {
-                        Text(text = "${formatPlaybackRate(rate)}x", color = Color.White)
+                        Text(text = "${formatPlaybackRate(rate)}x", color = chromeTint)
                     }
                     DropdownMenu(
                         expanded = showRateMenu,
@@ -2860,10 +2956,10 @@ private fun PlayerControlsBar(
                         contentDescription = stringResource(
                             if (repeatOne) Res.string.player_repeat_one else Res.string.player_repeat_off
                         ),
-                        tint = if (repeatOne) MaterialTheme.colorScheme.primary else Color.White
+                        tint = if (repeatOne) MaterialTheme.colorScheme.primary else chromeTint
                     )
                 }
-                if (wideControls) {
+                run {
                 TooltipIconButton(
                     tooltip = "Repeat all videos",
                     onClick = { onInteraction(); onToggleRepeatAll() },
@@ -2872,7 +2968,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.Repeat,
                         contentDescription = "Repeat all videos",
-                        tint = if (repeatAll) MaterialTheme.colorScheme.primary else Color.White
+                        tint = if (repeatAll) MaterialTheme.colorScheme.primary else chromeTint
                     )
                 }
                 TooltipIconButton(
@@ -2883,7 +2979,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.Shuffle,
                         contentDescription = "Shuffle queue",
-                        tint = if (shuffle) MaterialTheme.colorScheme.primary else Color.White
+                        tint = if (shuffle) MaterialTheme.colorScheme.primary else chromeTint
                     )
                 }
                 Box {
@@ -2896,7 +2992,7 @@ private fun PlayerControlsBar(
                         Icon(
                             imageVector = Icons.Filled.QueueMusic,
                             contentDescription = "Open playback queue (${queueItems.size} items)",
-                            tint = if (queueItems.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White
+                            tint = if (queueItems.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
                         )
                     }
                     DropdownMenu(
@@ -2911,10 +3007,10 @@ private fun PlayerControlsBar(
                     TextButton(
                         onClick = { onInteraction(); showSleepMenu = true }
                     ) {
-                        Icon(Icons.Filled.Timer, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Filled.Timer, contentDescription = null, tint = chromeTint)
                         Text(
                             sleepTimerLabel,
-                            color = if (sleepTimerLabel == "Sleep timer") Color.White
+                            color = if (sleepTimerLabel == "Sleep timer") chromeTint
                             else MaterialTheme.colorScheme.primary
                         )
                     }
@@ -2940,7 +3036,7 @@ private fun PlayerControlsBar(
                                     if (subtitlesOn) Res.string.player_hide_subtitles
                                     else Res.string.player_show_subtitles
                                 ),
-                                tint = if (textTracks.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White
+                                tint = if (textTracks.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
                             )
                         }
                         DropdownMenu(
@@ -2994,7 +3090,7 @@ private fun PlayerControlsBar(
                         Icon(
                             imageVector = Icons.Filled.Audiotrack,
                             contentDescription = stringResource(Res.string.player_audio_track),
-                            tint = if (audioTracks.isEmpty()) Color.White.copy(alpha = 0.4f) else Color.White
+                            tint = if (audioTracks.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
                         )
                     }
                     DropdownMenu(
@@ -3027,7 +3123,7 @@ private fun PlayerControlsBar(
                                     VideoScaling.FILL -> Icons.Filled.Fullscreen
                                 },
                                 contentDescription = stringResource(Res.string.player_scaling),
-                                tint = Color.White
+                                tint = chromeTint
                             )
                         }
                         DropdownMenu(
@@ -3086,7 +3182,7 @@ private fun PlayerControlsBar(
                         }
                     }
                 }
-                if (!wideControls) {
+                run {
                     Box {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.player_more_actions),
@@ -3098,7 +3194,7 @@ private fun PlayerControlsBar(
                                 contentDescription = stringResource(
                                     Res.string.player_more_actions
                                 ),
-                                tint = Color.White
+                                tint = chromeTint
                             )
                         }
                         DropdownMenu(
@@ -3106,7 +3202,15 @@ private fun PlayerControlsBar(
                             onDismissRequest = { showMoreMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Repeat all videos") },
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Repeat all videos")
+                                        Text(if (repeatAll) "On" else "Off")
+                                    }
+                                },
                                 leadingIcon = {
                                     Checkbox(checked = repeatAll, onCheckedChange = null)
                                 },
@@ -3116,7 +3220,15 @@ private fun PlayerControlsBar(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Shuffle playback queue") },
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Shuffle playback queue")
+                                        Text(if (shuffle) "On" else "Off")
+                                    }
+                                },
                                 leadingIcon = {
                                     Checkbox(checked = shuffle, onCheckedChange = null)
                                 },
@@ -3150,7 +3262,7 @@ private fun PlayerControlsBar(
                     Icon(
                         imageVector = Icons.Filled.VisibilityOff,
                         contentDescription = "Hide player controls",
-                        tint = Color.White
+                        tint = chromeTint
                     )
                 }
                 fullscreen?.let { controller ->
@@ -3169,7 +3281,7 @@ private fun PlayerControlsBar(
                                 if (controller.isFullscreen()) Res.string.player_exit_full_screen
                                 else Res.string.player_full_screen
                             ),
-                            tint = Color.White
+                            tint = chromeTint
                         )
                     }
                 }
@@ -3292,7 +3404,7 @@ private fun AudioStage(
         Text(
             text = metaTitle.ifBlank { fallbackTitle },
             style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
+            color = chromeTint,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -3301,7 +3413,7 @@ private fun AudioStage(
             Text(
                 text = artist,
                 style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.75f),
+                color = chromeTint.copy(alpha = 0.75f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -3311,7 +3423,7 @@ private fun AudioStage(
             Text(
                 text = album,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.6f),
+                color = chromeTint.copy(alpha = 0.6f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center

@@ -47,6 +47,8 @@ import com.drdisagree.teledrive.resources.settings_section_playback_title
 import com.drdisagree.teledrive.resources.settings_section_security_subtitle
 import com.drdisagree.teledrive.resources.settings_section_security_title
 import com.drdisagree.teledrive.resources.settings_section_storage_subtitle
+import com.drdisagree.teledrive.resources.settings_section_storage_by_kind_subtitle
+import com.drdisagree.teledrive.resources.settings_section_storage_by_kind_title
 import com.drdisagree.teledrive.resources.settings_section_storage_title
 import com.drdisagree.teledrive.resources.settings_section_cache_manager_subtitle
 import com.drdisagree.teledrive.resources.settings_section_cache_manager_title
@@ -79,6 +81,11 @@ enum class SettingsSectionType(
         Res.string.settings_section_storage_subtitle,
         Icons.Filled.Storage,
         ResettableSettingsPage.STORAGE
+    ),
+    STORAGE_BY_KIND(
+        Res.string.settings_section_storage_by_kind_title,
+        Res.string.settings_section_storage_by_kind_subtitle,
+        Icons.Filled.Storage
     ),
     CACHE_MANAGER(
         Res.string.settings_section_cache_manager_title,

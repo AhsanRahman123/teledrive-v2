@@ -11,6 +11,8 @@ data class FileQuerySpec(
     val extension: String? = null,
     /** Any-of extension set (subtype filters inside category sections). */
     val extensions: List<String> = emptyList(),
+    /** Extensions to exclude (kind chips: Documents minus PDF, Other minus APK/Program). */
+    val excludeExtensions: List<String> = emptyList(),
     val minSizeBytes: Long? = null,
     val maxSizeBytes: Long? = null,
     val modifiedAfter: Long? = null,

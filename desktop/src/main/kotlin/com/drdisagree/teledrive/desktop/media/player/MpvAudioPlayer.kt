@@ -586,7 +586,8 @@ internal fun MpvAudioPlayer(
             }
         }
     }
-    val effectiveOffsetMs = (rawDocument?.fileOffsetMs ?: 0L) + nudgeMs
+    val effectiveOffsetMs = (rawDocument?.fileOffsetMs ?: 0L) + nudgeMs +
+        (maxCacheMb?.lyricsSyncOffsetMs ?: 0L)
     // The engine polls position every 250 ms; rendering lyrics
     // straight off the poll makes every line land up to a
     // quarter-second late and the word sweep jump in steps.
@@ -781,7 +782,15 @@ internal fun MpvAudioPlayer(
                     panel = AudioPanel.NONE
                 },
                 lyricsContent = {
-                    LyricsPanel(
+                    if (maxCacheMb?.showLyrics == false) {
+                        Text(
+                            text = "Lyrics are off. Turn them on in " +
+                                "Settings \u2192 Playback \u2192 Lyrics.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    } else LyricsPanel(
                         document = displayDocument,
                         rawDocument = rawDocument,
                         resolution = resolution,
@@ -811,6 +820,9 @@ internal fun MpvAudioPlayer(
                         onOpenRematch = { showRematch = true },
                         onOpenEditor = { showEditor = true },
                         accent = tokens.accentText,
+                        showRomanisation =
+                            maxCacheMb?.lyricsRomanizationLanguages
+                                ?.isNotBlank() != false,
                         modifier = Modifier.fillMaxSize()
                     )
                 },
@@ -1866,6 +1878,7 @@ private fun LyricsPanel(
     accent: Color,
     searchingSource: String? = null,
     onRetrySearch: () -> Unit = {},
+    showRomanisation: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     // One honest state at a time: searching XOR instrumental
@@ -1986,6 +1999,7 @@ private fun LyricsPanel(
                             LyricsLineRow(
                                 line = line,
                                 accent = accent,
+                                showRomanisation = showRomanisation,
                                 isActive = index == activeIndex,
                                 activeWordIndex = if (index == activeIndex) {
                                     document.activeWordIndex(
@@ -2099,7 +2113,8 @@ private fun LyricsLineRow(
     accent: Color,
     isActive: Boolean,
     activeWordIndex: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    showRomanisation: Boolean = true
 ) {
     // Android lyrics sheet style at PC size: 18 sp lines,
     // regular weight, active line SemiBold onSurface, inactive
@@ -2176,7 +2191,7 @@ private fun LyricsLineRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        line.romanisation?.let { romanisation ->
+        if (showRomanisation) line.romanisation?.let { romanisation ->
             Text(
                 text = romanisation,
                 style = MaterialTheme.typography.bodySmall,

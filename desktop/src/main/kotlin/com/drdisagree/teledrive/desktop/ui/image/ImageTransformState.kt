@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -251,6 +252,12 @@ class ImageTransformState {
 
     fun zoomStepCentre(factor: Float) = zoomAtOnly(0f, 0f, factor)
 
+    /** Item 13 zoom bar: jump straight to [target] about the centre. */
+    fun setZoomCentre(target: Float) {
+        if (target <= 0f || zoom <= 0f) return
+        zoomAtOnly(0f, 0f, target / zoom)
+    }
+
     fun zoomWheelStepsOnly(steps: Float, cursorX: Float, cursorY: Float) {
         val clamped = steps.coerceIn(-MAX_WHEEL_STEPS, MAX_WHEEL_STEPS)
         if (clamped == 0f) return
@@ -319,6 +326,22 @@ class ImageTransformState {
     companion object {
         const val MIN_ZOOM = 0.1f
         const val MAX_ZOOM = 50f
+
+        /** Zoom-bar position 0..1 for [zoom], logarithmic so the
+         *  low end (where framing lives) gets most of the bar. */
+        fun zoomBarFraction(zoom: Float): Float {
+            val clamped = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
+            return ((ln(clamped) - ln(MIN_ZOOM)) /
+                (ln(MAX_ZOOM) - ln(MIN_ZOOM))).toFloat().coerceIn(0f, 1f)
+        }
+
+        /** Inverse of [zoomBarFraction]. */
+        fun zoomForBarFraction(fraction: Float): Float {
+            val f = fraction.coerceIn(0f, 1f)
+            return kotlin.math.exp(
+                ln(MIN_ZOOM) + f * (ln(MAX_ZOOM) - ln(MIN_ZOOM))
+            ).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        }
         private const val BUTTON_STEP = 1.25f
         private const val WHEEL_BASE = 1.15f
         private const val MAX_WHEEL_STEPS = 6f

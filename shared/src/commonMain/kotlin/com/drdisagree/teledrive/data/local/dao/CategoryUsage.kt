@@ -7,3 +7,13 @@ data class CategoryUsage(
     val fileCount: Int,
     val totalBytes: Long
 )
+
+/** Item 22 raw row: one channel (null = local-only), one kind, trash split. */
+data class ChannelKindUsageRow(
+    val chatId: Long?,
+    val category: com.drdisagree.teledrive.domain.model.FileCategory,
+    val fileCount: Int,
+    val totalBytes: Long,
+    val trashedCount: Int,
+    val trashedBytes: Long
+)

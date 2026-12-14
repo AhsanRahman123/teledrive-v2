@@ -117,6 +117,9 @@ class PreviewViewModel(
                 sortField != null -> FileQuerySpec(
                     folderId = route.folderId,
                     filterByFolder = route.filterByFolder,
+                    includeSubfolders = route.includeSubfolders,
+                    excludeExtensions = route.excludeExtensions
+                        ?.split(CATEGORY_SEPARATOR)?.filter { it.isNotBlank() }.orEmpty(),
                     categories = categories,
                     nameQuery = route.nameQuery,
                     favoritesOnly = route.favoritesOnly,
@@ -161,7 +164,16 @@ class PreviewViewModel(
                 )
             }
             val siblings = fileRepository.observeFiles(spec).first()
-            val files = if (siblings.any { it.id == target.id }) siblings else listOf(target)
+            // Item 12: enforce the queue scope at switch time, so
+            // next/prev/shuffle/auto-advance can never leave the kind.
+            val scopeKinds = route.kindScope
+                ?.split(CATEGORY_SEPARATOR)
+                ?.mapNotNull { com.drdisagree.teledrive.core.files.FileKind.fromName(it) }
+                ?.toSet()
+            val scoped = if (scopeKinds.isNullOrEmpty()) siblings else {
+                com.drdisagree.teledrive.domain.model.QueueScope(scopeKinds).filter(siblings)
+            }
+            val files = if (scoped.any { it.id == target.id }) scoped else listOf(target)
             _uiState.update {
                 it.copy(
                     files = files,

@@ -457,6 +457,7 @@ fun SettingsSectionScreen(
             SettingsSectionType.STORAGE_EXPLORER -> ({ StorageExplorerSection() })
             SettingsSectionType.LOCAL_COPIES -> ({ LocalCopiesSection() })
             SettingsSectionType.THUMBNAIL_MANAGER -> ({ ThumbnailManagerSection() })
+            SettingsSectionType.STORAGE_BY_KIND -> ({ StorageByKindSection(viewModel) })
             else -> null
         }
         if (toolSection != null) {
@@ -528,6 +529,7 @@ fun SettingsSectionScreen(
                 SettingsSectionType.CACHE_MANAGER,
                 SettingsSectionType.STORAGE_EXPLORER,
                 SettingsSectionType.LOCAL_COPIES,
+                SettingsSectionType.STORAGE_BY_KIND,
                 SettingsSectionType.THUMBNAIL_MANAGER -> Unit
             }
             // Part 11.1: per-page reset, offered only while the page
@@ -614,6 +616,26 @@ fun SettingsSectionScreen(
                 viewModel.clearCache()
             },
             onDismiss = { confirmClearCache = false }
+        )
+    }
+
+    // Item 21: exact-replace import confirm, counts first.
+    val backupPreview by viewModel.backupImportPreview.collectAsStateWithLifecycle()
+    backupPreview?.let { preview ->
+        ConfirmDialog(
+            title = "Restore settings backup?",
+            message = "This replaces your settings exactly: " +
+                preview.restoreCount + " settings restored, " +
+                preview.removeCount + " current settings removed" +
+                if (preview.skippedCount > 0) {
+                    ", " + preview.skippedCount + " entries skipped (secrets are never restored)"
+                } else {
+                    ""
+                } + ". Your login is not touched.",
+            confirmLabel = "Restore",
+            destructive = true,
+            onConfirm = viewModel::confirmImportSettingsBackup,
+            onDismiss = viewModel::dismissImportSettingsBackup
         )
     }
 }
@@ -1963,6 +1985,7 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
             }
         }
     }
+    AppearanceParitySection(prefs) { transform -> viewModel.update(transform) }
 }
 
 @Composable
@@ -2069,6 +2092,7 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
             )
         }
     }
+    PlaybackParitySection(prefs) { transform -> viewModel.update(transform) }
 }
 
 /** Language choices for the preferred audio/subtitle rows: no preference, then common track languages. */
@@ -2830,6 +2854,40 @@ private fun AdvancedSection(
                     onClick = viewModel::shareDebugLog
                 )
             }
+        }
+    }
+
+    // Item 21 settings backup (same file format as the phone) and
+    // item 20 remembering reset.
+    val filePicker = LocalFilePicker.current
+    SettingsSectionTitle(stringResource(Res.string.settings_backup_title))
+    SettingsGroup {
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_backup_save),
+                subtitle = stringResource(Res.string.settings_backup_explainer),
+                onClick = viewModel::exportSettingsBackup
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_backup_restore),
+                subtitle = "Replaces settings exactly; counts shown before anything changes",
+                onClick = {
+                    filePicker.pick { result ->
+                        if (result is PickResult.Picked) {
+                            viewModel.importSettingsBackup(result.path)
+                        }
+                    }
+                }
+            )
+        }
+        add {
+            SettingsClickRow(
+                title = "Reset remembered places and search",
+                subtitle = "Per-folder view/sort/filter, search and Recent dismissals",
+                onClick = viewModel::resetRememberedState
+            )
         }
     }
 }

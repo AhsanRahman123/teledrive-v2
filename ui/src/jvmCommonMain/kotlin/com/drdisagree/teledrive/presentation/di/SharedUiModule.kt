@@ -14,6 +14,7 @@ import com.drdisagree.teledrive.presentation.note.NoteEditorViewModel
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.presentation.proxy.ProxyViewModel
+import com.drdisagree.teledrive.presentation.recent.RecentViewModel
 import com.drdisagree.teledrive.presentation.search.SearchViewModel
 import com.drdisagree.teledrive.presentation.settings.ExclusionsViewModel
 import com.drdisagree.teledrive.presentation.settings.SettingsViewModel
@@ -43,4 +44,5 @@ val sharedUiModule = module {
     viewModelOf(::ExclusionsViewModel)
     viewModelOf(::TransfersViewModel)
     viewModelOf(::TrashViewModel)
+    viewModelOf(::RecentViewModel)
 }

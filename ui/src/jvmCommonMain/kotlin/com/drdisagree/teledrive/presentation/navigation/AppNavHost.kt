@@ -25,6 +25,7 @@ import com.drdisagree.teledrive.presentation.note.NoteEditorScreen
 import com.drdisagree.teledrive.presentation.onboarding.OnboardingScreen
 import com.drdisagree.teledrive.presentation.search.SearchScreen
 import com.drdisagree.teledrive.presentation.proxy.ProxyScreen
+import com.drdisagree.teledrive.presentation.recent.RecentScreen
 import com.drdisagree.teledrive.presentation.settings.ExclusionsScreen
 import com.drdisagree.teledrive.presentation.settings.SettingsScreen
 import com.drdisagree.teledrive.presentation.settings.SettingsSectionScreen
@@ -89,6 +90,12 @@ fun AppNavHost(
                     onOpenBackupSettings = {
                         navController.navigateOnce(
                             Route.SettingsSection(SettingsSectionType.BACKUP.name)
+                        )
+                    },
+                    onOpenRecent = { navController.navigateOnce(Route.Recent) },
+                    onOpenStorageByKind = {
+                        navController.navigateOnce(
+                            Route.SettingsSection(SettingsSectionType.STORAGE_BY_KIND.name)
                         )
                     },
                     onOpenSecuritySettings = {
@@ -221,6 +228,14 @@ fun AppNavHost(
         }
         composable<Route.Channels> {
             ChannelsScreen(onBack = { navController.popBackStackOnce() })
+        }
+        composable<Route.Recent> {
+            RecentScreen(
+                onBack = { navController.popBackStackOnce() },
+                onOpenFile = { id, sequence ->
+                    navController.navigateOnce(sequence.routeFor(id))
+                }
+            )
         }
         composable<Route.Trash> {
             TrashScreen(onBack = { navController.popBackStackOnce() })

@@ -288,6 +288,21 @@ class FileRepositoryImpl(
             }
         }
 
+    override fun observeChannelKindUsage():
+        Flow<List<com.drdisagree.teledrive.domain.model.ChannelKindUsage>> =
+        fileDao.observeChannelKindUsage().map { rows ->
+            rows.map {
+                com.drdisagree.teledrive.domain.model.ChannelKindUsage(
+                    chatId = it.chatId,
+                    category = it.category,
+                    fileCount = it.fileCount,
+                    totalBytes = it.totalBytes,
+                    trashedCount = it.trashedCount,
+                    trashedBytes = it.trashedBytes
+                )
+            }
+        }
+
     override fun observeFolder(id: String): Flow<DriveFolder?> =
         folderDao.observeById(id).map { it?.toDomain() }
 

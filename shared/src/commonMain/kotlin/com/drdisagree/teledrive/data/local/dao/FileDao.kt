@@ -44,6 +44,18 @@ interface FileDao {
     )
     fun observeUsageByCategory(chatId: Long?): Flow<List<CategoryUsage>>
 
+    /** Item 22: per-channel kind usage with the trash split out. */
+    @Query(
+        """SELECT chatId AS chatId, category AS category,
+                  SUM(CASE WHEN trashedAt IS NULL THEN 1 ELSE 0 END) AS fileCount,
+                  COALESCE(SUM(CASE WHEN trashedAt IS NULL THEN sizeBytes ELSE 0 END), 0) AS totalBytes,
+                  SUM(CASE WHEN trashedAt IS NOT NULL THEN 1 ELSE 0 END) AS trashedCount,
+                  COALESCE(SUM(CASE WHEN trashedAt IS NOT NULL THEN sizeBytes ELSE 0 END), 0) AS trashedBytes
+             FROM files
+            GROUP BY chatId, category"""
+    )
+    fun observeChannelKindUsage(): Flow<List<ChannelKindUsageRow>>
+
     @Query("UPDATE files SET pendingPublish = 1 WHERE id IN (:ids)")
     suspend fun markPendingPublish(ids: List<String>)
 
@@ -147,7 +159,7 @@ interface FileDao {
     @Query(
         """SELECT * FROM files
            WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0
-           ORDER BY addedAt DESC LIMIT :limit"""
+           ORDER BY MAX(lastOpenedAt, addedAt) DESC, id ASC LIMIT :limit"""
     )
     fun observeRecent(limit: Int, chatId: Long?): Flow<List<FileEntity>>
 

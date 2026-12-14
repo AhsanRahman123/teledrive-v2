@@ -34,7 +34,9 @@ data class GalleryUiState(
     val sortField: FileSortField = FileSortField.DATE_MODIFIED,
     val sortDirection: SortDirection = SortDirection.DESCENDING,
     val filters: GalleryFilters = GalleryFilters(),
-    val selection: Set<String> = emptySet()
+    val selection: Set<String> = emptySet(),
+    /** vc233 manual Hide/Show filters strip, persistent. */
+    val headerCollapsed: Boolean = false
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val allSelectedFavorite: Boolean get() = selectionMode && !capabilities.anyUnfavorited

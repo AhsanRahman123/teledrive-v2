@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.presentation.preview
 
+import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.domain.model.DriveFile
+import com.drdisagree.teledrive.domain.model.QueueScope
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
@@ -31,7 +33,11 @@ data class PreviewSequence(
     val sortField: FileSortField = FileSortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASCENDING,
     /** An explicit sequence (a selection opened as one playlist, §3.4); wins over the query fields. */
-    val fileIds: List<String> = emptyList()
+    val fileIds: List<String> = emptyList(),
+    val includeSubfolders: Boolean = false,
+    val excludeExtensions: List<String> = emptyList(),
+    /** Item 12 queue scope; null = unscoped (a whole folder). */
+    val queueScope: QueueScope? = null
 ) {
 
     fun routeFor(fileId: String): Route.Preview = Route.Preview(
@@ -57,7 +63,12 @@ data class PreviewSequence(
         modifiedAfter = modifiedAfter,
         modifiedBefore = modifiedBefore,
         sortField = sortField.name,
-        sortDescending = sortDirection == SortDirection.DESCENDING
+        sortDescending = sortDirection == SortDirection.DESCENDING,
+        includeSubfolders = includeSubfolders,
+        excludeExtensions = excludeExtensions.takeIf { it.isNotEmpty() }
+            ?.joinToString(CATEGORY_SEPARATOR),
+        kindScope = queueScope?.kinds?.takeIf { it.isNotEmpty() }
+            ?.joinToString(CATEGORY_SEPARATOR) { it.name }
     )
 }
 
@@ -71,6 +82,8 @@ const val CATEGORY_SEPARATOR = ","
 fun PreviewSequence.toQuerySpec(target: DriveFile): FileQuerySpec = FileQuerySpec(
     folderId = folderId,
     filterByFolder = filterByFolder,
+    includeSubfolders = includeSubfolders,
+    excludeExtensions = excludeExtensions,
     categories = categories,
     nameQuery = nameQuery,
     favoritesOnly = favoritesOnly,

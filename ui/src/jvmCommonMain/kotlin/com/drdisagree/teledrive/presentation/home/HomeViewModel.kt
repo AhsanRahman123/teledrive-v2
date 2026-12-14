@@ -150,7 +150,17 @@ class HomeViewModel(
 
     val uiState: StateFlow<HomeUiState> = combine(
         countsAndStorage,
-        fileRepository.observeRecent(12),
+        combine(
+            fileRepository.observeRecent(60),
+            settingsRepository.preferences
+        ) { recents, prefs ->
+            com.drdisagree.teledrive.domain.model.mergeRecent(
+                recents,
+                com.drdisagree.teledrive.domain.model.RecentDismissedCodec
+                    .parse(prefs.recentDismissedIds),
+                12
+            )
+        },
         presentedFavorites,
         transferRepository.observeActiveCount(),
         combine(

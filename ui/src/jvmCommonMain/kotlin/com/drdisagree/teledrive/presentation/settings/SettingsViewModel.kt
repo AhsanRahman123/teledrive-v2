@@ -104,6 +104,15 @@ class SettingsViewModel(
     private val _keyBackupWorking = MutableStateFlow(false)
     val keyBackupWorking: StateFlow<Boolean> = _keyBackupWorking.asStateFlow()
 
+    /** Item 22: per-channel storage by kind, trash split out. */
+    val storageByKind: StateFlow<List<com.drdisagree.teledrive.domain.model.ChannelStorageUsage>> =
+        combine(
+            fileRepository.observeChannelKindUsage(),
+            channelRepository.observeChannels()
+        ) { rows, channels ->
+            com.drdisagree.teledrive.domain.model.aggregateStorageByKind(rows, channels)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.preferences,
         user,
@@ -425,12 +434,36 @@ class SettingsViewModel(
         }
     }
 
+    /** Item 21: import waits for a confirm showing restore/remove counts. */
+    private val _backupImportPreview =
+        MutableStateFlow<com.drdisagree.teledrive.domain.repository.SettingsBackupPreview?>(null)
+    val backupImportPreview:
+        StateFlow<com.drdisagree.teledrive.domain.repository.SettingsBackupPreview?> =
+        _backupImportPreview.asStateFlow()
+    private var pendingBackupJson: String? = null
+
     fun importSettingsBackup(path: String) {
         viewModelScope.launch {
-            val restored = withContext(Dispatchers.IO) {
-                runCatching { settingsRepository.importSettingsBackup(File(path).readText()) }
-                    .getOrDefault(false)
+            val json = withContext(Dispatchers.IO) {
+                runCatching { File(path).readText() }.getOrNull()
             }
+            val preview = json?.let { settingsRepository.previewSettingsBackup(it) }
+            if (json == null || preview == null) {
+                _messages.tryEmit(UiText.Resource(Res.string.settings_backup_invalid))
+                return@launch
+            }
+            pendingBackupJson = json
+            _backupImportPreview.value = preview
+        }
+    }
+
+    fun confirmImportSettingsBackup() {
+        val json = pendingBackupJson ?: return
+        pendingBackupJson = null
+        _backupImportPreview.value = null
+        viewModelScope.launch {
+            val restored = runCatching { settingsRepository.importSettingsBackup(json) }
+                .getOrDefault(false)
             _messages.tryEmit(
                 UiText.Resource(
                     if (restored) {
@@ -441,6 +474,19 @@ class SettingsViewModel(
                 )
             )
         }
+    }
+
+    fun dismissImportSettingsBackup() {
+        pendingBackupJson = null
+        _backupImportPreview.value = null
+    }
+
+    /** Item 20: reset remembered search/Recent/per-place view state. */
+    fun resetRememberedState() {
+        update {
+            it.copy(searchMemory = "", recentDismissedIds = "", folderViewMemory = "")
+        }
+        _messages.tryEmit(UiText.Plain("Remembered places and search cleared"))
     }
 
     fun shareDebugLog() {

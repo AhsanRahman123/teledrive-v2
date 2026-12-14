@@ -154,3 +154,37 @@ class ImageTransformStateTest {
         assertEquals(emptyList<NeighbourPrefetch>(), neighbourPrefetchPlan(0, 1) { 1L })
     }
 }
+
+class ZoomBarMappingTest {
+    @org.junit.Test
+    fun barEndsAndRoundTrip() {
+        org.junit.Assert.assertEquals(
+            0f, ImageTransformState.zoomBarFraction(ImageTransformState.MIN_ZOOM), 0.001f
+        )
+        org.junit.Assert.assertEquals(
+            1f, ImageTransformState.zoomBarFraction(ImageTransformState.MAX_ZOOM), 0.001f
+        )
+        listOf(0.25f, 1f, 2.5f, 10f).forEach { zoom ->
+            org.junit.Assert.assertEquals(
+                zoom,
+                ImageTransformState.zoomForBarFraction(
+                    ImageTransformState.zoomBarFraction(zoom)
+                ),
+                zoom * 0.01f
+            )
+        }
+        // Logarithmic: 1x sits left of centre, framing range gets room.
+        org.junit.Assert.assertTrue(ImageTransformState.zoomBarFraction(1f) < 0.5f)
+    }
+
+    @org.junit.Test
+    fun setZoomCentreReachesTargetAndClamps() {
+        val state = ImageTransformState()
+        state.setZoomCentre(4f)
+        org.junit.Assert.assertEquals(4f, state.zoom, 0.001f)
+        state.setZoomCentre(10_000f)
+        org.junit.Assert.assertEquals(ImageTransformState.MAX_ZOOM, state.zoom, 0.001f)
+        state.setZoomCentre(0.0001f)
+        org.junit.Assert.assertEquals(ImageTransformState.MIN_ZOOM, state.zoom, 0.001f)
+    }
+}

@@ -12,6 +12,7 @@ import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.core.files.ImportSource
+import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
 import com.drdisagree.teledrive.core.files.PendingShare
@@ -133,6 +134,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -313,18 +315,48 @@ class FilesViewModel(
     private fun effectiveView(prefs: UserPreferences): FolderViewState =
         FolderViewMemory.resolve(prefs.folderViewMemory, folderId, prefs)
 
+    private fun specFor(prefs: UserPreferences, folder: DriveFolder?, withKind: Boolean): FileQuerySpec {
+        val view = effectiveView(prefs)
+        val kind = if (withKind) FileKind.fromName(view.kindFilter) else null
+        return FileQuerySpec(
+            folderId = folderId,
+            filterByFolder = true,
+            // Kind chips gather the subtree by default; All keeps the
+            // plain folder listing exactly as before.
+            includeSubfolders = kind != null && view.kindIncludeSubfolders,
+            categories = kind?.categories.orEmpty(),
+            extensions = kind?.extensions.orEmpty(),
+            excludeExtensions = kind?.excludeExtensions.orEmpty(),
+            showHidden = folder?.isHidden == true,
+            showArchived = folder?.isArchived == true,
+            sortField = view.sortField,
+            sortDirection = view.sortDirection
+        )
+    }
+
     private val querySpec: Flow<FileQuerySpec> =
         combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
+            specFor(prefs, folder, withKind = true)
+        }.distinctUntilChanged()
+
+    /** Chip counts + folder paths follow the chips' scope (subtree toggle included). */
+    private val kindCounts: Flow<Pair<List<Pair<FileKind, Int>>, Map<String, String>>> =
+        combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
             val view = effectiveView(prefs)
-            FileQuerySpec(
-                folderId = folderId,
-                filterByFolder = true,
-                showHidden = folder?.isHidden == true,
-                showArchived = folder?.isArchived == true,
-                sortField = view.sortField,
-                sortDirection = view.sortDirection
+            specFor(prefs, folder, withKind = false).copy(
+                includeSubfolders = view.kindIncludeSubfolders
             )
         }.distinctUntilChanged()
+            .flatMapLatest { spec ->
+                fileRepository.observeFiles(spec).mapLatest { files ->
+                    val counts = com.drdisagree.teledrive.core.files.fileKindCounts(files)
+                    val paths = mutableMapOf<String, String>()
+                    files.mapNotNull { it.folderId }.distinct()
+                        .filter { it != folderId }
+                        .forEach { paths[it] = cataloguePath(it, "").trimEnd('/') }
+                    counts to paths
+                }
+            }
 
     val pagedFiles: Flow<PagingData<DriveFile>> = querySpec
         .flatMapLatest { fileRepository.pagedFiles(it) }
@@ -349,7 +381,7 @@ class FilesViewModel(
             }
         }
 
-    val uiState: StateFlow<FilesUiState> = combine(
+    val uiState: StateFlow<FilesUiState> = combine(kindCounts, combine(
         settingsRepository.preferences,
         selectionCapabilities,
         folderSelection,
@@ -384,9 +416,12 @@ class FilesViewModel(
             showHidden = prefs.showHiddenFiles,
             loaded = true,
             capabilities = capabilities,
-            contextMenuConfig = prefs.contextMenuConfig
+            contextMenuConfig = prefs.contextMenuConfig,
+            kindFilter = FileKind.fromName(view.kindFilter),
+            kindIncludeSubfolders = view.kindIncludeSubfolders
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
+    }) { (counts, paths), state -> state.copy(kindCounts = counts, folderPaths = paths) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FilesUiState())
 
     private fun folderFlow(): Flow<DriveFolder?> =
         folderId?.let { fileRepository.observeFolder(it) }
@@ -591,6 +626,27 @@ class FilesViewModel(
             )
         }
 
+    /** Item 17: kind chip for this place, remembered per folder. */
+    fun setKindFilter(kind: FileKind?) = updatePrefs { prefs ->
+        val current = effectiveView(prefs)
+        prefs.copy(
+            folderViewMemory = FolderViewMemory.withEntry(
+                prefs.folderViewMemory, folderId,
+                current.copy(kindFilter = kind?.name.orEmpty())
+            )
+        )
+    }
+
+    fun setKindIncludeSubfolders(include: Boolean) = updatePrefs { prefs ->
+        val current = effectiveView(prefs)
+        prefs.copy(
+            folderViewMemory = FolderViewMemory.withEntry(
+                prefs.folderViewMemory, folderId,
+                current.copy(kindIncludeSubfolders = include)
+            )
+        )
+    }
+
     // Scroll memory (Part 2 session restore): the list position is seeded
     // from this folder's remembered state, and later movements are written
     // back debounced, so a folder reopens where it was left — including
@@ -754,6 +810,32 @@ class FilesViewModel(
             UiText.Resource(
                 if (copied) Res.string.files_link_copied
                 else Res.string.files_link_unavailable
+            )
+        )
+    }
+
+    /**
+     * Item 1: Copy links for any selection — folders expand to their
+     * tree, deduped, left-outs counted. Null only when nothing has a link.
+     */
+    suspend fun linksForSelection(): LinkPlan {
+        val ids = (selection.value.toList() +
+            folderSelection.value.flatMap { fileRepository.fileIdsInTree(it) }).distinct()
+        if (ids.isEmpty()) return LinkPlan(emptyList(), emptyList())
+        return planLinks(fileRepository.getFiles(ids))
+    }
+
+    fun notifyLinksCopied(plan: LinkPlan) {
+        _messages.tryEmit(
+            UiText.Plain(
+                when {
+                    plan.isEmpty -> "No link yet for the selected files"
+                    plan.leftOutNames.isEmpty() ->
+                        if (plan.links.size == 1) "Link copied"
+                        else "${plan.links.size} links copied"
+                    else -> "${plan.links.size} links copied, " +
+                        "${plan.leftOutNames.size} left out (no link yet)"
+                }
             )
         )
     }

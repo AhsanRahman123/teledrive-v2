@@ -134,6 +134,7 @@ import java.util.Date
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.LocalShowThumbnailPills
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.KeyboardCollectionState
@@ -670,6 +671,7 @@ private fun ArchivePills(
     kind: String,
     modifier: Modifier = Modifier
 ) {
+    if (!LocalShowThumbnailPills.current) return
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -736,11 +738,17 @@ private fun ArchiveEntryRow(
     ) {
         Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
         if (thumbnail != null) {
+            val settingsRepository =
+                org.koin.compose.koinInject<
+                    com.drdisagree.teledrive.domain.repository.SettingsRepository>()
+            val archivePrefs by settingsRepository.preferences
+                .collectAsState(initial = null)
+            val slotDp = archivePrefs?.archiveThumbnailSize?.slotDp ?: 40
             Image(
                 bitmap = thumbnail,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(slotDp.dp)
             )
         } else {
             Icon(

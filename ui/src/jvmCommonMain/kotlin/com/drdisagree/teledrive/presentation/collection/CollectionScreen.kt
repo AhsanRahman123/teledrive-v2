@@ -249,18 +249,22 @@ fun CollectionScreen(
         topBar = {
             Column {
                 val selectionActions = buildList {
-                    if (selection.size == 1 && folderSelection.isEmpty()) {
+                    if (selection.isNotEmpty() || folderSelection.isNotEmpty()) {
                         add(
                             MenuAction(
-                                label = stringResource(Res.string.files_copy_link),
+                                label = if (selection.size == 1 && folderSelection.isEmpty()) {
+                                    stringResource(Res.string.files_copy_link)
+                                } else {
+                                    "Copy links"
+                                },
                                 icon = Icons.Filled.Link
                             ) {
                                 scope.launch {
-                                    val link = viewModel.linkForSelection()
-                                    if (link != null) {
-                                        clipboardManager.setText(AnnotatedString(link))
+                                    val plan = viewModel.linksForSelection()
+                                    if (!plan.isEmpty) {
+                                        clipboardManager.setText(AnnotatedString(plan.text))
                                     }
-                                    viewModel.notifyLinkCopied(link != null)
+                                    viewModel.notifyLinksCopied(plan)
                                 }
                             }
                         )
@@ -761,6 +765,7 @@ fun CollectionScreen(
                     val folder = visibleFolders[index]
                     FolderGridItem(
                         folder = folder,
+                        pillNumber = index + 1,
                         selected = folder.id in folderSelection,
                         selectionMode = selectionMode,
                         onToggleSelection = { viewModel.toggleFolderSelection(folder.id) },
@@ -791,6 +796,7 @@ fun CollectionScreen(
                     val file = files[index] ?: return@items
                     FileGridItem(
                         file = file,
+                        pillNumber = visibleFolders.size + index + 1,
                         selected = file.id in selection,
                         selectionMode = selectionMode,
                         showFavorite = viewModel.type != CollectionType.FAVORITES,
@@ -855,6 +861,7 @@ fun CollectionScreen(
             itemsIndexed(visibleFolders, key = { _, it -> "folder-${it.id}" }) { index, folder ->
                 FolderRow(
                     folder = folder,
+                    pillNumber = index + 1,
                     displayName = if (viewModel.type == CollectionType.FAVORITES) {
                         favoriteAliases[folder.id]
                     } else {
@@ -888,6 +895,7 @@ fun CollectionScreen(
                 if (detailsView) {
                     FileDetailsItem(
                         file = file,
+                        pillNumber = visibleFolders.size + index + 1,
                         selected = file.id in selection,
                         selectionMode = selectionMode,
                         onClick = {
@@ -918,6 +926,7 @@ fun CollectionScreen(
                 }
                 FileListItem(
                     file = file,
+                    pillNumber = visibleFolders.size + index + 1,
                     selected = file.id in selection,
                     selectionMode = selectionMode,
                     location = rememberFolderLocation(file.folderId, viewModel::folderPath),

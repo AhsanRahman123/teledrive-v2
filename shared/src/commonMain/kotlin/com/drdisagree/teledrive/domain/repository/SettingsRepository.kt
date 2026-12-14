@@ -30,4 +30,20 @@ interface SettingsRepository {
     suspend fun importSettingsBackup(json: String): Boolean
 
     suspend fun clearTelegramCredentials()
+
+    /**
+     * Item 21: counts a backup file would restore/remove, for the
+     * confirm dialog, without applying anything. Null = not a backup
+     * (or a newer format this build cannot read).
+     */
+    suspend fun previewSettingsBackup(json: String): SettingsBackupPreview? = null
 }
+
+/** What an import would do, counted before it happens. */
+data class SettingsBackupPreview(
+    val restoreCount: Int,
+    val skippedCount: Int,
+    val removeCount: Int,
+    val appVersion: String,
+    val exportedAtEpochMs: Long
+)

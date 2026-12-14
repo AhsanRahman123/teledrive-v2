@@ -193,6 +193,36 @@ class TrashViewModel(
         }
     }
 
+    suspend fun linksForSelection():
+        com.drdisagree.teledrive.presentation.files.LinkPlan {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) {
+            return com.drdisagree.teledrive.presentation.files.LinkPlan(
+                emptyList(), emptyList()
+            )
+        }
+        return com.drdisagree.teledrive.presentation.files.planLinks(
+            fileRepository.getFiles(ids)
+        )
+    }
+
+    fun notifyLinksCopied(
+        plan: com.drdisagree.teledrive.presentation.files.LinkPlan
+    ) {
+        _messages.tryEmit(
+            com.drdisagree.teledrive.presentation.common.UiText.Plain(
+                when {
+                    plan.isEmpty -> "No link yet for the selected files"
+                    plan.leftOutNames.isEmpty() ->
+                        if (plan.links.size == 1) "Link copied"
+                        else plan.links.size.toString() + " links copied"
+                    else -> plan.links.size.toString() + " links copied, " +
+                        plan.leftOutNames.size + " left out (no link yet)"
+                }
+            )
+        )
+    }
+
     fun toggleSelection(id: String) = selection.update {
         if (id in it) it - id else it + id
     }

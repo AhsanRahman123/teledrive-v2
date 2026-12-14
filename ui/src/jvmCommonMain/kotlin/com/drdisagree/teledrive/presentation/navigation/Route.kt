@@ -52,11 +52,19 @@ sealed interface Route {
         val sortField: String? = null,
         val sortDescending: Boolean = false,
         /** Explicit file sequence (comma-joined ids) — a selection opened as one playlist (§3.4). */
-        val fileIds: String? = null
+        val fileIds: String? = null,
+        /** Item 17: kind-chip subtree scope. */
+        val includeSubfolders: Boolean = false,
+        val excludeExtensions: String? = null,
+        /** Item 12: comma-joined FileKind names the queue must stay inside. */
+        val kindScope: String? = null
     ) : Route
 
     @Serializable
     data object Transfers : Route
+
+    @Serializable
+    data object Recent : Route
 
     /** Search (spec §3.2); a non-null [folderId] opens it scoped to that folder. */
     @Serializable

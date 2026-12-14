@@ -121,5 +121,33 @@ data class UserPreferences(
     val skippedUpdateVersion: String = "",
 
     val proxyEnabled: Boolean = false,
-    val activeProxyId: String = ""
+    val activeProxyId: String = "",
+
+    // ---- 2.1.6 slice 4: Android parity (vc235 finalisation) ----
+    /** Item 15: number+kind frosted pill on thumbnails. Default on. */
+    val showThumbnailPills: Boolean = true,
+    /** Per-file-type icon colours, FileIconColorsCodec string; "" = built-in. */
+    val fileIconColors: String = "",
+    /** Accent intensity beside the accent colour. */
+    val accentLevel: AccentLevel = AccentLevel.MEDIUM,
+    /** vc233: Gallery header put away by his tap, persistent, never auto-hide. */
+    val galleryHeaderCollapsed: Boolean = false,
+    /** Item 8 player customisation core. */
+    val playerTheme: PlayerTheme = PlayerTheme.AUTO,
+    val playerIconColor: PlayerIconColor = PlayerIconColor.THEME_DEFAULT,
+    val playerBackingStrength: PlayerBackingStrength = PlayerBackingStrength.SOFT,
+    /** PlayerCustomColorsCodec string; "" = theme defaults. */
+    val playerCustomColors: String = "",
+    /** Album sort + archive thumbnail size (Android prefs). */
+    val albumSortField: AlbumSortField = AlbumSortField.DATE_MODIFIED,
+    val albumSortDirection: SortDirection = SortDirection.DESCENDING,
+    val archiveThumbnailSize: ThumbnailSize = ThumbnailSize.MEDIUM,
+    /** Lyrics Settings surface (Android prefs). */
+    val showLyrics: Boolean = true,
+    val lyricsSyncOffsetMs: Long = 0L,
+    val lyricsRomanizationLanguages: Set<String> = emptySet(),
+    /** Item 23: Recent entries dismissed/cleared, RecentDismissedCodec string. */
+    val recentDismissedIds: String = "",
+    /** Item 20: remembered search query + position, SearchMemory string. */
+    val searchMemory: String = ""
 )

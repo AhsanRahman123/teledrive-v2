@@ -1,7 +1,9 @@
 package com.drdisagree.teledrive.presentation.search
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
@@ -571,6 +574,7 @@ fun SearchScreen(
                         itemsIndexed(state.folders, key = { _, it -> "folder_${it.id}" }) { index, folder ->
                             FolderRow(
                                 folder = folder,
+                                pillNumber = index + 1,
                                 onClick = { onOpenFolder(folder.id, null) },
                                 modifier = Modifier
                                     .keyboardCollectionItem(keyboard, folderStart + index, index)
@@ -589,6 +593,7 @@ fun SearchScreen(
                     itemsIndexed(state.results, key = { _, it -> it.id }) { index, file ->
                         FileListItem(
                             file = file,
+                            pillNumber = state.folders.size + index + 1,
                             selected = file.id in state.selection,
                             selectionMode = state.selectionMode,
                             location = rememberFolderLocation(file.folderId, viewModel::folderPath),
@@ -656,6 +661,8 @@ private fun SearchSelectionBar(
     onTrash: () -> Unit,
     onActions: (List<MenuAction>) -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val selectedFile = state.selectedFiles.singleOrNull()
     val folderId = selectedFile?.folderId
     val actions = buildList {
@@ -670,6 +677,20 @@ private fun SearchSelectionBar(
                 }
             )
         }
+        add(
+            MenuAction(
+                label = if (state.selection.size == 1) "Copy link" else "Copy links",
+                icon = Icons.Filled.Link
+            ) {
+                scope.launch {
+                    val plan = viewModel.linksForSelection()
+                    if (!plan.isEmpty) {
+                        clipboardManager.setText(AnnotatedString(plan.text))
+                    }
+                    viewModel.notifyLinksCopied(plan)
+                }
+            }
+        )
         add(
             MenuAction(
                 label = stringResource(Res.string.common_share),

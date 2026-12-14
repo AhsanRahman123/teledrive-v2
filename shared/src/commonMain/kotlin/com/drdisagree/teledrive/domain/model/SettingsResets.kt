@@ -59,7 +59,14 @@ object SettingsResets {
                 showArchivedFiles = defaults.showArchivedFiles,
                 showRecentFiles = defaults.showRecentFiles,
                 linkPreviews = defaults.linkPreviews,
-                textPreviewScale = defaults.textPreviewScale
+                textPreviewScale = defaults.textPreviewScale,
+                showThumbnailPills = defaults.showThumbnailPills,
+                fileIconColors = defaults.fileIconColors,
+                accentLevel = defaults.accentLevel,
+                galleryHeaderCollapsed = defaults.galleryHeaderCollapsed,
+                albumSortField = defaults.albumSortField,
+                albumSortDirection = defaults.albumSortDirection,
+                archiveThumbnailSize = defaults.archiveThumbnailSize
             )
 
             ResettableSettingsPage.PLAYBACK -> prefs.copy(
@@ -67,7 +74,14 @@ object SettingsResets {
                 streamBeforeDownload = defaults.streamBeforeDownload,
                 pdfEngine = defaults.pdfEngine,
                 preferredAudioLanguage = defaults.preferredAudioLanguage,
-                preferredSubtitleLanguage = defaults.preferredSubtitleLanguage
+                preferredSubtitleLanguage = defaults.preferredSubtitleLanguage,
+                playerTheme = defaults.playerTheme,
+                playerIconColor = defaults.playerIconColor,
+                playerBackingStrength = defaults.playerBackingStrength,
+                playerCustomColors = defaults.playerCustomColors,
+                showLyrics = defaults.showLyrics,
+                lyricsSyncOffsetMs = defaults.lyricsSyncOffsetMs,
+                lyricsRomanizationLanguages = defaults.lyricsRomanizationLanguages
             )
 
             ResettableSettingsPage.STORAGE -> prefs.copy(
@@ -110,7 +124,10 @@ object SettingsResets {
             sortField = defaults.sortField,
             sortDirection = defaults.sortDirection,
             gallerySortField = defaults.gallerySortField,
-            gallerySortDirection = defaults.gallerySortDirection
+            gallerySortDirection = defaults.gallerySortDirection,
+            // Item 20: remembered search/Recent-dismissals reset too.
+            searchMemory = defaults.searchMemory,
+            recentDismissedIds = defaults.recentDismissedIds
         )
     }
 

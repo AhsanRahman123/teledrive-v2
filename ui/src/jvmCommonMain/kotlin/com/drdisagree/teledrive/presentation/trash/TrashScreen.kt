@@ -1,7 +1,9 @@
 package com.drdisagree.teledrive.presentation.trash
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Deselect
@@ -220,7 +223,28 @@ fun TrashScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            val clipboardManager =
+                androidx.compose.ui.platform.LocalClipboardManager.current
+            val copyScope = rememberCoroutineScope()
             val selectionActions = listOf(
+                MenuAction(
+                    label = if (state.selection.size == 1) {
+                        "Copy link"
+                    } else {
+                        "Copy links"
+                    },
+                    icon = Icons.Filled.Link
+                ) {
+                    copyScope.launch {
+                        val plan = viewModel.linksForSelection()
+                        if (!plan.isEmpty) {
+                            clipboardManager.setText(
+                                androidx.compose.ui.text.AnnotatedString(plan.text)
+                            )
+                        }
+                        viewModel.notifyLinksCopied(plan)
+                    }
+                },
                 MenuAction(
                     label = stringResource(Res.string.common_restore),
                     icon = Icons.Filled.RestoreFromTrash,
@@ -479,6 +503,7 @@ fun TrashScreen(
                     when (item) {
                         is TrashItem.File -> FileThumbnail(
                             file = item.file,
+                            pillNumber = index + 1,
                             contentDescription = null,
                             modifier = Modifier
                                 .size(44.dp)

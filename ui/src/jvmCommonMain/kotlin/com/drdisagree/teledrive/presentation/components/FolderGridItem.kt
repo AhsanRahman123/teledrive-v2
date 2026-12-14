@@ -45,7 +45,8 @@ fun FolderGridItem(
     showSelectionCheckbox: Boolean = true,
     onToggleSelection: (() -> Unit)? = null,
     prominentSelectionCheckbox: Boolean = false,
-    selectionMode: Boolean = false
+    selectionMode: Boolean = false,
+    pillNumber: Int? = null
 ) {
     Column(
         modifier = modifier
@@ -71,8 +72,21 @@ fun FolderGridItem(
                 imageVector = Icons.Filled.Folder,
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
-                tint = FolderIconColor
+                tint = folderIconColor()
             )
+            if (LocalShowThumbnailPills.current && pillNumber != null) {
+                val spec = folderPillSpec(pillNumber, 160f)
+                ThumbnailPill(
+                    spec = spec,
+                    modifier = Modifier.align(Alignment.TopStart).padding(spec.insetDp.dp)
+                )
+                if (folder.isAvailableOffline) {
+                    OfflinePill(
+                        tileDp = 160f,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                    )
+                }
+            }
             // Phase 1 item 5 (from the modified line): selection checkbox,
             // visible whenever selection mode is on or the item is selected.
             if (showSelectionCheckbox && (selectionMode || selected)) {

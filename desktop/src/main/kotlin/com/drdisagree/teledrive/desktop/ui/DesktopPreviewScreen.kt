@@ -2503,13 +2503,75 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.Unsupported -> EmptyState(
-                icon = Icons.Outlined.Description,
-                title = stringResource(Res.string.preview_no_preview),
-                description = stringResource(current.reasonRes),
-                actionLabel = if (file.hasLocalCopy) null else stringResource(Res.string.common_download),
-                onAction = if (file.hasLocalCopy) null else ({ viewModel.download(file) })
-            )
+            is PreviewContent.Unsupported -> {
+                // Item 13 kind card: the kind in words, honest facts,
+                // and the doors that work. Showing this card never
+                // downloads the file.
+                val kindTitle = com.drdisagree.teledrive.core.files.FileKind
+                    .placeholderTitle(file.name, file.mimeType, file.category)
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = com.drdisagree.teledrive.presentation
+                            .components.iconForFile(file.name, file.category),
+                        contentDescription = null,
+                        modifier = Modifier.size(88.dp),
+                        tint = com.drdisagree.teledrive.presentation
+                            .components.fileIconColorFor(file)
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = kindTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = file.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = listOfNotNull(
+                            file.extension.takeIf { it.isNotBlank() }
+                                ?.let { "." + it.lowercase() },
+                            Formatters.bytes(file.sizeBytes),
+                            if (file.hasLocalCopy) {
+                                "Downloaded on this PC"
+                            } else {
+                                "Not downloaded yet"
+                            }
+                        ).joinToString(" \u00b7 "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(current.reasonRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (!file.hasLocalCopy) {
+                            Button(onClick = { viewModel.download(file) }) {
+                                Text(stringResource(Res.string.common_download))
+                            }
+                        }
+                        file.localPath?.takeIf { File(it).exists() }?.let { path ->
+                            Button(onClick = { openExternally(path) }) {
+                                Text("Open with")
+                            }
+                        }
+                    }
+                }
+            }
 
             is PreviewContent.Failed -> ErrorState(
                 message = stringResource(current.messageRes),
