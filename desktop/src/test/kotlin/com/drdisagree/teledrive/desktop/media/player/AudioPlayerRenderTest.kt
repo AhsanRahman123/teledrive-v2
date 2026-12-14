@@ -204,9 +204,12 @@ class AudioPlayerRenderTest {
             // bar-top, opaque surface of its own.
             assertTrue("panel width ${panel.width}", abs(panel.width - 400f) <= 2f)
             assertTrue("panel top ${panel.top}", abs(panel.top - 64f) <= 2f)
+            // Bar is 98 dp since AUD-1 (88 + the 10 dp gap he
+            // asked for between seek slider and play/pause row);
+            // the panel ends exactly at the bar's top.
             assertTrue(
                 "panel bottom ${panel.bottom}",
-                abs(panel.bottom - (1080f - 88f)) <= 2f
+                abs(panel.bottom - (1080f - 98f)) <= 2f
             )
             // Artwork card: PC-sized, clear of panel, header, bar.
             assertTrue(

@@ -75,7 +75,75 @@ class VideoImageFix216Test {
             }
         }
         check(header.contains("206")) { "expected 206, got: $header" }
-        return input
+        // Main readers are chunked (a superseded reader ends its
+        // body cleanly instead of hanging on a promised length);
+        // decode the chunk framing so counts are payload bytes.
+        return if (header.contains("chunked", ignoreCase = true)) {
+            ChunkedInputStream(input)
+        } else {
+            input
+        }
+    }
+
+    /** Minimal HTTP chunked-transfer decoder for the raw socket. */
+    private class ChunkedInputStream(
+        private val raw: java.io.InputStream
+    ) : java.io.InputStream() {
+        private var remainingInChunk = 0
+        private var finished = false
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            val n = read(one, 0, 1)
+            return if (n < 0) -1 else one[0].toInt() and 0xFF
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (finished) return -1
+            if (remainingInChunk == 0) {
+                val sizeLine = readLine() ?: run {
+                    finished = true
+                    return -1
+                }
+                remainingInChunk = sizeLine.trim()
+                    .substringBefore(';').toIntOrNull(16) ?: 0
+                if (remainingInChunk == 0) {
+                    // Terminal chunk; swallow trailers to blank line.
+                    while (true) {
+                        val trailer = readLine()
+                        if (trailer.isNullOrEmpty()) break
+                    }
+                    finished = true
+                    return -1
+                }
+            }
+            val toRead = minOf(length, remainingInChunk)
+            val n = raw.read(buffer, offset, toRead)
+            if (n < 0) {
+                finished = true
+                return -1
+            }
+            remainingInChunk -= n
+            if (remainingInChunk == 0) {
+                // Chunk-trailing CRLF.
+                readLine()
+            }
+            return n
+        }
+
+        private fun readLine(): String? {
+            val line = StringBuilder()
+            while (true) {
+                val byte = raw.read()
+                if (byte < 0) return if (line.isEmpty()) null else line.toString()
+                if (byte == '\n'.code) {
+                    return line.toString().trimEnd('\r')
+                }
+                line.append(byte.toChar())
+            }
+        }
+
+        override fun close() = raw.close()
     }
 
     @Test

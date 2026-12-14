@@ -224,7 +224,18 @@ class MediaStreamServer {
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1)
             return
         }
-        exchange.sendResponseHeaders(if (range != null) 206 else 200, length)
+        // A main reader may be superseded mid-body (seek) or shut
+        // down (switch away): promising the full Content-Length
+        // then stopping early leaves the old connection hanging
+        // open waiting for bytes that will never come. Chunked
+        // encoding ends the body cleanly whenever the loop ends;
+        // Content-Range still carries the true size for the
+        // player's duration/seek math. Probes always complete, so
+        // they keep their exact length.
+        exchange.sendResponseHeaders(
+            if (range != null) 206 else 200,
+            if (epoch != 0L) 0L else length
+        )
 
         exchange.responseBody.use { output ->
             var position = start

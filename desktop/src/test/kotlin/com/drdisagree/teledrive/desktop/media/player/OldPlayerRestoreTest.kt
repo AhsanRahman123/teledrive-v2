@@ -245,8 +245,17 @@ class OldPlayerRestoreTest {
                 throw AssertionError("factory must not run for the active stream")
             }
             assertEquals(secondUrl, again)
-            // Leaving ends its data.
+            // Leaving ends its data. The source closes when the
+            // last in-flight connection handler exits (never under
+            // a live read), so wait for that condition instead of
+            // assuming the handler thread already ran.
             server.shutdownStream("second")
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!secondClosed.get() &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(10)
+            }
             assertTrue(secondClosed.get())
         } finally {
             server.stop()
