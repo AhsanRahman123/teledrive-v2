@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.desktop.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -390,6 +392,7 @@ fun DesktopPreviewScreen(
     // Any Compose menu/dialog above the viewer: the HTML heavyweight
     // surface stands down while one is up (see HtmlViewer).
     val overlayOpen = showOverflow || infoTarget != null ||
+        showEntryInfo ||
         renameTarget != null || trashTarget != null ||
         copyTarget != null || moveTarget != null
     fun switchFile(direction: Int) {
@@ -424,6 +427,13 @@ fun DesktopPreviewScreen(
     com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages(
         viewModel.messages, snackbarHostState
     )
+    // The heavyweight HTML surface also stands down while a
+    // snackbar is up: Share copied the file but its confirmation
+    // painted behind the page, so Share looked dead (2.1.5).
+    // Focus reclaim keeps using overlayOpen alone, so a toast
+    // never steals the page's keyboard focus.
+    val surfaceStandDown = overlayOpen ||
+        snackbarHostState.currentSnackbarData != null
 
     // Parity item 45: black background behind image/video previews
     // when chosen in Appearance; everything else follows the theme.
@@ -864,7 +874,14 @@ fun DesktopPreviewScreen(
                         if (isDocumentPreviewFile(targetState.second) ||
                             isDocumentPreviewFile(initialState.second)
                         ) {
-                            fadeIn() togetherWith fadeOut()
+                            // No fade for documents: fading keeps
+                            // BOTH panes composed, and two
+                            // heavyweight HTML surfaces (or PDF
+                            // pages) overlapping is the black/white
+                            // split transition and the stuck-switch
+                            // fight (2.1.5). Old leaves, new lands.
+                            EnterTransition.None togetherWith
+                                ExitTransition.None
                         } else {
                             val forward = targetState.first >= initialState.first
                             val enter = slideInHorizontally { width ->
@@ -916,7 +933,7 @@ fun DesktopPreviewScreen(
                         onBack = onBack,
                         onEntryNavigationChanged = { entryNavigation = it },
                         onExitArchive = onBack,
-                        overlayOpen = overlayOpen,
+                        overlayOpen = surfaceStandDown,
                         onSwitchFile = { direction -> switchFile(direction) }
                     )
                     }

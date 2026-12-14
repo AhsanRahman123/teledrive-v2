@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -188,7 +189,10 @@ fun HtmlViewer(
         // The engine is cached (bounded) so switching back to this
         // file does not re-parse the whole page behind a Preparing
         // screen; eviction is what disposes it.
-        onDispose { HtmlEngineCache.release(path, holder) }
+        onDispose {
+            holder.detach()
+            HtmlEngineCache.release(path, holder)
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -373,10 +377,18 @@ fun HtmlViewer(
                 }
             }
         } else {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .background(androidx.compose.ui.graphics.Color.White)
+            ) {
                 SwingPanel(
                     factory = {
-                        val panel = JPanel(BorderLayout())
+                        // White stage, never the black/default-grey
+                        // panel the switch transition used to show
+                        // split against the white page (2.1.5).
+                        val panel = JPanel(BorderLayout()).apply {
+                            background = java.awt.Color.WHITE
+                        }
                         runCatching {
                             holder.attach(
                                 panel = panel,
@@ -438,7 +450,16 @@ fun HtmlViewer(
                         panel
                     },
                     update = { panel ->
-                        panel.isVisible = !overlayOpen
+                        // Stand the HEAVYWEIGHT surface down, not
+                        // the panel: Compose's interop placement
+                        // owns panel visibility and re-shows it, so
+                        // hiding the panel never hid the page —
+                        // file info, the overflow menu and the
+                        // Share toast all painted BEHIND the
+                        // WebView2 surface (2.1.5). The child
+                        // component's visibility is ours alone.
+                        panel.isVisible = true
+                        holder.setSurfaceVisible(!overlayOpen)
                         if (!overlayOpen) {
                             // Coming back from under a menu/dialog:
                             // repaint the whole surface, no stale
@@ -475,7 +496,13 @@ internal object HtmlEngineCache {
     fun release(path: String, holder: HtmlEngineHolder) {
         if (holders[path] !== holder) return
         while (holders.size > MAX_CACHED) {
-            val eldest = holders.entries.firstOrNull { it.key != path } ?: break
+            // Never evict a holder whose pane is still composed
+            // (mid-switch both panes live briefly): disposing it
+            // blanked the page the user was switching TO and its
+            // load label pinned with no surface under it (2.1.6).
+            val eldest = holders.entries.firstOrNull {
+                it.key != path && !it.value.isAttached
+            } ?: break
             holders.remove(eldest.key)
             eldest.value.dispose()
         }
@@ -499,6 +526,19 @@ internal class HtmlEngineHolder {
     private val zoomCoalescer = ZoomCoalescer()
     private var loadStage = HtmlLoadStage.DONE
     private var loadTimer: Timer? = null
+    private var loadRetries = 0
+    /** True while a composed pane owns this holder. */
+    @Volatile
+    var isAttached = false
+        private set
+    // Dispose is queued on the EDT; attach bumps the generation so
+    // a queued dispose can never kill a surface that was reattached
+    // (switch back) before the EDT ran it — that race blanked the
+    // page and pinned its load label (2.1.6).
+    @Volatile
+    private var generation = 0L
+    @Volatile
+    private var surfaceVisible = true
 
     // Callbacks are fields, not attach-time captures: a cached
     // engine reattaches to a new composition and must report to it,
@@ -528,6 +568,8 @@ internal class HtmlEngineHolder {
         onError: (Throwable) -> Unit
     ) {
         disposed = false
+        isAttached = true
+        generation++
         onOpenUrlCb = onOpenUrl
         onLoadStageChangeCb = onLoadStageChange
         onZoomChangeCb = onZoomChange
@@ -545,6 +587,8 @@ internal class HtmlEngineHolder {
             // no Preparing screen. AWT reparenting is EDT work; the
             // SwingPanel factory already runs there.
             existing.parent?.remove(existing)
+            existing.isVisible = true
+            surfaceVisible = true
             panel.add(existing, BorderLayout.CENTER)
             panel.revalidate()
             panel.repaint()
@@ -561,6 +605,9 @@ internal class HtmlEngineHolder {
         try {
             ensureUserDataFolder()
             val view = WebViewComponent.create()
+            view.background = java.awt.Color.WHITE
+            // Born standing down if an overlay is already up.
+            view.isVisible = surfaceVisible
             component = view
             // Browser behaviour, explicitly on: the engine's own
             // right-click menu (Copy / Select All), text selection
@@ -687,16 +734,72 @@ internal class HtmlEngineHolder {
 
     /** EDT only. Every stage change re-arms or stops the timeout. */
     private fun onLoadEvent(event: HtmlLoadEvent) {
+        if (event == HtmlLoadEvent.START) loadRetries = 0
         loadStage = htmlLoadStageAfter(loadStage, event)
         onLoadStageChangeCb(loadStage)
         loadTimer?.stop()
         if (loadStage != HtmlLoadStage.DONE) {
-            val timer = Timer(HTML_LOAD_TIMEOUT_MS) {
-                onLoadEvent(HtmlLoadEvent.TIMEOUT)
-            }
+            val timer = Timer(HTML_LOAD_TIMEOUT_MS) { onLoadTimeout() }
             timer.isRepeats = false
             loadTimer = timer
             timer.start()
+        }
+    }
+
+    /**
+     * EDT only. A first timeout with no DOM-ready means the
+     * navigation was lost in the attach gap (blank page, label
+     * pinned on switching): issue it once more. A second timeout
+     * ends the label — Reload stays as the plain way out — instead
+     * of "Still loading page…" forever.
+     */
+    private fun onLoadTimeout() {
+        when (htmlLoadTimeoutAction(loadStage, loadRetries)) {
+            HtmlLoadTimeoutAction.RETRY_NAVIGATION -> {
+                loadRetries++
+                loadStage = HtmlLoadStage.STILL_LOADING
+                onLoadStageChangeCb(loadStage)
+                loadTimer?.stop()
+                val timer = Timer(HTML_LOAD_TIMEOUT_MS) { onLoadTimeout() }
+                timer.isRepeats = false
+                loadTimer = timer
+                timer.start()
+                val uri = fileUri
+                val view = component
+                if (uri != null && view != null) {
+                    runCatching { view.setUrl(uri) }
+                }
+            }
+            else -> onLoadEvent(HtmlLoadEvent.TIMEOUT)
+        }
+    }
+
+    /** Pane left composition; the cached surface stays alive. */
+    fun detach() {
+        isAttached = false
+    }
+
+    /** Test seam for the cache eviction guard. */
+    internal fun markAttachedForTest(attached: Boolean) {
+        isAttached = attached
+    }
+
+    /**
+     * Show/hide the heavyweight surface itself so Compose menus,
+     * dialogs and toasts paint on top (see the SwingPanel update).
+     */
+    fun setSurfaceVisible(visible: Boolean) {
+        if (surfaceVisible == visible && component != null) return
+        surfaceVisible = visible
+        onEdt {
+            val view = component ?: return@onEdt
+            if (view.isVisible != visible) {
+                view.isVisible = visible
+                if (visible) {
+                    view.revalidate()
+                    view.repaint()
+                }
+            }
         }
     }
 
@@ -784,7 +887,12 @@ internal class HtmlEngineHolder {
 
     fun dispose() {
         disposed = true
-        onEdt { disposeComponent() }
+        val gen = generation
+        onEdt {
+            // Reattached since this dispose was queued: the live
+            // surface is not this dispose's to kill.
+            if (generation == gen && !isAttached) disposeComponent()
+        }
     }
 
     private fun disposeComponent() {

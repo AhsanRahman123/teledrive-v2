@@ -319,3 +319,91 @@ object PdfToastSpec {
  * double-click purposes (kept beside the tap rule it pairs with). */
 fun pdfSameSpot(dx: Float, dy: Float, slopPx: Float): Boolean =
     abs(dx) <= slopPx && abs(dy) <= slopPx
+
+/**
+ * 2.1.6: what a primary press on a page anchors. The 2.1.5 handler
+ * anchored only when the text model had ALREADY loaded and the press
+ * landed within 0.75 line-heights of a glyph; every other press
+ * became a pan, so a drag that started in the margin beside a line,
+ * or before extraction landed, could never become a selection — on
+ * his PC no drag ever started, in either layout, at any zoom.
+ * Now: a press anywhere on a page with text anchors the nearest
+ * cell (a tap with no drag still dismisses on release, so margin
+ * taps keep their meaning), and a press before the model arrives
+ * anchors PENDING — the stored press fraction resolves to a cell
+ * the moment extraction lands, mid-drag if need be. Only a page
+ * KNOWN to have no text (scanned) pans.
+ */
+enum class PdfPressAnchor { TEXT, TEXT_PENDING, RECT, PAN }
+
+fun pdfPressAnchor(
+    ctrl: Boolean,
+    modelLoaded: Boolean,
+    modelEmpty: Boolean
+): PdfPressAnchor = when {
+    ctrl -> PdfPressAnchor.RECT
+    !modelLoaded -> PdfPressAnchor.TEXT_PENDING
+    modelEmpty -> PdfPressAnchor.PAN
+    else -> PdfPressAnchor.TEXT
+}
+
+/** Page bounds in window coordinates (plain floats: host-testable). */
+data class PdfPageBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = right - left
+    val height: Float get() = bottom - top
+    fun contains(x: Float, y: Float): Boolean =
+        x >= left && x <= right && y >= top && y <= bottom
+}
+
+/**
+ * Page bounds written from layout, read only from pointer events.
+ * Removal is guarded by identity of value: when a page leaves and
+ * re-enters composition (layout switch, LazyColumn recycling), the
+ * OLD instance's dispose can run after the NEW instance registered
+ * its bounds — an unguarded remove then erases the live bounds and
+ * every later press hit-tests to no page at all, which is a dead
+ * gesture with no visible cause. A stale dispose removes nothing.
+ */
+class PdfPageBoundsRegistry {
+    private val pages = HashMap<Int, PdfPageBounds>()
+    var viewport: PdfPageBounds = PdfPageBounds(0f, 0f, 0f, 0f)
+
+    fun put(page: Int, bounds: PdfPageBounds) {
+        pages[page] = bounds
+    }
+
+    /** Remove [page] only if [bounds] is still the registered rect. */
+    fun removeIfMatches(page: Int, bounds: PdfPageBounds?) {
+        if (bounds != null && pages[page] == bounds) pages.remove(page)
+    }
+
+    fun boundsOf(page: Int): PdfPageBounds? = pages[page]
+
+    /** The page under a viewport-local pointer, or null (surround). */
+    fun pageAt(pointerX: Float, pointerY: Float): Int? {
+        val wx = pointerX + viewport.left
+        val wy = pointerY + viewport.top
+        return pages.entries.firstOrNull { (_, rect) ->
+            rect.contains(wx, wy)
+        }?.key
+    }
+
+    /** Pointer as page fractions, from the page's CURRENT bounds. */
+    fun fractionAt(
+        page: Int,
+        pointerX: Float,
+        pointerY: Float
+    ): Pair<Float, Float>? {
+        val bounds = pages[page] ?: return null
+        return pdfPointerFraction(
+            pointerX, pointerY,
+            bounds.left - viewport.left, bounds.top - viewport.top,
+            bounds.width, bounds.height
+        )
+    }
+}

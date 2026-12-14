@@ -95,7 +95,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -181,7 +180,6 @@ import com.drdisagree.teledrive.desktop.resources.pdf_page_label
 import com.drdisagree.teledrive.desktop.resources.pdf_page_of
 import com.drdisagree.teledrive.desktop.resources.pdf_page_render_failed
 import com.drdisagree.teledrive.desktop.resources.pdf_pages
-import com.drdisagree.teledrive.desktop.resources.pdf_percent_read
 import com.drdisagree.teledrive.desktop.resources.pdf_previous_page
 import com.drdisagree.teledrive.desktop.resources.pdf_remove_favorite
 import com.drdisagree.teledrive.desktop.resources.pdf_retry
@@ -675,10 +673,51 @@ private fun PdfViewerContent(
     fun zoomStep(factor: Float, cursor: Offset? = null) =
         applyZoom(scaleForPage(currentPage) * factor, cursor)
 
-    fun resetZoomToFit() {
-        // Ctrl+0 = actual size, the default framing (2.1.2 verdict).
+    /**
+     * Actual size, landed deterministically first time (2.1.5:
+     * "Actual size? Nope… Okay, it came, but what the hell?").
+     * Changing only fit/zoom left the continuous scroll offset in
+     * old-zoom pixels, so the page jumped away and the new size
+     * seemed not to arrive until scrolling settled. One door for
+     * the fit menu, the percent button and Ctrl+0: 100% AND the
+     * current page re-anchored at its top, pan cleared.
+     */
+    fun actualSize() {
         fitMode = PdfFitMode.ACTUAL
         zoom = 1f
+        panX = 0f
+        panY = 0f
+        if (continuous && pageCount > 0) {
+            val target = currentPage.coerceIn(0, pageCount - 1)
+            scope.launch {
+                listState.scrollToItem(target, 0)
+                horizontalScrollState.scrollTo(0)
+            }
+        }
+    }
+
+    /** Fit modes re-anchor the same way, so no fit choice jumps. */
+    fun applyFitMode(mode: PdfFitMode) {
+        if (mode == PdfFitMode.ACTUAL) {
+            actualSize()
+            return
+        }
+        fitMode = mode
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        if (continuous && pageCount > 0) {
+            val target = currentPage.coerceIn(0, pageCount - 1)
+            scope.launch {
+                listState.scrollToItem(target, 0)
+                horizontalScrollState.scrollTo(0)
+            }
+        }
+    }
+
+    fun resetZoomToFit() {
+        // Ctrl+0 = actual size, the default framing (2.1.2 verdict).
+        actualSize()
     }
 
     fun jumpToHit(index: Int) {
@@ -1211,17 +1250,10 @@ private fun PdfViewerContent(
                         contentDescription = stringResource(DesktopRes.string.pdf_next_page)
                     )
                 }
-                if (pageCount > 0) {
-                    Text(
-                        text = stringResource(
-                            DesktopRes.string.pdf_percent_read,
-                            (currentPage + 1) * 100 / pageCount
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
+                // No percent-read here: it sat beside the zoom
+                // percent and read as the zoom shown twice
+                // ("Why does it say percentage twice?", 2.1.5).
+                // The one percent in this toolbar is the zoom.
                 Spacer(Modifier.width(8.dp))
                 Box {
                     var layoutMenuOpen by remember { mutableStateOf(false) }
@@ -1311,8 +1343,7 @@ private fun PdfViewerContent(
                             DropdownMenuItem(
                                 text = { Text(stringResource(label)) },
                                 onClick = {
-                                    fitMode = mode
-                                    zoom = 1f
+                                    applyFitMode(mode)
                                     fitMenuOpen = false
                                 }
                             )
@@ -1339,10 +1370,7 @@ private fun PdfViewerContent(
                 // it for 100%, where a higher percent always means a
                 // bigger page.
                 TextButton(
-                    onClick = {
-                        fitMode = PdfFitMode.ACTUAL
-                        zoom = 1f
-                    }
+                    onClick = { actualSize() }
                 ) {
                     Text(
                         text = stringResource(
@@ -1632,16 +1660,31 @@ private fun PdfViewerContent(
             fun updateDragFocus(pointer: Offset) {
                 val page = dragState.page
                 if (page < 0) return
-                val bounds = boundsRegistry.pages[page] ?: return
-                val vp = boundsRegistry.viewport
-                val (fx, fy) = pdfPointerFraction(
-                    pointer.x, pointer.y,
-                    bounds.left - vp.left, bounds.top - vp.top,
-                    bounds.width, bounds.height
-                )
+                val (fx, fy) = boundsRegistry.fractionAt(
+                    page, pointer.x, pointer.y
+                ) ?: return
                 when (dragState.kind) {
                     PdfDragKind.TEXT -> {
-                        val model = currentTextPage(page) ?: return
+                        val model = currentTextPage(page)
+                        if (model == null) {
+                            // Press beat extraction: keep asking,
+                            // the anchor resolves when it lands.
+                            ensureTextPage(page)
+                            return
+                        }
+                        if (model.isEmpty) {
+                            // Known scanned page after all: the
+                            // rest of this drag pans.
+                            dragState.kind = PdfDragKind.PAN
+                            return
+                        }
+                        if (dragState.anchorCell == null) {
+                            val anchorFraction = dragState.anchorFraction
+                                ?: return
+                            dragState.anchorCell = model.nearestCell(
+                                anchorFraction.first, anchorFraction.second
+                            )
+                        }
                         val focus = model.nearestCell(fx, fy) ?: return
                         val range = if (dragState.wordMode &&
                             dragState.anchorWord != null
@@ -1711,7 +1754,10 @@ private fun PdfViewerContent(
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .onSizeChanged { viewport = it }
                         .onGloballyPositioned {
-                            boundsRegistry.viewport = it.boundsInWindow()
+                            val rect = it.boundsInWindow()
+                            boundsRegistry.viewport = PdfPageBounds(
+                                rect.left, rect.top, rect.right, rect.bottom
+                            )
                         }
                         .pointerInput(Unit) {
                             // Ctrl+wheel must work EVERY notch: the
@@ -1804,31 +1850,16 @@ private fun PdfViewerContent(
                             var lastPressMs = 0L
                             var lastPressPos: Offset? = null
 
-                            fun pageAt(pointer: Offset): Int? {
-                                val vp = boundsRegistry.viewport
-                                val wx = pointer.x + vp.left
-                                val wy = pointer.y + vp.top
-                                return boundsRegistry.pages.entries
-                                    .firstOrNull { (_, rect) ->
-                                        wx >= rect.left && wx <= rect.right &&
-                                            wy >= rect.top && wy <= rect.bottom
-                                    }?.key
-                            }
+                            fun pageAt(pointer: Offset): Int? =
+                                boundsRegistry.pageAt(pointer.x, pointer.y)
 
                             fun fractionAt(
                                 page: Int,
                                 pointer: Offset
-                            ): Pair<Float, Float>? {
-                                val bounds = boundsRegistry.pages[page]
-                                    ?: return null
-                                val vp = boundsRegistry.viewport
-                                return pdfPointerFraction(
-                                    pointer.x, pointer.y,
-                                    bounds.left - vp.left,
-                                    bounds.top - vp.top,
-                                    bounds.width, bounds.height
+                            ): Pair<Float, Float>? =
+                                boundsRegistry.fractionAt(
+                                    page, pointer.x, pointer.y
                                 )
-                            }
 
                             fun insideSelection(pointer: Offset): Boolean {
                                 val range = selectionRange
@@ -1868,6 +1899,12 @@ private fun PdfViewerContent(
                                     )
                                     val change = event.changes
                                         .firstOrNull() ?: continue
+                                    // One bad event must never kill
+                                    // this handler for the session: an
+                                    // exception here silently ends the
+                                    // pointerInput coroutine and every
+                                    // later drag is dead with no sign.
+                                    try {
                                     when (event.type) {
                                         PointerEventType.Press -> {
                                             if (event.buttons
@@ -1900,6 +1937,7 @@ private fun PdfViewerContent(
                                             dragState.kind = PdfDragKind.PAN
                                             dragState.page = -1
                                             dragState.anchorCell = null
+                                            dragState.anchorFraction = null
                                             dragState.anchorWord = null
                                             dragState.wordMode = false
                                             dragState.rectAnchor = null
@@ -1919,76 +1957,124 @@ private fun PdfViewerContent(
                                                 val fraction = fractionAt(
                                                     page, change.position
                                                 )
-                                                if (ctrl) {
-                                                    // Ctrl+press: rect
-                                                    // selection, text
-                                                    // selection gone.
-                                                    selectionRange = null
-                                                    dragState.kind =
-                                                        PdfDragKind.RECT
-                                                    dragState.page = page
-                                                    dragState.rectAnchor =
-                                                        fraction
-                                                    location =
-                                                        PdfTapLocation.TEXT
-                                                } else if (model == null ||
-                                                    model.isEmpty
-                                                ) {
-                                                    location =
-                                                        PdfTapLocation
-                                                            .SCANNED_PAGE
-                                                } else if (fraction != null) {
-                                                    val cell = model.hitCell(
-                                                        fraction.first,
-                                                        fraction.second
-                                                    )
-                                                    if (cell != null) {
+                                                // 2.1.6: anchor on ANY
+                                                // press on the page (see
+                                                // pdfPressAnchor) — the
+                                                // old model-loaded +
+                                                // glyph-hit gate turned
+                                                // margin/early presses
+                                                // into pans and no drag
+                                                // ever selected.
+                                                when (pdfPressAnchor(
+                                                    ctrl = ctrl,
+                                                    modelLoaded = model != null,
+                                                    modelEmpty =
+                                                        model?.isEmpty == true
+                                                )) {
+                                                    PdfPressAnchor.RECT -> {
+                                                        selectionRange = null
+                                                        dragState.kind =
+                                                            PdfDragKind.RECT
+                                                        dragState.page = page
+                                                        dragState.rectAnchor =
+                                                            fraction
+                                                        location =
+                                                            PdfTapLocation.TEXT
+                                                    }
+                                                    PdfPressAnchor.PAN ->
                                                         location =
                                                             PdfTapLocation
-                                                                .TEXT
+                                                                .SCANNED_PAGE
+                                                    PdfPressAnchor.TEXT_PENDING -> {
                                                         dragState.kind =
                                                             PdfDragKind.TEXT
                                                         dragState.page = page
-                                                        dragState.anchorCell =
-                                                            cell
-                                                        val now = System
-                                                            .currentTimeMillis()
-                                                        val prev =
-                                                            lastPressPos
-                                                        val isDouble =
-                                                            prev != null &&
-                                                                now -
-                                                                lastPressMs <
-                                                                400 &&
-                                                                pdfSameSpot(
-                                                                    change
-                                                                        .position
-                                                                        .x -
-                                                                        prev.x,
-                                                                    change
-                                                                        .position
-                                                                        .y -
-                                                                        prev.y,
-                                                                    slop * 1.5f
+                                                        dragState
+                                                            .anchorFraction =
+                                                            fraction
+                                                        location =
+                                                            PdfTapLocation.TEXT
+                                                    }
+                                                    PdfPressAnchor.TEXT -> {
+                                                        if (model != null &&
+                                                            fraction != null
+                                                        ) {
+                                                            val cell = model
+                                                                .nearestCell(
+                                                                    fraction
+                                                                        .first,
+                                                                    fraction
+                                                                        .second
                                                                 )
-                                                        if (isDouble) {
-                                                            val word = model
-                                                                .wordRangeAt(
-                                                                    cell
-                                                                )
-                                                            if (word != null) {
-                                                                dragState
-                                                                    .wordMode =
-                                                                    true
-                                                                dragState
-                                                                    .anchorWord =
-                                                                    word
-                                                                selectionPage =
+                                                            if (cell != null) {
+                                                                location =
+                                                                    PdfTapLocation
+                                                                        .TEXT
+                                                                dragState.kind =
+                                                                    PdfDragKind
+                                                                        .TEXT
+                                                                dragState.page =
                                                                     page
-                                                                rectSelection =
-                                                                    null
-                                                                selectionRange =
-                                                                    word
+                                                                dragState
+                                                                    .anchorCell =
+                                                                    cell
+                                                                dragState
+                                                                    .anchorFraction =
+                                                                    fraction
+                                                                // Double-click
+                                                                // word only
+                                                                // when the
+                                                                // press truly
+                                                                // hit a glyph.
+                                                                val hit = model
+                                                                    .hitCell(
+                                                                        fraction
+                                                                            .first,
+                                                                        fraction
+                                                                            .second
+                                                                    )
+                                                                val now = System
+                                                                    .currentTimeMillis()
+                                                                val prev =
+                                                                    lastPressPos
+                                                                val isDouble =
+                                                                    hit != null &&
+                                                                        prev != null &&
+                                                                        now -
+                                                                        lastPressMs <
+                                                                        400 &&
+                                                                        pdfSameSpot(
+                                                                            change
+                                                                                .position
+                                                                                .x -
+                                                                                prev.x,
+                                                                            change
+                                                                                .position
+                                                                                .y -
+                                                                                prev.y,
+                                                                            slop * 1.5f
+                                                                        )
+                                                                if (isDouble) {
+                                                                    val word =
+                                                                        model
+                                                                            .wordRangeAt(
+                                                                                hit
+                                                                            )
+                                                                    if (word != null) {
+                                                                        dragState
+                                                                            .wordMode =
+                                                                            true
+                                                                        dragState
+                                                                            .anchorWord =
+                                                                            word
+                                                                        selectionPage =
+                                                                            page
+                                                                        rectSelection =
+                                                                            null
+                                                                        selectionRange =
+                                                                            word
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -2083,6 +2169,14 @@ private fun PdfViewerContent(
                                         }
                                         else -> Unit
                                     }
+                                    } catch (failure: Exception) {
+                                        pressPos = null
+                                        lastPos = null
+                                        dragged = false
+                                        dragActive = false
+                                        dragState.kind = PdfDragKind.NONE
+                                        dragState.page = -1
+                                    }
                                 }
                             }
                         }
@@ -2161,13 +2255,11 @@ private fun PdfViewerContent(
                                             },
                                             onEnsureTextPage = { ensureTextPage(page) },
                                             onBounds = { rect ->
-                                                if (rect == null) {
-                                                    boundsRegistry.pages
-                                                        .remove(page)
-                                                } else {
-                                                    boundsRegistry.pages[page] =
-                                                        rect
-                                                }
+                                                boundsRegistry.put(page, rect)
+                                            },
+                                            onBoundsDispose = { rect ->
+                                                boundsRegistry
+                                                    .removeIfMatches(page, rect)
                                             }
                                         )
                                     }
@@ -2230,13 +2322,11 @@ private fun PdfViewerContent(
                                             },
                                             onEnsureTextPage = { ensureTextPage(page) },
                                             onBounds = { rect ->
-                                                if (rect == null) {
-                                                    boundsRegistry.pages
-                                                        .remove(page)
-                                                } else {
-                                                    boundsRegistry.pages[page] =
-                                                        rect
-                                                }
+                                                boundsRegistry.put(page, rect)
+                                            },
+                                            onBoundsDispose = { rect ->
+                                                boundsRegistry
+                                                    .removeIfMatches(page, rect)
                                             }
                                         )
                                     }
@@ -2701,13 +2791,6 @@ private fun flattenOutline(
     return result
 }
 
-/** Page bounds in window coordinates, written from layout and read
- * only from pointer events (plain holder: no recomposition). */
-private class PdfPageBoundsRegistry {
-    val pages = HashMap<Int, Rect>()
-    var viewport: Rect = Rect.Zero
-}
-
 private enum class PdfDragKind { NONE, TEXT, RECT, PAN }
 
 /** Drag-select state owned by the viewport gesture handler; survives
@@ -2716,6 +2799,9 @@ private class PdfDragState {
     var kind: PdfDragKind = PdfDragKind.NONE
     var page: Int = -1
     var anchorCell: Int? = null
+    /** Press fraction, kept so a press that beat text extraction
+     * resolves its anchor cell when the model lands (2.1.6). */
+    var anchorFraction: Pair<Float, Float>? = null
     var anchorWord: IntRange? = null
     var wordMode: Boolean = false
     var rectAnchor: Pair<Float, Float>? = null
@@ -2780,14 +2866,18 @@ private fun PdfPage(
     selectionProvider: () -> IntRange? = { null },
     rectProvider: () -> PdfRectF? = { null },
     onEnsureTextPage: () -> Unit,
-    onBounds: ((Rect?) -> Unit)? = null,
+    onBounds: ((PdfPageBounds) -> Unit)? = null,
+    onBoundsDispose: ((PdfPageBounds?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val densityObj = LocalDensity.current
     val scope = rememberCoroutineScope()
     LaunchedEffect(pageIndex, rotationQuarter) { onEnsureTextPage() }
+    // This instance's last registered bounds: dispose removes only
+    // its own rect, never a newer instance's (2.1.6 dead gesture).
+    val lastBounds = remember(pageIndex) { arrayOfNulls<PdfPageBounds>(1) }
     DisposableEffect(pageIndex) {
-        onDispose { onBounds?.invoke(null) }
+        onDispose { onBoundsDispose?.invoke(lastBounds[0]) }
     }
     val selectionColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     val hitColor = Color(0xFFFFEB3B).copy(alpha = 0.45f)
@@ -2930,7 +3020,12 @@ private fun PdfPage(
             .background(Color.White)
             .clipToBounds()
             .onGloballyPositioned { coordinates ->
-                onBounds?.invoke(coordinates.boundsInWindow())
+                val rect = coordinates.boundsInWindow()
+                val bounds = PdfPageBounds(
+                    rect.left, rect.top, rect.right, rect.bottom
+                )
+                lastBounds[0] = bounds
+                onBounds?.invoke(bounds)
             }
     ) {
         // Underlay: the previous geometry as one uniformly scaled

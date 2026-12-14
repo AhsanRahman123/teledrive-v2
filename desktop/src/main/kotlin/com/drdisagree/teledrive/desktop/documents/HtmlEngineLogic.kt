@@ -148,8 +148,42 @@ internal fun htmlLoadStageAfter(
     HtmlLoadEvent.TIMEOUT -> when (stage) {
         HtmlLoadStage.RENDERING -> HtmlLoadStage.STILL_LOADING
         HtmlLoadStage.SHOWN_STILL_LOADING -> HtmlLoadStage.DONE
+        // 2.1.6: STILL_LOADING used to survive its own timeout and
+        // re-arm forever — the label (and the blank page under it)
+        // pinned for tens of seconds on switching. Every stage now
+        // terminates: the holder retries the navigation once on
+        // the first timeout (see htmlLoadTimeoutAction), and the
+        // second timeout ends the label instead of pinning it.
+        HtmlLoadStage.STILL_LOADING -> HtmlLoadStage.DONE
         else -> stage
     }
+}
+
+/** What the holder does when a load label's timeout fires. */
+internal enum class HtmlLoadTimeoutAction {
+    /** Navigation apparently never landed: issue it once more. */
+    RETRY_NAVIGATION,
+    /** Stop labelling; Reload in the toolbar is the way out. */
+    GIVE_UP,
+    /** Page already shown; only the parts note clears. */
+    CLEAR_NOTE
+}
+
+/**
+ * First timeout while still RENDERING (no DOM-ready ever arrived —
+ * the setUrl-into-the-attach-gap loss on switching) retries the
+ * navigation exactly once; any later timeout gives up labelling
+ * instead of pinning "Still loading page…" forever.
+ */
+internal fun htmlLoadTimeoutAction(
+    stage: HtmlLoadStage,
+    retriesUsed: Int
+): HtmlLoadTimeoutAction = when {
+    stage == HtmlLoadStage.RENDERING && retriesUsed == 0 ->
+        HtmlLoadTimeoutAction.RETRY_NAVIGATION
+    stage == HtmlLoadStage.SHOWN_STILL_LOADING ->
+        HtmlLoadTimeoutAction.CLEAR_NOTE
+    else -> HtmlLoadTimeoutAction.GIVE_UP
 }
 
 /** The label for a stage; null when there is nothing true to say. */
