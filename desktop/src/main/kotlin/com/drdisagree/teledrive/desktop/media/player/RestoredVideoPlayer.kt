@@ -1155,7 +1155,7 @@ internal fun RestoredVideoPlayer(
         // revert the readout and say so — never show a speed the
         // engine is not playing.
         player.submit {
-            fun readBack(): Float? = runCatching { player.controls().rate() }.getOrNull()
+            fun readBack(): Float? = runCatching { player.status().rate() }.getOrNull()
             runCatching { player.controls().setRate(requestedRate) }
             var actual = readBack()
             if (actual == null || !SpeedVerify.tookEffect(requestedRate, actual)) {
@@ -1693,6 +1693,7 @@ internal fun RestoredVideoPlayer(
             AudioStage(
                 player = player,
                 mediaId = mediaId,
+                chromeTint = chromeTint,
                 fallbackTitle = mediaTitle.ifBlank {
                     queueItems.firstOrNull { it.id == currentQueueItemId }?.name
                         ?: queueItems.firstOrNull()?.name
@@ -3349,7 +3350,8 @@ private val THUMB_HEIGHT = 26.dp
 private fun AudioStage(
     player: PlayerSession,
     mediaId: String,
-    fallbackTitle: String
+    fallbackTitle: String,
+    chromeTint: Color = Color.White
 ) {
     var metaTitle by remember(mediaId) { mutableStateOf("") }
     var artist by remember(mediaId) { mutableStateOf("") }

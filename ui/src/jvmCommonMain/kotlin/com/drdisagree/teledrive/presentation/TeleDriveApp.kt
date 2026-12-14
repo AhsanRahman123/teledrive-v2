@@ -251,6 +251,8 @@ fun TeleDriveApp(
             (LocalLocaleList as ProvidableCompositionLocal<LocaleList>) provides targetLocaleList,
             LocalCompactLayout provides state.compactLayout,
             LocalShowThumbnailPills provides state.showThumbnailPills,
+            com.drdisagree.teledrive.presentation.common
+                .LocalTransferWidgetEnabled provides state.showTransferWidget,
             LocalFileIconColors provides state.fileIconColors
         ) {
             when {

@@ -822,7 +822,7 @@ internal fun MpvAudioPlayer(
                         accent = tokens.accentText,
                         showRomanisation =
                             maxCacheMb?.lyricsRomanizationLanguages
-                                ?.isNotBlank() != false,
+                                ?.isNotEmpty() != false,
                         modifier = Modifier.fillMaxSize()
                     )
                 },

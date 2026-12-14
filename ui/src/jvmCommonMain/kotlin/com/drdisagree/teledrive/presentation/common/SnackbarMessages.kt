@@ -3,12 +3,8 @@ package com.drdisagree.teledrive.presentation.common
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.drdisagree.teledrive.domain.model.UserPreferences
-import com.drdisagree.teledrive.domain.repository.SettingsRepository
-import org.koin.compose.koinInject
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -33,6 +29,15 @@ import org.jetbrains.compose.resources.stringResource
 val LocalOpenTransfers = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
+ * Whether the transfer widget is enabled, provided by the app shell
+ * from preferences. Default false: without the shell (previews,
+ * tests) there is no widget, so transfer snackbars must show.
+ * Reading this must never require Koin — CollectSnackbarMessages
+ * runs on screens rendered without an application graph.
+ */
+val LocalTransferWidgetEnabled = compositionLocalOf { false }
+
+/**
  * Replaces whatever is on screen: a queue would leave the newest result waiting behind stale text.
  * Transfer-related messages automatically get a View action when the app navigation is available.
  * Other messages may still expose one contextual action through [actionLabel].
@@ -53,11 +58,8 @@ fun CollectSnackbarMessages(
     // transfer widget is on it already says "Uploading 1" with
     // live numbers, so the black snackbar saying the same thing
     // beside it is suppressed. Widget off keeps the snackbar.
-    val settingsRepository = koinInject<SettingsRepository>()
-    val preferences by settingsRepository.preferences
-        .collectAsStateWithLifecycle(initialValue = UserPreferences())
     val currentWidgetEnabled = rememberUpdatedState(
-        preferences.showTransferWidget
+        LocalTransferWidgetEnabled.current
     )
     val currentViewTransfersLabel = rememberUpdatedState(viewTransfersLabel)
 

@@ -597,7 +597,7 @@ private fun dragSelect(
                         // feel stuck/not moving (field test A22).
                         if (!dragged &&
                             (change.position - press.position).getDistance() >
-                            MOUSE_BAND_SLOP_PX
+                            bandSlopPx(ctrl, shiftKey)
                         ) {
                             dragged = true
                         }
@@ -733,7 +733,7 @@ fun Modifier.columnRubberBand(
                     }
                     if (!dragged &&
                         (change.position - press.position).getDistance() >
-                        MOUSE_BAND_SLOP_PX
+                        bandSlopPx(ctrl, shiftKey)
                     ) {
                         dragged = true
                     }
@@ -822,3 +822,13 @@ private const val EDGE_ZONE_FRACTION = 0.125f
 // instead of opening it — "why is it selecting?". A deliberate
 // band drag crosses 18px immediately; a click never does.
 private const val MOUSE_BAND_SLOP_PX = 18f
+private const val MODIFIED_BAND_SLOP_PX = 6f
+
+/**
+ * A plain press must travel 18px before it bands, so click drift
+ * opens instead of selecting (IMG-6). A Ctrl/Shift press is never
+ * a click-to-open — it is deliberate selection — so it bands at
+ * the old 6px and a short Ctrl+drag inside one row still toggles.
+ */
+internal fun bandSlopPx(ctrl: Boolean, shift: Boolean): Float =
+    if (ctrl || shift) MODIFIED_BAND_SLOP_PX else MOUSE_BAND_SLOP_PX

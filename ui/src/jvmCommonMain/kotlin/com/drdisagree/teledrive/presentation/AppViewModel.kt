@@ -77,6 +77,7 @@ class AppViewModel(
             appLockPinHash = prefs.appLockPinHash,
             accentLevel = prefs.accentLevel,
             showThumbnailPills = prefs.showThumbnailPills,
+            showTransferWidget = prefs.showTransferWidget,
             fileIconColors = com.drdisagree.teledrive.domain.model
                 .FileIconColorsCodec.parse(prefs.fileIconColors),
         )
