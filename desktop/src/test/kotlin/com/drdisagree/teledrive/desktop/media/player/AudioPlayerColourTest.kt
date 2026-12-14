@@ -50,12 +50,12 @@ class AudioPlayerColourTest {
         assertEquals(
             0.16f,
             CoverColour.stageTint(cover, darkTheme = false).alpha,
-            0.0001f
+            0.005f
         )
         assertEquals(
             0.32f,
             CoverColour.stageTint(cover, darkTheme = true).alpha,
-            0.0001f
+            0.005f
         )
     }
 

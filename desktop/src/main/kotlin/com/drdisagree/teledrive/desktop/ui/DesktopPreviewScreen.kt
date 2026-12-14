@@ -369,7 +369,13 @@ fun DesktopPreviewScreen(
     val audioFacePanel by audioService.audioFacePanel.collectAsState()
     val isAudioPage = file != null && entryNavigation == null &&
         MimeTypes.isAudio(file.mimeType)
-    val playingFile = if (isAudioPage) {
+    // The session owns this page only when its queue contains
+    // the opened file. A stale session from an earlier page (or
+    // background playback of another folder) must not rename
+    // this header or steal its arrows.
+    val audioSessionOwnsPage = isAudioPage &&
+        audioSession.queue.any { it.fileId == file?.id }
+    val playingFile = if (audioSessionOwnsPage) {
         state.files.firstOrNull {
             it.id == audioSession.currentItem?.fileId
         }
@@ -392,7 +398,7 @@ fun DesktopPreviewScreen(
             // One "next" meaning on an audio page: the arrows
             // and transport next/previous move within the audio
             // queue and the header follows the playing song.
-            isAudioPage && audioSession.hasSession -> {
+            audioSessionOwnsPage && audioSession.hasSession -> {
                 if (direction < 0) {
                     audioService.previous()
                 } else {
@@ -441,8 +447,13 @@ fun DesktopPreviewScreen(
                                 entryName = entryNav?.entryName,
                                 openedName = file?.name.orEmpty(),
                                 isAudioPage = isAudioPage,
-                                currentItemTitle =
+                                currentItemTitle = if (
+                                    audioSessionOwnsPage
+                                ) {
                                     audioSession.currentItem?.title
+                                } else {
+                                    null
+                                }
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -795,7 +806,7 @@ fun DesktopPreviewScreen(
             val nav = entryNavigation
             // HTML pages get header arrows instead of side arrows.
             if ((nav != null || state.files.size > 1 ||
-                    (isAudioPage && audioSession.queue.size > 1)) &&
+                    (audioSessionOwnsPage && audioSession.queue.size > 1)) &&
                 file?.let { !isHtmlPreviewFile(it) } != false
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -841,7 +852,7 @@ fun DesktopPreviewScreen(
                                     ),
                                     enabled = when {
                                         nav != null -> nav.canPrevious
-                                        isAudioPage ->
+                                        audioSessionOwnsPage ->
                                             audioSession.queue.size > 1
                                         else -> index > 0
                                     },
@@ -879,7 +890,7 @@ fun DesktopPreviewScreen(
                                     ),
                                     enabled = when {
                                         nav != null -> nav.canNext
-                                        isAudioPage ->
+                                        audioSessionOwnsPage ->
                                             audioSession.queue.size > 1
                                         else -> index < state.files.lastIndex
                                     },
