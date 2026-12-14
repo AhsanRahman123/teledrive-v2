@@ -76,6 +76,16 @@ internal class PlayerSession(
     private val swapExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PlayerSession-swap").apply { isDaemon = true }
     }
+    // Volume/mute on their OWN thread (2.1.6), the brightness model:
+    // brightness is instant because it never queues behind transport;
+    // volume queued on the one FIFO behind a blocking media start /
+    // stop / seek, so the readout moved and the sound followed
+    // seconds later — four builds of the same complaint. libVLC
+    // audio volume is safe to set from this dedicated thread while
+    // transport runs on the command thread.
+    private val audioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PlayerSession-audio").apply { isDaemon = true }
+    }
     private val machine = AppearanceSwapMachine()
 
     @Volatile
@@ -135,6 +145,14 @@ internal class PlayerSession(
                 // best-effort.
                 runCatching { task.run() }
             }
+        }
+    }
+
+    /** Volume/mute only: never queued behind start/stop/seek. */
+    fun submitAudio(task: Runnable) {
+        if (released) return
+        runCatching {
+            audioExecutor.execute { runCatching { task.run() } }
         }
     }
 
@@ -370,6 +388,7 @@ internal class PlayerSession(
             retirePlayer(player, dedicated)
         }
         runCatching { swapExecutor.shutdownNow() }
+        runCatching { audioExecutor.shutdownNow() }
         // shutdownNow, not shutdown: a command blocked in a media
         // start must not keep the session (and its stream) alive
         // after the viewer has left.

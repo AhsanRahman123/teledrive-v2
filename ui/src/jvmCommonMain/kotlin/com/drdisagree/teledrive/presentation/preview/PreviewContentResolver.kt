@@ -32,7 +32,11 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.timeout
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.FlowPreview
 import kotlin.time.Duration.Companion.seconds
 import net.lingala.zip4j.ZipFile
@@ -128,8 +132,27 @@ class PreviewContentResolver(
             return@flow
         }
 
-        val cached = fetchToCache(file, policy.downloadPriority) { transferred, total, finishing ->
-            emit(PreviewContent.DownloadProgress(transferred, total, finishing))
+        // Internal retry (2.1.6): a fetch that succeeds seconds
+        // later must not present as "Could not fetch file" first.
+        // Rapid navigation + neighbour prefetch raced the same
+        // cache file and one side failed; the per-file lock in
+        // fetchToCache serializes that, and one quiet retry covers
+        // a transient TDLib failure before any error is shown.
+        var cached: File? = null
+        var attempt = 0
+        while (cached == null && attempt < FETCH_ATTEMPTS) {
+            if (attempt > 0) delay(FETCH_RETRY_DELAY_MS)
+            cached = try {
+                fetchToCache(file, policy.downloadPriority) { transferred, total, finishing ->
+                    emit(PreviewContent.DownloadProgress(transferred, total, finishing))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                SafeLog.w(TAG, "Preview fetch attempt failed", failure)
+                null
+            }
+            attempt++
         }
         if (cached == null) {
             emit(PreviewContent.Failed(Res.string.preview_fetch_failed))
@@ -230,6 +253,14 @@ class PreviewContentResolver(
         file: DriveFile,
         downloadPriority: Int,
         onProgress: suspend (Long, Long, Boolean) -> Unit
+    ): File? = fetchLockFor(file.id).withLock {
+        fetchToCacheLocked(file, downloadPriority, onProgress)
+    }
+
+    private suspend fun fetchToCacheLocked(
+        file: DriveFile,
+        downloadPriority: Int,
+        onProgress: suspend (Long, Long, Boolean) -> Unit
     ): File? {
         val previewDir = File(storagePaths.cacheDir, "previews").apply { mkdirs() }
         val target = File(previewDir, "${file.id}-${file.name}")
@@ -279,7 +310,13 @@ class PreviewContentResolver(
 
         // Land beside the target and rename into place: a crash or a
         // second opener mid-copy can never observe a partial picture.
-        val partial = File(previewDir, "${file.id}-${file.name}.part")
+        // Unique partial per attempt: two openers of the same file
+        // (rapid nav + neighbour prefetch) must never share, delete
+        // or rename each other's half-copied picture.
+        val partial = File(
+            previewDir,
+            "${file.id}-${file.name}.${java.util.UUID.randomUUID()}.part"
+        )
         val success = runCatching {
             if (file.isEncrypted) {
                 val key = wrappedKeyRepository.get(CryptoKeys.CONTENT)
@@ -326,5 +363,16 @@ class PreviewContentResolver(
         private const val TAG = "PreviewContent"
         private const val TEXT_LIMIT = 256 * 1024
         private const val STALL_TIMEOUT_SECONDS = 60L
+        private const val FETCH_ATTEMPTS = 2
+        private const val FETCH_RETRY_DELAY_MS = 750L
+
+        // One fetch at a time per file, process-wide: the viewer and
+        // neighbour prefetch ask for the same photo concurrently
+        // during rapid navigation.
+        private val fetchLocks =
+            java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+        private fun fetchLockFor(fileId: String): Mutex =
+            fetchLocks.getOrPut(fileId) { Mutex() }
     }
 }

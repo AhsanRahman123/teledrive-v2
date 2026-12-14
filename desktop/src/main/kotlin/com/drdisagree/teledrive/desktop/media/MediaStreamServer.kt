@@ -203,12 +203,24 @@ class MediaStreamServer {
         val end = range?.last ?: (size - 1)
         val length = end - start + 1
 
+        // Newest main reader wins (2.1.6): an open-ended or large
+        // GET is playback/seek; taking a fresh epoch cuts the old
+        // main connection off at its next chunk and stands its
+        // in-flight read down. Small bounded probes (moov/header)
+        // keep epoch 0 and never disturb playback.
+        val isHead = exchange.requestMethod.equals("HEAD", ignoreCase = true)
+        val epoch = if (!isHead && isMainStreamRange(range, length, size)) {
+            stream.newMainReader()
+        } else {
+            0L
+        }
+
         exchange.responseHeaders.add("Content-Type", stream.mimeType)
         exchange.responseHeaders.add("Accept-Ranges", "bytes")
         if (range != null) {
             exchange.responseHeaders.add("Content-Range", "bytes $start-$end/$size")
         }
-        if (exchange.requestMethod.equals("HEAD", ignoreCase = true)) {
+        if (isHead) {
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1)
             return
         }
@@ -216,9 +228,13 @@ class MediaStreamServer {
 
         exchange.responseBody.use { output ->
             var position = start
-            while (position <= end && !stream.closed) {
+            while (position <= end && !stream.closed &&
+                stream.isCurrentMainReader(epoch)
+            ) {
                 val toRead = minOf(CHUNK.toLong(), end - position + 1).toInt()
-                val data = lockedRead(stream) { stream.source.read(position, toRead) }
+                val data = lockedRead(stream) {
+                    stream.source.read(position, toRead, epoch)
+                }
                 if (data.isEmpty()) break
                 output.write(data)
                 output.flush()
@@ -239,7 +255,7 @@ class MediaStreamServer {
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val CONTEXT = "/stream"
-        const val CHUNK = 256 * 1024
+        const val CHUNK = 64 * 1024
         const val FALLBACK_MIME = "application/octet-stream"
         const val TAG = "MediaStreamServer"
     }
@@ -272,3 +288,19 @@ internal fun parseStreamRange(header: String?, size: Long): LongRange? {
         }
     }
 }
+
+/**
+ * Playback/seek connections are open-ended or large; demuxer probes
+ * are small bounded ranges. Only the former supersede the previous
+ * main reader (2.1.6 far-seek fix) — a tail probe must never cut
+ * playback off, and a seek must never fight the position it left.
+ */
+internal fun isMainStreamRange(
+    range: LongRange?,
+    length: Long,
+    size: Long
+): Boolean = range == null || length > MAIN_RANGE_MIN_BYTES ||
+    (range.last >= size - 1 && length > PROBE_MAX_BYTES)
+
+private const val MAIN_RANGE_MIN_BYTES = 8L * 1024 * 1024
+private const val PROBE_MAX_BYTES = 256L * 1024

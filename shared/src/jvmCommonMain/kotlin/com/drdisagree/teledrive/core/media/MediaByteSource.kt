@@ -13,6 +13,24 @@ interface MediaByteSource : AutoCloseable {
     suspend fun read(position: Long, count: Int): ByteArray
 
     /**
+     * Read as the main reader of [epoch] (2.1.6). A seek opens a new
+     * main reader while the old connection is still streaming its old
+     * position; both then fight over the file's ONE Telegram download,
+     * re-targeting it back and forth so neither position ever buffers
+     * — Pranto's far-seek freeze (data flowing, picture frozen ~38 s,
+     * seek-back never recovering). The newest epoch wins: once
+     * [onReaderEpoch] announces a newer epoch, reads carrying an older
+     * one return empty promptly instead of waiting or re-targeting.
+     * Epoch 0 is a probe (demuxer header/tail): never superseded and
+     * never superseding.
+     */
+    suspend fun read(position: Long, count: Int, epoch: Long): ByteArray =
+        read(position, count)
+
+    /** Announces the newest main-reader [epoch]; older reads stand down. */
+    fun onReaderEpoch(epoch: Long) {}
+
+    /**
      * True download progress for the Preparing/buffering readout, or
      * null when the source cannot know it. [StreamProgress.downloadedBytes]
      * is the contiguous downloaded prefix from

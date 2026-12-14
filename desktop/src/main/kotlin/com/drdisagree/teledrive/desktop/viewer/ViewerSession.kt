@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -133,13 +134,30 @@ class ViewerSessionManager(
                     return existing
                 }
             }
+            var sameKindSwitch = false
             val pending = stateMutex.withLock {
                 val prev = current
                 current = null
                 _active.value = null
+                // Photo-to-photo / video-to-video (2.1.6): the same
+                // pipeline family replaces itself; waiting for the
+                // old release only flashed a full-screen "Closing
+                // the previous viewer…" between photos. The old
+                // session is still released, in the background, and
+                // a switched-away stream still stops (serve() also
+                // shuts the previous stream down itself).
+                sameKindSwitch = prev != null && prev.kind == kind
                 if (prev != null) startReleaseLocked(prev) else detachedRelease
             }
-            pending?.join()
+            // Bounded wait (2.1.6): the outgoing pane already lost
+            // `active` above and its scope is cancelled, so heavy
+            // content is down; a wedged native teardown (stream
+            // shutdown blocking in TDLib) must not hold the next
+            // viewer on "Closing the previous viewer…" for 16-18 s
+            // with nothing running. Release continues in background.
+            if (!sameKindSwitch) {
+                pending?.let { withTimeoutOrNull(RELEASE_WAIT_MS) { it.join() } }
+            }
             val session = ViewerSession(kind, key, scope.coroutineContext, this)
             stateMutex.withLock {
                 current = session
@@ -158,7 +176,7 @@ class ViewerSessionManager(
             _active.value = null
             if (prev != null) startReleaseLocked(prev) else detachedRelease
         }
-        pending?.join()
+        pending?.let { withTimeoutOrNull(RELEASE_WAIT_MS) { it.join() } }
     }
 
     /**
@@ -176,6 +194,11 @@ class ViewerSessionManager(
             }
             pending.join()
         }
+    }
+
+    private companion object {
+        /** Long enough for honest teardown, short enough to never stall opening. */
+        const val RELEASE_WAIT_MS = 1_500L
     }
 
     /** Must be called under [stateMutex]. Starts the session's release once; returns its job. */

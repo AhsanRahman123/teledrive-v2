@@ -817,4 +817,8 @@ private fun edgeScroll(position: Float, viewport: Int, edgePx: Float, maxScrollP
 private val EDGE_SIZE = 88.dp
 private val SCROLL_PER_FRAME = 16.dp
 private const val EDGE_ZONE_FRACTION = 0.125f
-private const val MOUSE_BAND_SLOP_PX = 6f
+// 18px, not 6 (2.1.6): a plain click with a few pixels of mouse
+// drift crossed 6px, started a REPLACE band and selected the tile
+// instead of opening it — "why is it selecting?". A deliberate
+// band drag crosses 18px immediately; a click never does.
+private const val MOUSE_BAND_SLOP_PX = 18f

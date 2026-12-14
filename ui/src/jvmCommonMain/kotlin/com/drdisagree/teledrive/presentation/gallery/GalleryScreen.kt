@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VisibilityOff
 import com.drdisagree.teledrive.presentation.components.MenuAction
+import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.resources.files_compress_zip
 import com.drdisagree.teledrive.resources.common_make_available_offline
 import com.drdisagree.teledrive.resources.common_organize
@@ -395,6 +396,8 @@ fun GalleryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val selectionModeEnabled by viewModel.selectionModeEnabled.collectAsStateWithLifecycle()
     val selectionMode = state.selectionMode || selectionModeEnabled
+    val touchSelection =
+        LocalPlatformCapabilities.current.supportsTouchSelectionActionBar
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     var confirmTrash by remember { mutableStateOf(false) }
@@ -1363,8 +1366,14 @@ fun GalleryScreen(
                                                         onOpenFile(file.id, previewSequence)
                                                     }
                                                 },
+                                                // Mouse long-press must not
+                                                // select (2.1.6): selection
+                                                // starts by Ctrl/Shift, band
+                                                // drag or the Select door.
                                                 onLongClick = {
-                                                    viewModel.toggleSelection(file.id)
+                                                    if (touchSelection) {
+                                                        viewModel.toggleSelection(file.id)
+                                                    }
                                                 },
                                                 onToggleSelection = {
                                                     viewModel.toggleSelection(file.id)
@@ -1410,7 +1419,11 @@ fun GalleryScreen(
                                                 onOpenFile(file.id, previewSequence)
                                             }
                                         },
-                                        onLongClick = { viewModel.toggleSelection(file.id) },
+                                        onLongClick = {
+                                            if (touchSelection) {
+                                                viewModel.toggleSelection(file.id)
+                                            }
+                                        },
                                         onToggleSelection = {
                                             viewModel.toggleSelection(file.id)
                                         },
@@ -1512,7 +1525,11 @@ fun GalleryScreen(
                                                 onOpenFile(file.id, previewSequence)
                                             }
                                         },
-                                        onLongClick = { viewModel.toggleSelection(file.id) },
+                                        onLongClick = {
+                                            if (touchSelection) {
+                                                viewModel.toggleSelection(file.id)
+                                            }
+                                        },
                                         onToggleSelection = {
                                             viewModel.toggleSelection(file.id)
                                         },

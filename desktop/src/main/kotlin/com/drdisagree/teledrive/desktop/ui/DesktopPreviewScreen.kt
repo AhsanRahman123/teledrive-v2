@@ -37,6 +37,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -436,10 +440,22 @@ fun DesktopPreviewScreen(
     ) { padding ->
         val focusRequester = remember { FocusRequester() }
         LaunchedEffect(state.ready) { if (state.ready) focusRequester.requestFocus() }
+        // Keyboard navigation must not silently die (2.1.6): focus
+        // was requested once at open, so a click on the header, a
+        // menu or a dialog left arrows/W/E with nowhere to land
+        // until it mysteriously revived. Reclaim focus on every
+        // file switch and when an overlay closes — never while
+        // typing in a text box.
+        LaunchedEffect(index, overlayOpen) {
+            if (!overlayOpen && !ViewerTextInputFocus.isTextInputFocused) {
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
         @Composable
         fun PreviewTopBar() {
             TopAppBar(
                 title = {
+                  Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val entryNav = entryNavigation
                         Text(
@@ -488,6 +504,32 @@ fun DesktopPreviewScreen(
                             )
                         }
                     }
+                    // His header design order (2.1.5 image test): the
+                    // storage drive/folder name and the date sit with
+                    // the title, in the empty header space; size was
+                    // already known, extension rides in the title.
+                    headerFile?.takeIf {
+                        MimeTypes.isImage(it.mimeType) && entryNavigation == null
+                    }?.let { imageFile ->
+                        val driveName = rememberFolderLocation(
+                            imageFile.folderId, viewModel::folderPath
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                driveName,
+                                Formatters.date(
+                                    imageFile.modifiedAt.takeIf { it > 0 }
+                                        ?: imageFile.addedAt
+                                ).takeIf { it.isNotBlank() },
+                                Formatters.bytes(imageFile.sizeBytes)
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                  }
                 },
                 navigationIcon = {
                     TooltipIconButton(
@@ -541,6 +583,102 @@ fun DesktopPreviewScreen(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
+                        }
+                        // His header buttons (2.1.5 image test):
+                        // Download, Add to favourites, Move to trash
+                        // and Copy link live in the header itself, not
+                        // only inside the overflow menu.
+                        if (MimeTypes.isImage(currentFile.mimeType) &&
+                            entryNavigation == null
+                        ) {
+                            val headerClipboard = LocalClipboardManager.current
+                            val headerScope = rememberCoroutineScope()
+                            if (currentFile.hasRemoteCopy) {
+                                TooltipIconButton(
+                                    tooltip = stringResource(
+                                        if (currentFile.hasLocalCopy) {
+                                            Res.string.common_download_again
+                                        } else {
+                                            Res.string.common_download
+                                        }
+                                    ),
+                                    onClick = { viewModel.download(currentFile) }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = stringResource(
+                                            Res.string.common_download
+                                        )
+                                    )
+                                }
+                            }
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    if (currentFile.isFavorite) {
+                                        Res.string.preview_remove_favorites
+                                    } else {
+                                        Res.string.preview_add_favorites
+                                    }
+                                ),
+                                onClick = {
+                                    viewModel.setFavorite(
+                                        currentFile, !currentFile.isFavorite
+                                    )
+                                }
+                            ) {
+                                Icon(
+                                    if (currentFile.isFavorite) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Filled.FavoriteBorder
+                                    },
+                                    contentDescription = stringResource(
+                                        Res.string.preview_add_favorites
+                                    )
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.files_copy_link),
+                                onClick = {
+                                    val link = TelegramMessageLink.of(currentFile)
+                                    if (link != null) {
+                                        headerClipboard.setText(
+                                            AnnotatedString(link)
+                                        )
+                                    }
+                                    headerScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            getString(
+                                                if (link != null) {
+                                                    Res.string.files_link_copied
+                                                } else {
+                                                    Res.string.files_link_unavailable
+                                                }
+                                            )
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Link,
+                                    contentDescription = stringResource(
+                                        Res.string.files_copy_link
+                                    )
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    Res.string.preview_move_to_trash
+                                ),
+                                onClick = { trashTarget = currentFile }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = stringResource(
+                                        Res.string.preview_move_to_trash
+                                    )
+                                )
+                            }
                         }
                         val topSharer = LocalFileSharer.current
                         val topClipboard = LocalClipboardManager.current
@@ -1288,6 +1426,20 @@ private fun PreviewPane(
     val content by remember(file.id, retryTick) {
         viewModel.contentFor(file, PreviewFetchPolicy.DESKTOP_VIEWER)
     }.collectAsState()
+    // A failed fetch retries itself twice while the pane is current
+    // (2.1.6): the same photo loaded fine moments later in his test,
+    // so "Could not fetch file" is the last resort, not the first.
+    var autoRetryCount by remember(file.id) { mutableIntStateOf(0) }
+    LaunchedEffect(content, isCurrent) {
+        if (isCurrent && content is PreviewContent.Failed &&
+            autoRetryCount < 2
+        ) {
+            delay(1_000L)
+            autoRetryCount++
+            viewModel.invalidateContent(file.id)
+            retryTick++
+        }
+    }
     val urlOpener = LocalUrlOpener.current
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
@@ -1852,7 +2004,7 @@ private fun PreviewPane(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Closing the previous viewer…",
+                        text = "Opening viewer…",
                         color = Color.White.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center

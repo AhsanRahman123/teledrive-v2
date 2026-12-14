@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +19,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,6 +54,19 @@ fun FileThumbnail(
             MimeTypes.isText(file.mimeType) ||
             MimeTypes.isApk(file.mimeType, file.name)
     var failed by remember(file.id) { mutableStateOf(false) }
+    var loading by remember(file.id) { mutableStateOf(true) }
+    var attempt by remember(file.id) { mutableStateOf(0) }
+    // A thumbnail that fails once (generation raced a download, the
+    // queue was busy) retries instead of sitting grey forever while
+    // the tile stays on screen (2.1.6 gallery placeholders).
+    LaunchedEffect(failed, file.id) {
+        if (failed && attempt < 3) {
+            delay(2_500L)
+            attempt++
+            failed = false
+            loading = true
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -59,13 +77,29 @@ fun FileThumbnail(
         val showDuration = shortestSide >= DURATION_MIN_SIDE
 
         if (generateThumbnail && supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
+            val context = LocalPlatformContext.current
             AsyncImage(
-                model = ThumbnailModel(file.id),
+                model = ImageRequest.Builder(context)
+                    .data(ThumbnailModel(file.id))
+                    .memoryCacheKey("thumb-${file.id}-$attempt")
+                    .build(),
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
-                onError = { failed = true }
+                onLoading = { loading = true },
+                onSuccess = { loading = false },
+                onError = {
+                    loading = false
+                    failed = true
+                }
             )
+            if (loading) {
+                // Say it is loading; a silent grey tile reads as broken.
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp
+                )
+            }
         } else {
             Box(
                 modifier = Modifier.fillMaxSize()

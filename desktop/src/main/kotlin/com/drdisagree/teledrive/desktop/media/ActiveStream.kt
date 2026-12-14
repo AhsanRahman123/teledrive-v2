@@ -25,6 +25,24 @@ internal class ActiveStream(
     val readLock = Mutex()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Main-reader epoch (2.1.6): a seek's new open-ended connection
+     * supersedes the previous main reader, whose loop then ends and
+     * whose in-flight source read stands down, instead of the two
+     * positions fighting over the one Telegram download (far-seek
+     * freeze). Small bounded probes never take an epoch.
+     */
+    private val mainEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun newMainReader(): Long {
+        val epoch = mainEpoch.incrementAndGet()
+        runCatching { source.onReaderEpoch(epoch) }
+        return epoch
+    }
+
+    fun isCurrentMainReader(epoch: Long): Boolean =
+        epoch == 0L || epoch == mainEpoch.get()
+
     @Volatile
     var closed = false
         private set

@@ -7,7 +7,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -52,6 +51,17 @@ class TelegramMediaByteSource(
 
     private val resolveLock = Mutex()
 
+    /** Newest main-reader epoch; older epoch reads stand down (2.1.6). */
+    @Volatile
+    private var latestEpoch = 0L
+
+    override fun onReaderEpoch(epoch: Long) {
+        if (epoch > latestEpoch) latestEpoch = epoch
+    }
+
+    private fun superseded(epoch: Long): Boolean =
+        epoch != 0L && epoch < latestEpoch
+
     override suspend fun size(): Long {
         resolve()
         return totalSize
@@ -77,14 +87,21 @@ class TelegramMediaByteSource(
         )
     }
 
-    override suspend fun read(position: Long, count: Int): ByteArray {
-        if (closed) return ByteArray(0)
+    override suspend fun read(position: Long, count: Int): ByteArray =
+        read(position, count, epoch = 0L)
+
+    override suspend fun read(
+        position: Long,
+        count: Int,
+        epoch: Long
+    ): ByteArray {
+        if (closed || superseded(epoch)) return ByteArray(0)
         resolve()
         val toRead = minOf(count.toLong(), totalSize - position)
         if (toRead <= 0) return ByteArray(0)
         readDownloaded(fileId, position, toRead)?.let { return it }
-        awaitAvailable(position, toRead)
-        if (closed) return ByteArray(0)
+        if (!awaitAvailable(position, toRead, epoch)) return ByteArray(0)
+        if (closed || superseded(epoch)) return ByteArray(0)
         return telegramClient.readFilePart(fileId, position, toRead)
     }
 
@@ -109,24 +126,60 @@ class TelegramMediaByteSource(
         }
     }
 
-    private suspend fun awaitAvailable(readPosition: Long, count: Long) {
-        val info = telegramClient.getFileInfo(fileId)
-        if (covers(info, readPosition, count)) return
-
-        val downloading = info.isDownloadingCompleted || info.isDownloadingActive
-        if (!downloading ||
-            readPosition < info.downloadOffset ||
-            readPosition > info.downloadOffset + info.downloadedPrefixSize
-        ) {
-            telegramClient.requestFileRange(fileId, readPosition, 0)
-        }
-        withTimeout(BUFFER_TIMEOUT_MS.milliseconds) {
-            while (!covers(telegramClient.getFileInfo(fileId), readPosition, count)) {
-                withTimeoutOrNull(RECHECK_INTERVAL_MS.milliseconds) {
-                    telegramClient.fileUpdates(fileId).first { covers(it, readPosition, count) }
+    /**
+     * Waits until [count] bytes at [readPosition] are downloaded, or
+     * any bytes at all are there (a partial read unblocks the player
+     * sooner than a full chunk). Returns false when this reader was
+     * superseded by a newer seek or the source closed — promptly, so
+     * the stream server's read lock frees for the seek that replaced
+     * it instead of the two positions fighting over the one download.
+     *
+     * No hard timeout death (2.1.6): the old 30 s cap threw, killed
+     * the HTTP connection, and left VLC on a frozen frame forever
+     * (far seek, tiny MP4 stall, 93 MB recording that loaded and
+     * never played). A download that stops moving is re-requested at
+     * the read position; the wait ends when data lands, the reader
+     * is superseded, or the viewer leaves (close).
+     */
+    private suspend fun awaitAvailable(
+        readPosition: Long,
+        count: Long,
+        epoch: Long
+    ): Boolean {
+        var lastPrefixEnd = -1L
+        var lastProgressAtMs = System.currentTimeMillis()
+        var requested = false
+        while (!closed && !superseded(epoch)) {
+            val info = telegramClient.getFileInfo(fileId)
+            if (covers(info, readPosition, count) ||
+                anyAt(info, readPosition)
+            ) {
+                return true
+            }
+            val prefixEnd = info.downloadOffset + info.downloadedPrefixSize
+            val now = System.currentTimeMillis()
+            if (prefixEnd != lastPrefixEnd) {
+                lastPrefixEnd = prefixEnd
+                lastProgressAtMs = now
+            }
+            val outsideWindow = readPosition < info.downloadOffset ||
+                readPosition > prefixEnd
+            val stalled = now - lastProgressAtMs >= STALL_REREQUEST_MS
+            if (!requested || outsideWindow || stalled ||
+                (!info.isDownloadingActive && !info.isDownloadingCompleted)
+            ) {
+                telegramClient.requestFileRange(fileId, readPosition, 0)
+                requested = true
+                lastProgressAtMs = now
+                lastPrefixEnd = -1L
+            }
+            withTimeoutOrNull(RECHECK_INTERVAL_MS.milliseconds) {
+                telegramClient.fileUpdates(fileId).first {
+                    covers(it, readPosition, count) || anyAt(it, readPosition)
                 }
             }
         }
+        return false
     }
 
     private fun covers(info: TelegramFileInfo, readPosition: Long, count: Long): Boolean {
@@ -134,6 +187,14 @@ class TelegramMediaByteSource(
         val start = info.downloadOffset
         val end = start + info.downloadedPrefixSize
         return readPosition >= start && readPosition + count <= end
+    }
+
+    /** Some bytes at [readPosition] are downloaded already. */
+    private fun anyAt(info: TelegramFileInfo, readPosition: Long): Boolean {
+        if (info.isDownloadingCompleted) return true
+        val start = info.downloadOffset
+        val end = start + info.downloadedPrefixSize
+        return readPosition in start until end
     }
 
     override fun close() {
@@ -144,7 +205,7 @@ class TelegramMediaByteSource(
     }
 
     private companion object {
-        const val BUFFER_TIMEOUT_MS = 30_000L
-        const val RECHECK_INTERVAL_MS = 500L
+        const val RECHECK_INTERVAL_MS = 250L
+        const val STALL_REREQUEST_MS = 4_000L
     }
 }
