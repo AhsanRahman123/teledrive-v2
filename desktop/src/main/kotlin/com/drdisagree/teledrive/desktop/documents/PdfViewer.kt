@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -414,11 +416,19 @@ private fun PdfViewerContent(
     val toastJob = remember(file.id) { arrayOfNulls<Job>(1) }
 
     val textPages = remember(file.id) { mutableStateMapOf<PdfTextModelKey, PdfTextPage>() }
-    val horizontalScrollState = rememberScrollState()
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = initialState.page.coerceAtLeast(0),
-        initialFirstVisibleItemScrollOffset = initialState.scrollOffsetPx.coerceAtLeast(0)
-    )
+    // Keyed by file: switching entry-to-entry inside an archive
+    // keeps this composition alive, and unkeyed scroll states
+    // carried the previous PDF's page/offset into the next one
+    // (resume jumped to the wrong place, drag moved from a
+    // stale offset — 2.1.5 archives verdict).
+    val horizontalScrollState = remember(file.id) { ScrollState(0) }
+    val listState = remember(file.id) {
+        LazyListState(
+            firstVisibleItemIndex = initialState.page.coerceAtLeast(0),
+            firstVisibleItemScrollOffset =
+                initialState.scrollOffsetPx.coerceAtLeast(0)
+        )
+    }
     val focusRequester = remember { FocusRequester() }
     val findFocusRequester = remember { FocusRequester() }
 

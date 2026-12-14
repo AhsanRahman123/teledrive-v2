@@ -89,6 +89,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import java.awt.Cursor
@@ -395,7 +396,16 @@ fun ImageViewer(
             decodeBound > maxOf(it.width, it.height)
         } ?: false
         val loader = SingletonImageLoader.get(context)
-        val result = loader.execute(
+        // A first decode that never answers must not pin
+        // "Loading picture…" forever (2.1.5 archives verdict:
+        // next image stuck loading). Bounded only while nothing
+        // is shown; a sharpening decode over a shown bitmap may
+        // take its time.
+        val result = withTimeoutOrNull(
+            if (shownBitmap == null) FIRST_DECODE_TIMEOUT_MS
+            else Long.MAX_VALUE
+        ) {
+            loader.execute(
             ImageRequest.Builder(context)
                 .data(model)
                 .size(decodeBound, decodeBound)
@@ -408,7 +418,8 @@ fun ImageViewer(
                     }
                 )
                 .build()
-        )
+            )
+        }
         sharpening = false
         val image = (result as? SuccessResult)?.image
         if (image is BitmapImage) {
@@ -1388,6 +1399,9 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 
 /** At/below this bound the decode may sit in Coil's capped memory cache. */
 private const val BASE_DECODE_BOUND = 2048
+
+/** First-decode bound: past this, name the failure instead of loading forever. */
+private const val FIRST_DECODE_TIMEOUT_MS = 15_000L
 private const val DECODE_SHRINK_DELAY_MS = 4_000L
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f

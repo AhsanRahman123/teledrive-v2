@@ -779,7 +779,14 @@ class ArchiveBrowserState(
     var openedEntryPath by mutableStateOf<String?>(null)
         private set
 
+    // Latest open wins: rapid next/previous used to queue a full
+    // extraction per press behind the reader mutex and deliver
+    // stale entries in order — "Loading picture…" that never
+    // landed (2.1.5 archives verdict).
+    private var openGeneration = 0
+
     fun openEntry(entry: ArchiveEntryInfo, onReady: (File) -> Unit) {
+        val generation = ++openGeneration
         // Next/previous inside an archive walk these siblings — the
         // entries of the folder/search the entry was opened from —
         // never the archive files outside.
@@ -801,7 +808,7 @@ class ArchiveBrowserState(
         // session or an earlier one — the temp root is keyed by the
         // archive) opens instantly instead of re-fetching its ranges
         // on every switch back to it.
-        val cachedDest = File(tempRoot, entry.path)
+        val cachedDest = File(tempRoot, archiveEntryCacheName(entry.path))
         if (entry.sizeBytes > 0L && cachedDest.isFile &&
             cachedDest.length() == entry.sizeBytes &&
             cachedDest.canonicalFile.path.startsWith(
@@ -824,6 +831,7 @@ class ArchiveBrowserState(
                 delay(100)
                 waitedMs += 100
             }
+            if (generation != openGeneration) return@launch
             val activeReader = reader
             val activeRemote = remoteReader
             if (activeReader == null && activeRemote == null) {
@@ -834,7 +842,9 @@ class ArchiveBrowserState(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     readerMutex.withLock {
-                        val dest = File(tempRoot, entry.path)
+                        val dest = File(
+                            tempRoot, archiveEntryCacheName(entry.path)
+                        )
                         val root = tempRoot.canonicalFile
                         require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
                             "Entry path escapes the preview area"
@@ -872,6 +882,7 @@ class ArchiveBrowserState(
                     }
                 }
             }
+            if (generation != openGeneration) return@launch
             openingEntry = null
             result.fold(
                 onSuccess = { file ->
@@ -968,11 +979,30 @@ class ArchiveBrowserState(
         if (thumbnailCache.containsKey(entry.path)) return thumbnailCache[entry.path]
         if (!thumbnailsInFlight.add(entry.path)) return null
         scope.launch {
-            val bitmap = withContext(Dispatchers.IO) {
-                runCatching {
-                    readerMutex.withLock { loadEntryThumbnail(entry) }
-                }.getOrNull()
+            // Queued thumbnail work yields to an entry open: each
+            // job re-checks inside the reader mutex and steps
+            // aside uncached, so 111 queued thumbnails cannot
+            // starve the entry he just clicked (TXT/HTML/image
+            // stalls inside the huge zip, 2.1.5).
+            if (openingEntry != null) {
+                thumbnailsInFlight.remove(entry.path)
+                return@launch
             }
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    readerMutex.withLock {
+                        if (openingEntry != null) {
+                            throw ArchiveThumbnailYield()
+                        }
+                        loadEntryThumbnail(entry)
+                    }
+                }
+            }
+            if (outcome.exceptionOrNull() is ArchiveThumbnailYield) {
+                thumbnailsInFlight.remove(entry.path)
+                return@launch
+            }
+            val bitmap = outcome.getOrNull()
             // Capped: a 111-image archive must not keep every decoded
             // thumbnail in memory for the life of the browser.
             if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE) {
@@ -1148,5 +1178,35 @@ internal fun archiveExplanation(message: String): String {
         else ->
             "The archive could not be opened. The file itself is untouched; " +
                 "try again, or download it and open it with your archive app."
+    }
+}
+
+/** Internal control flow: a thumbnail job stepping aside for an entry open. */
+private class ArchiveThumbnailYield : Exception()
+
+/**
+ * Extracted entries live under a short ASCII cache name, never
+ * their nested archive path (2.1.5 archives verdict: PDFs
+ * inside the huge zip "could not be opened" and "Open with the
+ * system app" did not register). Deep temp roots plus nested
+ * entry paths overflow Windows' path limits and non-ASCII entry
+ * names break PDFium's path API; a hashed name with the real
+ * extension opens everywhere. The entry's own name still drives
+ * titles and type detection.
+ */
+internal fun archiveEntryCacheName(entryPath: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(entryPath.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+        .take(24)
+    val extension = entryPath.substringAfterLast('/', entryPath)
+        .substringAfterLast('.', "")
+        .lowercase()
+        .filter { it.isLetterOrDigit() }
+        .take(10)
+    return if (extension.isEmpty()) {
+        "entry-$digest"
+    } else {
+        "entry-$digest.$extension"
     }
 }

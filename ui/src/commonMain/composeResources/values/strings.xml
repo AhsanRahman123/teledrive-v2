@@ -963,6 +963,7 @@
     <string name="picker_choose_files">Upload selected</string>
     <string name="picker_select_current_folder">Use this folder</string>
     <string name="picker_no_items">No items in this location</string>
+    <string name="picker_counts_scope">Counts are for this folder only. Open a folder to count what is inside it.</string>
     <string name="picker_no_matching_files">No files of this kind in this folder. Folders below are for browsing.</string>
     <string name="picker_go_top">Go to top</string>
     <string name="picker_go_bottom">Go to bottom</string>

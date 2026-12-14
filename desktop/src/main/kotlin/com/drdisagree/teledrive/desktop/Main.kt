@@ -367,7 +367,9 @@ fun main() {
                             .maxSizeBytes(ViewerResourceCaps.COIL_DISK_CACHE_BYTES)
                             .build()
                     }
-                    .crossfade(true)
+                    // No crossfade: old art ghosting through the
+                    // new song/image was a named 2.1.5 fault.
+                    .crossfade(false)
                     .build()
             }
             val theme = prefs.theme
@@ -378,6 +380,23 @@ fun main() {
                 AppTheme.SYSTEM -> systemDark
             }
             LaunchedEffect(darkTitleBar) { WindowsTitleBar.setDark(window, darkTitleBar) }
+            // The caption itself in theme colours, not the Windows
+            // accent (orange bar, 2.1.5). Values mirror Color.kt.
+            val (captionArgb, captionTextArgb) = when (theme) {
+                AppTheme.LIGHT -> 0xFFF9F9FFL to 0xFF1A1B20L
+                AppTheme.DARK -> 0xFF111318L to 0xFFE2E2E9L
+                AppTheme.DARK_GRAY -> 0xFF1B1B1BL to 0xFFE8E8E8L
+                AppTheme.SYSTEM -> if (systemDark) {
+                    0xFF111318L to 0xFFE2E2E9L
+                } else {
+                    0xFFF9F9FFL to 0xFF1A1B20L
+                }
+            }
+            LaunchedEffect(captionArgb, captionTextArgb) {
+                WindowsTitleBar.setCaptionColors(
+                    window, captionArgb, captionTextArgb
+                )
+            }
             // Block screenshots (parity item 49): WDA_EXCLUDEFROMCAPTURE
             // on Windows; app lock implies it, matching the settings row.
             val blockCapture = prefs.blockScreenCapture || prefs.appLockEnabled

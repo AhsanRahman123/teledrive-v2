@@ -339,13 +339,18 @@ interface FileDao {
     )
     suspend fun clearStaleFailedStates(): Int
 
+    // Cancelled upload/backup entries never land (2.1.5 widget
+    // verdict: the cancelled 679 MB MKV stayed listed and the
+    // folder count grew). This used to require a backup session,
+    // so a plain upload cancel kept its phantom row. A file with
+    // a remote copy (messageId) or another live transfer is kept.
     @Query(
         """DELETE FROM files
            WHERE messageId IS NULL AND trashedAt IS NULL
              AND id IN (
                  SELECT fileId FROM transfers
                   WHERE fileId IS NOT NULL
-                    AND backupSessionId IS NOT NULL
+                    AND type IN ('UPLOAD', 'BACKUP')
                     AND state = 'CANCELLED'
              )
              AND id NOT IN (

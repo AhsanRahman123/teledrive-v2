@@ -4,10 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +59,6 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -441,7 +436,13 @@ fun DesktopPreviewScreen(
         file != null &&
         (MimeTypes.isImage(file.mimeType) || MimeTypes.isVideo(file.mimeType))
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            // Small wrap pill, never the full-width black bar.
+            com.drdisagree.teledrive.presentation.components
+                .BottomBarSnackbarHost(
+                    snackbarHostState, applyInset = false
+                )
+        },
         containerColor = if (blackPreview) {
             Color.Black
         } else {
@@ -871,27 +872,15 @@ fun DesktopPreviewScreen(
                     targetState = index to file,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        if (isDocumentPreviewFile(targetState.second) ||
-                            isDocumentPreviewFile(initialState.second)
-                        ) {
-                            // No fade for documents: fading keeps
-                            // BOTH panes composed, and two
-                            // heavyweight HTML surfaces (or PDF
-                            // pages) overlapping is the black/white
-                            // split transition and the stuck-switch
-                            // fight (2.1.5). Old leaves, new lands.
-                            EnterTransition.None togetherWith
-                                ExitTransition.None
-                        } else {
-                            val forward = targetState.first >= initialState.first
-                            val enter = slideInHorizontally { width ->
-                                if (forward) width else -width
-                            } + fadeIn()
-                            val exit = slideOutHorizontally { width ->
-                                if (forward) -width else width
-                            } + fadeOut()
-                            enter togetherWith exit
-                        }
+                        // No fade/overlap for any switch (2.1.5
+                        // ghosting verdict): slide+fade kept both
+                        // panes composed together — the double/
+                        // smear frames on image, audio and archive
+                        // switches, and two heavyweight surfaces
+                        // fighting on documents. Old leaves, new
+                        // lands, in one frame.
+                        EnterTransition.None togetherWith
+                            ExitTransition.None
                     },
                     contentKey = { it.second.id }
                 ) { (_, pageFile) ->
@@ -941,8 +930,8 @@ fun DesktopPreviewScreen(
             }
             AnimatedVisibility(
                 visible = playerChromeVisible,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = EnterTransition.None,
+                exit = ExitTransition.None,
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
                 PreviewTopBar()
@@ -960,7 +949,8 @@ fun DesktopPreviewScreen(
             // standing down while the panel is a modal sheet.
             val nav = entryNavigation
             // HTML pages get header arrows instead of side arrows.
-            if ((nav != null || state.files.size > 1 ||
+            if ((nav != null || (state.files.size > 1 &&
+                    file?.let { !isArchivePreviewFile(it) } == true) ||
                     (audioSessionOwnsPage && audioSession.queue.size > 1)) &&
                 file?.let { !isHtmlPreviewFile(it) } != false
             ) {
@@ -988,8 +978,8 @@ fun DesktopPreviewScreen(
                     if (audioPlan?.arrowsVisible != false) {
                         AnimatedVisibility(
                             visible = playerChromeVisible,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                            enter = EnterTransition.None,
+                            exit = ExitTransition.None,
                             modifier = Modifier.align(Alignment.CenterStart)
                         ) {
                             Box(
@@ -1023,8 +1013,8 @@ fun DesktopPreviewScreen(
                         }
                         AnimatedVisibility(
                             visible = playerChromeVisible,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                            enter = EnterTransition.None,
+                            exit = ExitTransition.None,
                             modifier = Modifier.align(Alignment.CenterEnd)
                         ) {
                             Box(
@@ -1844,8 +1834,14 @@ private fun PreviewPane(
     val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     androidx.compose.runtime.SideEffect {
+        // Only the current pane publishes entry navigation. The
+        // outgoing pane stays composed during the switch
+        // transition, and its SideEffect used to run after the
+        // current pane's and wipe the registration with null —
+        // no nav buttons, E did nothing inside archives (2.1.5).
+        if (!isCurrent) return@SideEffect
         onEntryNavigationChanged(
-            if (isCurrent && entryFile != null && ownerState != null) {
+            if (entryFile != null && ownerState != null) {
                 EntryNavigation(
                     canPrevious = siblingIndex > 0,
                     canNext = siblingIndex in 0 until siblingCount - 1,
@@ -1912,7 +1908,16 @@ private fun PreviewPane(
             // in its own row above the viewer, never over it.
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                    // Below the overlaying top bar, in the empty row
+                    // space: at top=8 the back chip and the
+                    // first/previous/next/last buttons sat hidden
+                    // under the header (2.1.5: "I don't see the
+                    // buttons… to switching. They're not here").
+                    .padding(
+                        start = 16.dp,
+                        top = TOP_BAR_INSET + 8.dp,
+                        bottom = 4.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -1995,7 +2000,16 @@ private fun PreviewPane(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(top = if (edgeToEdge) 0.dp else TOP_BAR_INSET)
+                // An open entry already paid the top-bar inset in
+                // its nav row above; paying it again here pushed
+                // entry images/PDFs down and cut them off.
+                .padding(
+                    top = if (edgeToEdge || entryFile != null) {
+                        0.dp
+                    } else {
+                        TOP_BAR_INSET
+                    }
+                )
         ) {
         if (!heavyReady) {
             // Handover in progress: the previous viewer's release is
@@ -2816,11 +2830,43 @@ internal fun PreviewContent.viewerKind(): ViewerKind? = when (this) {
     else -> null
 }
 
-private fun openExternally(path: String): Boolean = runCatching {
+/**
+ * Open with the system app, with fallbacks (2.1.5 archives
+ * verdict: "It's not registering in system app to open it
+ * up"). Desktop.open silently does nothing for some
+ * associations/paths on Windows; the shell handler is tried
+ * next, then Explorer's start. True only when a route ran.
+ */
+internal fun openExternally(path: String): Boolean {
     val target = File(path)
-    check(target.exists())
-    Desktop.getDesktop().open(target)
-}.isSuccess
+    if (!target.exists()) return false
+    val desktopOpened = runCatching {
+        check(Desktop.isDesktopSupported())
+        Desktop.getDesktop().open(target)
+    }.isSuccess
+    if (desktopOpened) return true
+    val os = System.getProperty("os.name").orEmpty().lowercase()
+    return runCatching {
+        when {
+            os.contains("win") -> ProcessBuilder(
+                "rundll32", "url.dll,FileProtocolHandler",
+                target.absolutePath
+            ).start()
+            os.contains("mac") -> ProcessBuilder(
+                "open", target.absolutePath
+            ).start()
+            else -> ProcessBuilder(
+                "xdg-open", target.absolutePath
+            ).start()
+        }
+        true
+    }.getOrDefault(false)
+}
+
+/** Archive files browse as a virtual folder; no side pager over the list. */
+internal fun isArchivePreviewFile(file: DriveFile): Boolean =
+    ArchiveFormats.detectName(file.name) != null ||
+        MimeTypes.isArchive(file.mimeType)
 
 
 /** Neighbour-image prefetch cap: two neighbours, this size at most each. */

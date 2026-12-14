@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.PointerType
@@ -42,6 +43,20 @@ import kotlin.math.abs
  * strip).
  */
 enum class DragOperation { MOVE, COPY }
+
+/**
+ * Only a plain primary-button mouse press starts an item drag.
+ * A right-click press plus a slight move used to start one too,
+ * and releasing the right button dropped the item on whatever
+ * folder/tab was under it — the accidental move during the
+ * 2.1.5 sharing test (Undo saved it). Ctrl/Shift+drag stays
+ * rubber-band selection.
+ */
+fun dragSourceAccepts(
+    isMouse: Boolean,
+    isPrimaryPressed: Boolean,
+    modified: Boolean
+): Boolean = isMouse && isPrimaryPressed && !modified
 
 /** Explorer modifier semantics: Ctrl copies, everything else moves. */
 fun dragOperationFor(ctrlPressed: Boolean, shiftPressed: Boolean): DragOperation =
@@ -172,6 +187,7 @@ fun Modifier.itemDragSource(
                     // event, so wait for the press itself.
                     var down: androidx.compose.ui.input.pointer.PointerInputChange? = null
                     var modified = false
+                    var primaryPressed = false
                     while (down == null) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         if (event.type != PointerEventType.Press) continue
@@ -179,9 +195,15 @@ fun Modifier.itemDragSource(
                         modified = event.keyboardModifiers.isCtrlPressed ||
                             event.keyboardModifiers.isMetaPressed ||
                             event.keyboardModifiers.isShiftPressed
+                        primaryPressed = event.buttons.isPrimaryPressed
                     }
                     val press = down ?: return@awaitEachGesture
-                    if (press.type != PointerType.Mouse || modified) {
+                    if (!dragSourceAccepts(
+                            isMouse = press.type == PointerType.Mouse,
+                            isPrimaryPressed = primaryPressed,
+                            modified = modified
+                        )
+                    ) {
                         return@awaitEachGesture
                     }
                     // Outside the icon/name move zone the drag belongs

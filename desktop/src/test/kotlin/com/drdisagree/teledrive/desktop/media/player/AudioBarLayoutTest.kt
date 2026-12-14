@@ -78,7 +78,9 @@ class AudioBarLayoutTest {
 
     @Test
     fun `bar dimensions give controls room and the 200 percent readout fits`() {
-        assertEquals(88, AudioBarLayout.BAR_HEIGHT_DP)
+        // 88 + the 10 dp transport/seek gap (2.1.5 audio verdict).
+        assertEquals(98, AudioBarLayout.BAR_HEIGHT_DP)
+        assertEquals(10, AudioBarLayout.TRANSPORT_SEEK_GAP_DP)
         assertEquals(44, AudioBarLayout.PLAY_BUTTON_DP)
         assertEquals(20, AudioBarLayout.ICON_GLYPH_DP)
         assertEquals(40, AudioBarLayout.ICON_TARGET_DP)

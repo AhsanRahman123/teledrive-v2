@@ -1179,10 +1179,10 @@ private fun MainScaffold(
             }
             AnimatedVisibility(
                 visible = topLevelIndex >= 0,
-                enter = slideInVertically(barSlideSpec()) { height -> height } +
-                        fadeIn(tween(BAR_SLIDE_MS)),
-                exit = slideOutVertically(barSlideSpec()) { height -> height } +
-                        fadeOut(tween(BAR_SLIDE_MS)),
+                // No fade/overlap surfaces (ghosting class fix):
+                // the bar lands in one frame.
+                enter = androidx.compose.animation.EnterTransition.None,
+                exit = androidx.compose.animation.ExitTransition.None,
                 modifier = Modifier.align(Alignment.BottomCenter)
             ) {
                 FloatingNavigationBar(

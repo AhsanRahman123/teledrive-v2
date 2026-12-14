@@ -57,6 +57,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
@@ -658,8 +659,59 @@ private fun ArchiveFolderRow(
     }
 }
 
+/**
+ * The Android thumbnail-pill pair inside archives: file number
+ * first, kind word beside it, frosted and aligned, never
+ * overlapping row actions (2.1.5 archives verdict).
+ */
+@Composable
+private fun ArchivePills(
+    number: Int,
+    kind: String,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        ArchivePill(number.toString())
+        ArchivePill(kind)
+    }
+}
+
+@Composable
+private fun ArchivePill(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        modifier = Modifier
+            .background(
+                MaterialTheme.colorScheme.surfaceContainerHighest
+                    .copy(alpha = 0.88f),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    )
+}
+
+/** Kind word for the pill: the extension, or FILE when there is none. */
+internal fun archiveKindWord(entryPath: String): String {
+    val name = entryPath.substringAfterLast('/')
+    if (name.startsWith(".") && name.count { it == '.' } == 1) {
+        return "FILE"
+    }
+    val extension = name.substringAfterLast('.', "")
+        .uppercase()
+        .filter { it.isLetterOrDigit() }
+        .take(8)
+    return extension.ifEmpty { "FILE" }
+}
+
 @Composable
 private fun ArchiveEntryRow(
+    number: Int,
     entry: ArchiveEntryInfo,
     thumbnail: androidx.compose.ui.graphics.ImageBitmap? = null,
     showFullPath: Boolean = false,
@@ -699,6 +751,10 @@ private fun ArchiveEntryRow(
             )
         }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            ArchivePills(
+                number = number,
+                kind = archiveKindWord(entry.path)
+            )
             Text(
                 text = if (showFullPath) entry.path else entry.path.substringAfterLast('/'),
                 style = MaterialTheme.typography.bodyMedium,
@@ -904,6 +960,7 @@ private fun ArchiveRowsBody(
                         state = gridState,
                         columns = GridCells.Adaptive(150.dp),
                         modifier = Modifier.fillMaxSize()
+                            .middleMouseAutoscroll(gridState)
                             .keyboardCollection(keyboard, rows.size, shortcuts(0))
                             .then(dragSelect),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -917,6 +974,7 @@ private fun ArchiveRowsBody(
                             }
                         }) { index, row ->
                             ArchiveGridCell(
+                                number = index + 1,
                                 row = row,
                                 state = state,
                                 selected = state.isRowSelected(row),
@@ -959,6 +1017,7 @@ private fun ArchiveRowsBody(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
+                        .middleMouseAutoscroll(listState)
                         .keyboardCollection(
                             keyboard, rows.size + headerOffset, shortcuts(headerOffset)
                         )
@@ -991,6 +1050,7 @@ private fun ArchiveRowsBody(
 
                             is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
                                 ArchiveDetailsRow(
+                                    number = index + 1,
                                     entry = row.info,
                                     thumbnail = state.thumbnailFor(row.info),
                                     selected = row.info.path in state.selection,
@@ -1002,6 +1062,7 @@ private fun ArchiveRowsBody(
                                 )
                             } else {
                                 ArchiveEntryRow(
+                                    number = index + 1,
                                     entry = row.info,
                                     thumbnail = state.thumbnailFor(row.info),
                                     showFullPath = state.query.isNotBlank(),
@@ -1069,6 +1130,7 @@ private fun ArchiveRowsBody(
 
 @Composable
 private fun ArchiveGridCell(
+    number: Int,
     row: ArchiveRow,
     state: ArchiveBrowserState,
     selected: Boolean,
@@ -1115,6 +1177,18 @@ private fun ArchiveGridCell(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            // Android thumbnail pills, inside archives too
+            // (2.1.5: "they should be here too"): number first,
+            // kind word beside it, top-left over the stage.
+            ArchivePills(
+                number = number,
+                kind = when (row) {
+                    is ArchiveRow.Folder -> "FOLDER"
+                    is ArchiveRow.Entry -> archiveKindWord(row.info.path)
+                },
+                modifier = Modifier.align(Alignment.TopStart)
+                    .padding(4.dp)
+            )
         }
         Text(
             text = when (row) {
@@ -1172,6 +1246,7 @@ private fun ArchiveDetailsHeader() {
 
 @Composable
 private fun ArchiveDetailsRow(
+    number: Int,
     entry: ArchiveEntryInfo,
     thumbnail: androidx.compose.ui.graphics.ImageBitmap? = null,
     selected: Boolean,
@@ -1208,6 +1283,11 @@ private fun ArchiveDetailsRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        ArchivePills(
+            number = number,
+            kind = archiveKindWord(entry.path),
+            modifier = Modifier.padding(start = 8.dp)
+        )
         Text(
             text = entry.path.substringAfterLast('/'),
             style = MaterialTheme.typography.bodyMedium,

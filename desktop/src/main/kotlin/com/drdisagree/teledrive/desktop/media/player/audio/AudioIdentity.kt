@@ -120,11 +120,15 @@ object EngineIdentity {
     fun displayPositionMs(
         engineFileId: String?,
         currentFileId: String?,
-        enginePositionMs: Long
+        enginePositionMs: Long,
+        resumedPositionMs: Long? = null
     ): Long = if (tagsBelong(engineFileId, currentFileId)) {
         enginePositionMs
     } else {
-        0L
+        // Before the engine owns the song, the session already
+        // knows where it resumes: show that, matching the
+        // "Resumed at …" banner, not 0:00 for a second (2.1.5).
+        resumedPositionMs?.coerceAtLeast(0L) ?: 0L
     }
 }
 

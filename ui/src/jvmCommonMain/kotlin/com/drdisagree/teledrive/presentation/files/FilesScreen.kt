@@ -485,6 +485,13 @@ fun FilesScreen(
         object : NestedScrollConnection {
             @Suppress("SameReturnValue")
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Scrolling dismisses the toast (2.1.5 share
+                // verdict: "I should be able to scroll and make
+                // them go away") instead of it sitting over the
+                // bottom row until its timer ends.
+                if (kotlin.math.abs(available.y) > FAB_SCROLL_THRESHOLD) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                }
                 if (!listScrolls) return Offset.Zero
                 when {
                     available.y < -FAB_SCROLL_THRESHOLD -> fabVisible = false
@@ -737,7 +744,7 @@ fun FilesScreen(
                                     ) { viewModel.requestRenameSelected() }
                                 )
                             }
-                            if (state.selectionCount + state.folderSelection.size > 1) {
+                            if (state.selectionCount > 1) {
                                 add(
                                     MenuAction(
                                         label = stringResource(Res.string.files_batch_rename),
@@ -771,7 +778,7 @@ fun FilesScreen(
                                     ) { viewModel.addSelectedToShelf() }
                                 )
                             }
-                            if (state.selectionCount + state.folderSelection.size == 1) {
+                            if (state.selectionCount == 1) {
                                 add(
                                     MenuAction(
                                         label = stringResource(Res.string.files_copy_path),
@@ -850,7 +857,7 @@ fun FilesScreen(
                                     ) { viewModel.editSelectedNote() }
                                 )
                             }
-                            if (state.selectionCount + state.folderSelection.size == 1) {
+                            if (state.selectionCount == 1) {
                                 add(
                                     MenuAction(
                                         label = stringResource(Res.string.info_details),
@@ -878,14 +885,14 @@ fun FilesScreen(
                             title = if (state.capabilities.selectedBytes > 0) {
                                 stringResource(
                                     Res.string.common_selection_count_size,
-                                    state.selectionCount + state.folderSelection.size,
+                                    state.selectionCount,
                                     com.drdisagree.teledrive.presentation.common
                                         .Formatters.bytes(state.capabilities.selectedBytes)
                                 )
                             } else {
                                 stringResource(
                                     Res.string.common_selection_count,
-                                    state.selectionCount + state.folderSelection.size
+                                    state.selectionCount
                                 )
                             },
                             navigationIcon = {
@@ -922,6 +929,13 @@ fun FilesScreen(
                                         viewModel.selectAll()
                                     }
                                 },
+                                // Share where he looks first, not only
+                                // buried in the menu (2.1.5: "I
+                                // don't see the share option").
+                                PaneAction(
+                                    label = stringResource(Res.string.common_share),
+                                    icon = Icons.Filled.Share
+                                ) { viewModel.shareSelected() },
                                 PaneAction(
                                     label = stringResource(Res.string.files_move),
                                     icon = Icons.AutoMirrored.Filled.DriveFileMove
@@ -1696,7 +1710,7 @@ private fun FilesContent(
             onRequestTrash()
         },
         onRename = { index ->
-            if (state.selectionCount + state.folderSelection.size > 1) {
+            if (state.selectionCount > 1) {
                 // Multi-select F2 is the batch rename (spec §3.4).
                 viewModel.requestBatchRename()
             } else if (index < state.folders.size) {

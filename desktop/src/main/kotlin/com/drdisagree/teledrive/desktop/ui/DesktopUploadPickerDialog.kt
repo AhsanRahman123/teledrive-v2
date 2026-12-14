@@ -105,6 +105,7 @@ import com.drdisagree.teledrive.resources.files_new_folder
 import com.drdisagree.teledrive.resources.picker_folder_create_failed
 import com.drdisagree.teledrive.resources.picker_go_bottom
 import com.drdisagree.teledrive.resources.picker_go_top
+import com.drdisagree.teledrive.resources.picker_counts_scope
 import com.drdisagree.teledrive.resources.picker_no_matching_files
 import com.drdisagree.teledrive.resources.picker_scroll_chips_left
 import com.drdisagree.teledrive.resources.picker_scroll_chips_right
@@ -724,6 +725,16 @@ internal fun DesktopUploadPickerDialog(
                             )
                         }
                     }
+                    // The counts' scope, said plainly (2.1.5:
+                    // "Videos (0)" on D:\\ while videos sat in
+                    // subfolders read as a lie until he worked
+                    // out the chips count this folder only).
+                    Text(
+                        stringResource(Res.string.picker_counts_scope),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                     val typeChipActive = filter !in setOf(
                         DesktopPickerFilter.ALL,
                         DesktopPickerFilter.FILES,

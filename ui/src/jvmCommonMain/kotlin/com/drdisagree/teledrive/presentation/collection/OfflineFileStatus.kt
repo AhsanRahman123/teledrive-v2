@@ -1,6 +1,5 @@
 package com.drdisagree.teledrive.presentation.collection
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -33,7 +32,9 @@ fun OfflineFileStatus(
         onDevice -> OfflineFileState.ON_DEVICE
         else -> OfflineFileState.MISSING
     }
-    Crossfade(targetState = state, modifier = modifier.size(18.dp)) { current ->
+    // Direct state, no crossfade (ghosting class fix).
+    Box(modifier = modifier.size(18.dp)) {
+        val current = state
         Box(contentAlignment = Alignment.Center) {
             when (current) {
                 OfflineFileState.ON_DEVICE -> Icon(

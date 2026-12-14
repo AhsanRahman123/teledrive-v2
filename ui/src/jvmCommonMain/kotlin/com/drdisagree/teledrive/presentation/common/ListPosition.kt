@@ -65,7 +65,7 @@ fun LazyGridState.rememberPosition(position: ListPosition, itemCount: Int) {
             restored = true
             return@LaunchedEffect
         }
-        scrollToItem(minOf(target, itemCount - 1), position.offset)
+        scrollToItem(minOf(target, itemCount - 1), restoredScrollOffset(target, position.offset))
         if (itemCount > target) restored = true
     }
 
@@ -88,7 +88,7 @@ fun LazyListState.rememberPosition(position: ListPosition, itemCount: Int) {
             restored = true
             return@LaunchedEffect
         }
-        scrollToItem(minOf(target, itemCount - 1), position.offset)
+        scrollToItem(minOf(target, itemCount - 1), restoredScrollOffset(target, position.offset))
         if (itemCount > target) restored = true
     }
 
@@ -97,3 +97,13 @@ fun LazyListState.rememberPosition(position: ListPosition, itemCount: Int) {
             .collect { (index, offset) -> if (restored) position.remember(index, offset) }
     }
 }
+
+/**
+ * A restored position at the first item is the top, whole
+ * (2.1.5 Files verdict: folder 1222's first row title clipped
+ * in half in settled frames). Remembering a partial offset
+ * into item 0 reopens the folder mid-row; deeper positions
+ * keep their exact offset.
+ */
+fun restoredScrollOffset(index: Int, offset: Int): Int =
+    if (index <= 0) 0 else offset.coerceAtLeast(0)

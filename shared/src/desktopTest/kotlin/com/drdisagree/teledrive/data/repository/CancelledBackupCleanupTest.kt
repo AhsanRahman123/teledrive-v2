@@ -42,6 +42,39 @@ class CancelledBackupCleanupTest {
         assertNotNull(files.byId("f1"))
     }
 
+    @Test
+    fun `a cancelled plain upload's file record is removed`() = runBlocking {
+        // 2.1.5 widget verdict: the cancelled 679 MB upload stayed
+        // listed (folder grew 7 files to 8). Plain uploads carry
+        // no backup session; cleanup used to require one.
+        files.upsert(file("f1"))
+        transfers.upsert(
+            transfer("t1", "f1", TransferState.CANCELLED).copy(
+                type = TransferType.UPLOAD,
+                backupSessionId = null
+            )
+        )
+
+        files.deleteCancelledBackupEntries()
+
+        assertNull(files.byId("f1"))
+    }
+
+    @Test
+    fun `a backed-up file survives a cancelled upload record`() = runBlocking {
+        files.upsert(file("f1").copy(messageId = 42L))
+        transfers.upsert(
+            transfer("t1", "f1", TransferState.CANCELLED).copy(
+                type = TransferType.UPLOAD,
+                backupSessionId = null
+            )
+        )
+
+        files.deleteCancelledBackupEntries()
+
+        assertNotNull(files.byId("f1"))
+    }
+
     private fun file(id: String) = FileEntity(
         id = id,
         folderId = null,

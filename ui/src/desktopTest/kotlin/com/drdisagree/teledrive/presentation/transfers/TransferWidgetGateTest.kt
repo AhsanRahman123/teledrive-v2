@@ -21,10 +21,10 @@ class TransferWidgetGateTest {
     @Test
     fun `widget shows on shell routes only, never in preview or transfers`() {
         val shell = listOf(
-            Route.Home, Route.Files(), Route.Gallery, Route.Trash,
+            Route.Home, Route.Files(), Route.Trash,
             Route.Channels, Route.Settings, Route.SettingsSection("appearance"),
             Route.Collection("FAVORITES"), Route.Search(),
-            Route.GalleryAlbum(null, "Album"), Route.DuplicateManager(),
+            Route.DuplicateManager(),
             Route.EmptyItems(), Route.Exclusions, Route.Proxy
         )
         for (route in shell) {
@@ -36,6 +36,8 @@ class TransferWidgetGateTest {
         }
         val never = listOf<Route?>(
             Route.Preview("file"), Route.Transfers, Route.NoteEditor(),
+            // Never Gallery either (2.1.5 widget verdict).
+            Route.Gallery, Route.GalleryAlbum(null, "Album"),
             Route.Onboarding, null
         )
         for (route in never) {
@@ -45,6 +47,13 @@ class TransferWidgetGateTest {
                     miniPlayerActive = false, fullscreen = false)
             )
         }
+    }
+
+    @Test
+    fun `hide is locked while a transfer is active`() {
+        assertFalse(widgetHideAllowed(1))
+        assertFalse(widgetHideAllowed(3))
+        assertTrue(widgetHideAllowed(0))
     }
 
     @Test

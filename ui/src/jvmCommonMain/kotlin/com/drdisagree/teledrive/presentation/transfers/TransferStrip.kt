@@ -198,8 +198,10 @@ fun transferWidgetVisible(
 ): Boolean {
     if (!enabled || miniPlayerActive || fullscreen) return false
     return when (route) {
-        is Route.Home, is Route.Files, is Route.Gallery,
-        is Route.GalleryAlbum, is Route.Trash, is Route.Channels,
+        // Never Gallery either (2.1.5 verdict): the widget lives
+        // on file-list/shell routes, not over media surfaces.
+        is Route.Home, is Route.Files,
+        is Route.Trash, is Route.Channels,
         is Route.Settings, is Route.SettingsSection,
         is Route.Collection, is Route.Search,
         is Route.DuplicateManager, is Route.EmptyItems,
@@ -208,6 +210,16 @@ fun transferWidgetVisible(
         else -> false
     }
 }
+
+/**
+ * Hide is locked while a transfer is active (2.1.5 headline:
+ * "it shows, but then it goes away… it shouldn't go away",
+ * especially in Files). The chevron sits beside pause/cancel,
+ * so one near-miss click collapsed the strip to the edge tab
+ * mid-upload. Hiding stays available once nothing is running
+ * (paused/failed/idle), and new work still un-hides.
+ */
+fun widgetHideAllowed(activeCount: Int): Boolean = activeCount <= 0
 
 /** Which face the widget shows; panel and bubble never together. */
 enum class WidgetFace {
@@ -461,6 +473,9 @@ fun TransferWidget(
     LaunchedEffect(summary.activeCount, summary.pausedCount) {
         val total = summary.activeCount + summary.pausedCount
         if (total > lastActiveTotal) hidden = false
+        // Active work is never behind the edge tab, however the
+        // hidden flag got set (route change, stale state).
+        if (summary.activeCount > 0) hidden = false
         lastActiveTotal = total
     }
 
@@ -508,7 +523,9 @@ fun TransferWidget(
                     onClose = { panelOpen = false },
                     onHide = {
                         panelOpen = false
-                        hidden = true
+                        if (widgetHideAllowed(summary.activeCount)) {
+                            hidden = true
+                        }
                     },
                     onOpenTransfers = {
                         panelOpen = false
@@ -548,7 +565,9 @@ fun TransferWidget(
                             onClose = { panelOpen = false },
                             onHide = {
                                 panelOpen = false
-                                hidden = true
+                                if (widgetHideAllowed(summary.activeCount)) {
+                                    hidden = true
+                                }
                             },
                             onOpenTransfers = {
                                 panelOpen = false
@@ -564,7 +583,9 @@ fun TransferWidget(
                         onTap = { panelOpen = !panelOpen },
                         onHide = {
                             panelOpen = false
-                            hidden = true
+                            if (widgetHideAllowed(summary.activeCount)) {
+                                hidden = true
+                            }
                         },
                         onDock = { end -> dockEnd = end },
                         onPauseAll = {
@@ -799,7 +820,10 @@ private fun TransferPanel(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onHide) {
+                TextButton(
+                    onClick = onHide,
+                    enabled = widgetHideAllowed(summary.activeCount)
+                ) {
                     Text(stringResource(Res.string.bubble_hide))
                 }
             }
@@ -1137,7 +1161,10 @@ private fun TransferStrip(
                 }
                 TooltipIconButton(
                     onClick = onHide,
-                    tooltip = stringResource(Res.string.bubble_hide)
+                    tooltip = stringResource(Res.string.bubble_hide),
+                    // Locked while work runs: the strip must stay
+                    // visible in Files during an active transfer.
+                    enabled = widgetHideAllowed(summary.activeCount)
                 ) {
                     Icon(
                         Icons.Filled.KeyboardArrowDown,

@@ -114,6 +114,12 @@ class TransferExecutor(
         }
     } catch (_: KeyUnavailableException) {
         TransferOutcome.Failed(messages.keyMissing)
+    } catch (control: TransferControlException) {
+        // Pause/cancel that landed during Preparing, before any
+        // flow was being collected: the user's word, reported
+        // as itself, never as a failure.
+        if (control.paused) TransferOutcome.Paused
+        else TransferOutcome.Canceled
     }
 
     private suspend fun executeUpload(transfer: TransferEntity): TransferOutcome {
@@ -143,13 +149,23 @@ class TransferExecutor(
         val encrypt = prefs.encryptFiles && prefs.keyBackupCreated
         val uploadSize = sourceFile.length()
         val sizeChanged = entity.sizeBytes != uploadSize
-        val hashUpFront = uploadSize <= EAGER_HASH_LIMIT ||
-                !splitsIntoParts(entity, sourceFile, encrypt)
+        // One limits round-trip, reused below (it ran twice).
+        val splits = splitsIntoParts(entity, sourceFile, encrypt)
+        checkControl(transfer.id)
+        // A big single-file upload must start moving, not sit on
+        // "Preparing · 0 B" while the whole file is hashed first
+        // (2.1.5: 679 MB, no bytes, no speed, taskbar idle). The
+        // old rule hashed up front whenever the file did NOT
+        // split, at any size. Hash up front only when it is
+        // cheap; the manifest hash is optional and dedupe
+        // already ran at import.
+        val hashUpFront = shouldHashUpFront(uploadSize, splits)
         val contentHash = when {
-            !hashUpFront -> entity.contentHash
+            !hashUpFront -> if (sizeChanged) null else entity.contentHash
             sizeChanged -> Hashing.sha256(sourceFile)
             else -> entity.contentHash ?: Hashing.sha256(sourceFile)
         }
+        checkControl(transfer.id)
         if (sizeChanged || (contentHash != null && contentHash != entity.contentHash)) {
             fileDao.upsert(entity.copy(sizeBytes = uploadSize, contentHash = contentHash))
         }
@@ -182,7 +198,7 @@ class TransferExecutor(
 
         fileDao.setBackupState(entity.id, BackupState.UPLOADING)
 
-        if (splitsIntoParts(entity, sourceFile, encrypt)) {
+        if (splits) {
             return uploadInParts(
                 transfer = transfer,
                 entity = entity,
@@ -199,6 +215,11 @@ class TransferExecutor(
 
         var stagingFile: File? = null
         val (uploadPath, uploadName) = if (encrypt) {
+            // Name the stage truthfully while the sealed copy is
+            // written; the first progress event clears it.
+            transferDao.setStage(
+                transfer.id, TransferStage.SEALING, System.currentTimeMillis()
+            )
             val staging = File(stagingDir(), "${entity.id}.tde")
             val key = wrappedKeyRepository.getOrCreate(CryptoKeys.CONTENT)
             sourceFile.inputStream().use { input ->
@@ -212,6 +233,11 @@ class TransferExecutor(
             sourceFile.absolutePath to entity.name
         }
 
+        // Cancel/pause during Preparing (hashing, staging, icon)
+        // must stop here: the control watcher only runs once the
+        // upload flow is being collected, so without this the
+        // upload started anyway after a cancel.
+        checkControl(transfer.id)
         val startedAt = System.currentTimeMillis()
         val ticker = ProgressTicker().apply { start(0, startedAt) }
 
@@ -243,6 +269,20 @@ class TransferExecutor(
                     }
 
                     is TelegramUploadEvent.Completed -> {
+                        // A cancel that landed as the upload finished
+                        // wins: never map a cancelled upload into the
+                        // folder. The remote copy is removed instead.
+                        try {
+                            checkControl(transfer.id)
+                        } catch (control: TransferControlException) {
+                            runCatching {
+                                telegramClient.deleteMessages(
+                                    event.document.chatId,
+                                    listOf(event.document.messageId)
+                                )
+                            }
+                            throw control
+                        }
                         val document = event.document
                         fileDao.setRemoteMappingLogged(
                             id = entity.id,
@@ -373,6 +413,10 @@ class TransferExecutor(
                         }
 
                         is PartUploadEvent.Completed -> {
+                            // Cancel at the finish line wins over
+                            // mapping the parts into the folder;
+                            // the catch below discards them.
+                            checkControl(transfer.id)
                             val first = event.parts.firstOrNull()
                                 ?: error("Upload finished with no parts")
                             val finalHash = event.contentHash ?: contentHash
@@ -813,6 +857,17 @@ class TransferExecutor(
 
     companion object {
         private const val EAGER_HASH_LIMIT = 512L * 1024 * 1024
+
+        /**
+         * Hash before uploading only when it is cheap. Parted
+         * uploads hash while sealing; a large single file starts
+         * sending at once with live bytes/speed instead of
+         * pinning on Preparing (2.1.5 widget verdict).
+         */
+        internal fun shouldHashUpFront(
+            uploadSize: Long,
+            splitsIntoParts: Boolean
+        ): Boolean = !splitsIntoParts && uploadSize <= EAGER_HASH_LIMIT
         private const val SPACE_MARGIN_BYTES = 256L * 1024 * 1024
         private const val STALL_TIMEOUT_MS = 60_000L
         private const val STALL_CODE = 408

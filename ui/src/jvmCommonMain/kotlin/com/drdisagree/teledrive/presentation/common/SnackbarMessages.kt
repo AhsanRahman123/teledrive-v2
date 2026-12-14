@@ -3,6 +3,11 @@ package com.drdisagree.teledrive.presentation.common
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import org.koin.compose.koinInject
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,10 +49,25 @@ fun CollectSnackbarMessages(
     val currentOnAction = rememberUpdatedState(onAction)
     val currentOpenTransfers = rememberUpdatedState(LocalOpenTransfers.current)
     val viewTransfersLabel = stringResource(Res.string.snackbar_view_transfers)
+    // One transfer, one signal (2.1.5 widget verdict): while the
+    // transfer widget is on it already says "Uploading 1" with
+    // live numbers, so the black snackbar saying the same thing
+    // beside it is suppressed. Widget off keeps the snackbar.
+    val settingsRepository = koinInject<SettingsRepository>()
+    val preferences by settingsRepository.preferences
+        .collectAsStateWithLifecycle(initialValue = UserPreferences())
+    val currentWidgetEnabled = rememberUpdatedState(
+        preferences.showTransferWidget
+    )
     val currentViewTransfersLabel = rememberUpdatedState(viewTransfersLabel)
 
     LaunchedEffect(messages, hostState) {
         messages.collect { message ->
+            if (message.isTransferMessage() &&
+                currentWidgetEnabled.value
+            ) {
+                return@collect
+            }
             val customLabel = currentActionLabel.value(message)
             val transferAction = message.isTransferMessage() && currentOpenTransfers.value != null
             val label = customLabel ?: if (transferAction) currentViewTransfersLabel.value else null

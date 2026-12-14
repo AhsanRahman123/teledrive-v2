@@ -335,7 +335,10 @@ internal fun MpvAudioPlayer(
     val displayEnginePositionMs = EngineIdentity.displayPositionMs(
         engineFileId = session.engineFileId,
         currentFileId = currentFileId,
-        enginePositionMs = engineState.positionMs
+        enginePositionMs = engineState.positionMs,
+        // The readout agrees with the "Resumed at …" banner from
+        // the first frame instead of sitting on 0:00 (2.1.5).
+        resumedPositionMs = session.resumedPositionMs
     )
     val fileNameMeta = remember(currentTitle, currentItem?.durationMs) {
         TrackMetadata.fromFileName(currentTitle, durationMs = currentItem?.durationMs ?: 0L)
@@ -537,6 +540,40 @@ internal fun MpvAudioPlayer(
             chosenDocument = LyricsDocumentMerge.keepBest(
                 chosenDocument, resolved.document
             )
+        }
+    }
+    // Next-song warm-up (2.1.5 audio verdict: rapid-next sat on
+    // placeholder art + "Searching … for lyrics"; real art and
+    // lyrics landed only when he dwelled). After a short dwell
+    // on this song, the next queue item's cover and lyrics are
+    // fetched into their stores only — never shown for the
+    // current song — so pressing next lands on real art.
+    LaunchedEffect(currentFileId, session.currentIndex) {
+        delay(800)
+        val nextItem = session.queue
+            .getOrNull(session.currentIndex + 1) ?: return@LaunchedEffect
+        if (nextItem.fileId == currentFileId) return@LaunchedEffect
+        val nextMeta = TrackMetadata.fromFileName(
+            nextItem.title, durationMs = nextItem.durationMs
+        )
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (coverArtStore.load(nextItem.fileId) == null) {
+                    val found = runCatching {
+                        thumbnailStore.thumbnailBytes(nextItem.fileId)
+                    }.getOrNull()
+                        ?: nextItem.localPath?.let {
+                            EmbeddedCoverArt.extract(File(it))
+                        }
+                        ?: CoverArtLookup.fetch(nextMeta) { }
+                    if (found != null) {
+                        coverArtStore.save(nextItem.fileId, found)
+                    }
+                }
+            }
+            runCatching {
+                lyricsService.resolve(nextItem.fileId, nextMeta)
+            }
         }
     }
     val rawDocument = chosenDocument
@@ -956,7 +993,7 @@ internal fun MpvAudioPlayer(
                 }
             }
 
-            // -- Bottom bar: the kept Limusic layout, 88 dp,
+            // -- Bottom bar: the kept Limusic layout,
             // three fixed zones (AudioBarLayout frozen). Only its
             // colours join the token set: opaque sheet surface,
             // divider above, accent play disc.
@@ -1022,6 +1059,21 @@ internal fun MpvAudioPlayer(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                // Loading says so (2.1.5: after fast
+                                // switching it "appears stopped" with
+                                // no word why).
+                                if (!engineOwnsSong ||
+                                    engineState.pausedForCache ||
+                                    engineState.seeking
+                                ) {
+                                    Text(
+                                        text = "Loading…",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tokens.accentText,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                         if (fullscreen != null) {
@@ -1106,13 +1158,18 @@ internal fun MpvAudioPlayer(
                             if (barLayout.showShuffleRepeat) {
                                 SlimIconButton(
                                     tooltip = stringResource(Res.string.player_shuffle),
-                                    onClick = { service.setShuffle(!session.shuffle) }
+                                    onClick = { service.setShuffle(!session.shuffle) },
+                                    // Vibrant when on (2.1.5: shuffle
+                                    // state was unreadable): a filled
+                                    // accent disc, not a faint tint.
+                                    active = session.shuffle,
+                                    activeColor = tokens.accent
                                 ) {
                                     Icon(
                                         Icons.Filled.Shuffle,
                                         contentDescription = stringResource(Res.string.player_shuffle),
                                         tint = if (session.shuffle) {
-                                            tokens.accentText
+                                            tokens.onAccent
                                         } else {
                                             tokens.muted
                                         }
@@ -1175,7 +1232,9 @@ internal fun MpvAudioPlayer(
                                     tooltip = stringResource(
                                         Res.string.player_repeat, session.repeatMode
                                     ),
-                                    onClick = { service.cycleRepeatMode() }
+                                    onClick = { service.cycleRepeatMode() },
+                                    active = session.repeatMode != RepeatMode.OFF,
+                                    activeColor = tokens.accent
                                 ) {
                                     Icon(
                                         imageVector = if (session.repeatMode == RepeatMode.ONE) {
@@ -1189,12 +1248,17 @@ internal fun MpvAudioPlayer(
                                         ) {
                                             tokens.muted
                                         } else {
-                                            tokens.accentText
+                                            tokens.onAccent
                                         }
                                     )
                                 }
                             }
                         }
+                        Spacer(
+                            Modifier.height(
+                                AudioBarLayout.TRANSPORT_SEEK_GAP_DP.dp
+                            )
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .padding(horizontal = 8.dp),
@@ -1455,6 +1519,8 @@ internal fun SlimIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    active: Boolean = false,
+    activeColor: Color = Color.Transparent,
     content: @Composable () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -1464,10 +1530,11 @@ internal fun SlimIconButton(
             modifier = Modifier.size(AudioBarLayout.ICON_TARGET_DP.dp)
                 .clip(CircleShape)
                 .background(
-                    if (hovered) {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-                    } else {
-                        Color.Transparent
+                    when {
+                        active -> activeColor
+                        hovered -> MaterialTheme.colorScheme.onSurface
+                            .copy(alpha = 0.10f)
+                        else -> Color.Transparent
                     }
                 )
                 .hoverable(interaction)

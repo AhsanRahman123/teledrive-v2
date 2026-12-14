@@ -7,7 +7,10 @@ package com.drdisagree.teledrive.desktop.media.player
  * control squeezed past its 200% readout — "properly aligned
  * with good amount of space, not compacting").
  *
- * The bar is 88 dp, three zones, never more: track info left
+ * The bar is 98 dp (88 + the 10 dp transport/seek gap his
+ * 2.1.5 verdict asked for: "the play pause button row is
+ * too narrow to the seek slider… raise it a little"), three
+ * zones, never more: track info left
  * (truncates), transport centre (fixed, centred), utilities
  * right (fixed). Play is the one 44 dp filled circle; every
  * other control is a 20 dp glyph in a 40 dp target with 8 dp
@@ -43,7 +46,8 @@ internal data class AudioBarLayout(
     val transportWidthDp: Int
 ) {
     companion object {
-        const val BAR_HEIGHT_DP = 88
+        const val TRANSPORT_SEEK_GAP_DP = 10
+        const val BAR_HEIGHT_DP = 88 + TRANSPORT_SEEK_GAP_DP
         const val PLAY_BUTTON_DP = 44
         const val ICON_GLYPH_DP = 20
         const val ICON_TARGET_DP = 40
