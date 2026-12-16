@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.presentation.components.skeleton
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -35,9 +36,16 @@ fun CollectionSkeleton(
 ) {
     val brush = rememberShimmerBrush()
     val loading = stringResource(Res.string.common_loading)
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    // Skeleton tiles matched the (possibly 2-3 column) grid setting
+    // and read oversized on a wide window; cap tile width ~190dp
+    // and fill four rows so the placeholder looks like the listing.
+    val effectiveColumns = if (columns <= 1) 1 else maxOf(
+        columns, (maxWidth / 190.dp).toInt()
+    ).coerceAtMost(12)
     LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        modifier = modifier
+        columns = GridCells.Fixed(effectiveColumns),
+        modifier = Modifier
             .fillMaxSize()
             .clearAndSetSemantics { contentDescription = loading },
         contentPadding = contentPadding,
@@ -45,7 +53,8 @@ fun CollectionSkeleton(
         verticalArrangement = Arrangement.spacedBy(verticalSpacing),
         userScrollEnabled = false
     ) {
-        items(itemCount) { item(brush) }
+        items(maxOf(itemCount, effectiveColumns * 4)) { item(brush) }
+    }
     }
 }
 

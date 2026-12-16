@@ -31,6 +31,14 @@ object FileQueryBuilder {
 
     fun buildIds(spec: FileQuerySpec): RoomRawQuery = query("id", spec)
 
+    /**
+     * True total for the same scope [build] pages. Screens must show
+     * this, never the paging loaded count: Home said 483 videos while
+     * All videos' footer said 180 because 180 was only the pages
+     * loaded so far (2.1.7 counts defect).
+     */
+    fun buildCount(spec: FileQuerySpec): RoomRawQuery = query("COUNT(*)", spec)
+
     private fun query(projection: String, spec: FileQuerySpec): RoomRawQuery {
         val where = StringBuilder("trashedAt IS NULL")
         val args = mutableListOf<Any>()

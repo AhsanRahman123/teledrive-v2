@@ -29,6 +29,13 @@ interface FileRepository {
 
     fun observeFiles(spec: FileQuerySpec): Flow<List<DriveFile>>
 
+    /**
+     * True total matching [spec] — the one count every screen shows.
+     * Never derive a displayed total from paging's loaded count.
+     */
+    fun observeCount(spec: FileQuerySpec): Flow<Int> =
+        observeFiles(spec).map { it.size }
+
     suspend fun fileIdsInTree(folderId: String): List<String>
 
     /** Ids of every file matching [spec], including pages not loaded yet. */

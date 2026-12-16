@@ -156,6 +156,9 @@ interface FileDao {
     @RawQuery
     suspend fun idList(query: RoomRawQuery): List<String>
 
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    fun observeCount(query: RoomRawQuery): Flow<Int>
+
     @Query(
         """SELECT * FROM files
            WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0

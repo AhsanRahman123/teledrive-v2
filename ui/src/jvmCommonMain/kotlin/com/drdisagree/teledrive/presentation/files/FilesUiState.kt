@@ -17,6 +17,8 @@ data class FilesUiState(
     val folderSelection: Set<String> = emptySet(),
     val viewMode: ViewMode = ViewMode.GRID,
     val gridSize: Int = 3,
+    /** Row scale of the current layout only (per-layout zoom). */
+    val layoutZoom: Float = 1f,
     val sortField: FileSortField = FileSortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASCENDING,
     val showHidden: Boolean = false,

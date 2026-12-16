@@ -109,6 +109,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -133,6 +134,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -351,10 +353,11 @@ fun FilesScreen(
         statusFlow = remember(viewModel, files) {
             combine(
                 viewModel.uiState,
+                viewModel.totalCount,
                 snapshotFlow { files.observedItemCount }
-            ) { ui, _ ->
+            ) { ui, total, _ ->
                 ShellStatus(
-                    itemCount = ui.folders.size + files.observedItemCount,
+                    itemCount = ui.folders.size + maxOf(total, files.observedItemCount),
                     selectedCount = ui.selectionCount,
                     selectedBytes = ui.capabilities.selectedBytes
                 )
@@ -1901,6 +1904,16 @@ private fun FilesContent(
                 ?: com.drdisagree.teledrive.presentation.components.DragOperation.MOVE)
         }
 
+    // Per-layout zoom: List/Details rows scale by their own zoom
+    // only; Grid zooms by column count. Zooming one layout never
+    // changes another (his spec, matching the archive list).
+    val baseDensity = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density * state.layoutZoom,
+            fontScale = baseDensity.fontScale
+        )
+    ) {
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
@@ -2158,6 +2171,7 @@ private fun FilesContent(
                 )
             }
         }
+    }
     }
     }
 }

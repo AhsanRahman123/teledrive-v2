@@ -54,6 +54,9 @@ fun DesktopVerticalScrollContainer(
 fun DesktopVerticalScrollContainer(
     state: LazyListState,
     modifier: Modifier = Modifier,
+    /** False where the screen carries its own Top/Bottom row:
+     *  the floating chevron pill covered row controls (2.1.7). */
+    showEdgeControls: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
@@ -62,7 +65,7 @@ fun DesktopVerticalScrollContainer(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         )
-        DesktopScrollEdgeControls(
+        if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
             modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )
@@ -74,6 +77,7 @@ fun DesktopVerticalScrollContainer(
 fun DesktopVerticalScrollContainer(
     state: LazyGridState,
     modifier: Modifier = Modifier,
+    showEdgeControls: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
@@ -82,7 +86,7 @@ fun DesktopVerticalScrollContainer(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         )
-        DesktopScrollEdgeControls(
+        if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
             modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )

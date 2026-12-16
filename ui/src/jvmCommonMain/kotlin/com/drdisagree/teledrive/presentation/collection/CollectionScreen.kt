@@ -168,6 +168,7 @@ fun CollectionScreen(
     val allSelected by viewModel.allSelected.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val missingCount by viewModel.missingCount.collectAsStateWithLifecycle()
+    val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     val offline = viewModel.type == CollectionType.AVAILABLE_OFFLINE
     var confirmTrash by remember { mutableStateOf(false) }
     val contextMenuAnchor = rememberContextMenuAnchor()
@@ -835,7 +836,7 @@ fun CollectionScreen(
                 owner = "collection-${viewModel.type.name}",
                 status = {
                     ShellStatus(
-                        itemCount = visibleFolders.size + files.observedItemCount,
+                        itemCount = visibleFolders.size + maxOf(totalCount, files.observedItemCount),
                         selectedCount = selectionCount,
                         note = subtype?.label
                     )
@@ -982,7 +983,7 @@ fun CollectionScreen(
             owner = "collection-${viewModel.type.name}",
             status = {
                 ShellStatus(
-                    itemCount = visibleFolders.size + files.observedItemCount,
+                    itemCount = visibleFolders.size + maxOf(totalCount, files.observedItemCount),
                     selectedCount = selectionCount,
                     note = subtype?.label
                 )

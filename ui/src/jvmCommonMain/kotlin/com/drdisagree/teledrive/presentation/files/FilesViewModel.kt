@@ -47,12 +47,9 @@ import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.UiText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.toUiText
-import com.drdisagree.teledrive.presentation.components.GridZoomLevel
 import com.drdisagree.teledrive.presentation.components.BandSelectMode
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
 import com.drdisagree.teledrive.presentation.components.combineBandSelection
-import com.drdisagree.teledrive.presentation.components.zoomedIn
-import com.drdisagree.teledrive.presentation.components.zoomedOut
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
@@ -363,6 +360,15 @@ class FilesViewModel(
         .cachedIn(viewModelScope)
 
     /**
+     * True total in the displayed scope, for the status footer.
+     * Footer and kind chips disagreed during upload because the
+     * footer counted only loaded paging rows (2.1.7 counts defect).
+     */
+    val totalCount: StateFlow<Int> = querySpec
+        .flatMapLatest { fileRepository.observeCount(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    /**
      * Follows the selected rows, so an action taken from the menu updates the menu that is still
      * open.
      */
@@ -411,6 +417,7 @@ class FilesViewModel(
             folderSelection = selectedFolders,
             viewMode = view.viewMode,
             gridSize = view.gridSize,
+            layoutZoom = view.layoutZoom,
             sortField = view.sortField,
             sortDirection = view.sortDirection,
             showHidden = prefs.showHiddenFiles,
@@ -596,20 +603,21 @@ class FilesViewModel(
         )
     }
 
-    fun zoomIn() = applyZoom(GridZoomLevel::zoomedIn)
+    fun zoomIn() = applyZoom(zoomIn = true)
 
-    fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
+    fun zoomOut() = applyZoom(zoomIn = false)
 
-    private fun applyZoom(transform: (GridZoomLevel) -> GridZoomLevel) = updatePrefs { prefs ->
-        // Zoom/view changes are remembered per folder now (Part 2); the
-        // global preference stays the default for unremembered folders.
+    private fun applyZoom(zoomIn: Boolean) = updatePrefs { prefs ->
+        // Per-layout zoom isolation (his spec): Details/List/Grid
+        // each keep their own zoom inside their own section, like
+        // the archive list; zooming one never changes another and
+        // never switches layout. Persisted per folder + layout.
         val current = effectiveView(prefs)
-        val next = transform(GridZoomLevel(current.viewMode, current.gridSize))
         prefs.copy(
             folderViewMemory = FolderViewMemory.withEntry(
                 prefs.folderViewMemory,
                 folderId,
-                current.copy(viewMode = next.viewMode, gridSize = next.gridSize)
+                current.withLayoutZoom(zoomIn)
             )
         )
     }
