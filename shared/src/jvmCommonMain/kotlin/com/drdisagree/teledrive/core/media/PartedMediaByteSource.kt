@@ -242,6 +242,10 @@ class PartedMediaByteSource(
             if (!requested || outsideWindow || stalled ||
                 (!info.isDownloadingActive && !info.isDownloadingCompleted)
             ) {
+                // Never reopen a download after close (2.1.7: the
+                // stream server now closes the source the moment its
+                // viewer leaves, possibly under this wait).
+                if (closed || superseded(epoch)) return false
                 telegramClient.requestFileRange(fileId, readPosition, 0)
                 requested = true
                 lastProgressAtMs = now

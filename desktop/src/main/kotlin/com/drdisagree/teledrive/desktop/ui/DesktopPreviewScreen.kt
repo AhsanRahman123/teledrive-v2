@@ -173,7 +173,6 @@ import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.presentation.platform.LocalFileRevealer
-import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.ApkPreview
@@ -193,7 +192,6 @@ import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.common_share
 import com.drdisagree.teledrive.resources.files_share_copied
-import com.drdisagree.teledrive.resources.files_share_needs_local
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
@@ -784,47 +782,29 @@ fun DesktopPreviewScreen(
                                 )
                             }
                         }
-                        val topSharer = LocalFileSharer.current
                         val topClipboard = LocalClipboardManager.current
                         val topScope = rememberCoroutineScope()
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_share),
                             onClick = {
-                                val entryShare = entryNavigation
-                                    ?.takeIf { it.entryIsImage }
-                                    ?.onShareEntry
-                                if (entryShare != null) {
-                                    entryShare()
-                                    return@TooltipIconButton
+                                // Share ALWAYS copies the link (his
+                                // rule, 2.1.6 verdict): never the local
+                                // file, never "download before sharing".
+                                val link = TelegramMessageLink.of(currentFile)
+                                val action = shareActionFor(link)
+                                if (action == ShareAction.COPY_LINK && link != null) {
+                                    topClipboard.setText(AnnotatedString(link))
                                 }
-                                val local = currentFile.localPath
-                                    ?.takeIf { File(it).exists() }
-                                if (local != null) {
-                                    topSharer.share(
-                                        listOf(local), currentFile.mimeType,
-                                        currentFile.name
+                                topScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        getString(
+                                            if (action == ShareAction.COPY_LINK) {
+                                                Res.string.files_link_copied
+                                            } else {
+                                                Res.string.files_link_unavailable
+                                            }
+                                        )
                                     )
-                                    topScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            getString(Res.string.files_share_copied)
-                                        )
-                                    }
-                                } else {
-                                    val link = TelegramMessageLink.of(currentFile)
-                                    if (link != null) {
-                                        topClipboard.setText(AnnotatedString(link))
-                                    }
-                                    topScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            getString(
-                                                if (link != null) {
-                                                    Res.string.files_link_copied
-                                                } else {
-                                                    Res.string.files_share_needs_local
-                                                }
-                                            )
-                                        )
-                                    }
                                 }
                             }) {
                             Icon(
@@ -1280,8 +1260,6 @@ private fun PreviewOverflowMenu(
     onEditNote: (String, String) -> Unit
 ) {
     val fileRevealer = LocalFileRevealer.current
-    val fileSharer = LocalFileSharer.current
-    val shareTitle = stringResource(Res.string.common_share)
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
     DropdownMenu(
@@ -1304,26 +1282,29 @@ private fun PreviewOverflowMenu(
             }
         )
         val localPath = file.localPath
-        // Share copies the local file to the clipboard as a file list,
-        // ready to paste into Explorer or another app.
+        // Share ALWAYS copies the link (his rule): whatever the file,
+        // downloaded or not — never "download before sharing".
+        // CompactMenuItem (slice C 40dp icon menu) carries it.
         CompactMenuItem(
             icon = Icons.Filled.Share,
             text = { Text(stringResource(Res.string.common_share)) },
             onClick = {
                 onDismiss()
-                if (localPath != null && File(localPath).exists()) {
-                    fileSharer.share(listOf(localPath), file.mimeType, shareTitle)
-                    scope.launch {
-                        snackbarHostState.showSnackbar(
-                            getString(Res.string.files_share_copied)
+                val link = TelegramMessageLink.of(file)
+                val action = shareActionFor(link)
+                if (action == ShareAction.COPY_LINK && link != null) {
+                    clipboardManager.setText(AnnotatedString(link))
+                }
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        getString(
+                            if (action == ShareAction.COPY_LINK) {
+                                Res.string.files_link_copied
+                            } else {
+                                Res.string.files_link_unavailable
+                            }
                         )
-                    }
-                } else {
-                    scope.launch {
-                        snackbarHostState.showSnackbar(
-                            getString(Res.string.files_share_needs_local)
-                        )
-                    }
+                    )
                 }
             }
         )
@@ -1505,12 +1486,10 @@ private fun PreviewPagerButton(
     FilledIconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(48.dp).then(
-            if (borderColor != null) {
-                Modifier.border(1.dp, borderColor, CircleShape)
-            } else {
-                Modifier
-            }
+        modifier = Modifier.size(48.dp).border(
+            1.dp,
+            borderColor ?: Color.White.copy(alpha = 0.4f),
+            CircleShape
         ),
         colors = IconButtonDefaults.filledIconButtonColors(
             // Default: dark scrim + white glyph, visible over
@@ -1519,15 +1498,19 @@ private fun PreviewPagerButton(
             // (discSurface + border + content) instead — no
             // foreign hard-coded colour on the tinted stage.
             containerColor = containerColor
-                ?: Color.Black.copy(alpha = 0.55f),
+                ?: Color.Black.copy(alpha = 0.78f),
             contentColor = contentColor ?: Color.White,
             disabledContainerColor = (containerColor
-                ?: Color.Black.copy(alpha = 0.55f)).copy(alpha = 0.25f),
+                ?: Color.Black.copy(alpha = 0.78f)).copy(alpha = 0.45f),
             disabledContentColor = (contentColor ?: Color.White)
-                .copy(alpha = 0.38f)
+                .copy(alpha = 0.55f)
         )
     ) {
-        Icon(imageVector = icon, contentDescription = contentDescription)
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(30.dp)
+        )
     }
     }
 }
@@ -1551,11 +1534,12 @@ internal data class EntryNavigation(
     val entryPath: String = "",
     val entryIsImage: Boolean = false,
     /** Header buttons like everywhere (his repeated ask): the entry
-     *  downloads/shares as itself; favourite and copy-link act on
-     *  the archive that holds it, and say so in their tooltips. */
+     *  downloads as itself; favourite and copy-link act on the
+     *  archive that holds it, and say so in their tooltips. Share
+     *  always copies the link (his rule), so there is no entry
+     *  file-share path. */
     val archiveIsFavourite: Boolean = false,
     val onDownloadEntry: (() -> Unit)? = null,
-    val onShareEntry: (() -> Unit)? = null,
     val onCopyArchiveLink: (() -> Unit)? = null,
     val onToggleArchiveFavourite: (() -> Unit)? = null
 )
@@ -1986,7 +1970,6 @@ private fun PreviewPane(
     val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     val entryClipboard = LocalClipboardManager.current
-    val entrySharer = LocalFileSharer.current
     androidx.compose.runtime.SideEffect {
         // Only the current pane publishes entry navigation. The
         // outgoing pane stays composed during the switch
@@ -2027,21 +2010,6 @@ private fun PreviewPane(
                                 snackbarHostState.showSnackbar(
                                     "Downloading " + entryFile.name +
                                         " to Downloads"
-                                )
-                            }
-                        }
-                    },
-                    onShareEntry = {
-                        val local = entryFile.localPath
-                            ?.takeIf { File(it).exists() }
-                        if (local != null) {
-                            entrySharer.share(
-                                listOf(local), entryFile.mimeType,
-                                entryFile.name
-                            )
-                            paneScope.launch {
-                                snackbarHostState.showSnackbar(
-                                    getString(Res.string.files_share_copied)
                                 )
                             }
                         }
@@ -3337,3 +3305,14 @@ internal fun isDocumentPreviewFile(file: DriveFile?): Boolean =
         MimeTypes.isPdf(file.mimeType) ||
         MimeTypes.isText(file.mimeType) ||
         MimeTypes.documentKindOf(file.mimeType, file.name) != null)
+
+/** What Share does, everywhere in the viewer (2.1.7). */
+internal enum class ShareAction { COPY_LINK, LINK_UNAVAILABLE }
+
+/**
+ * Share always copies the link — downloaded or not, whatever the
+ * file. There is no "download before sharing" state; a file with no
+ * Telegram link (local-only) says the link is unavailable instead.
+ */
+internal fun shareActionFor(link: String?): ShareAction =
+    if (link.isNullOrBlank()) ShareAction.LINK_UNAVAILABLE else ShareAction.COPY_LINK

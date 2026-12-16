@@ -140,3 +140,43 @@ internal class LatestAudioStateDispatcher(
         }
     }
 }
+
+/**
+ * His last set brightness, process-wide like [RememberedPlayerVolume]:
+ * a fast video switch reads the newest value immediately, disk
+ * persistence is debounced, and a normal shutdown flushes it. -1 =
+ * never set (the monitor read may sync the slider until he sets one).
+ */
+internal object RememberedPlayerBrightness {
+    private val current = AtomicInteger(
+        PlayerControlPreferencesStore.load().brightness
+    )
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writer = DebouncedIntWriter(
+        scope = ioScope,
+        debounceMillis = 300L,
+        save = PlayerControlPreferencesStore::saveBrightness
+    )
+
+    init {
+        Runtime.getRuntime().addShutdownHook(
+            Thread(
+                {
+                    current.get().takeIf { it >= 0 }?.let {
+                        PlayerControlPreferencesStore.saveBrightness(it)
+                    }
+                },
+                "teledrive-brightness-save"
+            )
+        )
+    }
+
+    /** Saved brightness 0..100, or null when he never set one. */
+    fun currentBrightness(): Int? = current.get().takeIf { it >= 0 }
+
+    fun update(value: Int) {
+        val normalized = value.coerceIn(0, 100)
+        current.set(normalized)
+        writer.schedule(normalized)
+    }
+}

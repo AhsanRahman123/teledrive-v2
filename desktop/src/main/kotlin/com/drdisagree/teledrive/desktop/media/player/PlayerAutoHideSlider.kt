@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -67,7 +69,9 @@ internal fun PlayerAutoHideSlider(
     onDraggingChange: (Boolean) -> Unit = {},
     onActiveChange: (Boolean) -> Unit = {},
     expandOnClick: Boolean = false,
-    valueLabel: String = ""
+    valueLabel: String = "",
+    /** Chrome tint from player customisation; never hard-coded white. */
+    tint: Color = Color.White
 ) {
     val groupInteraction = remember { MutableInteractionSource() }
     val isHovered by groupInteraction.collectIsHoveredAsState()
@@ -124,7 +128,7 @@ internal fun PlayerAutoHideSlider(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = Color.White
+                tint = tint
             )
         }
 
@@ -137,6 +141,13 @@ internal fun PlayerAutoHideSlider(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (valueLabel.isNotBlank()) {
+                    Text(
+                        text = valueLabel,
+                        color = tint,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
                 Slider(
                     value = value.coerceIn(valueRange.start, valueRange.endInclusive),
                     onValueChange = { next ->
@@ -154,7 +165,7 @@ internal fun PlayerAutoHideSlider(
                     interactionSource = sliderInteraction,
                     modifier = Modifier
                         .width(108.dp)
-                        .height(40.dp)
+                        .height(36.dp)
                         .onFocusChanged { hasFocus = it.isFocused }
                         .semantics {
                             this.contentDescription =
@@ -176,15 +187,51 @@ internal fun PlayerAutoHideSlider(
                                 }
                             }
                         },
-                    colors = androidx.compose.material3.SliderDefaults.colors(
-                        thumbColor = MaterialTheme.colorScheme.primary,
-                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.35f)
-                    )
+                    // Custom thin track: the expressive default track
+                    // insets its fill from the thumb (detached fill +
+                    // grey second pill, 2.1.6 verdict). Fill fraction
+                    // is exact: 0% = empty, 100% = full, thumb centred
+                    // on the fill edge.
+                    thumb = {
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier
+                                .size(14.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    androidx.compose.foundation.shape.CircleShape
+                                )
+                        )
+                    },
+                    track = { sliderState ->
+                        val fraction = sliderFillFraction(
+                            sliderState.value,
+                            sliderState.valueRange.start,
+                            sliderState.valueRange.endInclusive
+                        )
+                        androidx.compose.foundation.layout.Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .background(
+                                    tint.copy(alpha = 0.35f),
+                                    androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
+                                )
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction)
+                                    .height(4.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.primary,
+                                        androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
+                                    )
+                            )
+                        }
+                    }
                 )
                 Text(
                     text = readout,
-                    color = Color.White,
+                    color = tint,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.width(44.dp)
                 )
@@ -203,3 +250,8 @@ internal fun sliderChangeAllowed(
     dragging: Boolean,
     focused: Boolean
 ): Boolean = pointerPressed || dragging || focused
+
+
+/** Exact slider fill: 0 at the start, 1 at the end, linear between. */
+internal fun sliderFillFraction(value: Float, start: Float, end: Float): Float =
+    if (end <= start) 0f else ((value - start) / (end - start)).coerceIn(0f, 1f)

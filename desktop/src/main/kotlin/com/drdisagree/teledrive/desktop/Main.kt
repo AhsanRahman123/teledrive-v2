@@ -52,6 +52,7 @@ import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
 import com.drdisagree.teledrive.desktop.documents.LocalSwingInteropHost
 import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
+import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.FullscreenExecutor
@@ -154,6 +155,11 @@ fun main() {
         // the Thumbnail manager enqueues durable jobs; this drains
         // them in the background, honouring pause/resume.
         runCatching { getKoin().get<ThumbnailQueueWorker>().start(backgroundScope) }
+        // Video engine prewarm (2.1.7): libVLC factory creation is
+        // slow native work; doing it here, after the first frame,
+        // means the first video open never pays it on a black
+        // Preparing screen. Background thread, cached after.
+        runCatching { VlcPlayback.prewarm() }
     }
     application {
         val windowState = rememberWindowState(width = 1200.dp, height = 800.dp)

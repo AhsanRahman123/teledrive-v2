@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SkipNext
@@ -53,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -81,6 +86,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.geometry.Offset
@@ -150,7 +158,8 @@ import com.drdisagree.teledrive.domain.model.PlayerTheme
 import com.drdisagree.teledrive.domain.model.SpeedVerify
 import com.drdisagree.teledrive.domain.model.PlayerBackingStrength
 import com.drdisagree.teledrive.domain.model.PlayerCustomColorsCodec
-import com.drdisagree.teledrive.domain.model.playerChromeTintArgb
+import com.drdisagree.teledrive.domain.model.playerChromeTokens
+import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import org.koin.compose.koinInject
 import java.awt.Point
@@ -272,16 +281,23 @@ internal fun RestoredVideoPlayer(
     var durationMs by remember { mutableLongStateOf(0L) }
     var muted by remember { mutableStateOf(false) }
     var controlPreferences by remember { mutableStateOf(PlayerControlPreferencesStore.load()) }
+    // Volume persists like brightness (2.1.7): his value, every
+    // video, every restart — no drift between items (85 -> 120 ->
+    // 107 in the recording) and no toggle that silently resets it.
     var volume by remember(mrl) {
+        mutableIntStateOf(RememberedPlayerVolume.currentVolume())
+    }
+    // His last set brightness, restored exactly (0% stays 0% across
+    // videos and restarts); 100 only when he never set one, until the
+    // first monitor read syncs it.
+    var brightness by remember {
         mutableIntStateOf(
-            if (controlPreferences.rememberVolume) {
-                RememberedPlayerVolume.currentVolume()
-            } else {
-                100
-            }
+            RememberedPlayerBrightness.currentBrightness() ?: 100
         )
     }
-    var brightness by remember { mutableIntStateOf(100) }
+    var brightnessSetByUser by remember {
+        mutableStateOf(RememberedPlayerBrightness.currentBrightness() != null)
+    }
     var rate by remember(mrl) { mutableStateOf(1.0f) }
     var repeatOne by remember { mutableStateOf(false) }
     var trackTick by remember { mutableIntStateOf(0) }
@@ -316,32 +332,24 @@ internal fun RestoredVideoPlayer(
     val appDark = MaterialTheme.colorScheme.background.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
     }
-    val playerTheme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO
-    val darkChrome = when (playerTheme) {
-        PlayerTheme.DARK -> true
-        PlayerTheme.LIGHT -> false
-        PlayerTheme.AUTO, PlayerTheme.TRANSPARENT -> appDark
-    }
-    val backingArgb = if (darkChrome) 0xFF000000L else 0xFFFFFFFFL
-    val backingAlpha = when {
-        playerTheme == PlayerTheme.TRANSPARENT -> 0.25f
-        else -> when (playerPrefs?.playerBackingStrength) {
-            PlayerBackingStrength.STRONG -> 0.8f
-            else -> 0.45f
-        }
-    }
-    val customIconArgb = PlayerCustomColorsCodec.parse(
-        playerPrefs?.playerCustomColors.orEmpty()
-    )["dark.icon"]
-    val chosenIconArgb = customIconArgb ?: when (playerPrefs?.playerIconColor) {
-        PlayerIconColor.BLACK -> 0xFF000000L
-        PlayerIconColor.WHITE -> 0xFFFFFFFFL
-        else -> if (darkChrome) 0xFFFFFFFFL else 0xFF000000L
-    }
-    val chromeTint = Color(
-        playerChromeTintArgb(chosenIconArgb, backingArgb, backingAlpha)
+    // One token decision shared with the Settings preview
+    // (playerChromeTokens): what he picks there is exactly what
+    // renders here, every combination readable on bright and dark
+    // scenes. Before 2.1.7 the two surfaces computed different
+    // alphas and Transparent/Auto diverged — customisation that
+    // looked like it did nothing.
+    val chromeTokens = playerChromeTokens(
+        theme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO,
+        iconColor = playerPrefs?.playerIconColor ?: PlayerIconColor.THEME_DEFAULT,
+        customIconArgb = PlayerCustomColorsCodec.parse(
+            playerPrefs?.playerCustomColors.orEmpty()
+        )["dark.icon"],
+        backing = playerPrefs?.playerBackingStrength ?: PlayerBackingStrength.SOFT,
+        appDark = appDark
     )
-    val chromeBacking = Color(backingArgb).copy(alpha = backingAlpha)
+    val chromeTint = Color(chromeTokens.tintArgb)
+    val chromeBacking = Color(chromeTokens.backingArgb)
+        .copy(alpha = chromeTokens.backingAlpha)
     var speedToast by remember { mutableStateOf<String?>(null) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var controlsPinned by remember { mutableStateOf(false) }
@@ -632,13 +640,17 @@ internal fun RestoredVideoPlayer(
     LaunchedEffect(mrl, isAudio) {
         if (isAudio) return@LaunchedEffect
         while (isActive) {
-            val shouldRead = !brightnessDragging &&
+            // Once he has set a brightness, his value wins forever:
+            // polling syncs only a never-set slider. A monitor that
+            // ignores or resets DDC must not resurrect 100% over his
+            // 0% on the next video (2.1.6 verdict).
+            val shouldRead = !brightnessSetByUser && !brightnessDragging &&
                 System.currentTimeMillis() - brightnessLastInputAt >= BRIGHTNESS_READ_GUARD_MS
             if (shouldRead) {
                 val reading = withContext(Dispatchers.IO) {
                     WindowsMonitorBrightness.read()
                 }
-                val stillIdle = !brightnessDragging &&
+                val stillIdle = !brightnessSetByUser && !brightnessDragging &&
                     System.currentTimeMillis() - brightnessLastInputAt >= BRIGHTNESS_READ_GUARD_MS
                 if (stillIdle && reading != null) {
                     // Once DDC/CI has been detected for this video, keep the slider visible
@@ -654,6 +666,11 @@ internal fun RestoredVideoPlayer(
 
     // Latest-value-wins DDC/CI writes avoid flooding the monitor while dragging.
     // The slider itself updates immediately; polling is paused until the write settles.
+    LaunchedEffect(mrl, isAudio) {
+        if (!isAudio && brightnessSetByUser) {
+            brightnessUpdates.trySend(brightness.toFloat())
+        }
+    }
     LaunchedEffect(brightnessUpdates) {
         for (requested in brightnessUpdates) {
             val applied = withContext(Dispatchers.IO) {
@@ -725,6 +742,16 @@ internal fun RestoredVideoPlayer(
             lastObservedTimeMs = 0L
         }
         trackTick++
+        // Engine volume is per-media in libVLC; re-apply his
+        // remembered value at every start so items cannot drift.
+        val rememberedVolume = RememberedPlayerVolume.currentVolume()
+        val rememberedMuted = muted
+        player.submitAudio {
+            runCatching {
+                player.audio().setVolume(rememberedVolume)
+                player.audio().isMute = rememberedMuted
+            }
+        }
         player.submit {
             // A newer selection can arrive while this command is waiting in the session's
             // serial executor. Never start an obsolete MRL after a newer generation was
@@ -947,7 +974,7 @@ internal fun RestoredVideoPlayer(
             lastSleepStopRequest = sleepStopRequest
             playbackIntent.set(false)
             intendedPlaying = false
-            player.submit { runCatching { player.controls().pause() } }
+            player.submitTransport { runCatching { player.controls().pause() } }
             playing = false
         }
     }
@@ -992,12 +1019,88 @@ internal fun RestoredVideoPlayer(
                 // swallow the press (truthful play/pause, kept).
                 val next = playbackIntent.toggle(playing)
                 intendedPlaying = next
+                // Dedicated transport thread: play/pause never queue
+                // behind a blocking stop/seek on the command FIFO.
                 if (next) {
-                    player.submit { runCatching { player.controls().play() } }
+                    player.submitTransport { runCatching { player.controls().play() } }
                 } else {
-                    player.submit { runCatching { player.controls().pause() } }
+                    player.submitTransport { runCatching { player.controls().pause() } }
                 }
             }
+        }
+    }
+    // The one loop door (button + R/L keys): off -> all -> one.
+    val cycleLoop: () -> Unit = {
+        val next = LoopMode.of(repeatAll, repeatOne).next()
+        repeatOne = next == LoopMode.ONE
+        if ((next == LoopMode.ALL) != repeatAll) onToggleRepeatAll()
+        player.submit { runCatching { player.controls().repeat = repeatOne } }
+    }
+    // Pause-then-won't-resume guard: intent says play, engine still
+    // paused after 2s, not buffering — re-issue play once.
+    var intentSinceMs by remember(mrl) { mutableLongStateOf(0L) }
+    var playReissued by remember(mrl) { mutableStateOf(false) }
+    LaunchedEffect(intendedPlaying) {
+        intentSinceMs = System.currentTimeMillis()
+        playReissued = false
+    }
+    // Finished watchdog (2.1.7): if the engine never delivers its
+    // finished event (streamed source, generation race), the last
+    // frame froze with no up-next. Position at the end, intent to
+    // play, and no movement for 2.5s = finished; route through the
+    // same door as the real event, once.
+    LaunchedEffect(mrl, finished) {
+        if (finished) return@LaunchedEffect
+        var lastSeenTime = -1L
+        var frozenSinceMs = 0L
+        while (true) {
+            delay(500)
+            val atEnd = shouldTreatAsFinished(
+                timeMs = timeMs,
+                durationMs = durationMs,
+                intendedPlaying = intendedPlaying,
+                buffering = buffering,
+                finished = finished
+            )
+            if (!atEnd) {
+                lastSeenTime = timeMs
+                frozenSinceMs = 0L
+                continue
+            }
+            if (timeMs != lastSeenTime) {
+                lastSeenTime = timeMs
+                frozenSinceMs = System.currentTimeMillis()
+                continue
+            }
+            if (frozenSinceMs == 0L) {
+                frozenSinceMs = System.currentTimeMillis()
+                continue
+            }
+            if (System.currentTimeMillis() - frozenSinceMs >= 2_500L) {
+                playing = false
+                finished = true
+                if (!repeatOne || sleepAtTrackEnd) {
+                    latestOnPlaybackFinished.value()
+                }
+                break
+            }
+        }
+    }
+    LaunchedEffect(mrl, intendedPlaying, playing, buffering, finished) {
+        if (intendedPlaying != true || playing) return@LaunchedEffect
+        delay(2_100L)
+        if (shouldReissuePlay(
+                intendedPlaying = intendedPlaying,
+                enginePlaying = playing,
+                finished = finished,
+                buffering = buffering,
+                msSinceIntent = System.currentTimeMillis() - intentSinceMs,
+                alreadyReissued = playReissued
+            )
+        ) {
+            playReissued = true
+            SafeLog.d("RestoredVideoPlayer", "re-issuing play: intent unmet")
+            player.submitTransport { runCatching { player.controls().play() } }
         }
     }
     val audioDispatcher = remember(player) {
@@ -1048,7 +1151,10 @@ internal fun RestoredVideoPlayer(
     // older than the value the debounced volume writer already persisted (or
     // is about to), and an unrelated toggle must never revert it.
     fun persistControlPreferences(updated: PlayerControlPreferences) {
-        val synced = updated.copy(volume = volume)
+        val synced = updated.copy(
+            volume = volume,
+            brightness = if (brightnessSetByUser) brightness else updated.brightness
+        )
         controlPreferences = synced
         PlayerControlPreferencesStore.save(synced)
     }
@@ -1082,10 +1188,7 @@ internal fun RestoredVideoPlayer(
         }
         // Update the shared in-memory volume immediately so a fast media switch uses
         // the latest value; disk persistence is debounced on an IO thread.
-        RememberedPlayerVolume.update(
-            nextVolume,
-            persist = controlPreferences.rememberVolume
-        )
+        RememberedPlayerVolume.update(nextVolume, persist = true)
         submitAudioState(nextVolume, muted)
     }
     fun adjustPlayerVolume(delta: Int) {
@@ -1421,7 +1524,7 @@ internal fun RestoredVideoPlayer(
                         true
                     }
                     key == Key.R && !ctrl && !alt && !shift -> {
-                        onToggleRepeatAll()
+                        cycleLoop()
                         interactionTick++
                         true
                     }
@@ -1526,9 +1629,7 @@ internal fun RestoredVideoPlayer(
                         }
                     }
                     key == Key.L && !ctrl && !alt && !shift -> {
-                        repeatOne = !repeatOne
-                        if (repeatOne && repeatAll) onToggleRepeatAll()
-                        player.submit { runCatching { player.controls().repeat = repeatOne } }
+                        cycleLoop()
                         interactionTick++
                         true
                     }
@@ -1807,7 +1908,25 @@ internal fun RestoredVideoPlayer(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(horizontal = 32.dp)
                 ) {
-                    CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
+                    // Honest progress (2.1.7): a determinate bar only
+                    // from true fetched/total bytes; indeterminate
+                    // only while the stream has not reported yet —
+                    // never a looping bar pretending to be progress.
+                    val snapshot = streamProgressSnapshot
+                    if (snapshot != null && snapshot.totalBytes > 0L &&
+                        snapshot.windowOffset == 0L
+                    ) {
+                        LinearProgressIndicator(
+                            progress = {
+                                (snapshot.downloadedBytes.toFloat() /
+                                    snapshot.totalBytes.toFloat())
+                                    .coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth(0.6f).height(6.dp)
+                        )
+                    } else {
+                        CircularWavyProgressIndicator(modifier = Modifier.size(48.dp))
+                    }
                     Text(
                         text = if (mediaTitle.isBlank()) {
                             "Preparing video…"
@@ -1861,6 +1980,55 @@ internal fun RestoredVideoPlayer(
             }
         }
 
+        // End of video (2.1.7): never a frozen last frame with no
+        // way forward. Replay always; up-next named when the queue
+        // has one. Auto-advance already fired above when enabled;
+        // this is the visible landing when it did not (last item,
+        // auto-next off, or a missed finished event).
+        if (finished && !isAudio) {
+            val currentQueueIndex = queueItems.indexOfFirst {
+                it.id == currentQueueItemId
+            }
+            val upNext = queueItems.getOrNull(currentQueueIndex + 1)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(chromeBacking)
+                    .padding(horizontal = 28.dp, vertical = 20.dp)
+            ) {
+                Text(
+                    text = "Finished",
+                    color = chromeTint,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (upNext != null) {
+                    Text(
+                        text = "Up next: ${upNext.name}",
+                        color = chromeTint.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = { togglePlayback() }) {
+                        Icon(Icons.Filled.Replay, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Replay")
+                    }
+                    if (hasNext) {
+                        Button(onClick = { onNext() }) {
+                            Icon(Icons.Filled.SkipNext, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Next video")
+                        }
+                    }
+                }
+            }
+        }
+
         // The black overlay/shadow he likes, as a settings option:
         // a gradient scrim behind the controls, switchable off and
         // back on from the player settings sheet.
@@ -1871,12 +2039,12 @@ internal fun RestoredVideoPlayer(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(190.dp)
+                    .height(120.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.55f)
+                                Color.Black.copy(alpha = 0.35f)
                             )
                         )
                     )
@@ -1892,7 +2060,7 @@ internal fun RestoredVideoPlayer(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             PlayerControlsBar(
                 player = player,
@@ -1973,6 +2141,8 @@ internal fun RestoredVideoPlayer(
                 onBrightnessChange = {
                     val requested = it.coerceIn(0, MAX_BRIGHTNESS)
                     brightness = requested
+                    brightnessSetByUser = true
+                    RememberedPlayerBrightness.update(requested)
                     brightnessLastInputAt = System.currentTimeMillis()
                     brightnessUpdates.trySend(requested.toFloat())
                     interactionTick++
@@ -1992,12 +2162,7 @@ internal fun RestoredVideoPlayer(
                     lastVisibilityInteractionTick = interactionTick
                 },
                 onRate = ::setPlaybackRate,
-                onToggleRepeat = {
-                    repeatOne = !repeatOne
-                    if (repeatOne && repeatAll) onToggleRepeatAll()
-                    player.submit { runCatching { player.controls().repeat = repeatOne } }
-                },
-                onToggleRepeatAll = onToggleRepeatAll,
+                onCycleLoop = cycleLoop,
                 onToggleShuffle = onToggleShuffle,
                 onSelectQueueItem = onSelectQueueItem,
                 onSetSleepTimer = onSetSleepTimer,
@@ -2020,7 +2185,52 @@ internal fun RestoredVideoPlayer(
                 scalePreset = scalePreset,
                 onScalePresetChange = { scalePreset = it },
                 chromeTint = chromeTint,
-                chromeBacking = chromeBacking
+                chromeBacking = chromeBacking,
+                playerTheme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO,
+                playerIconColor = playerPrefs?.playerIconColor
+                    ?: PlayerIconColor.THEME_DEFAULT,
+                playerBacking = playerPrefs?.playerBackingStrength
+                    ?: PlayerBackingStrength.SOFT,
+                customIconArgb = PlayerCustomColorsCodec.parse(
+                    playerPrefs?.playerCustomColors.orEmpty()
+                )["dark.icon"],
+                onPlayerThemeChange = { theme ->
+                    playerScope.launch {
+                        settingsRepository.update { it.copy(playerTheme = theme) }
+                    }
+                },
+                onPlayerIconColorChange = { color ->
+                    playerScope.launch {
+                        settingsRepository.update {
+                            it.copy(
+                                playerIconColor = color,
+                                playerCustomColors =
+                                    PlayerCustomColorsCodec.withValue(
+                                        it.playerCustomColors, "dark.icon", null
+                                    )
+                            )
+                        }
+                    }
+                },
+                onPlayerBackingChange = { strength ->
+                    playerScope.launch {
+                        settingsRepository.update {
+                            it.copy(playerBackingStrength = strength)
+                        }
+                    }
+                },
+                onCustomIconColorChange = { argb ->
+                    playerScope.launch {
+                        settingsRepository.update {
+                            it.copy(
+                                playerCustomColors =
+                                    PlayerCustomColorsCodec.withValue(
+                                        it.playerCustomColors, "dark.icon", argb
+                                    )
+                            )
+                        }
+                    }
+                }
             )
         }
 
@@ -2092,8 +2302,7 @@ private fun PlayerControlsBar(
     onControlsKeepVisible: (Boolean) -> Unit,
     onToggleControlsVisibility: () -> Unit,
     onRate: (Float) -> Unit,
-    onToggleRepeat: () -> Unit,
-    onToggleRepeatAll: () -> Unit,
+    onCycleLoop: () -> Unit,
     onToggleShuffle: () -> Unit,
     onSelectQueueItem: (String) -> Unit,
     onSetSleepTimer: (Long) -> Unit,
@@ -2112,7 +2321,18 @@ private fun PlayerControlsBar(
     scalePreset: VideoScalePreset,
     onScalePresetChange: (VideoScalePreset) -> Unit,
     chromeTint: Color = Color.White,
-    chromeBacking: Color = Color.Black.copy(alpha = 0.72f)
+    chromeBacking: Color = Color.Black.copy(alpha = 0.72f),
+    // Player look, changeable inside the player (2.1.7): he made
+    // ~5 Settings round trips to compare looks; the same choices
+    // live here and write the same preferences.
+    playerTheme: PlayerTheme = PlayerTheme.AUTO,
+    playerIconColor: PlayerIconColor = PlayerIconColor.THEME_DEFAULT,
+    playerBacking: PlayerBackingStrength = PlayerBackingStrength.SOFT,
+    customIconArgb: Long? = null,
+    onPlayerThemeChange: (PlayerTheme) -> Unit = {},
+    onPlayerIconColorChange: (PlayerIconColor) -> Unit = {},
+    onPlayerBackingChange: (PlayerBackingStrength) -> Unit = {},
+    onCustomIconColorChange: (Long?) -> Unit = {}
 ) {
     var showRateMenu by remember { mutableStateOf(false) }
     var showAudioMenu by remember { mutableStateOf(false) }
@@ -2120,6 +2340,7 @@ private fun PlayerControlsBar(
     var showScaleMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showQueueMenu by remember { mutableStateOf(false) }
+    var showLookPanel by remember { mutableStateOf(false) }
     var showSleepMenu by remember { mutableStateOf(false) }
     var showCustomSleepDialog by remember { mutableStateOf(false) }
     var showCustomSeekDialog by remember { mutableStateOf(false) }
@@ -2135,7 +2356,7 @@ private fun PlayerControlsBar(
         listOf(
             showCustomSleepDialog, showCustomSeekDialog, showRateMenu,
             showAudioMenu, showSubtitleMenu, showScaleMenu, showMoreMenu,
-            showQueueMenu, showSleepMenu
+            showQueueMenu, showSleepMenu, showLookPanel
         )
     )
     DisposableEffect(fullscreen) {
@@ -2280,39 +2501,92 @@ private fun PlayerControlsBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (controlPreferences.showBlackOverlay) {
-                    chromeBacking
-                } else {
-                    Color.Transparent
-                },
-                RoundedCornerShape(16.dp)
-            )
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(chromeBacking, RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 2.dp)
     ) {
+        // Queue panel INSIDE the tray (2.1.7): the old dropdown
+        // overlayed the top bar/taskbar with clipped rows. This
+        // panel is bounded, scrolls, and highlights the item that
+        // is actually playing.
+        if (showQueueMenu && queueItems.isNotEmpty()) {
+            val currentIndex = queueItems.indexOfFirst {
+                it.id == currentQueueItemId
+            }
+            val queueScroll = androidx.compose.foundation.lazy
+                .rememberLazyListState(
+                    initialFirstVisibleItemIndex =
+                        currentIndex.coerceAtLeast(0)
+                )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Queue (${queueItems.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = chromeTint,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { showQueueMenu = false }) {
+                        Text("Close", color = chromeTint)
+                    }
+                }
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = queueScroll,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                ) {
+                    itemsIndexed(queueItems) { index, item ->
+                        val isCurrent = item.id == currentQueueItemId
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isCurrent) {
+                                        MaterialTheme.colorScheme.primary
+                                            .copy(alpha = 0.28f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
+                                .clickable {
+                                    showQueueMenu = false
+                                    onSelectQueueItem(item.id)
+                                    onInteraction()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${index + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = chromeTint.copy(alpha = 0.7f)
+                            )
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = chromeTint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isCurrent) {
+                                Text(
+                                    text = "Now playing",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         val displayedTimeMs = (scrubTarget?.toLong() ?: timeMs)
             .coerceAtLeast(0L)
             .let { position -> if (durationMs > 0L) position.coerceAtMost(durationMs) else position }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = Formatters.duration(displayedTimeMs),
-                style = MaterialTheme.typography.labelMedium,
-                color = chromeTint
-            )
-            Text(
-                text = if (durationMs > 0L) {
-                    "-${Formatters.duration((durationMs - displayedTimeMs).coerceAtLeast(0L))}"
-                } else {
-                    "--:--"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = chromeTint
-            )
-        }
         var hoverFraction by remember { mutableStateOf<Float?>(null) }
         var hoverPreview by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
         val seekWorker = remember(seekPreviewFile) {
@@ -2379,6 +2653,30 @@ private fun PlayerControlsBar(
                 }
             }
         }
+        if (showLookPanel) {
+            PlayerLookPanel(
+                chromeTint = chromeTint,
+                playerTheme = playerTheme,
+                playerIconColor = playerIconColor,
+                playerBacking = playerBacking,
+                customIconArgb = customIconArgb,
+                onPlayerThemeChange = onPlayerThemeChange,
+                onPlayerIconColorChange = onPlayerIconColorChange,
+                onPlayerBackingChange = onPlayerBackingChange,
+                onCustomIconColorChange = onCustomIconColorChange,
+                onClose = { showLookPanel = false }
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = Formatters.duration(displayedTimeMs),
+                style = MaterialTheme.typography.labelMedium,
+                color = chromeTint
+            )
         Slider(
             value = scrubTarget ?: if (durationMs > 0) timeMs.toFloat() else 0f,
             onValueChange = { value ->
@@ -2397,14 +2695,43 @@ private fun PlayerControlsBar(
             thumb = {
                 Box(
                     modifier = Modifier
-                        .size(width = THUMB_WIDTH, height = THUMB_HEIGHT)
+                        .size(14.dp)
                         .background(
                             color = MaterialTheme.colorScheme.primary,
                             shape = CircleShape
                         )
                 )
             },
-            modifier = Modifier.fillMaxWidth()
+            track = { sliderState ->
+                // Exact fill (2.1.7): the expressive default track
+                // showed ~12% filled at 0:00 and ~90% at the end with
+                // the thumb detached from the fill edge.
+                val fraction = sliderFillFraction(
+                    sliderState.value,
+                    sliderState.valueRange.start,
+                    sliderState.valueRange.endInclusive
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(
+                            chromeTint.copy(alpha = 0.35f),
+                            RoundedCornerShape(2.dp)
+                        )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(4.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary,
+                                RoundedCornerShape(2.dp)
+                            )
+                    )
+                }
+            },
+            modifier = Modifier.weight(1f).height(30.dp)
                 .pointerInput(durationMs, seekPreviewFile) {
                     if (durationMs <= 0L) return@pointerInput
                     awaitPointerEventScope {
@@ -2450,6 +2777,16 @@ private fun PlayerControlsBar(
                     }
                 }
         )
+            Text(
+                text = if (durationMs > 0L) {
+                    "-${Formatters.duration((durationMs - displayedTimeMs).coerceAtLeast(0L))}"
+                } else {
+                    "--:--"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = chromeTint
+            )
+        }
 
         var showSliderSettings by remember { mutableStateOf(false) }
         var volumeSliderActive by remember { mutableStateOf(false) }
@@ -2482,26 +2819,9 @@ private fun PlayerControlsBar(
             onDispose { onControlsKeepVisible(false) }
         }
 
-        // Menu contents shared between the wide control row's own menus and the
-        // narrow row's "More" overflow menu.
-        val queueMenuItems: @Composable (onChosen: () -> Unit) -> Unit = { onChosen ->
-            queueItems.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(item.name, maxLines = 1) },
-                    leadingIcon = {
-                        RadioButton(
-                            selected = item.id == currentQueueItemId,
-                            onClick = null
-                        )
-                    },
-                    onClick = {
-                        onChosen()
-                        onSelectQueueItem(item.id)
-                        onInteraction()
-                    }
-                )
-            }
-        }
+        // Sleep menu contents shared between the wide control row and the
+        // narrow row's "More" overflow menu. (Queue lives in the
+        // in-tray panel, never a dropdown — 2.1.7.)
         val sleepMenuItems: @Composable (onChosen: () -> Unit) -> Unit = { onChosen ->
             listOf(15L, 30L, 45L, 60L).forEach { minutes ->
                 DropdownMenuItem(
@@ -2566,11 +2886,8 @@ private fun PlayerControlsBar(
                 onActiveChange = { volumeSliderActive = it },
                 // Readout names the applied volume, measured at the
                 // native call, not only the requested one.
-                valueLabel = if (appliedVolume >= 0) {
-                    "Volume applied $appliedVolume%"
-                } else {
-                    "Volume"
-                }
+                valueLabel = "Volume",
+                tint = chromeTint
             )
 
             if (!isAudio && brightnessAvailable) {
@@ -2593,7 +2910,8 @@ private fun PlayerControlsBar(
                     onDraggingChange = onBrightnessDragging,
                     onActiveChange = { brightnessSliderActive = it },
                     expandOnClick = true,
-                    valueLabel = "Brightness"
+                    valueLabel = "Brightness",
+                    tint = chromeTint
                 )
             }
 
@@ -2681,23 +2999,6 @@ private fun PlayerControlsBar(
                                 )
                             )
                             onControlsKeepVisible(!controlPreferences.showPlayerControls)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Remember volume across media and restarts") },
-                        leadingIcon = {
-                            Checkbox(
-                                checked = controlPreferences.rememberVolume,
-                                onCheckedChange = null
-                            )
-                        },
-                        onClick = {
-                            onControlPreferencesChange(
-                                controlPreferences.copy(
-                                    rememberVolume = !controlPreferences.rememberVolume
-                                )
-                            )
-                            onInteraction()
                         }
                     )
                     DropdownMenuItem(
@@ -2807,12 +3108,12 @@ private fun PlayerControlsBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(44.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2947,29 +3248,35 @@ private fun PlayerControlsBar(
                         }
                     }
                 }
+                // ONE loop button, three states (off/all/one) —
+                // Android parity; the state is named in the tooltip
+                // and the icon, never two look-alike buttons.
+                val loopMode = LoopMode.of(repeatAll, repeatOne)
                 TooltipIconButton(
-                    tooltip = stringResource(if (repeatOne) Res.string.player_repeat_one else Res.string.player_repeat_off),
-                    onClick = { onInteraction(); onToggleRepeat() },
+                    tooltip = when (loopMode) {
+                        LoopMode.OFF -> "Loop off — tap for loop all"
+                        LoopMode.ALL -> "Loop all — tap for loop one"
+                        LoopMode.ONE -> "Loop one — tap for loop off"
+                    },
+                    onClick = { onInteraction(); onCycleLoop() },
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        imageVector = if (repeatOne) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = stringResource(
-                            if (repeatOne) Res.string.player_repeat_one else Res.string.player_repeat_off
-                        ),
-                        tint = if (repeatOne) MaterialTheme.colorScheme.primary else chromeTint
-                    )
-                }
-                run {
-                TooltipIconButton(
-                    tooltip = "Repeat all videos",
-                    onClick = { onInteraction(); onToggleRepeatAll() },
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Repeat,
-                        contentDescription = "Repeat all videos",
-                        tint = if (repeatAll) MaterialTheme.colorScheme.primary else chromeTint
+                        imageVector = if (loopMode == LoopMode.ONE) {
+                            Icons.Filled.RepeatOne
+                        } else {
+                            Icons.Filled.Repeat
+                        },
+                        contentDescription = when (loopMode) {
+                            LoopMode.OFF -> "Loop off"
+                            LoopMode.ALL -> "Loop all"
+                            LoopMode.ONE -> "Loop one"
+                        },
+                        tint = if (loopMode == LoopMode.OFF) {
+                            chromeTint.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
                     )
                 }
                 TooltipIconButton(
@@ -2983,26 +3290,36 @@ private fun PlayerControlsBar(
                         tint = if (shuffle) MaterialTheme.colorScheme.primary else chromeTint
                     )
                 }
-                Box {
-                    TooltipIconButton(
-                        tooltip = "Open playback queue (${queueItems.size} items)",
-                        onClick = { onInteraction(); showQueueMenu = true },
-                        enabled = queueItems.isNotEmpty(),
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.QueueMusic,
-                            contentDescription = "Open playback queue (${queueItems.size} items)",
-                            tint = if (queueItems.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showQueueMenu,
-                        onDismissRequest = { showQueueMenu = false },
-                        modifier = Modifier.heightIn(max = 420.dp)
-                    ) {
-                        queueMenuItems { showQueueMenu = false }
-                    }
+                TooltipIconButton(
+                    tooltip = "Player look",
+                    onClick = { onInteraction(); showLookPanel = !showLookPanel },
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Palette,
+                        contentDescription = "Player look",
+                        tint = if (showLookPanel) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            chromeTint
+                        }
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = "Open playback queue (${queueItems.size} items)",
+                    onClick = { onInteraction(); showQueueMenu = !showQueueMenu },
+                    enabled = queueItems.isNotEmpty(),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.QueueMusic,
+                        contentDescription = "Open playback queue (${queueItems.size} items)",
+                        tint = when {
+                            queueItems.isEmpty() -> chromeTint.copy(alpha = 0.4f)
+                            showQueueMenu -> MaterialTheme.colorScheme.primary
+                            else -> chromeTint
+                        }
+                    )
                 }
                 Box {
                     TextButton(
@@ -3021,7 +3338,6 @@ private fun PlayerControlsBar(
                     ) {
                         sleepMenuItems { showSleepMenu = false }
                     }
-                }
                 }
                 if (!isAudio) {
                     Box {
@@ -3208,15 +3524,28 @@ private fun PlayerControlsBar(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("Repeat all videos")
-                                        Text(if (repeatAll) "On" else "Off")
+                                        Text("Loop")
+                                        Text(
+                                            when (LoopMode.of(repeatAll, repeatOne)) {
+                                                LoopMode.OFF -> "Off"
+                                                LoopMode.ALL -> "All"
+                                                LoopMode.ONE -> "One"
+                                            }
+                                        )
                                     }
                                 },
                                 leadingIcon = {
-                                    Checkbox(checked = repeatAll, onCheckedChange = null)
+                                    Icon(
+                                        imageVector = if (repeatOne) {
+                                            Icons.Filled.RepeatOne
+                                        } else {
+                                            Icons.Filled.Repeat
+                                        },
+                                        contentDescription = null
+                                    )
                                 },
                                 onClick = {
-                                    onToggleRepeatAll()
+                                    onCycleLoop()
                                     onInteraction()
                                 }
                             )
@@ -3240,11 +3569,19 @@ private fun PlayerControlsBar(
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text(stringResource(Res.string.player_queue)) },
-                                enabled = false,
-                                onClick = {}
+                                text = {
+                                    Text(
+                                        stringResource(Res.string.player_queue) +
+                                            " (${queueItems.size})"
+                                    )
+                                },
+                                enabled = queueItems.isNotEmpty(),
+                                onClick = {
+                                    showMoreMenu = false
+                                    showQueueMenu = true
+                                    onInteraction()
+                                }
                             )
-                            queueMenuItems { showMoreMenu = false }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = { Text(sleepTimerLabel) },
@@ -3433,3 +3770,139 @@ private fun AudioStage(
         }
     }
 }
+
+/**
+ * In-player look picker (2.1.7): theme, icon colour, backing and
+ * custom colour, writing the same preferences as Settings ->
+ * Playback, applied live to this tray. No Settings round trips.
+ */
+@Composable
+private fun PlayerLookPanel(
+    chromeTint: Color,
+    playerTheme: PlayerTheme,
+    playerIconColor: PlayerIconColor,
+    playerBacking: PlayerBackingStrength,
+    customIconArgb: Long?,
+    onPlayerThemeChange: (PlayerTheme) -> Unit,
+    onPlayerIconColorChange: (PlayerIconColor) -> Unit,
+    onPlayerBackingChange: (PlayerBackingStrength) -> Unit,
+    onCustomIconColorChange: (Long?) -> Unit,
+    onClose: () -> Unit
+) {
+    @Composable
+    fun LookRow(label: String, content: @Composable () -> Unit) {
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = chromeTint.copy(alpha = 0.8f),
+                modifier = Modifier.width(64.dp)
+            )
+            content()
+        }
+    }
+    @Composable
+    fun LookChip(label: String, selected: Boolean, onClick: () -> Unit) {
+        val primary = MaterialTheme.colorScheme.primary
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(
+                    if (selected) primary else chromeTint.copy(alpha = 0.16f)
+                )
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    chromeTint
+                }
+            )
+        }
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Player look",
+                style = MaterialTheme.typography.titleSmall,
+                color = chromeTint,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onClose) {
+                Text("Close", color = chromeTint)
+            }
+        }
+        LookRow("Theme") {
+            PlayerTheme.entries.forEach { theme ->
+                LookChip(
+                    label = theme.name.lowercase()
+                        .replaceFirstChar { it.uppercase() },
+                    selected = playerTheme == theme,
+                    onClick = { onPlayerThemeChange(theme) }
+                )
+            }
+        }
+        LookRow("Icons") {
+            LookChip(
+                "Theme",
+                playerIconColor == PlayerIconColor.THEME_DEFAULT &&
+                    customIconArgb == null
+            ) { onPlayerIconColorChange(PlayerIconColor.THEME_DEFAULT) }
+            LookChip(
+                "Black",
+                playerIconColor == PlayerIconColor.BLACK &&
+                    customIconArgb == null
+            ) { onPlayerIconColorChange(PlayerIconColor.BLACK) }
+            LookChip(
+                "White",
+                playerIconColor == PlayerIconColor.WHITE &&
+                    customIconArgb == null
+            ) { onPlayerIconColorChange(PlayerIconColor.WHITE) }
+            PLAYER_LOOK_SWATCHES.forEach { argb ->
+                Box(
+                    modifier = Modifier.size(26.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (customIconArgb == argb) 3.dp else 1.dp,
+                            color = if (customIconArgb == argb) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                chromeTint.copy(alpha = 0.5f)
+                            },
+                            shape = androidx.compose.foundation.shape.CircleShape
+                        )
+                        .clickable { onCustomIconColorChange(argb) }
+                )
+            }
+        }
+        LookRow("Backing") {
+            PlayerBackingStrength.entries.forEach { strength ->
+                LookChip(
+                    label = strength.name.lowercase()
+                        .replaceFirstChar { it.uppercase() },
+                    selected = playerBacking == strength,
+                    onClick = { onPlayerBackingChange(strength) }
+                )
+            }
+        }
+    }
+}
+
+private val PLAYER_LOOK_SWATCHES = listOf(
+    0xFFFFC107L, 0xFFFF5722L, 0xFFE91E63L, 0xFF9C27B0L,
+    0xFF2196F3L, 0xFF00BCD4L, 0xFF4CAF50L, 0xFFFFEB3BL
+)

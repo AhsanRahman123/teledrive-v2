@@ -105,3 +105,61 @@ internal fun shouldSaveResumePosition(
 internal const val RESUME_CONFIRM_WINDOW_MS: Long = 2_500L
 internal const val RESUME_PLAYED_PAST_MS: Long = 15_000L
 internal const val RESUME_RETRY_GRACE_MS: Long = 4_000L
+
+/**
+ * One loop button, three states (2.1.7, Android vc240 parity):
+ * no loop -> loop all -> loop one -> no loop. Two separate buttons
+ * (repeat-one beside repeat-all) were his named defect.
+ */
+internal enum class LoopMode {
+    OFF, ALL, ONE;
+
+    fun next(): LoopMode = when (this) {
+        OFF -> ALL
+        ALL -> ONE
+        ONE -> OFF
+    }
+
+    companion object {
+        fun of(repeatAll: Boolean, repeatOne: Boolean): LoopMode = when {
+            repeatOne -> ONE
+            repeatAll -> ALL
+            else -> OFF
+        }
+    }
+}
+
+/**
+ * Pause-then-won't-resume guard (2.1.7): the user asked for play, the
+ * engine still reports paused well past the command, and nothing is
+ * buffering — re-issue play once instead of leaving a dead transport.
+ * While buffering/starved the engine is already trying; re-issuing
+ * there only churns it.
+ */
+internal fun shouldReissuePlay(
+    intendedPlaying: Boolean?,
+    enginePlaying: Boolean,
+    finished: Boolean,
+    buffering: Boolean,
+    msSinceIntent: Long,
+    alreadyReissued: Boolean
+): Boolean =
+    intendedPlaying == true && !enginePlaying && !finished && !buffering &&
+        msSinceIntent >= 2_000L && !alreadyReissued
+
+
+/**
+ * End-of-stream watchdog decision: the playhead is at (or within
+ * half a second of) the end while the user still intends to play.
+ * The caller additionally requires the position to be frozen, so a
+ * video merely passing its last half second never trips this.
+ */
+internal fun shouldTreatAsFinished(
+    timeMs: Long,
+    durationMs: Long,
+    intendedPlaying: Boolean?,
+    buffering: Boolean,
+    finished: Boolean
+): Boolean =
+    !finished && !buffering && intendedPlaying == true &&
+        durationMs > 0L && timeMs >= durationMs - 500L

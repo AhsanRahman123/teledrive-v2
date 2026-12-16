@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import java.util.concurrent.Executors
 import kotlinx.coroutines.sync.Mutex
 
 /**
@@ -24,6 +25,24 @@ internal class ActiveStream(
 
     val readLock = Mutex()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Bounded demuxer probes (moov/header/tail) waiting for [readLock].
+     * A main-reader chunk read can block for as long as its bytes take
+     * to download; without priority the probe that lets playback start
+     * at all queues behind it chunk after chunk (2.1.7 open-path fix:
+     * the server yields the lock to a waiting probe between slices).
+     */
+    val probeWaiters = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** File size once known; HEAD/probe answers never queue for it again. */
+    @Volatile
+    var cachedSize: Long = -1L
+
+    /** When serving began / first byte reached the player (open timing). */
+    val servedAtMs: Long = System.currentTimeMillis()
+    @Volatile
+    var firstByteAtMs: Long = 0L
 
     /**
      * Main-reader epoch (2.1.6): a seek's new open-ended connection
@@ -53,6 +72,9 @@ internal class ActiveStream(
         private set
 
     fun noteServed(count: Int) {
+        if (firstByteAtMs == 0L && count > 0) {
+            firstByteAtMs = System.currentTimeMillis()
+        }
         bytesServed += count
     }
 
@@ -94,16 +116,30 @@ internal class ActiveStream(
     suspend fun progress(): StreamProgress? =
         if (closed) null else runCatching { source.progress() }.getOrNull()
 
+    private companion object {
+        val CLOSE_EXECUTOR: java.util.concurrent.ExecutorService =
+            Executors.newCachedThreadPool { task ->
+                Thread(task, "stream-close").apply { isDaemon = true }
+            }
+    }
+
     fun shutdown() {
-        val shouldClose = synchronized(lock) {
+        synchronized(lock) {
             if (closed) return
             closed = true
-            inFlightReads == 0 && !sourceClosed
         }
         scope.cancel()
-        // The source closes after the last in-flight read ends,
-        // never under it: closing under a live read let the read
-        // reopen its Telegram download after the viewer had left.
-        if (shouldClose) closeSourceOnce()
+        // Close the source NOW (2.1.7), not after the last read ends:
+        // a starved read can sit in its byte wait (or in a native call
+        // that ignores cancellation) while its Telegram download keeps
+        // pulling against the video that replaced it — the switch
+        // paid for two downloads at once. Closing cancels that
+        // download immediately and every byte source checks its
+        // closed flag before re-requesting, so a late read cannot
+        // reopen it after the viewer left. On a side thread: closing
+        // crosses into TDLib (runBlocking in the byte sources) and
+        // shutdown is called from serve() on the UI thread — the
+        // switch must not wait on it.
+        CLOSE_EXECUTOR.execute { closeSourceOnce() }
     }
 }

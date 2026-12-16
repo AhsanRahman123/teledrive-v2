@@ -12,10 +12,30 @@ import uk.co.caprica.vlcj.factory.discovery.NativeDiscovery
  */
 object VlcPlayback {
 
+    @Volatile
+    private var factoryReady = false
+
     private val cachedFactory: MediaPlayerFactory? by lazy {
         runCatching { createFactory() }
             .onFailure { SafeLog.w(TAG, "Inline playback unavailable: ${it.message}") }
             .getOrNull()
+            .also { factoryReady = true }
+    }
+
+    /** True once the (slow, native) factory creation has finished. */
+    val isFactoryReady: Boolean get() = factoryReady
+
+    /**
+     * Start factory creation on a background thread (2.1.7): first
+     * video open used to create libVLC synchronously inside
+     * composition — a frozen black Preparing screen — instead of in
+     * parallel with the stream resolve/download.
+     */
+    fun prewarm() {
+        if (factoryReady || disabled) return
+        Thread({ runCatching { cachedFactory } }, "vlc-prewarm")
+            .apply { isDaemon = true }
+            .start()
     }
 
     // The kill switch is checked on every access, not only when the
