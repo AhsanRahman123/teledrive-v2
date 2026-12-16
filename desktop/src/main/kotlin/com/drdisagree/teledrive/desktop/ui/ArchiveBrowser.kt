@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,6 +30,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
@@ -38,7 +43,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +61,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import com.drdisagree.teledrive.presentation.components.CompactMenuItem
 import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import androidx.compose.foundation.focusable
@@ -323,7 +328,11 @@ internal fun ArchiveBrowserPane(
                             text = stringResource(
                                 DesktopRes.string.archive_extracting_entry,
                                 entryPath.substringAfterLast('/')
-                            ),
+                            ) + (state.openedSiblings
+                                .firstOrNull { it.path == entryPath }
+                                ?.let {
+                                    " (" + Formatters.bytes(it.sizeBytes) + ")"
+                                } ?: ""),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -347,7 +356,8 @@ internal fun ArchiveBrowserPane(
                 // must be discoverable before anything is selected
                 // (two-way doors), without eating reading space.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -412,37 +422,12 @@ private fun ArchiveHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Visible back/escape: one level at a time — search,
-            // then folder, then out of the archive (same as Esc).
-            TooltipIconButton(
-                tooltip = stringResource(DesktopRes.string.archive_back_one_level),
-                onClick = {
-                    when (archiveEscapeAction(
-                        entryOpen = false,
-                        query = state.query,
-                        currentFolder = state.currentFolder
-                    )) {
-                        ArchiveEscapeAction.CLEAR_SEARCH -> state.updateQuery("")
-                        ArchiveEscapeAction.UP_FOLDER -> state.goUpFolder()
-                        else -> onExitArchive()
-                    }
-                }
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(
-                        DesktopRes.string.archive_back_one_level
-                    )
-                )
-            }
-            Text(
-                text = archiveName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            // No title/back here: the preview top bar already
+            // carries the archive name and the back arrow —
+            // repeating both was the duplicated header (2.1.7).
+            // Folder-up is the breadcrumb below; Esc still steps
+            // search -> folder -> out.
+            Spacer(Modifier.weight(1f))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = stringResource(DesktopRes.string.archive_entries_count, entryCount),
@@ -560,9 +545,14 @@ private fun ArchiveSortMenu(state: ArchiveBrowserState) {
                 contentDescription = stringResource(DesktopRes.string.archive_sort)
             )
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 220.dp, max = 320.dp)
+                .heightIn(max = 480.dp)
+        ) {
             ArchiveSort.entries.forEach { sort ->
-                DropdownMenuItem(
+                CompactMenuItem(
                     text = {
                         Text(
                             stringResource(
@@ -575,36 +565,24 @@ private fun ArchiveSortMenu(state: ArchiveBrowserState) {
                             )
                         )
                     },
-                    leadingIcon = if (state.sort == sort) {
-                        { Text("✓") }
-                    } else {
-                        null
-                    },
+                    icon = if (state.sort == sort) Icons.Filled.Check else null,
                     onClick = {
                         state.setSort(sort, state.sortAscending)
                         expanded = false
                     }
                 )
             }
-            DropdownMenuItem(
+            CompactMenuItem(
                 text = { Text(stringResource(DesktopRes.string.archive_sort_ascending)) },
-                leadingIcon = if (state.sortAscending) {
-                    { Text("✓") }
-                } else {
-                    null
-                },
+                icon = if (state.sortAscending) Icons.Filled.Check else null,
                 onClick = {
                     state.setSort(state.sort, true)
                     expanded = false
                 }
             )
-            DropdownMenuItem(
+            CompactMenuItem(
                 text = { Text(stringResource(DesktopRes.string.archive_sort_descending)) },
-                leadingIcon = if (!state.sortAscending) {
-                    { Text("✓") }
-                } else {
-                    null
-                },
+                icon = if (!state.sortAscending) Icons.Filled.Check else null,
                 onClick = {
                     state.setSort(state.sort, false)
                     expanded = false
@@ -926,12 +904,50 @@ private fun ArchiveRowsBody(
     // Ctrl+scroll layout zoom, like Gallery/Files: the whole
     // listing scales (grid tiles, list rows, details columns).
     val baseDensity = LocalDensity.current
-    Box(
+    Column(
         modifier = modifier.pinchZoom(
             onZoomIn = { state.zoomLayout(1.15f) },
             onZoomOut = { state.zoomLayout(1f / 1.15f) }
         )
     ) {
+    // Top/Bottom in their own slim row above the listing: the
+    // floating pill covered row size/download controls (2.1.7).
+    // totalItemsCount covers the DETAILS header row, so Bottom
+    // lands on the last row there too.
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
+        horizontalArrangement = Arrangement.End
+    ) {
+        TextButton(onClick = {
+            archiveScope.launch {
+                when (state.layout) {
+                    ViewMode.GRID ->
+                        if (gridState.layoutInfo.totalItemsCount > 0) {
+                            gridState.animateScrollToItem(0)
+                        }
+                    ViewMode.LIST, ViewMode.DETAILS ->
+                        if (listState.layoutInfo.totalItemsCount > 0) {
+                            listState.animateScrollToItem(0)
+                        }
+                }
+            }
+        }) { Text("Top") }
+        TextButton(onClick = {
+            archiveScope.launch {
+                when (state.layout) {
+                    ViewMode.GRID -> {
+                        val last = gridState.layoutInfo.totalItemsCount - 1
+                        if (last >= 0) gridState.animateScrollToItem(last)
+                    }
+                    ViewMode.LIST, ViewMode.DETAILS -> {
+                        val last = listState.layoutInfo.totalItemsCount - 1
+                        if (last >= 0) listState.animateScrollToItem(last)
+                    }
+                }
+            }
+        }) { Text("Bottom") }
+    }
+    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
     CompositionLocalProvider(
         LocalDensity provides Density(
             density = baseDensity.density * state.layoutZoom,
@@ -941,7 +957,7 @@ private fun ArchiveRowsBody(
     when (state.layout) {
         ViewMode.GRID -> {
             DesktopVerticalScrollContainer(
-                state = gridState, modifier = Modifier.fillMaxSize()
+                state = gridState, modifier = Modifier.fillMaxSize(), showEdgeControls = false
             ) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     // GridCells.Adaptive(150.dp) with 16.dp content
@@ -971,7 +987,12 @@ private fun ArchiveRowsBody(
                             .middleMouseAutoscroll(gridState)
                             .keyboardCollection(keyboard, rows.size, shortcuts(0))
                             .then(dragSelect),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                        // Bottom reserve clears the toast, so the
+                        // last row is never cut at any zoom.
+                        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp,
+                            top = 8.dp, bottom = 24.dp
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -1020,8 +1041,14 @@ private fun ArchiveRowsBody(
                 onEmptyClick = state::clearSelection
             )
             DesktopVerticalScrollContainer(
-                state = listState, modifier = Modifier.fillMaxSize()
+                state = listState, modifier = Modifier.fillMaxSize(), showEdgeControls = false
             ) {
+              BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                // At zoom the effective dp width shrinks; drop the
+                // widest optional columns instead of clipping
+                // Modified off-screen (2.1.7 details zoom).
+                val showPacked = maxWidth >= 760.dp
+                val showModified = maxWidth >= 620.dp
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
@@ -1030,10 +1057,15 @@ private fun ArchiveRowsBody(
                             keyboard, rows.size + headerOffset, shortcuts(headerOffset)
                         )
                         .then(dragSelect),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)
+                    // Bottom reserve clears the toast, so the
+                        // last row is never cut at any zoom.
+                        contentPadding = PaddingValues(
+                            start = 16.dp, end = 16.dp,
+                            top = 8.dp, bottom = 24.dp
+                        )
                 ) {
                     if (state.layout == ViewMode.DETAILS) {
-                        item(key = "details-header") { ArchiveDetailsHeader() }
+                        item(key = "details-header") { ArchiveDetailsHeader(showPacked, showModified) }
                     }
                     itemsIndexed(rows, key = { _, row ->
                         when (row) {
@@ -1066,7 +1098,9 @@ private fun ArchiveRowsBody(
                                         state.toggleSelection(row.info.path)
                                     },
                                     onOpen = { openRow(row) },
-                                    modifier = rowMod
+                                    modifier = rowMod,
+                                    showPacked = showPacked,
+                                    showModified = showModified
                                 )
                             } else {
                                 ArchiveEntryRow(
@@ -1086,52 +1120,11 @@ private fun ArchiveRowsBody(
                         }
                     }
                 }
+              }
             }
         }
     }
     }
-    // Top/Bottom (viewers slice), composed over every layout beside
-    // the scroll container's own go-to-first/last edge controls.
-    // totalItemsCount covers the DETAILS header row, so Bottom lands
-    // on the last row there too. End padding clears the scrollbar.
-    Row(
-        modifier = Modifier.align(Alignment.BottomEnd)
-            .padding(end = 20.dp, bottom = 12.dp)
-            .background(
-                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f),
-                shape = MaterialTheme.shapes.medium
-            )
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        TextButton(onClick = {
-            archiveScope.launch {
-                when (state.layout) {
-                    ViewMode.GRID ->
-                        if (gridState.layoutInfo.totalItemsCount > 0) {
-                            gridState.animateScrollToItem(0)
-                        }
-                    ViewMode.LIST, ViewMode.DETAILS ->
-                        if (listState.layoutInfo.totalItemsCount > 0) {
-                            listState.animateScrollToItem(0)
-                        }
-                }
-            }
-        }) { Text("Top") }
-        TextButton(onClick = {
-            archiveScope.launch {
-                when (state.layout) {
-                    ViewMode.GRID -> {
-                        val last = gridState.layoutInfo.totalItemsCount - 1
-                        if (last >= 0) gridState.animateScrollToItem(last)
-                    }
-                    ViewMode.LIST, ViewMode.DETAILS -> {
-                        val last = listState.layoutInfo.totalItemsCount - 1
-                        if (last >= 0) listState.animateScrollToItem(last)
-                    }
-                }
-            }
-        }) { Text("Bottom") }
     }
     }
 }
@@ -1218,33 +1211,35 @@ private fun ArchiveGridCell(
 }
 
 @Composable
-private fun ArchiveDetailsHeader() {
+private fun ArchiveDetailsHeader(showPacked: Boolean = true, showModified: Boolean = true) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Spacer(Modifier.size(84.dp))
+        // Same fixed slots as ArchiveDetailsRow, so every column
+        // head sits exactly over its column at any zoom.
+        Spacer(Modifier.width(188.dp))
         Text(
             text = stringResource(DesktopRes.string.archive_details_name),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
         )
         Text(
             text = stringResource(DesktopRes.string.archive_details_type),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 70.dp, height = 20.dp)
+            modifier = Modifier.width(70.dp)
         )
         Text(
             text = stringResource(DesktopRes.string.archive_details_size),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.width(90.dp)
         )
-        Text(
+        if (showPacked) Text(
             text = stringResource(DesktopRes.string.archive_details_packed),
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.width(90.dp)
         )
-        Text(
+        if (showModified) Text(
             text = stringResource(DesktopRes.string.archive_details_modified),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.weight(0.8f)
@@ -1260,7 +1255,9 @@ private fun ArchiveDetailsRow(
     selected: Boolean,
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showPacked: Boolean = true,
+    showModified: Boolean = true
 ) {
     Row(
         modifier = modifier.fillMaxWidth()
@@ -1275,27 +1272,37 @@ private fun ArchiveDetailsRow(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Checkbox(checked = selected, onCheckedChange = { onToggleSelection() })
-        if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(36.dp)
-            )
-        } else {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+        Checkbox(
+            checked = selected,
+            onCheckedChange = { onToggleSelection() },
+            modifier = Modifier.size(40.dp)
+        )
+        Box(
+            modifier = Modifier.size(36.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(36.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Box(modifier = Modifier.width(112.dp).padding(start = 8.dp)) {
+            ArchivePills(
+                number = number,
+                kind = archiveKindWord(entry.path)
             )
         }
-        ArchivePills(
-            number = number,
-            kind = archiveKindWord(entry.path),
-            modifier = Modifier.padding(start = 8.dp)
-        )
         Text(
             text = entry.path.substringAfterLast('/'),
             style = MaterialTheme.typography.bodyMedium,
@@ -1307,15 +1314,15 @@ private fun ArchiveDetailsRow(
             text = entry.path.substringAfterLast('.', "").uppercase(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 70.dp, height = 20.dp)
+            modifier = Modifier.width(70.dp)
         )
         Text(
             text = Formatters.bytes(entry.sizeBytes),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.width(90.dp)
         )
-        Text(
+        if (showPacked) Text(
             text = if (entry.compressedBytes > 0) {
                 Formatters.bytes(entry.compressedBytes)
             } else {
@@ -1323,9 +1330,9 @@ private fun ArchiveDetailsRow(
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(width = 90.dp, height = 20.dp)
+            modifier = Modifier.width(90.dp)
         )
-        Text(
+        if (showModified) Text(
             text = entry.modifiedAtMillis?.let {
                 DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it))
             } ?: "—",

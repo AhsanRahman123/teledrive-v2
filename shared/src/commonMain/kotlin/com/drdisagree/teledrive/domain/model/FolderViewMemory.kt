@@ -21,8 +21,56 @@ data class FolderViewState(
     /** Item 17: Files kind-chip filter for this place (FileKind name; "" = All). */
     val kindFilter: String = "",
     /** Item 17: kind chips gather the whole subtree (default) or this folder only. */
-    val kindIncludeSubfolders: Boolean = true
-)
+    val kindIncludeSubfolders: Boolean = true,
+    /**
+     * Per-layout zoom isolation (his explicit spec, 2.1.6 verdict):
+     * Details, List and Grid each keep their own zoom, persisted
+     * with the folder view; zooming one never changes another, and
+     * zoom never switches the layout itself. Grid zoom is its
+     * column count ([gridSize]); List/Details zoom scales rows.
+     */
+    val listZoom: Float = 1f,
+    val detailsZoom: Float = 1f
+) {
+    /** Row scale for the current layout (Grid zooms by columns). */
+    val layoutZoom: Float
+        get() = when (viewMode) {
+            ViewMode.GRID -> 1f
+            ViewMode.LIST -> listZoom
+            ViewMode.DETAILS -> detailsZoom
+        }
+
+    /** One zoom step inside the current layout only. */
+    fun withLayoutZoom(zoomIn: Boolean): FolderViewState {
+        val step = if (zoomIn) LAYOUT_ZOOM_STEP else 1f / LAYOUT_ZOOM_STEP
+        return when (viewMode) {
+            ViewMode.GRID -> copy(
+                gridSize = (gridSize + if (zoomIn) -1 else 1)
+                    .coerceIn(MIN_LAYOUT_GRID_COLUMNS, MAX_LAYOUT_GRID_COLUMNS)
+            )
+            ViewMode.LIST -> copy(
+                listZoom = (listZoom * step)
+                    .coerceIn(MIN_LAYOUT_ZOOM, MAX_LIST_ZOOM)
+            )
+            // Details carries fixed columns: past 1.6x they push
+            // Modified off-screen and one row fills the screen.
+            ViewMode.DETAILS -> copy(
+                detailsZoom = (detailsZoom * step)
+                    .coerceIn(MIN_LAYOUT_ZOOM, MAX_DETAILS_ZOOM)
+            )
+        }
+    }
+
+    companion object {
+        const val MIN_LAYOUT_ZOOM = 0.6f
+        const val MAX_LAYOUT_ZOOM = 2.5f
+        const val MAX_LIST_ZOOM = 2f
+        const val MAX_DETAILS_ZOOM = 1.6f
+        const val LAYOUT_ZOOM_STEP = 1.15f
+        const val MIN_LAYOUT_GRID_COLUMNS = 2
+        const val MAX_LAYOUT_GRID_COLUMNS = 12
+    }
+}
 
 object FolderViewMemory {
 
@@ -102,7 +150,7 @@ object FolderViewMemory {
         val result = LinkedHashMap<String, FolderViewState>()
         for (line in encoded.split('\n')) {
             val parts = line.split('\t')
-            if (parts.size != 7 && parts.size != 9) continue
+            if (parts.size != 7 && parts.size != 9 && parts.size != 11) continue
             val viewMode = runCatching { ViewMode.valueOf(parts[1]) }.getOrNull() ?: continue
             val gridSize = parts[2].toIntOrNull() ?: continue
             val sortField = runCatching { FileSortField.valueOf(parts[3]) }.getOrNull() ?: continue
@@ -117,7 +165,17 @@ object FolderViewMemory {
                 scrollIndex = index,
                 scrollOffset = offset,
                 kindFilter = parts.getOrNull(7).orEmpty(),
-                kindIncludeSubfolders = parts.getOrNull(8)?.toBooleanStrictOrNull() ?: true
+                kindIncludeSubfolders = parts.getOrNull(8)?.toBooleanStrictOrNull() ?: true,
+                listZoom = parts.getOrNull(9)?.toFloatOrNull()
+                    ?.coerceIn(
+                        FolderViewState.MIN_LAYOUT_ZOOM,
+                        FolderViewState.MAX_LIST_ZOOM
+                    ) ?: 1f,
+                detailsZoom = parts.getOrNull(10)?.toFloatOrNull()
+                    ?.coerceIn(
+                        FolderViewState.MIN_LAYOUT_ZOOM,
+                        FolderViewState.MAX_DETAILS_ZOOM
+                    ) ?: 1f
             )
         }
         return result
@@ -138,7 +196,9 @@ object FolderViewMemory {
                     state.scrollIndex.toString(),
                     state.scrollOffset.toString(),
                     state.kindFilter,
-                    state.kindIncludeSubfolders.toString()
+                    state.kindIncludeSubfolders.toString(),
+                    state.listZoom.toString(),
+                    state.detailsZoom.toString()
                 ).joinToString("\t")
             }
 }

@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 
 /**
  * Adds a plain tooltip to an existing icon-only action without changing its click target,
- * enabled state, keyboard behavior, or semantics.
+ * enabled state, keyboard behavior, or semantics. Opens Below: most
+ * toolbars sit at the window top, where an Above tooltip clipped
+ * off-screen and ~11 icons read as unlabelled (2.1.7).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -29,7 +31,7 @@ fun TooltipAnchor(
     } else {
         TooltipBox(
             positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
-                positioning = TooltipAnchorPosition.Above
+                positioning = TooltipAnchorPosition.Below
             ),
             tooltip = { PlainTooltip { Text(label) } },
             state = rememberTooltipState(),

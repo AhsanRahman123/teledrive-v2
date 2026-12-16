@@ -50,10 +50,14 @@ fun BackupStateBadge(file: DriveFile, modifier: Modifier = Modifier) {
             stringResource(Res.string.common_backup_not_backed_up)
         )
     }
-    Icon(
-        imageVector = icon,
-        contentDescription = label,
-        modifier = modifier.size(18.dp),
-        tint = tint
-    )
+    // Hover explains the state in words: the cloud glyphs alone
+    // were unexplained (2.1.7). Backed-up files draw nothing.
+    TooltipAnchor(tooltip = label, modifier = modifier) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            modifier = Modifier.size(18.dp),
+            tint = tint
+        )
+    }
 }

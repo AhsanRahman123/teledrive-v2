@@ -16,9 +16,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.window.Dialog
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -75,7 +82,7 @@ fun FileInfoSheet(
 ) {
     if (LocalAndroidLayout.current) {
         ModalBottomSheet(onDismissRequest = onDismiss) {
-            FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash)
+            FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash, onDismiss)
         }
     } else {
         Dialog(onDismissRequest = onDismiss) {
@@ -83,7 +90,7 @@ fun FileInfoSheet(
                 shape = MaterialTheme.shapes.large,
                 tonalElevation = 6.dp
             ) {
-                FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash)
+                FileInfoContent(file, folderPath, hashInfo, computedHash, onComputeHash, onDismiss)
             }
         }
     }
@@ -95,7 +102,8 @@ private fun FileInfoContent(
     folderPath: String?,
     hashInfo: FileHashInfo?,
     computedHash: String?,
-    onComputeHash: () -> Unit
+    onComputeHash: () -> Unit,
+    onDismiss: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -231,16 +239,24 @@ private fun FileInfoContent(
             }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
     }
 }
 
 @Composable
 private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
+    // IDs/hashes/paths carry a copy button instead of a raw dump
+    // he has to select by hand (2.1.6 verdict).
+    val clipboard = LocalClipboardManager.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
@@ -259,5 +275,15 @@ private fun InfoRow(label: String, value: String, monospace: Boolean = false) {
             },
             modifier = Modifier.weight(0.65f)
         )
+        if (monospace) {
+            IconButton(
+                onClick = { clipboard.setText(AnnotatedString(value)) }
+            ) {
+                Icon(
+                    Icons.Filled.ContentCopy,
+                    contentDescription = "Copy $label"
+                )
+            }
+        }
     }
 }

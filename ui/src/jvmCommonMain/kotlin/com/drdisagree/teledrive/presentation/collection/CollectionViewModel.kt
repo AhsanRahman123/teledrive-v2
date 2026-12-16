@@ -303,6 +303,18 @@ class CollectionViewModel(
         }
         .cachedIn(viewModelScope)
 
+    /**
+     * True total in this collection (same scope as [files]), for the
+     * status footer. The loaded paging count is not a total: Home
+     * said 483 videos while this screen said 180 loaded (2.1.7).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val totalCount: StateFlow<Int> = combine(_sort, _subtype) { sort, subtype ->
+        sort to subtype
+    }.flatMapLatest { (sort, subtype) ->
+        fileRepository.observeCount(specFor(sort, subtype))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     /** Files on their way down, keyed by id; a null progress means not started yet. */
     val downloads: StateFlow<Map<String, Float?>> =
         if (type == CollectionType.AVAILABLE_OFFLINE) {

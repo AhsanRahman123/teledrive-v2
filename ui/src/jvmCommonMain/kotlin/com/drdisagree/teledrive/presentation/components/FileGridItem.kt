@@ -113,7 +113,7 @@ fun FileGridItem(
             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = file.name,
+                        text = gridDisplayName(file.name),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -166,3 +166,16 @@ fun FileGridItem(
 }
 
 private const val BADGE_ALPHA = 0.6f
+
+
+/**
+ * Middle-truncated tile name: long episode/file names share a long
+ * prefix, so end-ellipsis made tiles indistinguishable. Keep the
+ * head and the distinguishing tail (numbers + extension).
+ */
+internal fun gridDisplayName(name: String, maxChars: Int = 34): String {
+    if (name.length <= maxChars) return name
+    val tail = 14
+    val head = maxChars - tail - 1
+    return name.take(head) + "…" + name.takeLast(tail)
+}

@@ -40,10 +40,22 @@ object VideoFrameThumbnailer {
     private fun grab(lib: LibMpv, video: File): BufferedImage? {
         val outDir = Files.createTempDirectory("teledrive-frame").toFile()
         try {
-            // First try a second in (the opening frame is often black);
-            // if that yields nothing, the very first frame.
-            return grabAt(lib, video, outDir, startSeconds = 1)
-                ?: grabAt(lib, video, outDir, startSeconds = 0)
+            // Opening frames are often black/fade-in: try deeper
+            // offsets and reject near-black frames, keeping the
+            // brightest seen (Recent thumbnails near-black, 2.1.7).
+            var brightest: BufferedImage? = null
+            var brightestLuma = -1.0
+            for (offset in intArrayOf(5, 2, 1, 0)) {
+                val frame = grabAt(lib, video, outDir, startSeconds = offset)
+                    ?: continue
+                val luma = meanLuminance(frame)
+                if (luma > brightestLuma) {
+                    brightest = frame
+                    brightestLuma = luma
+                }
+                if (luma >= NEAR_BLACK_LUMA) return frame
+            }
+            return brightest
         } finally {
             outDir.deleteRecursively()
         }
@@ -105,3 +117,29 @@ object VideoFrameThumbnailer {
     private const val STABLE_MS = 150L
     private const val DEADLINE_NANOS = 6_000_000_000L
 }
+
+
+/** Mean luminance 0..255, sampled on a coarse grid. */
+internal fun meanLuminance(image: BufferedImage): Double {
+    val stepX = maxOf(1, image.width / 32)
+    val stepY = maxOf(1, image.height / 32)
+    var sum = 0.0
+    var count = 0
+    var y = 0
+    while (y < image.height) {
+        var x = 0
+        while (x < image.width) {
+            val rgb = image.getRGB(x, y)
+            sum += 0.2126 * (rgb shr 16 and 0xFF) +
+                0.7152 * (rgb shr 8 and 0xFF) +
+                0.0722 * (rgb and 0xFF)
+            count++
+            x += stepX
+        }
+        y += stepY
+    }
+    return if (count == 0) 0.0 else sum / count
+}
+
+/** Below this a frame reads as a black tile, not a thumbnail. */
+internal const val NEAR_BLACK_LUMA = 18.0

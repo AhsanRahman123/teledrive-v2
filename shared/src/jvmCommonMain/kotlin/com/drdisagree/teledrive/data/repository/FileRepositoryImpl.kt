@@ -119,6 +119,11 @@ class FileRepositoryImpl(
                 .map { list -> list.map { it.toDomain() } }
         }
 
+    override fun observeCount(spec: FileQuerySpec): Flow<Int> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            fileDao.observeCount(FileQueryBuilder.buildCount(spec.copy(chatId = chatId)))
+        }
+
     override suspend fun fileIdsInTree(folderId: String): List<String> {
         val ids = mutableListOf<String>()
         var frontier = listOf(folderId)

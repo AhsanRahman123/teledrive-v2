@@ -88,6 +88,29 @@ class ImageTransformState {
         flippedVertically = false
     }
 
+    /**
+     * The one initial framing everywhere (2.1.6 verdict): whole
+     * image visible and centred in the safe area — FIT, not AUTO's
+     * no-upscale rule that left small pictures tiny in a sea of
+     * empty space. Zoom/pan/rotate all start from this base, and
+     * every reset door returns to it.
+     */
+    fun resetToFit() {
+        mode = ImageFitMode.FIT
+        zoom = 1f
+        offsetX = 0f
+        offsetY = 0f
+        rotationQuarter = 0
+        flippedHorizontally = false
+        flippedVertically = false
+    }
+
+    /** True at the fit base: FIT mode, no user zoom, centred, unrotated. */
+    val isFitBase: Boolean
+        get() = mode == ImageFitMode.FIT && zoom == 1f &&
+            offsetX == 0f && offsetY == 0f && rotationQuarter == 0 &&
+            !flippedHorizontally && !flippedVertically
+
     /** Natural size after the quarter turns: odd turns swap width and height. */
     fun rotatedDims(imageWidth: Int, imageHeight: Int): Pair<Float, Float> =
         if (rotationQuarter % 2 == 1) {

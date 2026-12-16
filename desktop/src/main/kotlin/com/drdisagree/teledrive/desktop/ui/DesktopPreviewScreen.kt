@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +36,17 @@ import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -50,7 +62,6 @@ import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -152,6 +163,7 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
+import com.drdisagree.teledrive.presentation.components.CompactMenuItem
 import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import com.drdisagree.teledrive.presentation.components.EmptyState
@@ -441,7 +453,19 @@ fun DesktopPreviewScreen(
             // Small wrap pill, never the full-width black bar.
             com.drdisagree.teledrive.presentation.components
                 .BottomBarSnackbarHost(
-                    snackbarHostState, applyInset = false
+                    snackbarHostState, applyInset = false,
+                    // Toast never covers thumbnails/controls: on an
+                    // image page it rides above toolbar + filmstrip.
+                    modifier = Modifier.padding(
+                        bottom = if (file != null &&
+                            MimeTypes.isImage(file.mimeType) ||
+                            entryNavigation?.entryIsImage == true
+                        ) {
+                            176.dp
+                        } else {
+                            0.dp
+                        }
+                    )
                 )
         },
         containerColor = if (blackPreview) {
@@ -692,12 +716,76 @@ fun DesktopPreviewScreen(
                                 )
                             }
                         }
+                        val entryNavForButtons = entryNavigation
+                        if (entryNavForButtons?.entryIsImage == true) {
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    Res.string.common_download
+                                ),
+                                onClick = {
+                                    entryNavForButtons.onDownloadEntry
+                                        ?.invoke()
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Download,
+                                    contentDescription = stringResource(
+                                        Res.string.common_download
+                                    )
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = if (
+                                    entryNavForButtons.archiveIsFavourite
+                                ) {
+                                    "Remove archive from favourites"
+                                } else {
+                                    "Add archive to favourites"
+                                },
+                                onClick = {
+                                    entryNavForButtons
+                                        .onToggleArchiveFavourite?.invoke()
+                                }
+                            ) {
+                                Icon(
+                                    if (entryNavForButtons.archiveIsFavourite) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Filled.FavoriteBorder
+                                    },
+                                    contentDescription = "Favourite archive"
+                                )
+                            }
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    Res.string.files_copy_link
+                                ) + " (archive)",
+                                onClick = {
+                                    entryNavForButtons.onCopyArchiveLink
+                                        ?.invoke()
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Link,
+                                    contentDescription = stringResource(
+                                        Res.string.files_copy_link
+                                    )
+                                )
+                            }
+                        }
                         val topSharer = LocalFileSharer.current
                         val topClipboard = LocalClipboardManager.current
                         val topScope = rememberCoroutineScope()
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_share),
                             onClick = {
+                                val entryShare = entryNavigation
+                                    ?.takeIf { it.entryIsImage }
+                                    ?.onShareEntry
+                                if (entryShare != null) {
+                                    entryShare()
+                                    return@TooltipIconButton
+                                }
                                 val local = currentFile.localPath
                                     ?.takeIf { File(it).exists() }
                                 if (local != null) {
@@ -1062,6 +1150,7 @@ fun DesktopPreviewScreen(
                 onDismissRequest = { showEntryInfo = false },
                 title = { Text(nav.entryName) },
                 text = {
+                    val infoClipboard = LocalClipboardManager.current
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Type: ${nav.entryTypeLabel}")
                         Text(
@@ -1070,6 +1159,31 @@ fun DesktopPreviewScreen(
                                     .Formatters.bytes(nav.entrySizeBytes)
                         )
                         Text("Inside archive: ${nav.archiveName}")
+                        if (nav.entryPath.isNotBlank()) {
+                            Row(
+                                verticalAlignment =
+                                    Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Path in archive: ${nav.entryPath}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TooltipIconButton(
+                                    tooltip = "Copy path",
+                                    onClick = {
+                                        infoClipboard.setText(
+                                            AnnotatedString(nav.entryPath)
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy path",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 },
                 confirmButton = {
@@ -1162,9 +1276,11 @@ private fun PreviewOverflowMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        modifier = Modifier.widthIn(max = 320.dp)
+        modifier = Modifier.widthIn(min = 240.dp, max = 340.dp)
+            .heightIn(max = 560.dp)
     ) {
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = if (file.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             text = {
                 Text(
                     if (file.isFavorite) stringResource(Res.string.preview_remove_favorites)
@@ -1179,7 +1295,8 @@ private fun PreviewOverflowMenu(
         val localPath = file.localPath
         // Share copies the local file to the clipboard as a file list,
         // ready to paste into Explorer or another app.
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.Share,
             text = { Text(stringResource(Res.string.common_share)) },
             onClick = {
                 onDismiss()
@@ -1200,7 +1317,8 @@ private fun PreviewOverflowMenu(
             }
         )
         if (fileRevealer != null && localPath != null) {
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.FolderOpen,
                 text = { Text(stringResource(Res.string.files_show_in_file_manager)) },
                 enabled = remember(localPath) { File(localPath).exists() },
                 onClick = {
@@ -1212,7 +1330,8 @@ private fun PreviewOverflowMenu(
         if (localPath != null) {
             // Open with: hand the local copy to the system default app
             // for its type (the old app's preview overflow entry).
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.OpenInNew,
                 text = { Text(stringResource(DesktopRes.string.preview_open_with)) },
                 enabled = remember(localPath) { File(localPath).exists() },
                 onClick = {
@@ -1231,7 +1350,8 @@ private fun PreviewOverflowMenu(
             // Always offered, local copy or not: re-downloading a
             // file you already have is allowed (duplicate copies
             // land beside the first, never over it).
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.Download,
                 text = {
                     Text(
                         stringResource(
@@ -1249,7 +1369,8 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.Link,
             text = { Text(stringResource(Res.string.files_copy_link)) },
             onClick = {
                 onDismiss()
@@ -1267,14 +1388,16 @@ private fun PreviewOverflowMenu(
                 }
             }
         )
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.ContentCopy,
             text = { Text(stringResource(Res.string.files_copy_to)) },
             onClick = {
                 onDismiss()
                 onCopy(file)
             }
         )
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.DriveFileMove,
             text = { Text(stringResource(Res.string.files_move_to)) },
             onClick = {
                 onDismiss()
@@ -1282,7 +1405,8 @@ private fun PreviewOverflowMenu(
             }
         )
         if (MimeTypes.isText(file.mimeType)) {
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.EditNote,
                 text = { Text(stringResource(Res.string.note_edit_action)) },
                 onClick = {
                     onDismiss()
@@ -1291,7 +1415,8 @@ private fun PreviewOverflowMenu(
             )
         }
         if (!file.hasRemoteCopy) {
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.FileUpload,
                 text = { Text(stringResource(Res.string.common_upload)) },
                 onClick = {
                     onDismiss()
@@ -1300,7 +1425,8 @@ private fun PreviewOverflowMenu(
             )
         }
         if (file.hasRemoteCopy && file.hasLocalCopy) {
-            DropdownMenuItem(
+            CompactMenuItem(
+            icon = Icons.Filled.CleaningServices,
                 text = { Text(stringResource(Res.string.common_free_space)) },
                 onClick = {
                     onDismiss()
@@ -1308,7 +1434,8 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = if (file.isHidden) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
             text = {
                 Text(
                     if (file.isHidden) stringResource(Res.string.files_unhide)
@@ -1320,7 +1447,8 @@ private fun PreviewOverflowMenu(
                 viewModel.setHidden(file, !file.isHidden)
             }
         )
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.Archive,
             text = {
                 Text(
                     if (file.isArchived) stringResource(Res.string.preview_unarchive)
@@ -1332,14 +1460,16 @@ private fun PreviewOverflowMenu(
                 viewModel.setArchived(file, !file.isArchived)
             }
         )
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.DriveFileRenameOutline,
             text = { Text(stringResource(Res.string.common_rename)) },
             onClick = {
                 onDismiss()
                 onRename(file)
             }
         )
-        DropdownMenuItem(
+        CompactMenuItem(
+            icon = Icons.Filled.Delete,
             text = { Text(stringResource(Res.string.common_move_trash)) },
             onClick = {
                 onDismiss()
@@ -1406,7 +1536,17 @@ internal data class EntryNavigation(
     val entryName: String = "",
     val entryTypeLabel: String = "",
     val entrySizeBytes: Long = 0L,
-    val archiveName: String = ""
+    val archiveName: String = "",
+    val entryPath: String = "",
+    val entryIsImage: Boolean = false,
+    /** Header buttons like everywhere (his repeated ask): the entry
+     *  downloads/shares as itself; favourite and copy-link act on
+     *  the archive that holds it, and say so in their tooltips. */
+    val archiveIsFavourite: Boolean = false,
+    val onDownloadEntry: (() -> Unit)? = null,
+    val onShareEntry: (() -> Unit)? = null,
+    val onCopyArchiveLink: (() -> Unit)? = null,
+    val onToggleArchiveFavourite: (() -> Unit)? = null
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -1834,6 +1974,8 @@ private fun PreviewPane(
     }
     val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
+    val entryClipboard = LocalClipboardManager.current
+    val entrySharer = LocalFileSharer.current
     androidx.compose.runtime.SideEffect {
         // Only the current pane publishes entry navigation. The
         // outgoing pane stays composed during the switch
@@ -1855,7 +1997,64 @@ private fun PreviewPane(
                         .uppercase()
                         .ifEmpty { entryFile.mimeType },
                     entrySizeBytes = entryFile.sizeBytes,
-                    archiveName = file.name
+                    archiveName = file.name,
+                    entryPath = ownerState.openedEntryPath.orEmpty(),
+                    entryIsImage = MimeTypes.isImage(entryFile.mimeType),
+                    archiveIsFavourite = file.isFavorite,
+                    onDownloadEntry = {
+                        val path = ownerState.openedEntryPath
+                        if (path != null) {
+                            ownerState.extract(
+                                listOf(path),
+                                File(
+                                    System.getProperty("user.home"),
+                                    "Downloads"
+                                ),
+                                file.name
+                            )
+                            paneScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    "Downloading " + entryFile.name +
+                                        " to Downloads"
+                                )
+                            }
+                        }
+                    },
+                    onShareEntry = {
+                        val local = entryFile.localPath
+                            ?.takeIf { File(it).exists() }
+                        if (local != null) {
+                            entrySharer.share(
+                                listOf(local), entryFile.mimeType,
+                                entryFile.name
+                            )
+                            paneScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    getString(Res.string.files_share_copied)
+                                )
+                            }
+                        }
+                    },
+                    onCopyArchiveLink = {
+                        val link = TelegramMessageLink.of(file)
+                        if (link != null) {
+                            entryClipboard.setText(AnnotatedString(link))
+                        }
+                        paneScope.launch {
+                            snackbarHostState.showSnackbar(
+                                getString(
+                                    if (link != null) {
+                                        Res.string.files_link_copied
+                                    } else {
+                                        Res.string.files_link_unavailable
+                                    }
+                                )
+                            )
+                        }
+                    },
+                    onToggleArchiveFavourite = {
+                        viewModel.setFavorite(file, !file.isFavorite)
+                    }
                 )
             } else {
                 null
@@ -1926,6 +2125,49 @@ private fun PreviewPane(
                     archiveName = file.name,
                     onBack = { entryStack = entryStack.dropLast(1) }
                 )
+                // Honest entry-open state in the nav row itself: the
+                // picture being fetched is named with its true size,
+                // and a failed open offers retry here — never a
+                // silent stuck "Loading picture…" over the old image.
+                ownerState?.openingEntry?.let { openingPath ->
+                    val opening = ownerState.openedSiblings
+                        .firstOrNull { it.path == openingPath }
+                    Text(
+                        text = "Opening " +
+                            openingPath.substringAfterLast('/') +
+                            (opening?.let {
+                                " (" + Formatters.bytes(it.sizeBytes) + ")"
+                            } ?: "") + "\u2026",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                ownerState?.openError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            ownerState.retryLastOpen { extracted ->
+                                ownerState.lastOpenEntry?.let { target ->
+                                    pushEntry(
+                                        target, extracted,
+                                        entryFrame?.ownerKey ?: file.id,
+                                        replaceTop = true
+                                    )
+                                }
+                            }
+                        }
+                    ) { Text("Try again") }
+                }
                 if (ownerState != null && siblingCount > 1) {
                     TooltipIconButton(
                         tooltip = stringResource(
@@ -2064,7 +2306,40 @@ private fun PreviewPane(
                 }
             )
         } else when (val current = effectiveContent) {
-            is PreviewContent.Loading -> LoadingState()
+            is PreviewContent.Loading -> if (
+                MimeTypes.isImage(effectiveFile.mimeType) ||
+                isArchivePreviewFile(effectiveFile)
+            ) {
+                // The good fetching language everywhere: named stage
+                // + true size, one indicator — never a bare spinner.
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = 48.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularWavyProgressIndicator(
+                        modifier = Modifier.size(56.dp)
+                    )
+                    Text(
+                        text = "Opening " + effectiveFile.name + "\u2026",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 16.dp)
+                    )
+                    Text(
+                        text = Formatters.bytes(effectiveFile.sizeBytes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            } else {
+                LoadingState()
+            }
 
             is PreviewContent.DownloadProgress -> Column(
                 modifier = Modifier
@@ -2127,17 +2402,97 @@ private fun PreviewPane(
                 )
             }
 
-            is PreviewContent.Image -> ImageViewer(
-                file = effectiveFile,
-                model = current.model,
-                // An archive entry stands alone: its scope is itself, and
-                // opening another image from it has nowhere to go.
-                scopeImages = if (entryFile == null) imageScope else listOf(effectiveFile),
-                slideshow = slideshow ?: remember { SlideshowState() },
-                onOpenImage = if (entryFile == null) onOpenImage else { _ -> },
-                onControlsVisibilityChange = onPlayerControlsVisibilityChange,
-                modifier = Modifier.fillMaxSize()
-            )
+            is PreviewContent.Image -> {
+                // Inside an archive the scope is the archive's image
+                // entries, like Gallery: filmstrip, neighbour
+                // prefetch and tap-to-open all work there too.
+                val entryImageSiblings = if (entryFile != null &&
+                    ownerState != null
+                ) {
+                    ownerState.openedSiblings.filter {
+                        MimeTypes.isImage(MimeTypes.fromFileName(it.path))
+                    }
+                } else {
+                    emptyList()
+                }
+                val entryScope = entryImageSiblings.map { sibling ->
+                    DriveFile(
+                        id = "archive-entry:${file.id}:${sibling.path}",
+                        folderId = null,
+                        name = sibling.path.substringAfterLast('/'),
+                        sizeBytes = sibling.sizeBytes,
+                        mimeType = MimeTypes.fromFileName(sibling.path),
+                        category = FileCategory.fromMimeType(
+                            MimeTypes.fromFileName(sibling.path)
+                        ),
+                        localPath = ownerState
+                            ?.cachedEntryFile(sibling)?.absolutePath,
+                        contentHash = null,
+                        chatId = null,
+                        messageId = null,
+                        remoteFileId = null,
+                        remoteUniqueId = null,
+                        backupState = BackupState.NONE,
+                        isHidden = false,
+                        isArchived = false,
+                        isFavorite = false,
+                        isEncrypted = false,
+                        width = null,
+                        height = null,
+                        durationMs = null,
+                        trashedAt = null,
+                        createdAt = 0,
+                        modifiedAt = sibling.modifiedAtMillis ?: 0,
+                        addedAt = 0
+                    )
+                }
+                val currentEntryIndex = entryImageSiblings.indexOfFirst {
+                    it.path == ownerState?.openedEntryPath
+                }
+                val filmstripBitmaps = if (ownerState != null &&
+                    currentEntryIndex >= 0
+                ) {
+                    entryImageSiblings
+                        .subList(
+                            (currentEntryIndex - 6).coerceAtLeast(0),
+                            (currentEntryIndex + 7)
+                                .coerceAtMost(entryImageSiblings.size)
+                        )
+                        .associate { sibling ->
+                            "archive-entry:${file.id}:${sibling.path}" to
+                                ownerState.thumbnailFor(sibling)
+                        }
+                } else {
+                    emptyMap()
+                }
+                ImageViewer(
+                    file = effectiveFile,
+                    model = current.model,
+                    scopeImages = if (entryFile == null) {
+                        imageScope
+                    } else {
+                        entryScope.ifEmpty { listOf(effectiveFile) }
+                    },
+                    slideshow = slideshow ?: remember { SlideshowState() },
+                    onOpenImage = if (entryFile == null) {
+                        onOpenImage
+                    } else {
+                        { targetId ->
+                            val target = entryImageSiblings.firstOrNull {
+                                "archive-entry:${file.id}:${it.path}" ==
+                                    targetId
+                            }
+                            if (target != null) switchEntry(target)
+                        }
+                    },
+                    onControlsVisibilityChange =
+                        onPlayerControlsVisibilityChange,
+                    filmstripBitmaps = filmstripBitmaps,
+                    // The entry nav row already sits below the header.
+                    topChromeInset = if (entryFile == null) 72.dp else 0.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             is PreviewContent.LocalMedia -> if (true) {
                 DesktopMediaPlayer(

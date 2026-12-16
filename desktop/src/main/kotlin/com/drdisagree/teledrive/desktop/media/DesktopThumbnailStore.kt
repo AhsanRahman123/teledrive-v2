@@ -98,7 +98,11 @@ class DesktopThumbnailStore(
                 !file.exists() -> null
                 MimeTypes.isText(entity.mimeType) -> linkThumbnail(file)
                 MimeTypes.isImage(entity.mimeType) -> decodeImageThumbnail(file)
-                MimeTypes.isVideo(entity.mimeType) ->
+                // Document-uploaded movies carry a generic mime;
+                // name/category are the honest signal, else local
+                // video tiles never got a frame (2.1.7).
+                entity.category == FileCategory.VIDEO ||
+                    MimeTypes.isVideo(entity.mimeType, entity.name) ->
                     VideoFrameThumbnailer.grabFrame(file)?.let { scaleToThumbnail(it) }
 
                 // A local song's cover is its embedded art; without
