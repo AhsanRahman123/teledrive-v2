@@ -403,7 +403,7 @@ class SettingsRepositoryImpl(
             preferences = values,
             extraStores = emptyMap(),
             exportedAtEpochMs = System.currentTimeMillis(),
-            appVersion = "2.1.6"
+            appVersion = "2.1.7"
         )
     }
 
