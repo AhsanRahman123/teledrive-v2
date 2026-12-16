@@ -264,6 +264,7 @@ class TransferExecutor(
         checkControl(transfer.id)
         val startedAt = System.currentTimeMillis()
         val ticker = ProgressTicker().apply { start(0, startedAt) }
+        val writeGate = ProgressWriteGate()
 
         return try {
             var outcome: TransferOutcome =
@@ -281,15 +282,17 @@ class TransferExecutor(
                     is TelegramUploadEvent.Started -> Unit
                     is TelegramUploadEvent.Progress -> {
                         val now = System.currentTimeMillis()
-                        // Always write: bytes and the heartbeat must move even
-                        // inside the ticker's first interval, or the row looks
-                        // frozen and then jumps (2.1.2 upload stalls).
                         val speed = ticker.tick(event.transferredBytes, now)
                             ?: ticker.currentSpeed
-                        transferDao.updateProgress(
-                            transfer.id, event.transferredBytes, speed, now
-                        )
-                        checkControl(transfer.id)
+                        // Throttled: a write per TDLib event was a
+                        // database-invalidation storm that flickered
+                        // the whole shell during uploads (2.1.6).
+                        // Pause/cancel ride the control watcher.
+                        if (writeGate.shouldWrite(now)) {
+                            transferDao.updateProgress(
+                                transfer.id, event.transferredBytes, speed, now
+                            )
+                        }
                     }
 
                     is TelegramUploadEvent.Completed -> {
@@ -398,6 +401,7 @@ class TransferExecutor(
         previewPath: String?
     ): TransferOutcome {
         val ticker = ProgressTicker().apply { start(0, System.currentTimeMillis()) }
+        val writeGate = ProgressWriteGate()
         var outcome: TransferOutcome =
             TransferOutcome.Failed(messages.uploadEnded)
 
@@ -411,15 +415,15 @@ class TransferExecutor(
                     when (event) {
                         is PartUploadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            // Always write: bytes and the heartbeat must move even
-                            // inside the ticker's first interval, or the row looks
-                            // frozen and then jumps (2.1.2 upload stalls).
                             val speed = ticker.tick(event.transferredBytes, now)
                                 ?: ticker.currentSpeed
-                            transferDao.updateProgress(
-                                transfer.id, event.transferredBytes, speed, now
-                            )
-                            checkControl(transfer.id)
+                            // Throttled writes (see ProgressWriteGate):
+                            // a write per event flickered the shell.
+                            if (writeGate.shouldWrite(now)) {
+                                transferDao.updateProgress(
+                                    transfer.id, event.transferredBytes, speed, now
+                                )
+                            }
                         }
 
                         is PartUploadEvent.Sealing -> {
@@ -554,6 +558,7 @@ class TransferExecutor(
 
         val startedAt = System.currentTimeMillis()
         val ticker = ProgressTicker().apply { start(0, startedAt) }
+        val writeGate = ProgressWriteGate()
 
         return try {
             var outcome: TransferOutcome =
@@ -565,15 +570,15 @@ class TransferExecutor(
                     when (event) {
                         is TelegramDownloadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            // Always write: bytes and the heartbeat must move even
-                            // inside the ticker's first interval, or the row looks
-                            // frozen and then jumps (2.1.2 upload stalls).
                             val speed = ticker.tick(event.transferredBytes, now)
                                 ?: ticker.currentSpeed
-                            transferDao.updateProgress(
-                                transfer.id, event.transferredBytes, speed, now
-                            )
-                            checkControl(transfer.id)
+                            // Throttled writes (see ProgressWriteGate):
+                            // a write per event flickered the shell.
+                            if (writeGate.shouldWrite(now)) {
+                                transferDao.updateProgress(
+                                    transfer.id, event.transferredBytes, speed, now
+                                )
+                            }
                         }
 
                         is TelegramDownloadEvent.Completed -> {
@@ -616,6 +621,7 @@ class TransferExecutor(
         }
 
         val ticker = ProgressTicker().apply { start(0, System.currentTimeMillis()) }
+        val writeGate = ProgressWriteGate()
         var outcome: TransferOutcome =
             TransferOutcome.Failed(messages.downloadEnded)
 
@@ -627,16 +633,15 @@ class TransferExecutor(
                     when (event) {
                         is PartDownloadEvent.Progress -> {
                             val now = System.currentTimeMillis()
-                            transferDao.setStage(transfer.id, null, now)
-                            // Always write: bytes and the heartbeat must move even
-                            // inside the ticker's first interval, or the row looks
-                            // frozen and then jumps (2.1.2 upload stalls).
                             val speed = ticker.tick(event.transferredBytes, now)
                                 ?: ticker.currentSpeed
-                            transferDao.updateProgress(
-                                transfer.id, event.transferredBytes, speed, now
-                            )
-                            checkControl(transfer.id)
+                            // Throttled writes (see ProgressWriteGate):
+                            // a write per event flickered the shell.
+                            if (writeGate.shouldWrite(now)) {
+                                transferDao.updateProgress(
+                                    transfer.id, event.transferredBytes, speed, now
+                                )
+                            }
                         }
 
                         is PartDownloadEvent.Joining -> {
@@ -880,7 +885,12 @@ class TransferExecutor(
         File(storagePaths.cacheDir, "staging").apply { mkdirs() }
 
     companion object {
-        private const val EAGER_HASH_LIMIT = 512L * 1024 * 1024
+        // Only small files hash before sending. A new import has no
+        // stored hash, so the old 512 MB cap meant a few-hundred-MB
+        // upload sat in Preparing hashing the whole file before a
+        // byte moved (2.1.6: "why isn't it being uploaded?"). The
+        // manifest hash is optional; big files start at once.
+        private const val EAGER_HASH_LIMIT = 16L * 1024 * 1024
 
         /**
          * Hash before uploading only when it is cheap. Parted

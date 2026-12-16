@@ -187,7 +187,14 @@ fun SettingsSliderRow(
             value = value.toFloat(),
             onValueChange = { onChange(it.toInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
-            steps = (range.last - range.first - 1).coerceAtLeast(0)
+            // Tick marks only for small ranges: a wide range
+            // (lyrics offset -5000..5000) drew thousands of ticks
+            // and looked like two sliders stacked (2.1.6).
+            steps = if (range.last - range.first <= 20) {
+                (range.last - range.first - 1).coerceAtLeast(0)
+            } else {
+                0
+            }
         )
     }
 }

@@ -596,11 +596,15 @@ fun DesktopPreviewScreen(
                             }
                             Spacer(Modifier.width(8.dp))
                         }
-                        // His header buttons (2.1.5 image test):
-                        // Download, Add to favourites, Move to trash
-                        // and Copy link live in the header itself, not
-                        // only inside the overflow menu.
-                        if (MimeTypes.isImage(currentFile.mimeType) &&
+                        // His header buttons (2.1.5 image test,
+                        // 2.1.6 audio test): Download, Add to
+                        // favourites and Copy link live in the
+                        // header itself, not only inside the
+                        // overflow menu — on the audio player
+                        // exactly like everywhere else. They act
+                        // on the playing song (headerFile).
+                        if ((MimeTypes.isImage(currentFile.mimeType) ||
+                                isAudioPage) &&
                             entryNavigation == null
                         ) {
                             val headerClipboard = LocalClipboardManager.current
@@ -678,7 +682,7 @@ fun DesktopPreviewScreen(
                                     )
                                 )
                             }
-                            TooltipIconButton(
+                            if (!isAudioPage) TooltipIconButton(
                                 tooltip = stringResource(
                                     Res.string.preview_move_to_trash
                                 ),

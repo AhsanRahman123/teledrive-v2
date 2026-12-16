@@ -22,3 +22,25 @@ sealed interface SleepTimer {
         )
     }
 }
+
+/**
+ * What the player shows while a sleep timer is armed (Android
+ * shows the timer and its remaining time in the player; PC hid
+ * it entirely, 2.1.6). Pure so the countdown text is pinned by
+ * tests: minutes timers count down from their deadline, never
+ * below zero; end-of-track says so in words; off shows nothing.
+ */
+object SleepTimerDisplay {
+
+    fun label(timer: SleepTimer, deadlineMs: Long?, nowMs: Long): String? =
+        when (timer) {
+            SleepTimer.Off -> null
+            SleepTimer.EndOfTrack -> "Sleep at end of track"
+            is SleepTimer.Minutes -> {
+                val remainingMs = (deadlineMs ?: (nowMs + timer.minutes * 60_000L)) - nowMs
+                val totalSeconds = ((remainingMs.coerceAtLeast(0L) + 999L) / 1_000L)
+                "Sleep in ${totalSeconds / 60}:" +
+                    (totalSeconds % 60).toString().padStart(2, '0')
+            }
+        }
+}

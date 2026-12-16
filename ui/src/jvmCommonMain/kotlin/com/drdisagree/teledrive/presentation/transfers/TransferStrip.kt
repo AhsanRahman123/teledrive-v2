@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -117,7 +118,19 @@ data class TransferStripSummary(
     val completedCount: Int = 0,
     val failedCount: Int = 0,
     val uploadedBytes: Long = 0,
-    val downloadedBytes: Long = 0
+    val downloadedBytes: Long = 0,
+    /** Plain stage word of the running work ("Preparing…",
+     *  "Sealing…") while no bytes move yet — the widget must
+     *  say what stage it is in instead of sitting on 0%
+     *  (Android bubble behaviour, 2.1.6). */
+    val stageLabel: String? = null,
+    /** Running tasks whose bytes are actually moving. */
+    val movingCount: Int = 0,
+    /** Running tasks still in a stage (preparing, sealing…)
+     *  with no bytes moving yet. "2 running" while one file
+     *  moves and one prepares read as a lie (2.1.6 addendum);
+     *  the counts say which is which. */
+    val preparingCount: Int = 0
 ) {
     val visible: Boolean get() = activeCount > 0 || pausedCount > 0
     val queuedCount: Int get() = (activeCount - runningCount).coerceAtLeast(0)
@@ -177,13 +190,25 @@ fun transferStripSummary(
         completedCount = completedCount,
         failedCount = failedCount,
         uploadedBytes = overall.uploadedBytes,
-        downloadedBytes = overall.downloadedBytes
+        downloadedBytes = overall.downloadedBytes,
+        stageLabel = transferStageLabel(running),
+        movingCount = transferMovingCount(running),
+        preparingCount = running.size - transferMovingCount(running)
     )
 }
 
 // A speed older than this is not live information. 15 s let a
 // frozen upload keep showing its last burst speed (2.1.2).
 private const val STRIP_STALE_MS = 3_000L
+
+/**
+ * A running task is "moving" only when no stage is holding it
+ * back: preparing/sealing/joining/verifying/retrying tasks are
+ * working, but their bytes are not moving, and the counts must
+ * not claim they are.
+ */
+fun transferMovingCount(running: List<TransferTask>): Int =
+    running.count { it.stage == null }
 
 /**
  * The widget's hard gate (his 2.1.4 rule): shell/file-list routes
@@ -212,14 +237,38 @@ fun transferWidgetVisible(
 }
 
 /**
- * Hide is locked while a transfer is active (2.1.5 headline:
- * "it shows, but then it goes away… it shouldn't go away",
- * especially in Files). The chevron sits beside pause/cancel,
- * so one near-miss click collapsed the strip to the edge tab
- * mid-upload. Hiding stays available once nothing is running
- * (paused/failed/idle), and new work still un-hides.
+ * Hide always hides (2.1.6 verdict: "hide-transfer-widget
+ * doesn't work"). The 2.1.5 lock — hide disabled while a
+ * transfer ran, plus a force-unhide effect — made the button
+ * dead exactly when he wanted the widget out of the way. The
+ * edge tab keeps the count visible and one tap restores;
+ * genuinely new work still un-hides.
  */
-fun widgetHideAllowed(activeCount: Int): Boolean = activeCount <= 0
+fun widgetHideAllowed(activeCount: Int): Boolean = true
+
+/** The stage word for the running set, or null while bytes move. */
+fun transferStageLabel(
+    running: List<TransferTask>
+): String? {
+    val staged = running.firstOrNull { it.stage != null } ?: return null
+    // Bytes moving on any running task outrank a stage word.
+    if (running.any { it.stage == null && it.speedBytesPerSecond > 0 }) {
+        return null
+    }
+    return when (staged.stage) {
+        com.drdisagree.teledrive.domain.model.TransferStage.PREPARING ->
+            "Preparing…"
+        com.drdisagree.teledrive.domain.model.TransferStage.SEALING ->
+            "Sealing…"
+        com.drdisagree.teledrive.domain.model.TransferStage.JOINING ->
+            "Joining parts…"
+        com.drdisagree.teledrive.domain.model.TransferStage.VERIFYING ->
+            "Verifying…"
+        com.drdisagree.teledrive.domain.model.TransferStage.RETRYING ->
+            "Retrying…"
+        null -> null
+    }
+}
 
 /** Which face the widget shows; panel and bubble never together. */
 enum class WidgetFace {
@@ -294,7 +343,7 @@ enum class WidgetDragOutcome {
 class WidgetDragTracker(
     private val startX: Float,
     private val startY: Float,
-    private val slopPx: Float = 6f
+    private val slopPx: Float = 16f
 ) {
     var moved: Boolean = false
         private set
@@ -463,19 +512,25 @@ fun TransferWidget(
 ) {
     val data = rememberTransferWidgetData(transferRepository)
     val summary = data.summary
-    var hidden by remember { mutableStateOf(false) }
+    // Saveable: leaving to a gated-out route (Preview) and
+    // coming back must not resurrect a widget he hid.
+    var hidden by rememberSaveable { mutableStateOf(false) }
     var panelOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // New work un-hides: hiding for one download must not swallow
     // the next queued download.
-    var lastActiveTotal by remember { mutableStateOf(0) }
+    var lastActiveTotal by rememberSaveable { mutableStateOf(-1) }
     LaunchedEffect(summary.activeCount, summary.pausedCount) {
         val total = summary.activeCount + summary.pausedCount
-        if (total > lastActiveTotal) hidden = false
-        // Active work is never behind the edge tab, however the
-        // hidden flag got set (route change, stale state).
-        if (summary.activeCount > 0) hidden = false
+        // Only genuinely new work un-hides. The work already
+        // running when he hid the widget stays behind the edge
+        // tab until he taps it back (2.1.6). The first sight
+        // after a remount only sets the baseline: it must not
+        // undo his hide.
+        if (lastActiveTotal >= 0 && total > lastActiveTotal) {
+            hidden = false
+        }
         lastActiveTotal = total
     }
 
@@ -724,6 +779,9 @@ private fun TransferPanel(
                 LinearProgressIndicator(
                     progress = { summary.progress },
                     color = transferWidgetColor(colorIndex, customColorArgb),
+                    // No stop dot: at 0% it sat at the track end
+                    // like progress that had not happened.
+                    drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -867,8 +925,10 @@ private fun PanelRow(
             )
             Text(
                 text = when (task.state) {
-                    TransferState.RUNNING ->
-                        "${(task.progress * 100).toInt()}% · " +
+                    TransferState.RUNNING -> {
+                        val stage = transferStageLabel(listOf(task))
+                        (if (stage != null) "$stage · " else "") +
+                            "${(task.progress * 100).toInt()}% · " +
                             Formatters.bytes(task.transferredBytes) +
                             " of " + Formatters.bytes(task.sizeBytes) +
                             if (task.speedBytesPerSecond > 0) {
@@ -877,6 +937,7 @@ private fun PanelRow(
                             } else {
                                 ""
                             }
+                    }
 
                     TransferState.QUEUED -> "Queued · " +
                         Formatters.bytes(task.sizeBytes)
@@ -1067,6 +1128,18 @@ private fun TransferStrip(
                     }
                     Text(
                         text = when {
+                            summary.stageLabel != null &&
+                                summary.speedBytesPerSecond <= 0 ->
+                                summary.stageLabel + " · " +
+                                    Formatters.bytes(summary.transferredBytes) +
+                                    " of " +
+                                    Formatters.bytes(summary.totalBytes) +
+                                    if (summary.queuedCount > 0) {
+                                        " · ${summary.queuedCount} waiting"
+                                    } else {
+                                        ""
+                                    }
+
                             summary.totalBytes > 0 ->
                                 Formatters.bytes(summary.transferredBytes) +
                                     " of " +
@@ -1075,6 +1148,14 @@ private fun TransferStrip(
                                         " · " + Formatters.speed(
                                             summary.speedBytesPerSecond
                                         )
+                                    } else {
+                                        ""
+                                    } +
+                                    if (summary.preparingCount > 0 &&
+                                        summary.movingCount > 0
+                                    ) {
+                                        " · " + summary.preparingCount +
+                                            " preparing"
                                     } else {
                                         ""
                                     }
@@ -1162,8 +1243,6 @@ private fun TransferStrip(
                 TooltipIconButton(
                     onClick = onHide,
                     tooltip = stringResource(Res.string.bubble_hide),
-                    // Locked while work runs: the strip must stay
-                    // visible in Files during an active transfer.
                     enabled = widgetHideAllowed(summary.activeCount)
                 ) {
                     Icon(
@@ -1178,6 +1257,7 @@ private fun TransferStrip(
                     progress = { summary.progress },
                     color = content,
                     trackColor = content.copy(alpha = 0.28f),
+                    drawStopIndicator = {},
                     modifier = Modifier
                         .padding(end = 10.dp, top = 8.dp)
                         .fillMaxWidth()
@@ -1310,6 +1390,18 @@ private fun TransferBubble(
                             when (tracker.finish(cancelled = !released)) {
                                 WidgetDragOutcome.TAP -> currentOnTap()
                                 WidgetDragOutcome.PERSIST -> {
+                                    // Snap to the nearer side edge:
+                                    // a bubble parked mid-window
+                                    // covers the search box and
+                                    // controls under it.
+                                    offsetXPx.floatValue =
+                                        if (offsetXPx.floatValue <
+                                            (marginPx + currentMaxX) / 2f
+                                        ) {
+                                            marginPx
+                                        } else {
+                                            currentMaxX
+                                        }
                                     if (currentMaxX > marginPx &&
                                         currentMaxY > marginPx
                                     ) {
@@ -1384,15 +1476,23 @@ private fun TransferBubble(
                         }
                     } else {
                         Text(
-                            text = if (summary.totalBytes > 0) {
-                                "${summary.percent}%"
-                            } else {
-                                (summary.activeCount +
-                                    summary.pausedCount).toString() +
-                                    " active"
+                            text = when {
+                                summary.stageLabel != null &&
+                                    summary.speedBytesPerSecond <= 0 &&
+                                    summary.percent == 0 ->
+                                    summary.stageLabel
+                                summary.totalBytes > 0 ->
+                                    "${summary.percent}%"
+                                else ->
+                                    (summary.activeCount +
+                                        summary.pausedCount).toString() +
+                                        " active"
                             },
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 64.dp)
                         )
                         if (summary.totalBytes > 0) {
                             Text(

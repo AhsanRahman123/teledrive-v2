@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,10 +70,18 @@ private fun <T> ChipRow(
     title: String,
     options: List<Pair<T, String>>,
     selected: T,
-    onSelect: (T) -> Unit
+    onSelect: (T) -> Unit,
+    subtitle: String? = null
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
+        subtitle?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Row(
             modifier = Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -111,6 +124,7 @@ private fun iconForKind(kind: FileIconKind) = when (kind) {
  * level, per-file-type icon colours (his example), album sort and
  * archive thumbnail size.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceParitySection(
     prefs: UserPreferences,
@@ -142,6 +156,7 @@ fun AppearanceParitySection(
         add {
             ChipRow(
                 title = "Album sort",
+                subtitle = "How albums in Gallery are ordered",
                 options = listOf(
                     AlbumSortField.NAME to "Name",
                     AlbumSortField.DATE_MODIFIED to "Date",
@@ -165,6 +180,7 @@ fun AppearanceParitySection(
         add {
             ChipRow(
                 title = "Archive thumbnail size",
+                subtitle = "Picture size inside zip and 7z files",
                 options = listOf(
                     ThumbnailSize.SMALL to "Small",
                     ThumbnailSize.MEDIUM to "Medium",
@@ -178,31 +194,50 @@ fun AppearanceParitySection(
 
     SettingsSectionTitle("File icons")
     val custom = FileIconColorsCodec.parse(prefs.fileIconColors)
+    // One kind at a time: ten kinds each with a full swatch row
+    // made Appearance a huge scroll. Pick a kind above (ring =
+    // chosen), its colours are the one row below.
+    var selectedKind by remember { mutableStateOf(FileIconKind.PHOTO) }
     SettingsGroup {
-        // Live preview row: every kind at its current colour.
         add {
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 FileIconKind.entries.forEach { kind ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val kindColor = custom[kind]?.let { Color(it) }
+                        ?: defaultIconColor(kind)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (kind == selectedKind) {
+                                    Modifier.border(
+                                        2.dp,
+                                        MaterialTheme.colorScheme.primary,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { selectedKind = kind }
+                            .padding(6.dp)
+                    ) {
                         Box(
                             modifier = Modifier.size(52.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    (custom[kind]?.let { Color(it) } ?: defaultIconColor(kind))
-                                        .copy(alpha = 0.14f)
-                                ),
+                                .background(kindColor.copy(alpha = 0.14f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = iconForKind(kind),
                                 contentDescription = kind.label,
-                                tint = custom[kind]?.let { Color(it) } ?: defaultIconColor(kind),
+                                tint = kindColor,
                                 modifier = Modifier.size(28.dp)
                             )
                             if (prefs.showThumbnailPills) {
@@ -224,68 +259,111 @@ fun AppearanceParitySection(
                 }
             }
         }
-        FileIconKind.entries.forEach { kind ->
-            add {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = iconForKind(kind),
-                            contentDescription = null,
-                            tint = custom[kind]?.let { Color(it) } ?: defaultIconColor(kind),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            kind.label + " colour",
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (kind in custom) {
-                            TextButton(onClick = {
-                                update {
-                                    it.copy(
-                                        fileIconColors = FileIconColorsCodec.withValue(
-                                            it.fileIconColors, kind, null
-                                        )
+        add {
+            val kind = selectedKind
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = iconForKind(kind),
+                        contentDescription = null,
+                        tint = custom[kind]?.let { Color(it) }
+                            ?: defaultIconColor(kind),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        kind.label + " colour",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (kind in custom) {
+                        TextButton(onClick = {
+                            update {
+                                it.copy(
+                                    fileIconColors = FileIconColorsCodec.withValue(
+                                        it.fileIconColors, kind, null
                                     )
-                                }
-                            }) { Text("Reset") }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.padding(top = 6.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SWATCHES.forEach { argb ->
-                            Box(
-                                modifier = Modifier.size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(argb))
-                                    .then(
-                                        if (custom[kind] == argb) {
-                                            Modifier.border(
-                                                2.dp,
-                                                MaterialTheme.colorScheme.onSurface,
-                                                CircleShape
-                                            )
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    .clickable {
-                                        update {
-                                            it.copy(
-                                                fileIconColors = FileIconColorsCodec.withValue(
-                                                    it.fileIconColors, kind, argb
-                                                )
-                                            )
-                                        }
-                                    }
-                            )
-                        }
+                                )
+                            }
+                        }) { Text("Reset") }
                     }
                 }
+                FlowRow(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Built-in colour first, ringed while it is
+                    // the one in use — selection is always shown.
+                    Box(
+                        modifier = Modifier.size(30.dp)
+                            .clip(CircleShape)
+                            .background(defaultIconColor(kind))
+                            .then(
+                                if (kind !in custom) {
+                                    Modifier.border(
+                                        2.dp,
+                                        MaterialTheme.colorScheme.onSurface,
+                                        CircleShape
+                                    )
+                                } else {
+                                    Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        CircleShape
+                                    )
+                                }
+                            )
+                            .clickable {
+                                update {
+                                    it.copy(
+                                        fileIconColors =
+                                            FileIconColorsCodec.withValue(
+                                                it.fileIconColors, kind, null
+                                            )
+                                    )
+                                }
+                            }
+                    )
+                    SWATCHES.forEach { argb ->
+                        Box(
+                            modifier = Modifier.size(30.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .then(
+                                    if (custom[kind] == argb) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            CircleShape
+                                        )
+                                    }
+                                )
+                                .clickable {
+                                    update {
+                                        it.copy(
+                                            fileIconColors =
+                                                FileIconColorsCodec.withValue(
+                                                    it.fileIconColors, kind, argb
+                                                )
+                                        )
+                                    }
+                                }
+                        )
+                    }
+                }
+                Text(
+                    "The first dot is the built-in colour.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
         }
         add {
@@ -303,6 +381,7 @@ fun AppearanceParitySection(
  * lyrics Settings surface. Per-button colours ride the same codec;
  * the guard substitutes a readable glyph when a pick would vanish.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlaybackParitySection(
     prefs: UserPreferences,
@@ -411,16 +490,33 @@ fun PlaybackParitySection(
         add {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text("Player icon colour (custom)", style = MaterialTheme.typography.bodyLarge)
-                Row(
-                    modifier = Modifier.padding(top = 6.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SWATCHES.forEach { argb ->
+                        val customIconNow = PlayerCustomColorsCodec
+                            .parse(prefs.playerCustomColors)["dark.icon"]
                         Box(
                             modifier = Modifier.size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
+                                .then(
+                                    if (customIconNow == argb) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant,
+                                            CircleShape
+                                        )
+                                    }
+                                )
                                 .clickable {
                                     update {
                                         it.copy(

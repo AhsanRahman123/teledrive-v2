@@ -79,7 +79,9 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.presentation.TeleDriveApp
 import com.drdisagree.teledrive.presentation.platform.LocalMiniPlayerActive
 import com.drdisagree.teledrive.presentation.platform.LocalWindowFullscreen
+import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import com.drdisagree.teledrive.presentation.theme.systemDarkTheme
+import com.drdisagree.teledrive.domain.model.ThemeResolution
 import com.drdisagree.teledrive.resources.app_name
 import java.awt.Dimension
 import java.awt.EventQueue
@@ -448,23 +450,43 @@ fun main() {
                 LocalSwingInteropHost provides true
             ) {
               Box(modifier = Modifier.fillMaxSize()) {
-                ProvideDesktopPlatformActions {
-                    TeleDriveApp(
-                        pendingShare = getKoin().get<PendingShare>(),
-                        notificationDestination = null,
-                        onDestinationHandled = {}
-                    )
+                // The mini players take real layout space at the
+                // bottom instead of floating over the app: they
+                // never cover list rows or the upload menu's
+                // close button (2.1.6). They also render inside
+                // the app theme — outside it they wore the
+                // default Material purple instead of his accent.
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier.weight(1f)
+                            .fillMaxSize()
+                    ) {
+                        ProvideDesktopPlatformActions {
+                            TeleDriveApp(
+                                pendingShare = getKoin().get<PendingShare>(),
+                                notificationDestination = null,
+                                onDestinationHandled = {}
+                            )
+                        }
+                    }
+                    TeleDriveTheme(
+                        resolvedTheme = ThemeResolution.resolve(
+                            theme = prefs.theme,
+                            darkStyle = prefs.darkStyle,
+                            systemDark = systemDark
+                        ),
+                        dynamicColor = prefs.dynamicColor,
+                        accentColorArgb = prefs.accentColorArgb,
+                        followSystemAccent = prefs.followSystemAccent,
+                        accentLevel = prefs.accentLevel
+                    ) {
+                        MiniVideoPlayer()
+                        MiniAudioPlayer()
+                    }
                 }
                 DirectLookHost(directLookHost)
-                // Background audio (Phase 5B): the mini player is
-                // how a song playing behind the app is reached
-                // again; it renders only while a session exists.
-                androidx.compose.foundation.layout.Column(
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) {
-                    MiniVideoPlayer()
-                    MiniAudioPlayer()
-                }
               }
             }
         }

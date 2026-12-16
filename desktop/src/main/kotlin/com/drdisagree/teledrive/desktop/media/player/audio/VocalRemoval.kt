@@ -78,6 +78,27 @@ enum class VocalTier(
         "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/$modelFileName"
 }
 
+/**
+ * Karaoke gating, said plainly (2.1.6): quality separation
+ * needs the downloaded file. Until the song is on this PC the
+ * panel offers the download and the tier/prepare controls
+ * stay disabled; quick karaoke (a live filter) works either
+ * way and is never gated.
+ */
+object KaraokeGate {
+
+    enum class State { READY, NEEDS_DOWNLOAD }
+
+    fun state(localPath: String?, localFileExists: Boolean): State =
+        if (localPath != null && localFileExists) {
+            State.READY
+        } else {
+            State.NEEDS_DOWNLOAD
+        }
+
+    fun prepareEnabled(state: State): Boolean = state == State.READY
+}
+
 enum class VocalJobState { QUEUED, DOWNLOADING_MODEL, MODEL_READY, SEPARATING, DONE, FAILED, UNAVAILABLE }
 
 data class VocalJob(

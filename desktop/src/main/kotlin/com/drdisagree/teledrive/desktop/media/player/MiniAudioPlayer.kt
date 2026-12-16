@@ -137,8 +137,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis
                 )
                 // Engine tags/position/duration only dress this
-                // song when the engine has loaded this song.
-                val engineOwnsSong =
+                // song once the engine has proven it switched to
+                // it (same atomic rule as the full face).
+                val engineOwnsSong = session.engineConfirmed &&
                     session.engineFileId == current.fileId
                 Text(
                     text = ((if (engineOwnsSong) {
@@ -163,6 +164,33 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                // Armed sleep timer stays visible here too,
+                // counting down (Android behaviour).
+                if (session.sleepTimer != SleepTimer.Off) {
+                    var sleepNowMs by remember(session.sleepDeadlineMs) {
+                        androidx.compose.runtime.mutableLongStateOf(
+                            System.currentTimeMillis()
+                        )
+                    }
+                    LaunchedEffect(session.sleepDeadlineMs) {
+                        while (true) {
+                            sleepNowMs = System.currentTimeMillis()
+                            kotlinx.coroutines.delay(1_000)
+                        }
+                    }
+                    SleepTimerDisplay.label(
+                        session.sleepTimer,
+                        session.sleepDeadlineMs,
+                        sleepNowMs
+                    )?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = tokens.accentText,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_previous),

@@ -44,7 +44,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -643,9 +643,18 @@ fun TransfersScreen(
                     // What the app is doing right now, in words and true
                     // counts: running/waiting/paused/failed and the bytes
                     // still left across the unfinished queue.
-                    val runningCount = state.active.count {
+                    val runningTasks = state.active.filter {
                         it.state == TransferState.RUNNING
                     }
+                    val runningCount = runningTasks.size
+                    // Honest concurrency: "2 running" while one
+                    // file moves and one sits in Preparing read
+                    // as a lie. Moving and in-stage counts are
+                    // said separately, by stage.
+                    val movingCount = transferMovingCount(runningTasks)
+                    val stageCounts = runningTasks
+                        .mapNotNull { it.stage }
+                        .groupingBy { it }.eachCount()
                     val waitingCount = state.active.count {
                         it.state == TransferState.QUEUED
                     }
@@ -653,7 +662,23 @@ fun TransfersScreen(
                         (it.sizeBytes - it.transferredBytes).coerceAtLeast(0L)
                     }
                     val summaryParts = buildList {
-                        if (runningCount > 0) {
+                        if (movingCount > 0) {
+                            add("$movingCount moving")
+                        }
+                        stageCounts.forEach { (stage, count) ->
+                            add(
+                                "$count " + when (stage) {
+                                    TransferStage.PREPARING -> "preparing"
+                                    TransferStage.SEALING -> "sealing"
+                                    TransferStage.JOINING -> "joining parts"
+                                    TransferStage.VERIFYING -> "verifying"
+                                    TransferStage.RETRYING -> "retrying"
+                                }
+                            )
+                        }
+                        if (runningCount > 0 && movingCount == 0 &&
+                            stageCounts.isEmpty()
+                        ) {
                             add(stringResource(
                                 Res.string.transfers_summary_running, runningCount
                             ))
@@ -1596,9 +1621,13 @@ private fun TransferRow(
                 transfer.state == TransferState.PAUSED
             ) {
                 Spacer(Modifier.height(10.dp))
-                LinearWavyProgressIndicator(
+                // One progress language everywhere: the straight
+                // bar the widget and the rest of the app use, no
+                // wavy variant here, and no stop dot sitting at
+                // the track end while progress is 0%.
+                LinearProgressIndicator(
                     progress = { transfer.progress },
-                    amplitude = { if (transfer.state == TransferState.RUNNING) 1f else 0f },
+                    drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))

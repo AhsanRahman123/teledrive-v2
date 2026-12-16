@@ -44,12 +44,15 @@ internal data class AudioSessionState(
     /** Effects (spec §7.1), composed into one filter chain. */
     val effectPreset: AudioEffectPreset = AudioEffectPreset.FLAT,
     val savedPresetName: String? = null,
-    val loudnessNormalization: Boolean = false,
     val karaokeQuick: Boolean = false,
     val pitchPercent: Int = 100,
-    val podcastMode: Boolean = false,
     /** Sleep timer (parity 165): minutes or end-of-track. */
     val sleepTimer: SleepTimer = SleepTimer.Off,
+    /** Wall-clock deadline for a minutes sleep timer, so the
+     *  player can show the remaining time counting down (his
+     *  2.1.6 verdict: the timer was set but nowhere visible).
+     *  Null for Off / EndOfTrack. */
+    val sleepDeadlineMs: Long? = null,
     /** Set when playback resumed mid-track (parity 145), for the restart offer. */
     val resumedPositionMs: Long? = null,
     /**
@@ -68,7 +71,19 @@ internal data class AudioSessionState(
      * shown for the current song when the two agree. Null while
      * a load is in flight.
      */
-    val engineFileId: String? = null
+    val engineFileId: String? = null,
+    /**
+     * The engine signature captured when the identity last
+     * advanced, and whether the engine has since proven it is
+     * reporting THIS song (see [EngineIdentity.engineConfirmed]).
+     * Tags/duration/position may only dress the current song
+     * when [engineConfirmed] is true; until then the queue
+     * item's own name/duration show, so a next press switches
+     * every surface in one frame instead of straddling two
+     * songs (2.1.6).
+     */
+    val engineSnapshot: EngineIdentity.EngineSnapshot? = null,
+    val engineConfirmed: Boolean = true
 ) {
     val currentItem: AudioQueueItem? get() = queue.getOrNull(currentIndex)
     val hasSession: Boolean get() = queue.isNotEmpty() && currentIndex >= 0
@@ -213,6 +228,7 @@ internal class AudioPlaybackService internal constructor(
             scope.launch {
                 created.state.collect { state ->
                     _engineState.value = state
+                    confirmEngineIdentity(state)
                     onEngineStateForResume(state)
                 }
             }
@@ -240,6 +256,7 @@ internal class AudioPlaybackService internal constructor(
         // the next address resolves: its position is not this
         // song's position and must never be saved under it.
         if (session.engineFileId != item.fileId) return
+        if (!session.engineConfirmed) return
         val pending = pendingResume
         if (pending != null && pending.first == item.fileId) {
             if (state.durationMs > 0) {
@@ -287,7 +304,12 @@ internal class AudioPlaybackService internal constructor(
     fun setSleepTimer(timer: SleepTimer) {
         sleepJob?.cancel()
         sleepJob = null
-        _session.value = _session.value.copy(sleepTimer = timer)
+        _session.value = _session.value.copy(
+            sleepTimer = timer,
+            sleepDeadlineMs = (timer as? SleepTimer.Minutes)?.let {
+                System.currentTimeMillis() + it.minutes * 60_000L
+            }
+        )
         when (timer) {
             SleepTimer.Off -> {
                 ensureEngine()?.setLoopFile(
@@ -301,7 +323,10 @@ internal class AudioPlaybackService internal constructor(
                 sleepJob = scope.launch {
                     delay(timer.minutes * 60_000L)
                     ensureEngine()?.setPaused(true)
-                    _session.value = _session.value.copy(sleepTimer = SleepTimer.Off)
+                    _session.value = _session.value.copy(
+                        sleepTimer = SleepTimer.Off,
+                        sleepDeadlineMs = null
+                    )
                 }
             }
             SleepTimer.EndOfTrack -> {
@@ -404,6 +429,8 @@ internal class AudioPlaybackService internal constructor(
             finished = false,
             generation = generation,
             engineFileId = null,
+            engineSnapshot = engineSnapshotNow(),
+            engineConfirmed = false,
             resumedPositionMs = null
         )
         if (unregisterMediaKeys == null) {
@@ -439,6 +466,8 @@ internal class AudioPlaybackService internal constructor(
             finished = false,
             generation = generation,
             engineFileId = engineFileId,
+            engineSnapshot = engineSnapshotNow(),
+            engineConfirmed = false,
             resumedPositionMs = null
         )
         return SongToken(generation, state.queue[index].fileId)
@@ -665,6 +694,8 @@ internal class AudioPlaybackService internal constructor(
             _session.value = AudioSessionState(
                 shuffle = session.shuffle,
                 repeatMode = session.repeatMode,
+                engineSnapshot = null,
+                engineConfirmed = true,
                 // Invalidate every token still in flight.
                 generation = session.generation + 1
             )
@@ -681,7 +712,9 @@ internal class AudioPlaybackService internal constructor(
         if (_session.value.finished) {
             val index = _session.value.currentIndex
             _session.value = _session.value.copy(
-                finished = false, engineFileId = null
+                finished = false, engineFileId = null,
+                engineSnapshot = engineSnapshotNow(),
+                engineConfirmed = false
             )
             val token = _session.value.token ?: return
             scope.launch { loadWindow(index, token) }
@@ -710,7 +743,6 @@ internal class AudioPlaybackService internal constructor(
             AudioFilterChain.build(
                 preset = state.effectPreset,
                 savedChain = savedChain,
-                loudnessNormalization = state.loudnessNormalization,
                 karaokeQuick = state.karaokeQuick,
                 pitchPercent = state.pitchPercent
             )
@@ -718,6 +750,48 @@ internal class AudioPlaybackService internal constructor(
     }
 
     // -- The gapless window. --
+
+    /** The engine's current tag/duration/position signature. */
+    private fun engineSnapshotNow(): EngineIdentity.EngineSnapshot {
+        val state = _engineState.value
+        return EngineIdentity.EngineSnapshot(
+            title = state.mediaTitle,
+            artist = state.mediaArtist,
+            album = state.mediaAlbum,
+            durationMs = state.durationMs,
+            positionMs = state.positionMs
+        )
+    }
+
+    /**
+     * The engine has moved off the pre-advance snapshot: its
+     * tags/duration/position now belong to the current song and
+     * may dress it. One write, so every surface switches in the
+     * same frame the proof lands.
+     */
+    private fun confirmEngineIdentity(state: MpvPlaybackState) {
+        val session = _session.value
+        if (session.engineConfirmed || !session.hasSession) return
+        if (session.engineFileId != session.currentItem?.fileId) return
+        if (EngineIdentity.engineConfirmed(
+                snapshot = session.engineSnapshot,
+                title = state.mediaTitle,
+                artist = state.mediaArtist,
+                album = state.mediaAlbum,
+                durationMs = state.durationMs,
+                positionMs = state.positionMs
+            )
+        ) {
+            synchronized(identityLock) {
+                val current = _session.value
+                if (!current.engineConfirmed &&
+                    current.generation == session.generation
+                ) {
+                    _session.value = current.copy(engineConfirmed = true)
+                }
+            }
+        }
+    }
 
     private fun isCurrent(token: SongToken): Boolean {
         val state = _session.value
@@ -780,7 +854,11 @@ internal class AudioPlaybackService internal constructor(
             currentMrlFileId = item.fileId
             pendingNextMrl = nextMrl
             pendingNextIndex = if (nextMrl != null) nextIndex else null
-            _session.value = _session.value.copy(engineFileId = item.fileId)
+            _session.value = _session.value.copy(
+                engineFileId = item.fileId,
+                engineSnapshot = engineSnapshotNow(),
+                engineConfirmed = false
+            )
             if (nextMrl != null) {
                 engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
             } else {
@@ -888,7 +966,8 @@ internal class AudioPlaybackService internal constructor(
                 if (state.sleepTimer == SleepTimer.EndOfTrack) {
                     _session.value = state.copy(
                         finished = true,
-                        sleepTimer = SleepTimer.Off
+                        sleepTimer = SleepTimer.Off,
+                        sleepDeadlineMs = null
                     )
                     return@launch
                 }

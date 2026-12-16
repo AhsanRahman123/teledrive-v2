@@ -1142,7 +1142,19 @@ fun FilesScreen(
                                     }
                                 },
                                 icon = { Icon(Icons.Filled.Upload, contentDescription = null) },
-                                text = { Text(stringResource(Res.string.files_add_files)) }
+                                text = {
+                                    Column {
+                                        Text(stringResource(Res.string.files_add_files))
+                                        if (showPickerChoice) {
+                                            Text(
+                                                "Pranto Drive picker",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             )
                             FloatingActionButtonMenuItem(
                                 onClick = {
@@ -1159,7 +1171,19 @@ fun FilesScreen(
                                         contentDescription = null
                                     )
                                 },
-                                text = { Text(stringResource(Res.string.files_add_folder)) }
+                                text = {
+                                    Column {
+                                        Text(stringResource(Res.string.files_add_folder))
+                                        if (showPickerChoice) {
+                                            Text(
+                                                "Pranto Drive picker",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             )
                             if (showPickerChoice) {
                                 FloatingActionButtonMenuItem(
@@ -1171,9 +1195,19 @@ fun FilesScreen(
                                         Icon(Icons.Filled.Upload, contentDescription = null)
                                     },
                                     text = {
-                                        Text(
-                                            stringResource(Res.string.files_add_files_windows)
-                                        )
+                                        Column {
+                                            Text(
+                                                stringResource(
+                                                    Res.string.files_add_files_windows
+                                                )
+                                            )
+                                            Text(
+                                                "Windows file picker",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 )
                                 FloatingActionButtonMenuItem(
@@ -1188,9 +1222,19 @@ fun FilesScreen(
                                         )
                                     },
                                     text = {
-                                        Text(
-                                            stringResource(Res.string.files_add_folder_windows)
-                                        )
+                                        Column {
+                                            Text(
+                                                stringResource(
+                                                    Res.string.files_add_folder_windows
+                                                )
+                                            )
+                                            Text(
+                                                "Windows folder picker",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme
+                                                    .onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 )
                             }

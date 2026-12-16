@@ -402,8 +402,6 @@
     <string name="player_sound">Sound</string>
     <string name="player_delete_preset">Delete preset %1$s</string>
     <string name="player_save_sound_as">Save current sound as</string>
-    <string name="player_loudness">Loudness normalisation</string>
-    <string name="player_podcast_controls">Podcast controls (−15 s / +15 s, 0.5–2x)</string>
     <string name="player_pitch">Pitch: %1$d%%</string>
     <string name="player_karaoke">Karaoke</string>
     <string name="player_quick_karaoke">Quick karaoke (CPU vocal reducer)</string>

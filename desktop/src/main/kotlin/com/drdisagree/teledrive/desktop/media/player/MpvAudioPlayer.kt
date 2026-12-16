@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -55,7 +54,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -160,12 +158,10 @@ import com.drdisagree.teledrive.desktop.resources.player_later
 import com.drdisagree.teledrive.desktop.resources.player_search_again
 import com.drdisagree.teledrive.desktop.resources.player_searching_lyrics_source
 import com.drdisagree.teledrive.desktop.resources.player_looking_lyrics
-import com.drdisagree.teledrive.desktop.resources.player_loudness
 import com.drdisagree.teledrive.desktop.resources.player_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_from
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_improve
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_nudge
-import com.drdisagree.teledrive.desktop.resources.player_lyrics_searching
 import com.drdisagree.teledrive.desktop.resources.player_minutes_value
 import com.drdisagree.teledrive.desktop.resources.player_more_controls
 import com.drdisagree.teledrive.desktop.resources.player_move_down
@@ -179,7 +175,6 @@ import com.drdisagree.teledrive.desktop.resources.player_pitch
 import com.drdisagree.teledrive.desktop.resources.player_play_pause
 import com.drdisagree.teledrive.desktop.resources.player_playlist_name
 import com.drdisagree.teledrive.desktop.resources.player_playlists
-import com.drdisagree.teledrive.desktop.resources.player_podcast_controls
 import com.drdisagree.teledrive.desktop.resources.player_prepare_karaoke
 import com.drdisagree.teledrive.desktop.resources.player_previous
 import com.drdisagree.teledrive.desktop.resources.player_queue
@@ -216,12 +211,14 @@ import com.drdisagree.teledrive.desktop.resources.player_vocal_tier_quality
 import com.drdisagree.teledrive.desktop.resources.player_volume
 import com.drdisagree.teledrive.desktop.resources.player_wrong_song
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -323,17 +320,26 @@ internal fun MpvAudioPlayer(
     // old song's art and lyrics and cached them under the new
     // song (2.1.3 mismatch chaos). Until the engine owns this
     // song, the queue item's own name/duration are the truth.
-    val engineOwnsSong = EngineIdentity.tagsBelong(
-        session.engineFileId, currentFileId
-    )
+    // Ownership is proven, not assumed: on a next press the
+    // engine still reports the previous song's tags/duration/
+    // position for a beat, and dressing the new song in them
+    // was the 2.1.6 straddle (header+art advanced, centre and
+    // bottom bar stayed). Until the service confirms the engine
+    // moved off its pre-advance snapshot, the queue item's own
+    // name/duration are the truth — every surface switches in
+    // the same frame.
+    val engineOwnsSong = session.engineConfirmed &&
+        EngineIdentity.tagsBelong(session.engineFileId, currentFileId)
+    val confirmedEngineFileId =
+        if (engineOwnsSong) session.engineFileId else null
     val displayDurationMs = EngineIdentity.displayDurationMs(
-        engineFileId = session.engineFileId,
+        engineFileId = confirmedEngineFileId,
         currentFileId = currentFileId,
         engineDurationMs = engineState.durationMs,
         queueDurationMs = currentItem?.durationMs ?: 0L
     )
     val displayEnginePositionMs = EngineIdentity.displayPositionMs(
-        engineFileId = session.engineFileId,
+        engineFileId = confirmedEngineFileId,
         currentFileId = currentFileId,
         enginePositionMs = engineState.positionMs,
         // The readout agrees with the "Resumed at …" banner from
@@ -671,8 +677,7 @@ internal fun MpvAudioPlayer(
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     LaunchedEffect(engineState.volume) { if (!volumeTouched) volumeUi = engineState.volume }
 
-    val seekStepMs = if (session.podcastMode) 15_000L
-    else PlayerSettings.seekIntervalSeconds * 1000L
+    val seekStepMs = PlayerSettings.seekIntervalSeconds * 1000L
     val togglePlay = { service.togglePlay() }
     fun setVolume(value: Int) {
         volumeUi = value.coerceIn(0, 200)
@@ -840,6 +845,21 @@ internal fun MpvAudioPlayer(
                         presetStore = presetStore,
                         vocalService = vocalService,
                         accent = tokens.accent,
+                        // Live local path: the session item is a
+                        // snapshot from when the queue started, so
+                        // a download landing mid-song would leave
+                        // karaoke gated forever. The surface's
+                        // queue items refresh from the file list.
+                        currentItem = currentItem?.let { item ->
+                            val livePath = queueItems
+                                .firstOrNull { it.fileId == item.fileId }
+                                ?.localPath
+                            if (livePath != null) {
+                                item.copy(localPath = livePath)
+                            } else {
+                                item
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 },
@@ -965,6 +985,59 @@ internal fun MpvAudioPlayer(
                 }
             }
 
+            // Sleep timer, visible while armed with its
+            // remaining time and a clear door (Android shows it
+            // in the player; PC hid it, 2.1.6).
+            if (session.sleepTimer != SleepTimer.Off) {
+                var sleepNowMs by remember(session.sleepDeadlineMs) {
+                    mutableLongStateOf(System.currentTimeMillis())
+                }
+                LaunchedEffect(session.sleepDeadlineMs) {
+                    while (true) {
+                        sleepNowMs = System.currentTimeMillis()
+                        delay(1_000)
+                    }
+                }
+                val sleepLabel = SleepTimerDisplay.label(
+                    session.sleepTimer, session.sleepDeadlineMs, sleepNowMs
+                )
+                if (sleepLabel != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(tokens.sheetContainer)
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Bedtime,
+                            contentDescription = null,
+                            tint = tokens.accentText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = sleepLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = tokens.accentText
+                        )
+                        SlimIconButton(
+                            tooltip = stringResource(Res.string.player_off),
+                            onClick = { service.setSleepTimer(SleepTimer.Off) }
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = stringResource(
+                                    Res.string.player_off
+                                ),
+                                tint = tokens.muted
+                            )
+                        }
+                    }
+                }
+            }
+
             session.resumedPositionMs?.let { resumedAt ->
                 Box(
                     Modifier.fillMaxWidth().height(1.dp)
@@ -1064,13 +1137,10 @@ internal fun MpvAudioPlayer(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = meta.artist,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                // No artist line here: the stage
+                                // already shows artist and album,
+                                // and saying it twice was a named
+                                // 2.1.6 duplicate.
                                 // Loading says so (2.1.5: after fast
                                 // switching it "appears stopped" with
                                 // no word why).
@@ -1134,7 +1204,6 @@ internal fun MpvAudioPlayer(
                                 onDismiss = { showOverflow = false },
                                 widthDp = widthDp.value,
                                 rate = engineState.rate,
-                                podcastMode = session.podcastMode,
                                 sleepTimer = session.sleepTimer,
                                 shuffle = session.shuffle,
                                 repeatMode = session.repeatMode,
@@ -1198,18 +1267,6 @@ internal fun MpvAudioPlayer(
                                     tint = tokens.content
                                 )
                             }
-                            if (session.podcastMode && widthDp >= 560.dp) {
-                                SlimIconButton(
-                                    tooltip = stringResource(Res.string.player_back),
-                                    onClick = { service.seekBy(-seekStepMs) }
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Replay10,
-                                        contentDescription = null,
-                                        tint = tokens.content
-                                    )
-                                }
-                            }
                             PlayCircleButton(
                                 playing = engineState.playing,
                                 accent = tokens.accent,
@@ -1217,18 +1274,6 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_play_pause),
                                 onClick = togglePlay
                             )
-                            if (session.podcastMode && widthDp >= 560.dp) {
-                                SlimIconButton(
-                                    tooltip = stringResource(Res.string.player_forward),
-                                    onClick = { service.seekBy(seekStepMs) }
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Forward10,
-                                        contentDescription = null,
-                                        tint = tokens.content
-                                    )
-                                }
-                            }
                             SlimIconButton(
                                 tooltip = stringResource(Res.string.player_next),
                                 onClick = { service.next() }
@@ -1718,12 +1763,12 @@ private fun AudioSideColumn(
  * whatever the narrow-width overflow order dropped.
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun AudioOverflowMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     widthDp: Float,
     rate: Float,
-    podcastMode: Boolean,
     sleepTimer: SleepTimer,
     shuffle: Boolean,
     repeatMode: RepeatMode,
@@ -1740,121 +1785,214 @@ private fun AudioOverflowMenu(
     showCoverRetry: Boolean = false,
     onCoverRetry: () -> Unit = {}
 ) {
+    // Compact, sectioned, icon-led (2.1.6: the old menu was a
+    // tall plain list that covered the title/art, ran off the
+    // bottom of the window, and stepped volume by 5% taps).
+    // Speed and sleep are chip rows, volume is a slider, and
+    // the whole menu is height-capped with its own scroll, so
+    // it always fits the window and every control is reachable.
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        // Cover searching lives here, not on the stage (Android
-        // main screen is art, title, artist, album, plain space).
-        if (showCoverRetry) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        stringResource(Res.string.player_no_cover) +
-                            " — " +
-                            stringResource(Res.string.player_search_again)
-                    )
-                },
-                onClick = { onDismiss(); onCoverRetry() }
-            )
-        }
-        if (widthDp < 700f) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.player_shuffle)) },
-                leadingIcon = {
-                    if (shuffle) Icon(Icons.Filled.Check, contentDescription = null)
-                },
-                onClick = { onShuffle(!shuffle) }
-            )
-            DropdownMenuItem(
-                text = {
-                    Text(stringResource(Res.string.player_repeat, repeatMode))
-                },
-                onClick = { onRepeat() }
-            )
-        }
-        if (widthDp < 1100f) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.player_effects_karaoke)) },
-                onClick = { onDismiss(); onEffects() }
-            )
-        }
-        if (widthDp < 400f) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.player_queue)) },
-                onClick = { onDismiss(); onQueue() }
-            )
-        }
-        DropdownMenuItem(
-            text = { Text(stringResource(Res.string.player_back)) },
-            onClick = { onSeekBy(-seekStepMs) }
-        )
-        DropdownMenuItem(
-            text = { Text(stringResource(Res.string.player_forward)) },
-            onClick = { onSeekBy(seekStepMs) }
-        )
-        DropdownMenuItem(
-            text = {
-                Text(
-                    stringResource(Res.string.player_volume) + "  $volumeUi%"
+        Column(
+            modifier = Modifier
+                .width(320.dp)
+                .heightIn(max = 520.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (showCoverRetry) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(Res.string.player_no_cover) +
+                                " — " +
+                                stringResource(Res.string.player_search_again)
+                        )
+                    },
+                    onClick = { onDismiss(); onCoverRetry() }
                 )
-            },
-            onClick = {}
-        )
-        DropdownMenuItem(
-            text = { Text("− 5%") },
-            onClick = { onVolume(volumeUi - 5) }
-        )
-        DropdownMenuItem(
-            text = { Text("+ 5%") },
-            onClick = { onVolume(volumeUi + 5) }
-        )
-        val speeds = if (podcastMode) {
-            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-        } else {
-            listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
-        }
-        DropdownMenuItem(
-            text = {
-                Text(
-                    stringResource(Res.string.player_speed) + "  " +
-                        stringResource(Res.string.player_rate_value, rate)
+            }
+            // Volume: a slider, acting while it moves.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.AutoMirrored.Filled.VolumeUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
                 )
-            },
-            onClick = {}
-        )
-        speeds.forEach { value ->
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.player_rate_value, value)) },
-                leadingIcon = {
-                    if (value == rate) Icon(Icons.Filled.Check, contentDescription = null)
-                },
-                onClick = { onDismiss(); onRate(value) }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(Res.string.player_volume),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "$volumeUi%",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Slider(
+                value = volumeUi.toFloat(),
+                onValueChange = { onVolume(it.toInt()) },
+                valueRange = 0f..200f,
+                modifier = Modifier.fillMaxWidth().height(28.dp)
             )
-        }
-        DropdownMenuItem(
-            text = { Text(stringResource(Res.string.player_sleep_timer)) },
-            leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null) },
-            onClick = {}
-        )
-        SleepTimer.CHOICES.forEach { choice ->
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        when (choice) {
-                            SleepTimer.Off -> stringResource(Res.string.player_off)
-                            is SleepTimer.Minutes -> stringResource(
-                                Res.string.player_minutes_value, choice.minutes
+            // Seek step, shuffle/repeat (narrow widths), panels.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = { onSeekBy(-seekStepMs) },
+                    label = { Text(stringResource(Res.string.player_back)) }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onSeekBy(seekStepMs) },
+                    label = { Text(stringResource(Res.string.player_forward)) }
+                )
+                if (widthDp < 700f) {
+                    FilterChip(
+                        selected = shuffle,
+                        onClick = { onShuffle(!shuffle) },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Shuffle,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
                             )
-                            SleepTimer.EndOfTrack ->
-                                stringResource(Res.string.player_sleep_end_of_track)
+                        },
+                        label = {
+                            Text(stringResource(Res.string.player_shuffle))
                         }
                     )
-                },
-                leadingIcon = {
-                    if (choice == sleepTimer) {
-                        Icon(Icons.Filled.Check, contentDescription = null)
-                    }
-                },
-                onClick = { onDismiss(); onSleep(choice) }
+                    FilterChip(
+                        selected = repeatMode != RepeatMode.OFF,
+                        onClick = { onRepeat() },
+                        leadingIcon = {
+                            Icon(
+                                if (repeatMode == RepeatMode.ONE) {
+                                    Icons.Filled.RepeatOne
+                                } else {
+                                    Icons.Filled.Repeat
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    Res.string.player_repeat, repeatMode
+                                )
+                            )
+                        }
+                    )
+                }
+                if (widthDp < 1100f) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onDismiss(); onEffects() },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                stringResource(
+                                    Res.string.player_effects_karaoke
+                                )
+                            )
+                        }
+                    )
+                }
+                if (widthDp < 400f) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onDismiss(); onQueue() },
+                        leadingIcon = {
+                            Icon(
+                                Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(stringResource(Res.string.player_queue))
+                        }
+                    )
+                }
+            }
+            // Speed as one chip row, current value marked.
+            Text(
+                stringResource(Res.string.player_speed) + "  " +
+                    stringResource(Res.string.player_rate_value, rate),
+                style = MaterialTheme.typography.bodyMedium
             )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
+                    .forEach { value ->
+                        FilterChip(
+                            selected = value == rate,
+                            onClick = { onRate(value) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        Res.string.player_rate_value, value
+                                    )
+                                )
+                            }
+                        )
+                    }
+            }
+            // Sleep timer as one chip row; the armed timer also
+            // shows in the player with its remaining time.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Bedtime,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(Res.string.player_sleep_timer),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SleepTimer.CHOICES.forEach { choice ->
+                    FilterChip(
+                        selected = choice == sleepTimer,
+                        onClick = { onSleep(choice) },
+                        label = {
+                            Text(
+                                when (choice) {
+                                    SleepTimer.Off -> stringResource(
+                                        Res.string.player_off
+                                    )
+                                    is SleepTimer.Minutes -> stringResource(
+                                        Res.string.player_minutes_value,
+                                        choice.minutes
+                                    )
+                                    SleepTimer.EndOfTrack -> stringResource(
+                                        Res.string.player_sleep_end_of_track
+                                    )
+                                }
+                            )
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -2030,13 +2168,9 @@ private fun LyricsPanel(
                             lyricsSourceText(rawDocument.sourceId),
                             lyricsKindText(LyricsSelector.kindKey(rawDocument))
                         )
-                        searching && searchingSource != null ->
-                            stringResource(
-                                Res.string.player_searching_lyrics_source,
-                                LyricsSourceIds.label(searchingSource)
-                            )
-                        searching ->
-                            stringResource(Res.string.player_lyrics_searching)
+                        // Searching is said once, in the panel
+                        // body; the footer repeating it was the
+                        // duplicated "Searching LRCLIB…" line.
                         else -> stringResource(Res.string.player_lyrics)
                     },
                     fontSize = 12.sp,
@@ -2527,10 +2661,29 @@ private fun EffectsPanel(
     presetStore: AudioPresetStore,
     vocalService: VocalRemovalService,
     accent: Color,
+    currentItem: AudioQueueItem? = null,
     modifier: Modifier = Modifier
 ) {
     val session by service.session.collectAsState()
     val jobs by vocalService.jobs.collectAsState()
+    val transferRepository = koinInject<TransferRepository>()
+    val effectsScope = rememberCoroutineScope()
+    var downloadMessage by remember(currentItem?.fileId) {
+        mutableStateOf<String?>(null)
+    }
+    // Karaoke honesty (2.1.6): quality separation works from a
+    // downloaded copy only. The panel says so up front, with a
+    // Download button, and the tier/prepare controls stay
+    // disabled until the song is on this PC — never
+    // pretend-enabled into a failure.
+    val songDownloaded = com.drdisagree.teledrive.desktop.media
+        .player.audio.KaraokeGate.prepareEnabled(
+            com.drdisagree.teledrive.desktop.media.player.audio
+                .KaraokeGate.state(
+                    currentItem?.localPath,
+                    currentItem?.localPath?.let { File(it).isFile } == true
+                )
+        )
     var savedPresets by remember { mutableStateOf(presetStore.all()) }
     var newPresetName by remember { mutableStateOf("") }
     var tier by remember { mutableStateOf(VocalTier.BALANCED) }
@@ -2595,7 +2748,6 @@ private fun EffectsPanel(
             Button(onClick = {
                 val chain = com.drdisagree.teledrive.desktop.media.player.audio.AudioFilterChain.build(
                     preset = session.effectPreset,
-                    loudnessNormalization = session.loudnessNormalization,
                     pitchPercent = session.pitchPercent
                 )
                 if (newPresetName.isNotBlank() && chain.isNotBlank()) {
@@ -2604,24 +2756,6 @@ private fun EffectsPanel(
                     newPresetName = ""
                 }
             }) { Text(stringResource(Res.string.player_save)) }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(Res.string.player_loudness), modifier = Modifier.weight(1f))
-            Switch(
-                checked = session.loudnessNormalization,
-                onCheckedChange = { on ->
-                    service.updateEffects { it.copy(loudnessNormalization = on) }
-                }
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(Res.string.player_podcast_controls), modifier = Modifier.weight(1f))
-            Switch(
-                checked = session.podcastMode,
-                onCheckedChange = { on ->
-                    service.updateEffects { it.copy(podcastMode = on) }
-                }
-            )
         }
         Text(stringResource(Res.string.player_pitch, pitchUi), style = MaterialTheme.typography.bodyMedium)
         Slider(
@@ -2642,6 +2776,44 @@ private fun EffectsPanel(
 
         Spacer(Modifier.height(16.dp))
         Text(stringResource(Res.string.player_karaoke), style = MaterialTheme.typography.titleMedium)
+        if (!songDownloaded) {
+            Text(
+                text = "This song is not downloaded on this PC yet. " +
+                    "High-quality karaoke needs the downloaded file; " +
+                    "quick karaoke below works while it streams.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                enabled = currentItem != null,
+                onClick = {
+                    val item = currentItem ?: return@Button
+                    effectsScope.launch {
+                        val result =
+                            transferRepository.enqueueDownload(item.fileId)
+                        downloadMessage = when (result) {
+                            is com.drdisagree.teledrive.core.common
+                                .AppResult.Success ->
+                                "Download queued. When it lands, " +
+                                    "prepare karaoke here."
+                            is com.drdisagree.teledrive.core.common
+                                .AppResult.Failure ->
+                                "The download could not be queued."
+                        }
+                    }
+                }
+            ) { Text("Download this song") }
+            downloadMessage?.let { message ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = accent
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Mic, contentDescription = null)
             Spacer(Modifier.width(8.dp))
@@ -2665,6 +2837,7 @@ private fun EffectsPanel(
             VocalTier.entries.forEach { candidate ->
                 FilterChip(
                     selected = tier == candidate,
+                    enabled = songDownloaded,
                     onClick = { tier = candidate },
                     label = {
                         Text(
@@ -2680,18 +2853,32 @@ private fun EffectsPanel(
                 )
             }
         }
-        OutlinedButton(onClick = {
+        OutlinedButton(
+            enabled = songDownloaded,
+            onClick = {
             vocalService.prepare(
                 queue = session.queue.map { it.fileId to it.title },
                 currentIndex = session.currentIndex,
                 tier = tier
             )
-        }) { Text(stringResource(Res.string.player_prepare_karaoke)) }
+            }
+        ) { Text(stringResource(Res.string.player_prepare_karaoke)) }
         jobs.values.forEach { job ->
+            val failed = job.state ==
+                com.drdisagree.teledrive.desktop.media.player.audio
+                    .VocalJobState.FAILED ||
+                job.state ==
+                com.drdisagree.teledrive.desktop.media.player.audio
+                    .VocalJobState.UNAVAILABLE
             Text(
-                text = "${job.title}: ${job.state} — ${job.message}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "${job.title}: ${job.message}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (failed) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
             )
         }
         Text(
