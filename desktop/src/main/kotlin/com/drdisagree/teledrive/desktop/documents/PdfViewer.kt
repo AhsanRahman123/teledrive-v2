@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +17,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +40,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -56,16 +60,21 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -99,6 +108,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
@@ -126,6 +136,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -416,6 +427,9 @@ private fun PdfViewerContent(
     val toastJob = remember(file.id) { arrayOfNulls<Job>(1) }
 
     val textPages = remember(file.id) { mutableStateMapOf<PdfTextModelKey, PdfTextPage>() }
+    // One in-flight extraction per page/rotation (2.1.7): duplicate
+    // requests used to queue duplicate native extractions.
+    val textExtractionGate = remember(file.id) { PdfTextExtractionGate() }
     // Keyed by file: switching entry-to-entry inside an archive
     // keeps this composition alive, and unkeyed scroll states
     // carried the previous PDF's page/offset into the next one
@@ -482,24 +496,83 @@ private fun PdfViewerContent(
     fun currentTextPage(page: Int): PdfTextPage? =
         textPages[PdfTextModelKey.of(page, rotationQuarter)]
 
+    // Small pill, short life, never queued: a new message replaces
+    // the one on screen instead of lining up full-width bars.
+    fun showToast(message: String) {
+        toastJob[0]?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        toastJob[0] = scope.launch {
+            val timer = launch {
+                delay(PdfToastSpec.DURATION_MS)
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+            snackbarHostState.showSnackbar(
+                message,
+                duration = SnackbarDuration.Indefinite
+            )
+            timer.cancel()
+        }
+    }
+
     fun ensureTextPage(page: Int) {
         val doc = document ?: return
+        if (page !in 0 until doc.pageCount) return
         val key = PdfTextModelKey.of(page, rotationQuarter)
         if (textPages.containsKey(key)) return
+        if (!textExtractionGate.tryStart(key)) return
         val rotation = rotationQuarter
         scope.launch {
-            val extracted = withContext(Dispatchers.Default) {
-                doc.textPage(page, rotation)
-            }
-            if (extracted != null) {
-                textPages[key] = extracted
-                // Capped (memory rule): one model per page/rotation,
-                // keep the newest only. Zoom mints no copies.
-                while (textPages.size > 24) {
-                    val eldest = textPages.keys.firstOrNull { it != key }
-                        ?: break
-                    textPages.remove(eldest)
+            try {
+                val extracted = withContext(Dispatchers.Default) {
+                    doc.textPage(page, rotation)
                 }
+                if (extracted != null) {
+                    textPages[key] = extracted
+                    // Capped (memory rule): one model per
+                    // page/rotation, keep the newest only. Zoom
+                    // mints no copies.
+                    while (textPages.size > 24) {
+                        val eldest = textPages.keys.firstOrNull {
+                            it != key
+                        } ?: break
+                        textPages.remove(eldest)
+                    }
+                    // A drag that finished before this model landed
+                    // resolves now, exactly as if the model had
+                    // been there at press time (2.1.7).
+                    val pending = dragState.pendingSelection
+                    if (pending != null && pending.first == page) {
+                        dragState.pendingSelection = null
+                        val range = pdfResolvePendingSelection(
+                            pending.second, pending.third,
+                            nearestCell = { x, y ->
+                                extracted.nearestCell(x, y)
+                            },
+                            flowRange = { a, b ->
+                                extracted.flowRange(a, b)
+                            }
+                        )
+                        if (range != null) {
+                            selectionPage = page
+                            rectSelection = null
+                            selectionRange = range
+                        } else if (extracted.isEmpty) {
+                            showToast(
+                                if (extracted.hasTextWithoutGeometry) {
+                                    "This page's text has no " +
+                                        "selectable positions — " +
+                                        "Ctrl+drag copies an area"
+                                } else {
+                                    "This page has no text layer " +
+                                        "(scanned) — Ctrl+drag " +
+                                        "copies an area"
+                                }
+                            )
+                        }
+                    }
+                }
+            } finally {
+                textExtractionGate.finish(key)
             }
         }
     }
@@ -570,10 +643,13 @@ private fun PdfViewerContent(
         document = opened
         currentPage = currentPage.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
         opening = false
-        val sizes = withContext(Dispatchers.IO) {
-            (0 until opened.pageCount).map { opened.pageSizePoints(it) }
-        }
-        pageSizes = sizes
+        // Text for the page being looked at first (selection must
+        // anchor immediately), then the size census as ONE
+        // background native task and the outline — neither may
+        // queue ahead of renders/text (2.1.7).
+        ensureTextPage(currentPage)
+        val sizes = withContext(Dispatchers.IO) { opened.pageSizesPoints() }
+        if (sizes.isNotEmpty()) pageSizes = sizes
         outline = withContext(Dispatchers.IO) { opened.outline() }
     }
 
@@ -585,6 +661,14 @@ private fun PdfViewerContent(
 
     LaunchedEffect(currentPage) {
         if (!pageFieldFocused) pageFieldText = (currentPage + 1).toString()
+    }
+    // Keep the current page's text model (and neighbours) ready so
+    // a press anchors on a loaded model, not a pending one.
+    LaunchedEffect(currentPage, document, rotationQuarter) {
+        if (document == null) return@LaunchedEffect
+        ensureTextPage(currentPage)
+        ensureTextPage(currentPage - 1)
+        ensureTextPage(currentPage + 1)
     }
     LaunchedEffect(findOpen) {
         if (findOpen) runCatching { findFocusRequester.requestFocus() }
@@ -682,6 +766,15 @@ private fun PdfViewerContent(
 
     fun zoomStep(factor: Float, cursor: Offset? = null) =
         applyZoom(scaleForPage(currentPage) * factor, cursor)
+
+    /** Toolbar/key zoom: 10-point steps on the percent grid. */
+    fun zoomStepDirection(direction: Int, cursor: Offset? = null) {
+        val current = PdfGeometry.zoomPercent(
+            scaleForPage(currentPage), dpiScale
+        )
+        val next = PdfViewerMath.zoomStepPercent(current, direction)
+        applyZoom(PdfGeometry.scaleForPercent(next, dpiScale), cursor)
+    }
 
     /**
      * Actual size, landed deterministically first time (2.1.5:
@@ -861,24 +954,6 @@ private fun PdfViewerContent(
                     }
                 }
             }
-        }
-    }
-
-    // Small pill, short life, never queued: a new message replaces
-    // the one on screen instead of lining up full-width bars.
-    fun showToast(message: String) {
-        toastJob[0]?.cancel()
-        snackbarHostState.currentSnackbarData?.dismiss()
-        toastJob[0] = scope.launch {
-            val timer = launch {
-                delay(PdfToastSpec.DURATION_MS)
-                snackbarHostState.currentSnackbarData?.dismiss()
-            }
-            snackbarHostState.showSnackbar(
-                message,
-                duration = SnackbarDuration.Indefinite
-            )
-            timer.cancel()
         }
     }
 
@@ -1117,12 +1192,12 @@ private fun PdfViewerContent(
                     }
 
                     Key.Equals, Key.NumPadAdd -> {
-                        zoomStep(1.25f)
+                        zoomStepDirection(1)
                         true
                     }
 
                     Key.Minus, Key.NumPadSubtract -> {
-                        zoomStep(1f / 1.25f)
+                        zoomStepDirection(-1)
                         true
                     }
 
@@ -1158,365 +1233,1022 @@ private fun PdfViewerContent(
             // Slim chrome, hideable for reading space (H or the
             // hide button; a small floating button brings it back).
             if (chromeVisible) {
+            // Sibling documents: a scrollable pill row WITH a
+            // visible scrollbar when it overflows, so pills running
+            // off the right edge read as scrollable, not clipped.
             if (folderDocuments.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    folderDocuments.forEach { docFile ->
-                        FilterChip(
-                            selected = docFile.id == file.id,
-                            onClick = { onOpenDocument(docFile) },
-                            label = {
-                                Text(
-                                    text = docFile.name,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                val siblingScroll = rememberScrollState()
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(siblingScroll)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        folderDocuments.forEach { docFile ->
+                            FilterChip(
+                                selected = docFile.id == file.id,
+                                onClick = { onOpenDocument(docFile) },
+                                label = {
+                                    Text(
+                                        text = docFile.name,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    if (siblingScroll.maxValue > 0) {
+                        HorizontalScrollbar(
+                            adapter = rememberScrollbarAdapter(
+                                siblingScroll
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = 8.dp)
                         )
                     }
                 }
             }
 
-            // ---- toolbar ----
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                TextButton(
-                    onClick = {
-                        panelTab = if (panelTab == PanelTab.OUTLINE) null else PanelTab.OUTLINE
-                    }
-                ) { Text(stringResource(DesktopRes.string.pdf_outline)) }
-                TextButton(
-                    onClick = {
-                        panelTab = if (panelTab == PanelTab.PAGES) null else PanelTab.PAGES
-                    }
-                ) { Text(stringResource(DesktopRes.string.pdf_pages)) }
-                TextButton(
-                    onClick = {
-                        panelTab =
-                            if (panelTab == PanelTab.FAVORITES) null else PanelTab.FAVORITES
-                    }
-                ) { Text(stringResource(DesktopRes.string.pdf_favorites)) }
-                Spacer(Modifier.width(8.dp))
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.pdf_previous_page),
-                    onClick = { stepSpread(-1) },
-                    enabled = if (continuous) true else spreadIndex > 0
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = stringResource(DesktopRes.string.pdf_previous_page)
-                    )
-                }
-                OutlinedTextField(
-                    value = pageFieldText,
-                    onValueChange = { pageFieldText = it.filter { ch -> ch.isDigit() }.take(6) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = {
-                        pageFieldText.toIntOrNull()?.let { goToPage(it - 1) }
-                    }),
+            // ---- toolbar (2.1.7) ----
+            // No horizontal-scroll strip wider than the window (the
+            // clipped "Save annotated…" of 2.1.6): groups that do
+            // not fit move into the More menu. Page nav, the zoom
+            // cluster with its labelled 100% reset, and More are
+            // always in the row; alignment is fixed-height groups.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val hasSave = showSaveAnnotatedCopy &&
+                    annotations.isNotEmpty()
+                val plan = pdfToolbarPlan(
+                    maxWidth.value.toInt(),
+                    hasFullscreen = fullscreen != null,
+                    hasSave = hasSave
+                )
+                var moreMenuOpen by remember { mutableStateOf(false) }
+                Row(
                     modifier = Modifier
-                        .width(64.dp)
-                        .onFocusChanged { pageFieldFocused = it.isFocused }
-                        .reportTextInputFocus()
-                        .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown &&
-                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (PdfToolbarGroup.PANELS in plan.inRow) {
+                        // Segmented panel tabs: real buttons with a
+                        // selected state, not orange text links.
+                        Row(
+                            modifier = Modifier
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme
+                                            .outlineVariant
+                                    ),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            PdfPanelTabButton(
+                                text = stringResource(
+                                    DesktopRes.string.pdf_outline
+                                ),
+                                selected = panelTab == PanelTab.OUTLINE
                             ) {
-                                pageFieldText.toIntOrNull()?.let { goToPage(it - 1) }
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                )
-                Text(
-                    text = if (pageCount > 0) {
-                        stringResource(DesktopRes.string.pdf_page_of, pageCount)
-                    } else {
-                        ""
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.pdf_next_page),
-                    onClick = { stepSpread(1) },
-                    enabled = if (continuous) true else spreadIndex < spreads.lastIndex
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = stringResource(DesktopRes.string.pdf_next_page)
-                    )
-                }
-                // No percent-read here: it sat beside the zoom
-                // percent and read as the zoom shown twice
-                // ("Why does it say percentage twice?", 2.1.5).
-                // The one percent in this toolbar is the zoom.
-                Spacer(Modifier.width(8.dp))
-                Box {
-                    var layoutMenuOpen by remember { mutableStateOf(false) }
-                    TextButton(onClick = { layoutMenuOpen = true }) {
-                        Text(
-                            stringResource(
-                                when {
-                                    continuous ->
-                                        DesktopRes.string.pdf_layout_continuous
-                                    spreadMode == PdfSpreadMode.FACING ->
-                                        DesktopRes.string.pdf_layout_facing
-                                    spreadMode == PdfSpreadMode.BOOK ->
-                                        DesktopRes.string.pdf_layout_book
-                                    else -> DesktopRes.string.pdf_layout_single
+                                panelTab = if (
+                                    panelTab == PanelTab.OUTLINE
+                                ) {
+                                    null
+                                } else {
+                                    PanelTab.OUTLINE
                                 }
-                            )
-                        )
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = layoutMenuOpen,
-                        onDismissRequest = { layoutMenuOpen = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(stringResource(DesktopRes.string.pdf_layout_continuous))
-                            },
-                            onClick = {
-                                continuous = true
-                                layoutMenuOpen = false
                             }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(DesktopRes.string.pdf_layout_single)) },
-                            onClick = {
-                                continuous = false
-                                spreadMode = PdfSpreadMode.SINGLE
-                                layoutMenuOpen = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(DesktopRes.string.pdf_layout_facing)) },
-                            onClick = {
-                                continuous = false
-                                spreadMode = PdfSpreadMode.FACING
-                                layoutMenuOpen = false
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(DesktopRes.string.pdf_layout_book)) },
-                            onClick = {
-                                continuous = false
-                                spreadMode = PdfSpreadMode.BOOK
-                                layoutMenuOpen = false
-                            }
-                        )
-                    }
-                }
-                Box {
-                    var fitMenuOpen by remember { mutableStateOf(false) }
-                    TextButton(onClick = { fitMenuOpen = true }) {
-                        Text(
-                            stringResource(
-                                when (fitMode) {
-                                    PdfFitMode.PAGE -> DesktopRes.string.pdf_fit_page
-                                    PdfFitMode.WIDTH, PdfFitMode.CONTENT ->
-                                        DesktopRes.string.pdf_fit_width
-                                    PdfFitMode.HEIGHT -> DesktopRes.string.pdf_fit_height
-                                    PdfFitMode.ACTUAL -> DesktopRes.string.pdf_fit_actual
-                                    PdfFitMode.CUSTOM -> DesktopRes.string.pdf_fit_custom
+                            PdfPanelTabButton(
+                                text = stringResource(
+                                    DesktopRes.string.pdf_pages
+                                ),
+                                selected = panelTab == PanelTab.PAGES
+                            ) {
+                                panelTab = if (
+                                    panelTab == PanelTab.PAGES
+                                ) {
+                                    null
+                                } else {
+                                    PanelTab.PAGES
                                 }
-                            )
-                        )
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = fitMenuOpen,
-                        onDismissRequest = { fitMenuOpen = false }
-                    ) {
-                        val modes = listOf(
-                            PdfFitMode.PAGE to DesktopRes.string.pdf_fit_page,
-                            PdfFitMode.WIDTH to DesktopRes.string.pdf_fit_width,
-                            PdfFitMode.HEIGHT to DesktopRes.string.pdf_fit_height,
-                            PdfFitMode.ACTUAL to DesktopRes.string.pdf_fit_actual
-                        )
-                        modes.forEach { (mode, label) ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(label)) },
-                                onClick = {
-                                    applyFitMode(mode)
-                                    fitMenuOpen = false
-                                }
-                            )
-                        }
-                        if (fitMode == PdfFitMode.CUSTOM) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(stringResource(DesktopRes.string.pdf_fit_custom))
-                                },
-                                onClick = { fitMenuOpen = false }
-                            )
-                        }
-                    }
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.image_zoom_out),
-                    onClick = { zoomStep(1f / 1.25f) }) {
-                    Icon(
-                        Icons.Filled.Remove,
-                        contentDescription = stringResource(DesktopRes.string.image_zoom_out)
-                    )
-                }
-                // The percent is also the actual-size button: click
-                // it for 100%, where a higher percent always means a
-                // bigger page.
-                TextButton(
-                    onClick = { actualSize() }
-                ) {
-                    Text(
-                        text = stringResource(
-                            DesktopRes.string.image_zoom_percent,
-                            PdfGeometry.zoomPercent(scaleForPage(currentPage), dpiScale)
-                        ),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.image_zoom_in),
-                    onClick = { zoomStep(1.25f) }) {
-                    Icon(
-                        Icons.Filled.Add,
-                        contentDescription = stringResource(DesktopRes.string.image_zoom_in)
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.image_rotate_left),
-                    onClick = {
-                        val before = rotationQuarter
-                        rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = false)
-                        pushUndo { rotationQuarter = before }
-                    }) {
-                    Icon(
-                        Icons.Filled.RotateLeft,
-                        contentDescription = stringResource(DesktopRes.string.image_rotate_left)
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.image_rotate_right),
-                    onClick = {
-                        val before = rotationQuarter
-                        rotationQuarter = PdfViewerMath.rotateQuarter(rotationQuarter, clockwise = true)
-                        pushUndo { rotationQuarter = before }
-                    }) {
-                    Icon(
-                        Icons.Filled.RotateRight,
-                        contentDescription = stringResource(DesktopRes.string.image_rotate_right)
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.pdf_invert_colours),
-                    onClick = {
-                        invertColours = !invertColours
-                        pushUndo { invertColours = !invertColours }
-                    }) {
-                    Icon(
-                        Icons.Filled.InvertColors,
-                        contentDescription = stringResource(DesktopRes.string.pdf_invert_colours),
-                        tint = if (invertColours) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource( if (showAnnotations) { DesktopRes.string.pdf_hide_annotations } else { DesktopRes.string.pdf_show_annotations } ),
-                    onClick = { showAnnotations = !showAnnotations }) {
-                    Icon(
-                        if (showAnnotations) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                        tint = if (showAnnotations) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                        contentDescription = stringResource(
-                            if (showAnnotations) {
-                                DesktopRes.string.pdf_hide_annotations
-                            } else {
-                                DesktopRes.string.pdf_show_annotations
                             }
-                        )
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = "Undo (Ctrl+Z)",
-                    onClick = { performUndo() },
-                    enabled = undoAvailable
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "Undo"
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = stringResource(DesktopRes.string.pdf_find),
-                    onClick = { findOpen = true }) {
-                    Icon(
-                        Icons.Filled.Search,
-                        contentDescription = stringResource(DesktopRes.string.pdf_find)
-                    )
-                }
-                TooltipIconButton(
-                    tooltip = "Hide controls (H)",
-                    onClick = { chromeVisible = false }) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowUp,
-                        contentDescription = "Hide controls"
-                    )
-                }
-                if (fullscreen != null) {
-                    val inFullscreen = fullscreen.isFullscreen()
+                            PdfPanelTabButton(
+                                text = stringResource(
+                                    DesktopRes.string.pdf_favorites
+                                ),
+                                selected = panelTab == PanelTab.FAVORITES
+                            ) {
+                                panelTab = if (
+                                    panelTab == PanelTab.FAVORITES
+                                ) {
+                                    null
+                                } else {
+                                    PanelTab.FAVORITES
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    // Page navigation: fixed-size box, same height
+                    // as every other group.
                     TooltipIconButton(
-                        tooltip = if (inFullscreen) {
-                            "Exit fullscreen"
+                        tooltip = stringResource(
+                            DesktopRes.string.pdf_previous_page
+                        ),
+                        onClick = { stepSpread(-1) },
+                        enabled = if (continuous) {
+                            true
                         } else {
-                            "Fullscreen"
-                        },
-                        onClick = {
-                            fullscreen.toggle(
-                                com.drdisagree.teledrive.desktop.ui
-                                    .FullscreenSource.BUTTON
-                            )
+                            spreadIndex > 0
                         }
                     ) {
                         Icon(
-                            if (inFullscreen) {
-                                Icons.Filled.FullscreenExit
-                            } else {
-                                Icons.Filled.Fullscreen
+                            Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(
+                                DesktopRes.string.pdf_previous_page
+                            )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(36.dp)
+                            .border(
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BasicTextField(
+                            value = pageFieldText,
+                            onValueChange = {
+                                pageFieldText = it.filter { ch ->
+                                    ch.isDigit()
+                                }.take(6)
                             },
-                            contentDescription = if (inFullscreen) {
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium
+                                .copy(
+                                    color = MaterialTheme.colorScheme
+                                        .onSurface,
+                                    textAlign = TextAlign.Center
+                                ),
+                            cursorBrush = SolidColor(
+                                MaterialTheme.colorScheme.primary
+                            ),
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Go
+                            ),
+                            keyboardActions = KeyboardActions(onGo = {
+                                pageFieldText.toIntOrNull()
+                                    ?.let { goToPage(it - 1) }
+                            }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged {
+                                    pageFieldFocused = it.isFocused
+                                }
+                                .reportTextInputFocus()
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type ==
+                                        KeyEventType.KeyDown &&
+                                        (event.key == Key.Enter ||
+                                            event.key == Key.NumPadEnter)
+                                    ) {
+                                        pageFieldText.toIntOrNull()
+                                            ?.let { goToPage(it - 1) }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                        )
+                    }
+                    Text(
+                        text = if (pageCount > 0) {
+                            stringResource(
+                                DesktopRes.string.pdf_page_of, pageCount
+                            )
+                        } else {
+                            ""
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1
+                    )
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            DesktopRes.string.pdf_next_page
+                        ),
+                        onClick = { stepSpread(1) },
+                        enabled = if (continuous) {
+                            true
+                        } else {
+                            spreadIndex < spreads.lastIndex
+                        }
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(
+                                DesktopRes.string.pdf_next_page
+                            )
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    if (PdfToolbarGroup.LAYOUT in plan.inRow) {
+                        Box {
+                            var layoutMenuOpen by remember {
+                                mutableStateOf(false)
+                            }
+                            PdfToolbarTextButton(
+                                text = stringResource(
+                                    when {
+                                        continuous -> DesktopRes.string
+                                            .pdf_layout_continuous
+                                        spreadMode == PdfSpreadMode.FACING ->
+                                            DesktopRes.string
+                                                .pdf_layout_facing
+                                        spreadMode == PdfSpreadMode.BOOK ->
+                                            DesktopRes.string
+                                                .pdf_layout_book
+                                        else -> DesktopRes.string
+                                            .pdf_layout_single
+                                    }
+                                )
+                            ) { layoutMenuOpen = true }
+                            DropdownMenu(
+                                expanded = layoutMenuOpen,
+                                onDismissRequest = {
+                                    layoutMenuOpen = false
+                                }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_layout_continuous
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        continuous = true
+                                        layoutMenuOpen = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_layout_single
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        continuous = false
+                                        spreadMode = PdfSpreadMode.SINGLE
+                                        layoutMenuOpen = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_layout_facing
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        continuous = false
+                                        spreadMode = PdfSpreadMode.FACING
+                                        layoutMenuOpen = false
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_layout_book
+                                            )
+                                        )
+                                    },
+                                    onClick = {
+                                        continuous = false
+                                        spreadMode = PdfSpreadMode.BOOK
+                                        layoutMenuOpen = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (PdfToolbarGroup.FIT in plan.inRow) {
+                        Box {
+                            var fitMenuOpen by remember {
+                                mutableStateOf(false)
+                            }
+                            PdfToolbarTextButton(
+                                text = stringResource(
+                                    when (fitMode) {
+                                        PdfFitMode.PAGE -> DesktopRes.string
+                                            .pdf_fit_page
+                                        PdfFitMode.WIDTH,
+                                        PdfFitMode.CONTENT ->
+                                            DesktopRes.string.pdf_fit_width
+                                        PdfFitMode.HEIGHT ->
+                                            DesktopRes.string.pdf_fit_height
+                                        PdfFitMode.ACTUAL ->
+                                            DesktopRes.string.pdf_fit_actual
+                                        PdfFitMode.CUSTOM ->
+                                            DesktopRes.string.pdf_fit_custom
+                                    }
+                                )
+                            ) { fitMenuOpen = true }
+                            DropdownMenu(
+                                expanded = fitMenuOpen,
+                                onDismissRequest = { fitMenuOpen = false }
+                            ) {
+                                val modes = listOf(
+                                    PdfFitMode.PAGE to
+                                        DesktopRes.string.pdf_fit_page,
+                                    PdfFitMode.WIDTH to
+                                        DesktopRes.string.pdf_fit_width,
+                                    PdfFitMode.HEIGHT to
+                                        DesktopRes.string.pdf_fit_height,
+                                    PdfFitMode.ACTUAL to
+                                        DesktopRes.string.pdf_fit_actual
+                                )
+                                modes.forEach { (mode, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(stringResource(label))
+                                        },
+                                        onClick = {
+                                            applyFitMode(mode)
+                                            fitMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Zoom cluster: readout is plain text (not a
+                    // hidden button), reset is labelled and always
+                    // reachable.
+                    Row(
+                        modifier = Modifier
+                            .border(
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.image_zoom_out
+                            ),
+                            onClick = { zoomStepDirection(-1) }
+                        ) {
+                            Icon(
+                                Icons.Filled.Remove,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.image_zoom_out
+                                )
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                DesktopRes.string.image_zoom_percent,
+                                PdfGeometry.zoomPercent(
+                                    scaleForPage(currentPage), dpiScale
+                                )
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.width(52.dp),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.image_zoom_in
+                            ),
+                            onClick = { zoomStepDirection(1) }
+                        ) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.image_zoom_in
+                                )
+                            )
+                        }
+                        PdfToolbarTextButton(
+                            text = "Reset 100%",
+                            enabled = fitMode != PdfFitMode.ACTUAL ||
+                                zoom != 1f
+                        ) { actualSize() }
+                    }
+                    if (PdfToolbarGroup.ROTATE in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.image_rotate_left
+                            ),
+                            onClick = {
+                                val before = rotationQuarter
+                                rotationQuarter = PdfViewerMath
+                                    .rotateQuarter(
+                                        rotationQuarter,
+                                        clockwise = false
+                                    )
+                                pushUndo { rotationQuarter = before }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.RotateLeft,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.image_rotate_left
+                                )
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.image_rotate_right
+                            ),
+                            onClick = {
+                                val before = rotationQuarter
+                                rotationQuarter = PdfViewerMath
+                                    .rotateQuarter(
+                                        rotationQuarter,
+                                        clockwise = true
+                                    )
+                                pushUndo { rotationQuarter = before }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.RotateRight,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.image_rotate_right
+                                )
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.INVERT in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.pdf_invert_colours
+                            ),
+                            onClick = {
+                                invertColours = !invertColours
+                                pushUndo {
+                                    invertColours = !invertColours
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.InvertColors,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.pdf_invert_colours
+                                ),
+                                tint = if (invertColours) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.ANNOTATIONS in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                if (showAnnotations) {
+                                    DesktopRes.string
+                                        .pdf_hide_annotations
+                                } else {
+                                    DesktopRes.string
+                                        .pdf_show_annotations
+                                }
+                            ),
+                            onClick = {
+                                showAnnotations = !showAnnotations
+                            }
+                        ) {
+                            Icon(
+                                if (showAnnotations) {
+                                    Icons.Filled.Visibility
+                                } else {
+                                    Icons.Filled.VisibilityOff
+                                },
+                                tint = if (showAnnotations) {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                contentDescription = stringResource(
+                                    if (showAnnotations) {
+                                        DesktopRes.string
+                                            .pdf_hide_annotations
+                                    } else {
+                                        DesktopRes.string
+                                            .pdf_show_annotations
+                                    }
+                                )
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.UNDO in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = "Undo (Ctrl+Z)",
+                            onClick = { performUndo() },
+                            enabled = undoAvailable
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo"
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.FIND in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.pdf_find
+                            ),
+                            onClick = { findOpen = true }
+                        ) {
+                            Icon(
+                                Icons.Filled.Search,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.pdf_find
+                                )
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.HIDE in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = "Hide controls (H)",
+                            onClick = { chromeVisible = false }
+                        ) {
+                            Icon(
+                                Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Hide controls"
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.FULLSCREEN in plan.inRow &&
+                        fullscreen != null
+                    ) {
+                        val inFullscreen = fullscreen.isFullscreen()
+                        TooltipIconButton(
+                            tooltip = if (inFullscreen) {
                                 "Exit fullscreen"
                             } else {
                                 "Fullscreen"
+                            },
+                            onClick = {
+                                fullscreen.toggle(
+                                    com.drdisagree.teledrive.desktop.ui
+                                        .FullscreenSource.BUTTON
+                                )
                             }
-                        )
+                        ) {
+                            Icon(
+                                if (inFullscreen) {
+                                    Icons.Filled.FullscreenExit
+                                } else {
+                                    Icons.Filled.Fullscreen
+                                },
+                                contentDescription = if (inFullscreen) {
+                                    "Exit fullscreen"
+                                } else {
+                                    "Fullscreen"
+                                }
+                            )
+                        }
                     }
-                }
-                if (showSaveAnnotatedCopy && annotations.isNotEmpty()) {
-                    TextButton(onClick = { saveCopyConfirm = true }) {
-                        Icon(Icons.Filled.Save, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(DesktopRes.string.pdf_save_annotated_copy))
+                    if (PdfToolbarGroup.SAVE in plan.inRow && hasSave) {
+                        PdfToolbarTextButton(
+                            text = stringResource(
+                                DesktopRes.string.pdf_save_annotated_copy
+                            )
+                        ) { saveCopyConfirm = true }
+                    }
+                    // More: every group not in the row, fully
+                    // working — overflow, never clipping.
+                    if (plan.inOverflow.isNotEmpty()) {
+                        Box {
+                            TooltipIconButton(
+                                tooltip = "More tools",
+                                onClick = { moreMenuOpen = true }
+                            ) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "More tools"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuOpen,
+                                onDismissRequest = {
+                                    moreMenuOpen = false
+                                }
+                            ) {
+                                if (PdfToolbarGroup.PANELS in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_outline
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            panelTab = if (
+                                                panelTab ==
+                                                PanelTab.OUTLINE
+                                            ) {
+                                                null
+                                            } else {
+                                                PanelTab.OUTLINE
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_pages
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            panelTab = if (
+                                                panelTab == PanelTab.PAGES
+                                            ) {
+                                                null
+                                            } else {
+                                                PanelTab.PAGES
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_favorites
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            panelTab = if (
+                                                panelTab ==
+                                                PanelTab.FAVORITES
+                                            ) {
+                                                null
+                                            } else {
+                                                PanelTab.FAVORITES
+                                            }
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
+                                if (PdfToolbarGroup.LAYOUT in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Layout: " +
+                                                    stringResource(
+                                                        DesktopRes.string
+                                                            .pdf_layout_continuous
+                                                    )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            continuous = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Layout: " +
+                                                    stringResource(
+                                                        DesktopRes.string
+                                                            .pdf_layout_single
+                                                    )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            continuous = false
+                                            spreadMode =
+                                                PdfSpreadMode.SINGLE
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Layout: " +
+                                                    stringResource(
+                                                        DesktopRes.string
+                                                            .pdf_layout_facing
+                                                    )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            continuous = false
+                                            spreadMode =
+                                                PdfSpreadMode.FACING
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Layout: " +
+                                                    stringResource(
+                                                        DesktopRes.string
+                                                            .pdf_layout_book
+                                                    )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            continuous = false
+                                            spreadMode =
+                                                PdfSpreadMode.BOOK
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
+                                if (PdfToolbarGroup.FIT in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Fit: " + stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_fit_page
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            applyFitMode(PdfFitMode.PAGE)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Fit: " + stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_fit_width
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            applyFitMode(PdfFitMode.WIDTH)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Fit: " + stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_fit_height
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            applyFitMode(PdfFitMode.HEIGHT)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Fit: " + stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_fit_actual
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            applyFitMode(PdfFitMode.ACTUAL)
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
+                                if (PdfToolbarGroup.ROTATE in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .image_rotate_left
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            val before = rotationQuarter
+                                            rotationQuarter = PdfViewerMath
+                                                .rotateQuarter(
+                                                    rotationQuarter,
+                                                    clockwise = false
+                                                )
+                                            pushUndo {
+                                                rotationQuarter = before
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .image_rotate_right
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            val before = rotationQuarter
+                                            rotationQuarter = PdfViewerMath
+                                                .rotateQuarter(
+                                                    rotationQuarter,
+                                                    clockwise = true
+                                                )
+                                            pushUndo {
+                                                rotationQuarter = before
+                                            }
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.INVERT in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_invert_colours
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            invertColours = !invertColours
+                                            pushUndo {
+                                                invertColours =
+                                                    !invertColours
+                                            }
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.ANNOTATIONS in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (showAnnotations) {
+                                                        DesktopRes.string
+                                                            .pdf_hide_annotations
+                                                    } else {
+                                                        DesktopRes.string
+                                                            .pdf_show_annotations
+                                                    }
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            showAnnotations =
+                                                !showAnnotations
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.UNDO in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Undo (Ctrl+Z)") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            performUndo()
+                                        },
+                                        enabled = undoAvailable
+                                    )
+                                }
+                                if (PdfToolbarGroup.FIND in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_find
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            findOpen = true
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.HIDE in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text("Hide controls (H)")
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            chromeVisible = false
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.FULLSCREEN in
+                                    plan.inOverflow &&
+                                    fullscreen != null
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (fullscreen
+                                                        .isFullscreen()
+                                                ) {
+                                                    "Exit fullscreen"
+                                                } else {
+                                                    "Fullscreen"
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            fullscreen.toggle(
+                                                com.drdisagree.teledrive
+                                                    .desktop.ui
+                                                    .FullscreenSource.BUTTON
+                                            )
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.SAVE in
+                                    plan.inOverflow && hasSave
+                                ) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    DesktopRes.string
+                                                        .pdf_save_annotated_copy
+                                                )
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            saveCopyConfirm = true
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1626,7 +2358,12 @@ private fun PdfViewerContent(
             val currentText = currentTextPage(currentPage)
             if (document != null && currentText != null && currentText.text.isEmpty()) {
                 Text(
-                    text = stringResource(DesktopRes.string.pdf_no_text_layer),
+                    text = if (currentText.hasTextWithoutGeometry) {
+                        "This page has text, but no selectable " +
+                            "positions — Ctrl+drag copies an area."
+                    } else {
+                        stringResource(DesktopRes.string.pdf_no_text_layer)
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
@@ -1783,11 +2520,10 @@ private fun PdfViewerContent(
                                     val change = event.changes.firstOrNull() ?: continue
                                     if (event.keyboardModifiers.isCtrlPressed) {
                                         change.consume()
-                                        val factor = if (change.scrollDelta.y < 0) {
-                                            1.1f
-                                        } else {
-                                            1f / 1.1f
-                                        }
+                                        val factor = PdfViewerMath
+                                            .wheelZoomFactor(
+                                                change.scrollDelta.y
+                                            )
                                         currentZoomStep.value(factor, change.position)
                                     } else if (event.keyboardModifiers.isShiftPressed) {
                                         val dx = -change.scrollDelta.y * 60f
@@ -1991,10 +2727,12 @@ private fun PdfViewerContent(
                                                         location =
                                                             PdfTapLocation.TEXT
                                                     }
-                                                    PdfPressAnchor.PAN ->
+                                                    PdfPressAnchor.PAN -> {
+                                                        dragState.page = page
                                                         location =
                                                             PdfTapLocation
                                                                 .SCANNED_PAGE
+                                                    }
                                                     PdfPressAnchor.TEXT_PENDING -> {
                                                         dragState.kind =
                                                             PdfDragKind.TEXT
@@ -2140,6 +2878,72 @@ private fun PdfViewerContent(
                                         PointerEventType.Release -> {
                                             if (pressPos == null) continue
                                             dragActive = false
+                                            // Drag beat text extraction:
+                                            // keep press+release
+                                            // fractions; the model
+                                            // resolves the selection
+                                            // when it lands (2.1.7).
+                                            if (!secondary && dragged &&
+                                                dragState.kind ==
+                                                PdfDragKind.TEXT &&
+                                                dragState.anchorCell ==
+                                                null &&
+                                                dragState.page >= 0 &&
+                                                dragState.anchorFraction !=
+                                                null
+                                            ) {
+                                                val focusFraction =
+                                                    boundsRegistry
+                                                        .fractionAt(
+                                                            dragState.page,
+                                                            change.position.x,
+                                                            change.position.y
+                                                        )
+                                                if (focusFraction != null) {
+                                                    dragState
+                                                        .pendingSelection =
+                                                        Triple(
+                                                            dragState.page,
+                                                            dragState
+                                                                .anchorFraction!!,
+                                                            focusFraction
+                                                        )
+                                                    ensureTextPage(
+                                                        dragState.page
+                                                    )
+                                                }
+                                            }
+                                            // Scanned/no-geometry drag:
+                                            // say why it panned instead
+                                            // of silent nothing.
+                                            if (!secondary && dragged &&
+                                                location ==
+                                                PdfTapLocation.SCANNED_PAGE
+                                            ) {
+                                                val model = dragState.page
+                                                    .takeIf { it >= 0 }
+                                                    ?.let {
+                                                        currentTextPage(it)
+                                                    }
+                                                showToast(
+                                                    if (model
+                                                            ?.hasTextWithoutGeometry ==
+                                                        true
+                                                    ) {
+                                                        "This page's text " +
+                                                            "has no selectable " +
+                                                            "positions — " +
+                                                            "Ctrl+drag copies " +
+                                                            "an area"
+                                                    } else {
+                                                        "This page has no " +
+                                                            "text layer " +
+                                                            "(scanned) — " +
+                                                            "Ctrl+drag copies " +
+                                                            "an area"
+                                                    }
+                                                )
+                                            }
                                             val action = if (secondary) {
                                                 pdfSecondaryReleaseAction(
                                                     dragged = dragged,
@@ -2192,7 +2996,7 @@ private fun PdfViewerContent(
                         }
                 ) {
                     when {
-                        opening -> LoadingState()
+                        opening -> PdfOpeningState(file.name)
                         openFailed -> {
                             OpenExternallyState(
                                 icon = Icons.Filled.PictureAsPdf,
@@ -2208,7 +3012,8 @@ private fun PdfViewerContent(
                             )
                         }
 
-                        document == null || pageCount == 0 -> LoadingState()
+                        document == null || pageCount == 0 ->
+                            PdfOpeningState(file.name)
                         continuous -> {
                             val widest = (0 until pageCount)
                                 .maxOfOrNull { displayFor(it).second } ?: 0
@@ -2645,7 +3450,8 @@ private fun PdfViewerContent(
                                                 showAnnotations = showAnnotations,
                                                 invertColours = false,
                                                 textPage = null,
-                                                onEnsureTextPage = {}
+                                                onEnsureTextPage = {},
+                                                backgroundRender = true
                                             )
                                             Text(
                                                 text = stringResource(
@@ -2816,6 +3622,10 @@ private class PdfDragState {
     var wordMode: Boolean = false
     var rectAnchor: Pair<Float, Float>? = null
     var lastPointer: Offset = Offset.Zero
+    /** Drag finished before its text model landed: page to
+     * press/release fractions, resolved on extraction (2.1.7). */
+    var pendingSelection:
+        Triple<Int, Pair<Float, Float>, Pair<Float, Float>>? = null
 }
 
 /**
@@ -2876,6 +3686,7 @@ private fun PdfPage(
     selectionProvider: () -> IntRange? = { null },
     rectProvider: () -> PdfRectF? = { null },
     onEnsureTextPage: () -> Unit,
+    backgroundRender: Boolean = false,
     onBounds: ((PdfPageBounds) -> Unit)? = null,
     onBoundsDispose: ((PdfPageBounds?) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -2955,7 +3766,7 @@ private fun PdfPage(
             inFlight += cacheKey
             scope.launch {
                 try {
-                    delay(70)
+                    delay(24)
                     if (!generation.isCurrent(gen)) return@launch
                     val cached = cache.get(cacheKey)
                     if (cached != null) {
@@ -2979,9 +3790,13 @@ private fun PdfPage(
                         renderAnnotations = showAnnotations
                     )
                     val result = withContext(Dispatchers.Default) {
-                        document.render(request) {
-                            !generation.isCurrent(gen)
-                        }
+                        document.render(
+                            request,
+                            isCancelled = {
+                                !generation.isCurrent(gen)
+                            },
+                            background = backgroundRender
+                        )
                     }
                     val visibleNow = if (wholePage) {
                         tiles.toSet()
@@ -3127,6 +3942,50 @@ private fun PdfPage(
             }
             rectProvider()?.let { drawFractionRect(it, selectionColor) }
         }
+        // Blank-white page with no sign (2.1.7 addendum): while
+        // the first bitmap renders, the page says so with a
+        // spinner and its page number. Thumbnails stay quiet.
+        if (drawn.isEmpty() && underlay.isEmpty() && failed.isEmpty() &&
+            pixelWidth > 200
+        ) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(36.dp),
+                    strokeWidth = 3.dp
+                )
+                Text(
+                    text = "Loading page ${pageIndex + 1}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.Gray
+                )
+            }
+        }
+    }
+}
+
+/** Named opening stage: spinner + file, never blank white. */
+@Composable
+private fun PdfOpeningState(fileName: String) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(
+            12.dp, Alignment.CenterVertically
+        )
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(44.dp))
+        Text(
+            text = "Opening $fileName…",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -3239,5 +4098,66 @@ private class PanScrollbarAdapter(
 
     override suspend fun scrollTo(containerSize: Int, scrollOffset: Float) {
         onPan((maxPan - scrollOffset).coerceIn(-maxPan, maxPan))
+    }
+}
+
+/**
+ * One grouped PDF toolbar button (2.1.7): real outlined button,
+ * neutral colours, fixed 36dp height so every group aligns.
+ */
+@Composable
+private fun PdfToolbarTextButton(
+    text: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            1.dp, MaterialTheme.colorScheme.outlineVariant
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Text(text = text, maxLines = 1)
+    }
+}
+
+/** One segment of the Outline/Pages/Favorites tab group. */
+@Composable
+private fun PdfPanelTabButton(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(
+            1.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(32.dp)
+    ) {
+        Text(text = text, maxLines = 1)
     }
 }

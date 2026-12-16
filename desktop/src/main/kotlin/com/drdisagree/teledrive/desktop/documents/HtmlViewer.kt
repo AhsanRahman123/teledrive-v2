@@ -1,19 +1,34 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +53,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.domain.model.DriveFile
@@ -49,15 +65,18 @@ import com.drdisagree.teledrive.desktop.files.DesktopStoragePaths
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.WString
-import kotlinx.coroutines.delay
 import java.awt.BorderLayout
 import java.awt.Desktop
+import java.awt.GridBagConstraints
+import java.awt.GridBagLayout
 import java.awt.GraphicsEnvironment
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
+import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 
@@ -120,11 +139,15 @@ fun HtmlViewer(
     // switching works at every zoom, not only after clicking a
     // toolbar button moved focus back to Compose (2.1.2 verdict).
     onSwitchFile: (Int) -> Unit = {},
-    // A Compose menu/dialog is open above the viewer. The WebView is
-    // a heavyweight AWT surface and paints over lightweight Compose
-    // popups — the overflow menu showed only its first item and the
-    // file-info card was cut off behind the page. While an overlay
-    // is up the surface stands down so the overlay is whole.
+    // An in-window Compose popup (overflow menu, snackbar) is open
+    // above the viewer. The WebView is a heavyweight AWT surface
+    // and paints over lightweight Compose popups, so while a popup
+    // is up the surface stands down and the stage dims. Dialog
+    // WINDOWS (file info, rename, confirm) do NOT belong here:
+    // they are separate top-level windows above the page, and
+    // standing the surface down for them left a blank white stage
+    // under the dialog scrim — the broken-looking info sheet of
+    // the 2.1.6 test (2.1.7).
     overlayOpen: Boolean = false
 ) {
     val interopHost = LocalSwingInteropHost.current
@@ -135,7 +158,17 @@ fun HtmlViewer(
     // never the old load-worker state that hung at "Rendering page…"
     // forever behind one slow subresource (honest-progress rule).
     var loadStage by remember(path) { mutableStateOf(HtmlLoadStage.RENDERING) }
-    var zoom by remember(path) { mutableStateOf(textScale.coerceIn(0.5f, 3f)) }
+    // Per-file zoom (2.1.7): a new file starts at exactly 100% and
+    // a file zoomed before remembers its own zoom. The old seed
+    // was the one global text scale (DirectLook: its image zoom),
+    // so zoom leaked from file to file. textScale /
+    // onTextScaleChange stay in the signature for the hosts but
+    // are deliberately not read or written here.
+    var zoom by remember(path) { mutableStateOf(HtmlZoomStore.zoomFor(path)) }
+    // A web link never leaves silently (2.1.7): it asks first,
+    // showing the real address, with copy as the other door.
+    var pendingExternalUrl by remember(path) { mutableStateOf<String?>(null) }
+    var moreMenuOpen by remember(path) { mutableStateOf(false) }
     // Find-in-page, the browser/Android-WebView behaviour: Ctrl+F in
     // the page or the Find button opens it, Close/Esc dismisses it
     // (two-way door), Next/Previous walk the matches and say plainly
@@ -172,14 +205,8 @@ fun HtmlViewer(
     val currentOnSwitchFile by rememberUpdatedState(onSwitchFile)
     val findFocusRequester = remember { FocusRequester() }
 
-    // Zoom persists debounced: writing settings on every click/wheel
-    // notch made the whole app recompose mid-zoom (dropped steps).
-    var lastPersistedZoom by remember(path) { mutableStateOf(zoom) }
-    LaunchedEffect(zoom) {
-        if (zoom == lastPersistedZoom) return@LaunchedEffect
-        delay(600)
-        lastPersistedZoom = zoom
-        onTextScaleChange(zoom)
+    LaunchedEffect(zoom, path) {
+        HtmlZoomStore.remember(path, zoom)
     }
     LaunchedEffect(findOpen) {
         if (findOpen) runCatching { findFocusRequester.requestFocus() }
@@ -195,91 +222,247 @@ fun HtmlViewer(
         }
     }
 
+    // In-window popups and our own link dialog stand the
+    // heavyweight surface down; dialog windows from the host do
+    // not (see overlayOpen).
+    val effectiveOverlay = overlayOpen || moreMenuOpen ||
+        pendingExternalUrl != null
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = file.name,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1
+        // Toolbar (2.1.7): the filename lives once, in the host
+        // header — not repeated here. Grouped real buttons with a
+        // neutral border (not a row of orange text links), one
+        // unambiguous zoom readout with a labelled reset, the load
+        // stage as a chip with true size, and groups that do not
+        // fit move into More instead of clipping.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val plan = htmlToolbarPlan(
+                maxWidth.value.toInt(), hasFullscreen = fullscreen != null
             )
-            val loadLabel = htmlLoadLabel(loadStage, file.sizeBytes)
-            if (loadLabel != null && engineError == null && interopHost) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(
-                    text = loadLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            // Page controls exist only while the engine is actually
-            // up; in the named error state below they would be dead
-            // buttons, so they stand down and Try again / Open in
-            // browser are the only actions.
-            if (engineError == null && interopHost) {
-                TextButton(onClick = {
-                    zoom = (zoom / 1.1f).coerceIn(0.5f, 3f)
-                    holder.setZoom(zoom)
-                }) { Text("Zoom −") }
-                Text(
-                    text = "${(zoom * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                TextButton(onClick = {
-                    zoom = (zoom * 1.1f).coerceIn(0.5f, 3f)
-                    holder.setZoom(zoom)
-                }) { Text("Zoom +") }
-                TextButton(onClick = {
-                    zoom = 1f
-                    holder.setZoom(zoom)
-                }) { Text("100%") }
-                TextButton(onClick = {
-                    findOpen = !findOpen
-                    if (!findOpen) findResult = null
-                }) { Text("Find") }
-                TextButton(onClick = { holder.selectAll() }) { Text("Select all") }
-                TextButton(onClick = {
-                    holder.selectedText { text ->
-                        copyResult = if (!text.isNullOrEmpty()) {
-                            clipboard.setText(AnnotatedString(text))
-                            "Copied"
-                        } else {
-                            "Nothing selected"
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val loadLabel = htmlLoadLabel(loadStage, file.sizeBytes)
+                if (loadLabel != null && engineError == null && interopHost) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = 10.dp, vertical = 5.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Text(
+                                text = loadLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                }) { Text("Copy selection") }
-                copyResult?.let { result ->
+                } else if (HtmlToolbarGroup.LINK_NOTE in plan.inRow &&
+                    engineError == null && interopHost
+                ) {
                     Text(
-                        text = result,
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Web links ask before opening your browser",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = {
-                    loadStage = HtmlLoadStage.RENDERING
-                    copyResult = null
-                    holder.reload()
-                }) { Text("Reload") }
-                if (fullscreen != null) {
-                    TextButton(onClick = {
-                        fullscreen.toggle(
-                            com.drdisagree.teledrive.desktop.ui
-                                .FullscreenSource.BUTTON
-                        )
-                    }) {
+                Spacer(Modifier.weight(1f))
+                if (engineError == null && interopHost) {
+                    // Zoom cluster: one readout, labelled reset.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        HtmlToolbarButton(
+                            text = "−",
+                            enabled = zoom > HTML_ZOOM_MIN
+                        ) {
+                            zoom = htmlZoomStep(zoom, -1)
+                            holder.setZoom(zoom)
+                        }
                         Text(
-                            if (fullscreen.isFullscreen()) {
+                            text = "${kotlin.math.round(zoom * 100)}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.width(52.dp),
+                            textAlign = androidx.compose.ui.text.style
+                                .TextAlign.Center,
+                            maxLines = 1
+                        )
+                        HtmlToolbarButton(
+                            text = "+",
+                            enabled = zoom < HTML_ZOOM_MAX
+                        ) {
+                            zoom = htmlZoomStep(zoom, 1)
+                            holder.setZoom(zoom)
+                        }
+                        HtmlToolbarButton(
+                            text = "Reset 100%",
+                            enabled = zoom != 1f
+                        ) {
+                            zoom = 1f
+                            holder.setZoom(zoom)
+                        }
+                    }
+                    HtmlToolbarButton(
+                        text = "Find",
+                        selected = findOpen
+                    ) {
+                        findOpen = !findOpen
+                        if (!findOpen) findResult = null
+                    }
+                    if (HtmlToolbarGroup.SELECT_COPY in plan.inRow) {
+                        HtmlToolbarButton(text = "Select all") {
+                            holder.selectAll()
+                        }
+                        HtmlToolbarButton(text = "Copy selection") {
+                            holder.selectedText { text ->
+                                copyResult = if (!text.isNullOrEmpty()) {
+                                    clipboard.setText(AnnotatedString(text))
+                                    "Copied"
+                                } else {
+                                    "Nothing selected"
+                                }
+                            }
+                        }
+                    }
+                    copyResult?.let { result ->
+                        // Bounded: an unplanned-width status text
+                        // must never push the row into clipping.
+                        Text(
+                            text = result,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 110.dp)
+                        )
+                    }
+                    if (HtmlToolbarGroup.RELOAD in plan.inRow) {
+                        HtmlToolbarButton(text = "Reload") {
+                            loadStage = HtmlLoadStage.RENDERING
+                            copyResult = null
+                            holder.reload()
+                        }
+                    }
+                    if (HtmlToolbarGroup.FULLSCREEN in plan.inRow &&
+                        fullscreen != null
+                    ) {
+                        HtmlToolbarButton(
+                            text = if (fullscreen.isFullscreen()) {
                                 "Exit fullscreen"
                             } else {
                                 "Fullscreen"
                             }
-                        )
+                        ) {
+                            fullscreen.toggle(
+                                com.drdisagree.teledrive.desktop.ui
+                                    .FullscreenSource.BUTTON
+                            )
+                        }
+                    }
+                    if (plan.inOverflow.isNotEmpty()) {
+                        Box {
+                            HtmlToolbarButton(text = "More") {
+                                moreMenuOpen = true
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuOpen,
+                                onDismissRequest = { moreMenuOpen = false }
+                            ) {
+                                if (HtmlToolbarGroup.SELECT_COPY in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Select all") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            holder.selectAll()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Copy selection") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            holder.selectedText { text ->
+                                                copyResult =
+                                                    if (!text.isNullOrEmpty()) {
+                                                        clipboard.setText(
+                                                            AnnotatedString(text)
+                                                        )
+                                                        "Copied"
+                                                    } else {
+                                                        "Nothing selected"
+                                                    }
+                                            }
+                                        }
+                                    )
+                                }
+                                if (HtmlToolbarGroup.RELOAD in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Reload") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            loadStage =
+                                                HtmlLoadStage.RENDERING
+                                            copyResult = null
+                                            holder.reload()
+                                        }
+                                    )
+                                }
+                                if (HtmlToolbarGroup.FULLSCREEN in
+                                    plan.inOverflow && fullscreen != null
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (fullscreen
+                                                        .isFullscreen()
+                                                ) {
+                                                    "Exit fullscreen"
+                                                } else {
+                                                    "Fullscreen"
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            fullscreen.toggle(
+                                                com.drdisagree.teledrive
+                                                    .desktop.ui
+                                                    .FullscreenSource.BUTTON
+                                            )
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Web links ask before " +
+                                                "opening your browser"
+                                        )
+                                    },
+                                    onClick = { moreMenuOpen = false },
+                                    enabled = false
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -351,7 +534,7 @@ fun HtmlViewer(
             ) {
                 Text(
                     text = if (error != null) {
-                        "The HTML engine could not start on this PC: $error"
+                        "This page could not be opened here: $error"
                     } else {
                         "The HTML engine is not available in this window."
                     },
@@ -394,7 +577,7 @@ fun HtmlViewer(
                                 panel = panel,
                                 file = File(path),
                                 zoom = zoom,
-                                onOpenUrl = onOpenUrl,
+                                onOpenUrl = { url -> pendingExternalUrl = url },
                                 onLoadStageChange = { stage -> loadStage = stage },
                                 onZoomChange = { next -> zoom = next },
                                 // Esc closes find first when it is
@@ -436,7 +619,8 @@ fun HtmlViewer(
                                 onFullscreenRequest = {
                                     copyResult =
                                         "Fullscreen opens in your browser"
-                                    onOpenUrl(File(path).toURI().toString())
+                                    pendingExternalUrl =
+                                        File(path).toURI().toString()
                                 }
                             ) { failure ->
                                 loadStage = HtmlLoadStage.DONE
@@ -459,8 +643,8 @@ fun HtmlViewer(
                         // WebView2 surface (2.1.5). The child
                         // component's visibility is ours alone.
                         panel.isVisible = true
-                        holder.setSurfaceVisible(!overlayOpen)
-                        if (!overlayOpen) {
+                        holder.setSurfaceVisible(!effectiveOverlay)
+                        if (!effectiveOverlay) {
                             // Coming back from under a menu/dialog:
                             // repaint the whole surface, no stale
                             // half-covered frame left behind.
@@ -473,39 +657,161 @@ fun HtmlViewer(
             }
         }
     }
+    // External-link door (2.1.7): the real address, shown before
+    // anything leaves the app. Open hands that exact address to
+    // the browser; Copy keeps it here; Stay changes nothing.
+    pendingExternalUrl?.let { url ->
+        val isFile = url.startsWith("file:", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { pendingExternalUrl = null },
+            title = {
+                Text(
+                    if (isFile) {
+                        "Open this file in your browser?"
+                    } else {
+                        "Open this link in your browser?"
+                    }
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (isFile) {
+                            "Fullscreen for this page works in your " +
+                                "browser. The file stays open here too."
+                        } else {
+                            "This link leaves Pranto Drive. " +
+                                "The page stays open here."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingExternalUrl = null
+                    onOpenUrl(url)
+                }) { Text("Open in browser") }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(url))
+                        copyResult = "Link copied"
+                        pendingExternalUrl = null
+                    }) { Text("Copy link") }
+                    TextButton(onClick = { pendingExternalUrl = null }) {
+                        Text("Stay here")
+                    }
+                }
+            }
+        )
+    }
 }
 
 /**
- * Bounded cache of live HTML engines, keyed by file path. Switching
- * to the next file and back used to destroy the view and re-parse
- * the whole page behind a Preparing screen every time; now the last
- * [MAX_CACHED] pages stay alive and reattach as-is (scroll, selection
- * and script state intact). Eviction disposes. Both cached views
- * share one WebView2 browser process (same user-data folder), so the
- * second page costs a renderer, not a whole browser.
+ * One grouped toolbar button (2.1.7): a real outlined button in
+ * neutral colours, compact height — not an orange text link.
+ */
+@Composable
+private fun HtmlToolbarButton(
+    text: String,
+    enabled: Boolean = true,
+    selected: Boolean = false,
+    onClick: () -> Unit
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            1.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Text(text = text, maxLines = 1)
+    }
+}
+
+/**
+ * Bounded cache of live HTML engines, keyed by file path (2.1.7).
+ * The last [MAX_CACHED] pages stay alive and reattach as-is
+ * (scroll, selection and script state intact), so arrowing back
+ * and forward through recent files is instant. A file beyond the
+ * cache REUSES the eldest detached engine — navigating its live
+ * WebView2 controller to the new file — instead of disposing it
+ * and paying full controller creation on every switch, which was
+ * the 2–6 s black/blank stage on tiny files. All cached views
+ * share one WebView2 browser process (same user-data folder), so
+ * each extra page costs a renderer, not a whole browser.
  */
 internal object HtmlEngineCache {
-    private const val MAX_CACHED = 2
-    private val holders = LinkedHashMap<String, HtmlEngineHolder>(4, 0.75f, true)
+    private const val MAX_CACHED = 4
+    private val holders = LinkedHashMap<String, HtmlEngineHolder>(8, 0.75f, true)
 
     @Synchronized
-    fun acquire(path: String): HtmlEngineHolder =
-        holders.getOrPut(path) { HtmlEngineHolder() }
+    fun acquire(path: String): HtmlEngineHolder {
+        holders[path]?.let { return it }
+        if (holders.size >= MAX_CACHED) {
+            // Reuse, never dispose-then-create: the eldest detached
+            // holder keeps its controller and navigates on attach.
+            // An attached holder is never taken (mid-switch both
+            // panes live briefly; stealing the outgoing page
+            // blanked the file being switched TO, 2.1.6).
+            val eldest = holders.entries.firstOrNull {
+                !it.value.isAttached
+            }
+            if (eldest != null) {
+                holders.remove(eldest.key)
+                holders[path] = eldest.value
+                return eldest.value
+            }
+        }
+        val holder = HtmlEngineHolder()
+        holders[path] = holder
+        return holder
+    }
 
     @Synchronized
     fun release(path: String, holder: HtmlEngineHolder) {
         if (holders[path] !== holder) return
         while (holders.size > MAX_CACHED) {
-            // Never evict a holder whose pane is still composed
-            // (mid-switch both panes live briefly): disposing it
-            // blanked the page the user was switching TO and its
-            // load label pinned with no surface under it (2.1.6).
             val eldest = holders.entries.firstOrNull {
                 it.key != path && !it.value.isAttached
             } ?: break
             holders.remove(eldest.key)
             eldest.value.dispose()
         }
+    }
+
+    /** Test isolation: drop every holder without disposing panes. */
+    @Synchronized
+    internal fun clearForTest() {
+        holders.clear()
     }
 }
 
@@ -539,6 +845,20 @@ internal class HtmlEngineHolder {
     private var generation = 0L
     @Volatile
     private var surfaceVisible = true
+    // Stage truth (2.1.7): the surface is shown only once a page
+    // has painted, or while a previous page is still on it during
+    // navigation. Before first paint the white panel carries a
+    // named stage label — never the native black/blank flash.
+    @Volatile
+    private var pagePainted = false
+    @Volatile
+    private var previousPageVisible = false
+    private var panelRef: JPanel? = null
+    private var stageLabel: JLabel? = null
+    @Volatile
+    private var currentFileSizeBytes = 0L
+    @Volatile
+    private var currentFileName = ""
 
     // Callbacks are fields, not attach-time captures: a cached
     // engine reattaches to a new composition and must report to it,
@@ -580,34 +900,69 @@ internal class HtmlEngineHolder {
         onFullscreenToggleCb = onFullscreenToggle
         onErrorCb = onError
         val uri = file.toURI().toString()
-        currentZoom = zoom.coerceIn(0.5f, 3f)
+        currentZoom = zoom.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
+        currentFileSizeBytes = file.length()
+        currentFileName = file.name
+        panelRef = panel
+        if (!file.isFile) {
+            // Named failure with Try again / Open in browser,
+            // never an endless "Rendering page…" over blank.
+            loadStage = HtmlLoadStage.DONE
+            onLoadStageChangeCb(loadStage)
+            onErrorCb(
+                IllegalStateException(
+                    "the page file is not on this PC yet"
+                )
+            )
+            return
+        }
         val existing = component
-        if (existing != null && !failed && fileUri == uri) {
-            // Cached engine: reparent the live surface, no reload,
-            // no Preparing screen. AWT reparenting is EDT work; the
-            // SwingPanel factory already runs there.
+        if (existing != null && !failed) {
+            // Live controller, two cases (2.1.7):
+            //  - same file: reparent the painted page as-is, no
+            //    reload, no Preparing screen (cache hit);
+            //  - different file (cache reuse): navigate the SAME
+            //    controller. The previous page stays on screen
+            //    until the new one paints, and no controller is
+            //    created or destroyed on the switch.
             existing.parent?.remove(existing)
-            existing.isVisible = true
             surfaceVisible = true
-            panel.add(existing, BorderLayout.CENTER)
+            addToPanel(panel, existing, file)
+            if (fileUri == uri) {
+                if (pagePainted) {
+                    onLoadStageChangeCb(loadStage)
+                    applyZoomScript()
+                } else {
+                    // Cached but never painted: the first
+                    // navigation was lost in the attach gap.
+                    // Issue it again instead of showing blank.
+                    onLoadEvent(HtmlLoadEvent.START)
+                    runCatching { existing.setUrl(uri) }
+                }
+            } else {
+                previousPageVisible = pagePainted
+                pagePainted = false
+                fileUri = uri
+                onLoadEvent(HtmlLoadEvent.START)
+                runCatching { existing.setUrl(uri) }
+            }
+            applyStageVisibility()
             panel.revalidate()
             panel.repaint()
-            onLoadStageChangeCb(loadStage)
-            applyZoomScript()
             existing.requestFocusInWindow()
             return
         }
-        // A different file, or Try again after a failed start: the
-        // old surface goes away whole, never half-alive.
+        // First engine, or Try again after a failed start: the old
+        // surface goes away whole, never half-alive.
         disposeComponent()
         failed = false
         fileUri = uri
+        pagePainted = false
+        previousPageVisible = false
         try {
             ensureUserDataFolder()
             val view = WebViewComponent.create()
             view.background = java.awt.Color.WHITE
-            // Born standing down if an overlay is already up.
-            view.isVisible = surfaceVisible
             component = view
             // Browser behaviour, explicitly on: the engine's own
             // right-click menu (Copy / Select All), text selection
@@ -629,8 +984,9 @@ internal class HtmlEngineHolder {
                 }
             )
             view.addOnBeforeLoad(htmlBridgeScript())
-            // External links go to his real browser; the viewer stays
-            // on the file. Refusal leaves the page exactly as it was.
+            // External links ask first (the viewer shows the real
+            // address); the viewer stays on the file. Refusal
+            // leaves the page exactly as it was.
             view.setNavigationHandler { event ->
                 when (htmlNavigationDecision(
                     event.url(), event.applicationInitiated()
@@ -645,6 +1001,8 @@ internal class HtmlEngineHolder {
                             // A relative file link: the viewer moved;
                             // Reload and the load label follow it.
                             fileUri = target
+                            previousPageVisible = pagePainted
+                            pagePainted = false
                             onEdt { onLoadEvent(HtmlLoadEvent.START) }
                         }
                         true
@@ -657,15 +1015,24 @@ internal class HtmlEngineHolder {
                     HtmlNavigationDecision.REFUSE -> false
                 }
             }
-            // window.open / target=_blank: same rule as links, never
-            // an engine-owned window wandering off on its own.
+            // window.open / target=_blank (2.1.7): a file link opens
+            // in this viewer, a real web link asks first, and an
+            // empty/about:blank popup never leaves the app.
             view.setPopupHandler(object : WebViewPopupHandler {
                 override fun popupRequested(event: WebViewPopupEvent): Boolean {
                     val target = event.targetUrl()
-                    if (htmlNavigationDecision(target, false) ==
-                        HtmlNavigationDecision.OPEN_EXTERNAL
-                    ) {
-                        onEdt { onOpenUrlCb(target) }
+                    when (htmlPopupDecision(target)) {
+                        HtmlPopupDecision.OPEN_IN_VIEWER -> onEdt {
+                            fileUri = target
+                            previousPageVisible = pagePainted
+                            pagePainted = false
+                            onLoadEvent(HtmlLoadEvent.START)
+                            runCatching { component?.setUrl(target) }
+                            applyStageVisibility()
+                        }
+                        HtmlPopupDecision.ASK_EXTERNAL ->
+                            onEdt { onOpenUrlCb(target) }
+                        HtmlPopupDecision.REFUSE -> Unit
                     }
                     return false
                 }
@@ -677,7 +1044,8 @@ internal class HtmlEngineHolder {
             // CI fixture sat on a blank page for exactly this).
             // Queued first, it is the peer's first navigation.
             view.setUrl(uri)
-            panel.add(view, BorderLayout.CENTER)
+            addToPanel(panel, view, file)
+            applyStageVisibility()
             panel.revalidate()
             panel.repaint()
             view.requestFocusInWindow()
@@ -690,6 +1058,71 @@ internal class HtmlEngineHolder {
             onLoadEvent(HtmlLoadEvent.LOAD_COMPLETE)
             onErrorCb(engineStartFailure(failure))
         }
+    }
+
+    /**
+     * Put [view] and the stage label into [panel] as overlapping
+     * layers: the label (named stage with true size) is what shows
+     * before first paint; the surface replaces it the moment the
+     * page paints. EDT only.
+     */
+    private fun addToPanel(panel: JPanel, view: WebViewComponent, file: File) {
+        panel.layout = GridBagLayout()
+        panel.background = java.awt.Color.WHITE
+        val label = stageLabel ?: JLabel("", SwingConstants.CENTER).also {
+            it.foreground = java.awt.Color(0x44, 0x44, 0x44)
+            // Opaque: it covers the native surface's black/blank
+            // first-paint flash while the page loads UNDER it.
+            // The surface itself stays visible — a hidden
+            // heavyweight peer may never navigate or paint.
+            it.isOpaque = true
+            it.background = java.awt.Color.WHITE
+            stageLabel = it
+        }
+        label.text = "Opening ${file.name} · ${formatHtmlSize(file.length())}…"
+        label.parent?.remove(label)
+        val constraints = GridBagConstraints().apply {
+            gridx = 0
+            gridy = 0
+            weightx = 1.0
+            weighty = 1.0
+            fill = GridBagConstraints.BOTH
+        }
+        panel.add(view, constraints)
+        panel.add(label, constraints)
+        panel.setComponentZOrder(label, 0)
+        panel.setComponentZOrder(view, 1)
+    }
+
+    /**
+     * The one visibility rule for surface, stage label and panel
+     * (2.1.7), EDT only: an in-window popup dims the stage; before
+     * first paint the named label shows on white; during reuse
+     * navigation the previous page stays; after paint, the page.
+     * There is no state that shows black or blank white.
+     */
+    private fun applyStageVisibility() {
+        val panel = panelRef
+        val view = component
+        if (!surfaceVisible) {
+            view?.isVisible = false
+            stageLabel?.isVisible = false
+            panel?.background = java.awt.Color(0x8A, 0x8A, 0x8A)
+        } else {
+            panel?.background = java.awt.Color.WHITE
+            val showPage = pagePainted || previousPageVisible
+            // Surface always visible under the opaque stage label
+            // (see addToPanel); the label is the stage, the page
+            // replaces it at first paint.
+            view?.isVisible = true
+            stageLabel?.isVisible = !showPage
+            if (showPage) {
+                view?.revalidate()
+                view?.repaint()
+            }
+        }
+        panel?.revalidate()
+        panel?.repaint()
     }
 
     private fun engineStartFailure(failure: Throwable): Throwable {
@@ -715,11 +1148,20 @@ internal class HtmlEngineHolder {
                 HtmlBridgeKind.SWITCH -> onSwitchFileCb(message.value)
                 HtmlBridgeKind.ESCAPE -> onEscapeCb()
                 HtmlBridgeKind.FIND -> onFindRequestCb()
-                HtmlBridgeKind.ZOOM_IN -> applyZoom(currentZoom * 1.1f)
-                HtmlBridgeKind.ZOOM_OUT -> applyZoom(currentZoom / 1.1f)
+                HtmlBridgeKind.ZOOM_IN ->
+                    applyZoom(htmlZoomStep(currentZoom, 1))
+                HtmlBridgeKind.ZOOM_OUT ->
+                    applyZoom(htmlZoomStep(currentZoom, -1))
+                HtmlBridgeKind.ZOOM_WHEEL ->
+                    applyZoom(htmlWheelZoom(currentZoom, message.value))
                 HtmlBridgeKind.ZOOM_RESET -> applyZoom(1f)
                 HtmlBridgeKind.DOM_READY -> {
+                    // First paint: the surface replaces the stage
+                    // label / previous page in one step.
+                    pagePainted = true
+                    previousPageVisible = false
                     onLoadEvent(HtmlLoadEvent.DOM_READY)
+                    applyStageVisibility()
                     // A fresh document starts at CSS zoom 1; put the
                     // viewer's zoom back before it is read.
                     applyZoomScript()
@@ -739,7 +1181,9 @@ internal class HtmlEngineHolder {
         onLoadStageChangeCb(loadStage)
         loadTimer?.stop()
         if (loadStage != HtmlLoadStage.DONE) {
-            val timer = Timer(HTML_LOAD_TIMEOUT_MS) { onLoadTimeout() }
+            val timer = Timer(htmlLoadTimeoutMs(currentFileSizeBytes)) {
+                onLoadTimeout()
+            }
             timer.isRepeats = false
             loadTimer = timer
             timer.start()
@@ -760,7 +1204,9 @@ internal class HtmlEngineHolder {
                 loadStage = HtmlLoadStage.STILL_LOADING
                 onLoadStageChangeCb(loadStage)
                 loadTimer?.stop()
-                val timer = Timer(HTML_LOAD_TIMEOUT_MS) { onLoadTimeout() }
+                val timer = Timer(
+                    htmlLoadTimeoutMs(currentFileSizeBytes)
+                ) { onLoadTimeout() }
                 timer.isRepeats = false
                 loadTimer = timer
                 timer.start()
@@ -769,6 +1215,23 @@ internal class HtmlEngineHolder {
                 if (uri != null && view != null) {
                     runCatching { view.setUrl(uri) }
                 }
+            }
+            HtmlLoadTimeoutAction.FAIL -> {
+                // Render-or-fail (2.1.7 addendum): two attempts, no
+                // DOM. The viewer shows its named error state with
+                // Try again / Open in browser instead of a blank
+                // page. The controller stays alive for the retry.
+                loadTimer?.stop()
+                loadTimer = null
+                loadStage = HtmlLoadStage.DONE
+                onLoadStageChangeCb(loadStage)
+                onErrorCb(
+                    IllegalStateException(
+                        "\"$currentFileName\" did not finish " +
+                            "opening (${formatHtmlSize(currentFileSizeBytes)}). " +
+                            "Try again, or open it in your browser."
+                    )
+                )
             }
             else -> onLoadEvent(HtmlLoadEvent.TIMEOUT)
         }
@@ -791,20 +1254,11 @@ internal class HtmlEngineHolder {
     fun setSurfaceVisible(visible: Boolean) {
         if (surfaceVisible == visible && component != null) return
         surfaceVisible = visible
-        onEdt {
-            val view = component ?: return@onEdt
-            if (view.isVisible != visible) {
-                view.isVisible = visible
-                if (visible) {
-                    view.revalidate()
-                    view.repaint()
-                }
-            }
-        }
+        onEdt { applyStageVisibility() }
     }
 
     private fun applyZoom(next: Float) {
-        val clamped = next.coerceIn(0.5f, 3f)
+        val clamped = next.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
         currentZoom = clamped
         onZoomChangeCb(clamped)
         scheduleZoomScript()
@@ -825,14 +1279,17 @@ internal class HtmlEngineHolder {
     }
 
     fun setZoom(zoom: Float) {
-        currentZoom = zoom.coerceIn(0.5f, 3f)
+        currentZoom = zoom.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
         scheduleZoomScript()
     }
 
     fun reload() {
         val view = component ?: return
         onEdt {
+            previousPageVisible = pagePainted
+            pagePainted = false
             onLoadEvent(HtmlLoadEvent.START)
+            applyStageVisibility()
             // location.reload keeps the page the viewer is actually
             // on (a relative file link may have moved it).
             runCatching { view.eval("location.reload()") }
@@ -896,6 +1353,8 @@ internal class HtmlEngineHolder {
     }
 
     private fun disposeComponent() {
+        pagePainted = false
+        previousPageVisible = false
         loadTimer?.stop()
         loadTimer = null
         loadStage = HtmlLoadStage.DONE

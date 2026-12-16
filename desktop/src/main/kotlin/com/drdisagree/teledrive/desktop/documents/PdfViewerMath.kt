@@ -207,4 +207,84 @@ object PdfViewerMath {
     fun sliderFractionToPan(fraction: Float, maxPan: Float): Float =
         if (maxPan <= 0f) 0f
         else maxPan - fraction.coerceIn(0f, 1f) * 2f * maxPan
+
+    /**
+     * One zoom-button step in percent (2.1.7): ten points on the
+     * 10% grid. The old ×1.25 steps jumped 100→125→156 and the
+     * reset door was hidden inside the percent readout.
+     */
+    fun zoomStepPercent(currentPercent: Int, direction: Int): Int {
+        val snapped = (currentPercent / 10) * 10
+        val next = when {
+            direction > 0 -> snapped + 10
+            direction < 0 ->
+                if (snapped < currentPercent) snapped else snapped - 10
+            else -> currentPercent
+        }
+        return next.coerceIn(10, 800)
+    }
+
+    /**
+     * Ctrl+wheel factor proportional to the reported delta (a
+     * standard notch is ~12%), instead of one fixed jump per event
+     * whatever the wheel actually did.
+     */
+    fun wheelZoomFactor(scrollDeltaY: Float): Float {
+        val clamped = scrollDeltaY.coerceIn(-6f, 6f)
+        return kotlin.math.exp(-clamped * 0.12f)
+    }
+}
+
+/** PDF toolbar groups (2.1.7 overflow plan). */
+enum class PdfToolbarGroup {
+    PANELS, PAGE_NAV, LAYOUT, FIT, ZOOM, ROTATE, INVERT,
+    ANNOTATIONS, UNDO, FIND, HIDE, FULLSCREEN, SAVE
+}
+
+data class PdfToolbarPlan(
+    val inRow: Set<PdfToolbarGroup>,
+    val inOverflow: Set<PdfToolbarGroup>
+)
+
+/**
+ * Which PDF toolbar groups sit in the row at [widthDp] and which
+ * move into the More menu. The old row was one horizontal-scroll
+ * strip wider than the window: the right end ("Save annotated…")
+ * was simply cut off with no sign it existed. Now page navigation,
+ * the zoom cluster with its 100% reset, Find and the More button
+ * are always in the row; every other group is either in the row or
+ * in the menu — never clipped, never lost.
+ */
+fun pdfToolbarPlan(
+    widthDp: Int,
+    hasFullscreen: Boolean,
+    hasSave: Boolean
+): PdfToolbarPlan {
+    val all = PdfToolbarGroup.entries.filter {
+        (it != PdfToolbarGroup.FULLSCREEN || hasFullscreen) &&
+            (it != PdfToolbarGroup.SAVE || hasSave)
+    }.toSet()
+    // Core row ≈ page nav 176 + zoom cluster 196 + More 40 +
+    // padding/spacing ≈ 440dp; each breakpoint below adds that
+    // group's real width on top, so the row fits by construction.
+    val inRow = mutableSetOf(
+        PdfToolbarGroup.PAGE_NAV,
+        PdfToolbarGroup.ZOOM
+    )
+    if (widthDp >= 540) inRow += PdfToolbarGroup.FIND
+    if (widthDp >= 820) inRow += PdfToolbarGroup.PANELS
+    if (widthDp >= 930) inRow += PdfToolbarGroup.FIT
+    if (widthDp >= 1050) inRow += PdfToolbarGroup.LAYOUT
+    if (widthDp >= 1140) inRow += PdfToolbarGroup.ROTATE
+    if (widthDp >= 1190) inRow += PdfToolbarGroup.UNDO
+    if (widthDp >= 1280) {
+        inRow += PdfToolbarGroup.INVERT
+        inRow += PdfToolbarGroup.ANNOTATIONS
+    }
+    if (widthDp >= 1460 && hasSave) inRow += PdfToolbarGroup.SAVE
+    if (widthDp >= 1510) inRow += PdfToolbarGroup.HIDE
+    if (widthDp >= 1560 && hasFullscreen) {
+        inRow += PdfToolbarGroup.FULLSCREEN
+    }
+    return PdfToolbarPlan(inRow, all - inRow)
 }

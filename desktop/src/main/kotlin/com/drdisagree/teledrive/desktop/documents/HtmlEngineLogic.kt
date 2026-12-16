@@ -165,6 +165,13 @@ internal enum class HtmlLoadTimeoutAction {
     RETRY_NAVIGATION,
     /** Stop labelling; Reload in the toolbar is the way out. */
     GIVE_UP,
+    /**
+     * The retry also produced no DOM: fail honestly with the
+     * Try again / Open in browser state instead of clearing the
+     * label over a blank page (2.1.7 addendum: a 6 KB in-archive
+     * file sat blank on "Rendering page…" for ~14 s).
+     */
+    FAIL,
     /** Page already shown; only the parts note clears. */
     CLEAR_NOTE
 }
@@ -183,7 +190,20 @@ internal fun htmlLoadTimeoutAction(
         HtmlLoadTimeoutAction.RETRY_NAVIGATION
     stage == HtmlLoadStage.SHOWN_STILL_LOADING ->
         HtmlLoadTimeoutAction.CLEAR_NOTE
+    stage == HtmlLoadStage.STILL_LOADING ->
+        HtmlLoadTimeoutAction.FAIL
     else -> HtmlLoadTimeoutAction.GIVE_UP
+}
+
+/**
+ * How long one load attempt may take before the watchdog acts,
+ * scaled by true file size: a 6 KB page gets seconds, not tens of
+ * seconds; a 16 MB bookmarks file gets room to parse. Two attempts
+ * (initial + one retry) bound the whole open.
+ */
+internal fun htmlLoadTimeoutMs(sizeBytes: Long): Int {
+    val sizeMb = sizeBytes.coerceAtLeast(0) / (1024L * 1024L)
+    return (3000 + sizeMb * 400).toInt().coerceIn(3000, 9000)
 }
 
 /** The label for a stage; null when there is nothing true to say. */
@@ -216,24 +236,171 @@ internal fun htmlNavigationDecision(
     applicationInitiated: Boolean
 ): HtmlNavigationDecision {
     if (applicationInitiated) return HtmlNavigationDecision.ALLOW
-    val target = url.trim().lowercase()
+    val trimmed = url.trim()
+    val target = trimmed.lowercase()
     return when {
         target.startsWith("file:") ||
             target == "about:blank" ||
             target == "about:srcdoc" ||
             target.startsWith("data:") ||
             target.startsWith("blob:") -> HtmlNavigationDecision.ALLOW
-        target.startsWith("http://") ||
-            target.startsWith("https://") ||
-            target.startsWith("mailto:") ||
-            target.startsWith("tel:") -> HtmlNavigationDecision.OPEN_EXTERNAL
+        // 2.1.7: a web link only leaves the app when it is a real,
+        // openable address. An empty/hostless/space-carrying target
+        // (the blank external browser of the 2.1.6 test) is refused
+        // in-page instead of being handed to the OS opener, which
+        // failed silently or opened an empty tab.
+        isOpenableWebUrl(trimmed) -> HtmlNavigationDecision.OPEN_EXTERNAL
         else -> HtmlNavigationDecision.REFUSE
     }
 }
 
+/**
+ * True when [url] is an http(s)/mailto/tel address the OS opener can
+ * actually open: a real host for http(s), a non-empty address for
+ * mailto/tel, and no raw spaces or control characters (those made
+ * `URI(url)` throw inside a runCatching — the click looked dead or
+ * landed on a blank browser page).
+ */
+internal fun isOpenableWebUrl(url: String): Boolean {
+    val target = url.trim()
+    if (target.isEmpty() || target.any { it <= ' ' || it == '\u007F' }) {
+        return false
+    }
+    val lower = target.lowercase()
+    return when {
+        lower.startsWith("http://") || lower.startsWith("https://") -> {
+            val authority = target.substringAfter("://")
+                .substringBefore('/').substringBefore('?')
+                .substringBefore('#').substringAfterLast('@')
+            val host = authority.substringBefore(':')
+            host.isNotEmpty() && host.contains('.') ||
+                host == "localhost"
+        }
+        lower.startsWith("mailto:") ->
+            target.substring(7).substringBefore('?').contains('@')
+        lower.startsWith("tel:") ->
+            target.substring(4).any { it.isDigit() }
+        else -> false
+    }
+}
+
+/**
+ * Where a `window.open` / target=_blank request goes (2.1.7): a file
+ * link opens in THIS viewer (it used to be refused silently, so the
+ * click did nothing), a real web link asks first, and an empty or
+ * about:blank popup — the blank external browser — never leaves.
+ */
+internal enum class HtmlPopupDecision {
+    OPEN_IN_VIEWER, ASK_EXTERNAL, REFUSE
+}
+
+internal fun htmlPopupDecision(url: String): HtmlPopupDecision {
+    val target = url.trim().lowercase()
+    return when {
+        target.startsWith("file:") -> HtmlPopupDecision.OPEN_IN_VIEWER
+        isOpenableWebUrl(url) -> HtmlPopupDecision.ASK_EXTERNAL
+        else -> HtmlPopupDecision.REFUSE
+    }
+}
+
 internal enum class HtmlBridgeKind {
-    SWITCH, ESCAPE, FIND, ZOOM_IN, ZOOM_OUT, ZOOM_RESET,
+    SWITCH, ESCAPE, FIND, ZOOM_IN, ZOOM_OUT, ZOOM_RESET, ZOOM_WHEEL,
     DOM_READY, LOAD_COMPLETE, FULLSCREEN, FULLSCREEN_TOGGLE
+}
+
+/** Zoom bounds shared by toolbar, keys and Ctrl+wheel. */
+internal const val HTML_ZOOM_MIN = 0.5f
+internal const val HTML_ZOOM_MAX = 3f
+
+/**
+ * One toolbar/key zoom step (2.1.7): five percentage points, snapped
+ * to the 5% grid. The old ×1.1 steps overshot (100→110→121→133…)
+ * and every correction overshot back; a 5-point step lands where
+ * the readout says and reverses exactly.
+ */
+internal fun htmlZoomStep(current: Float, direction: Int): Float {
+    val percent = kotlin.math.round(current * 100f).toInt()
+    val snapped = (percent / 5) * 5
+    val next = when {
+        direction > 0 -> if (snapped < percent) snapped + 5 else snapped + 5
+        direction < 0 -> if (snapped < percent) snapped else snapped - 5
+        else -> percent
+    }
+    return (next / 100f).coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
+}
+
+/**
+ * Ctrl+wheel zoom (2.1.7): smooth and proportional to the wheel
+ * delta the page reported, instead of one coarse ×1.1 jump per
+ * notch whatever the delta. A standard 100-unit notch is ~14%.
+ */
+internal fun htmlWheelZoom(current: Float, deltaY: Int): Float {
+    val clampedDelta = deltaY.coerceIn(-600, 600)
+    val factor = kotlin.math.exp(-clampedDelta * 0.0013f)
+    return (current * factor).coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
+}
+
+/**
+ * Per-file HTML zoom (2.1.7). The viewer used to seed from the one
+ * global text scale and persist back into it, so 169% on one file
+ * opened the next file at 169% (and DirectLook seeded from its
+ * image zoom). Now: a file never zoomed starts at exactly 100%,
+ * and a file zoomed before remembers ITS OWN zoom for the session.
+ * Bounded LRU; nothing is written to the global text scale.
+ */
+internal object HtmlZoomStore {
+    private const val MAX_ENTRIES = 32
+    private val byPath = LinkedHashMap<String, Float>(16, 0.75f, true)
+
+    @Synchronized
+    fun zoomFor(path: String): Float = byPath[path] ?: 1f
+
+    @Synchronized
+    fun remember(path: String, zoom: Float) {
+        byPath[path] = zoom.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
+        while (byPath.size > MAX_ENTRIES) {
+            byPath.remove(byPath.keys.first())
+        }
+    }
+
+    @Synchronized
+    internal fun clearForTest() = byPath.clear()
+}
+
+/**
+ * Which HTML toolbar groups sit in the row at [widthDp] and which
+ * move into the More menu (2.1.7). The zoom cluster and Find never
+ * move; nothing is ever clipped — a group is either in the row or
+ * in the menu, and the union is always every group.
+ */
+internal enum class HtmlToolbarGroup {
+    ZOOM, FIND, SELECT_COPY, RELOAD, FULLSCREEN, LINK_NOTE
+}
+
+internal data class HtmlToolbarPlan(
+    val inRow: Set<HtmlToolbarGroup>,
+    val inOverflow: Set<HtmlToolbarGroup>
+)
+
+internal fun htmlToolbarPlan(
+    widthDp: Int,
+    hasFullscreen: Boolean
+): HtmlToolbarPlan {
+    val all = HtmlToolbarGroup.entries.filter {
+        it != HtmlToolbarGroup.FULLSCREEN || hasFullscreen
+    }.toSet()
+    val inRow = mutableSetOf(
+        HtmlToolbarGroup.ZOOM, HtmlToolbarGroup.FIND
+    )
+    // Widest first: each group joins the row only when the whole
+    // row still fits, so alignment holds at every common width.
+    if (widthDp >= 740) inRow += HtmlToolbarGroup.SELECT_COPY
+    if (widthDp >= 850) inRow += HtmlToolbarGroup.RELOAD
+    if (widthDp >= 1010 && hasFullscreen) {
+        inRow += HtmlToolbarGroup.FULLSCREEN
+    }
+    if (widthDp >= 1180) inRow += HtmlToolbarGroup.LINK_NOTE
+    return HtmlToolbarPlan(inRow, all - inRow)
 }
 
 /**
@@ -254,8 +421,14 @@ internal data class HtmlBridgeMessage(
 )
 
 /** The page may only say these exact things to Java, nothing else. */
-internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? =
-    when (raw) {
+internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? {
+    // Ctrl+wheel carries its delta (bounded): "zoom-wheel:-100".
+    if (raw.startsWith("zoom-wheel:")) {
+        val delta = raw.substring(11).toIntOrNull() ?: return null
+        if (delta == 0 || delta < -600 || delta > 600) return null
+        return HtmlBridgeMessage(HtmlBridgeKind.ZOOM_WHEEL, delta)
+    }
+    return when (raw) {
         "switch:-1" -> HtmlBridgeMessage(HtmlBridgeKind.SWITCH, -1)
         "switch:1" -> HtmlBridgeMessage(HtmlBridgeKind.SWITCH, 1)
         "escape" -> HtmlBridgeMessage(HtmlBridgeKind.ESCAPE, 0)
@@ -270,6 +443,7 @@ internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? =
             HtmlBridgeMessage(HtmlBridgeKind.FULLSCREEN_TOGGLE, 0)
         else -> null
     }
+}
 
 /**
  * Injected before every page load (addOnBeforeLoad), so it is in
@@ -316,7 +490,8 @@ document.addEventListener('keydown',function(e){
 },true);
 document.addEventListener('wheel',function(e){
   if(e.ctrlKey){
-    tell(e.deltaY<0?'zoom-in':'zoom-out');
+    var d=Math.round(e.deltaY*(e.deltaMode===1?33:1));
+    if(d!==0)tell('zoom-wheel:'+Math.max(-600,Math.min(600,d)));
     e.preventDefault();
   }
 },{capture:true,passive:false});

@@ -115,7 +115,13 @@ class PdfTextPage private constructor(
     val lineStarts: List<Int>,
     private val cellLine: IntArray,
     /** Median line height in page fractions (hit-test tolerance). */
-    val medianLineHeight: Float
+    val medianLineHeight: Float,
+    /**
+     * The page HAS extractable text but not one glyph carried a
+     * usable box (2.1.7): selection cannot anchor, but this is not
+     * a scanned page and must not be labelled as one.
+     */
+    val hasTextWithoutGeometry: Boolean = false
 ) {
     /** The page's text in canonical order (line breaks NOT stored;
      * [textFor] re-derives them, so find ranges index [cells]). */
@@ -310,18 +316,53 @@ class PdfTextPage private constructor(
             orientation: PdfReadingOrientation = PdfReadingOrientation.NORMAL
         ): PdfTextPage {
             // Pass 1: drop control chars, repair degenerate rects in
-            // raw (stream-local) order.
-            val repaired = ArrayList<PdfCharCell>(rawCells.size)
+            // raw (stream-local) order. A degenerate cell BEFORE the
+            // first usable box used to be dropped outright (2.1.7):
+            // on a page whose leading glyphs report zero boxes that
+            // silently ate text, and when every glyph was degenerate
+            // the page was misread as scanned. Leading degenerate
+            // cells now anchor to the first usable box, and a page
+            // with text but no usable box at all says exactly that.
+            val usable = rawCells.filter {
+                it.char != '\n' && it.char != '\r' && it.char != '\u0000'
+            }
+            val firstUsable = usable.firstOrNull {
+                it.right > it.left && it.bottom > it.top
+            }
+            if (firstUsable == null) {
+                // Degenerate whitespace alone is not text: that
+                // page is scanned/empty, not no-geometry.
+                return if (usable.none { !it.char.isWhitespace() }) {
+                    empty(pageIndex)
+                } else {
+                    PdfTextPage(
+                        pageIndex, emptyList(), emptyList(),
+                        IntArray(0), 0f, hasTextWithoutGeometry = true
+                    )
+                }
+            }
+            val repaired = ArrayList<PdfCharCell>(usable.size)
             var prev: PdfCharCell? = null
-            for (cell in rawCells) {
-                if (cell.char == '\n' || cell.char == '\r' || cell.char == '\u0000') {
+            for (cell in usable) {
+                // Leading degenerate WHITESPACE still drops: it is
+                // not text, and keeping it put a phantom space at
+                // the head of every selection/copy. Leading
+                // degenerate letters anchor and survive.
+                if (prev == null && cell.char.isWhitespace() &&
+                    (cell.right <= cell.left || cell.bottom <= cell.top)
+                ) {
                     continue
                 }
                 val fixed = if (cell.right <= cell.left || cell.bottom <= cell.top) {
-                    val p = prev ?: continue
-                    when (orientation) {
-                        PdfReadingOrientation.ROTATED_CW,
-                        PdfReadingOrientation.ROTATED_CCW ->
+                    val p = prev
+                    when {
+                        p == null -> PdfCharCell(
+                            cell.char,
+                            firstUsable.left, firstUsable.top,
+                            firstUsable.left, firstUsable.bottom
+                        )
+                        orientation == PdfReadingOrientation.ROTATED_CW ||
+                            orientation == PdfReadingOrientation.ROTATED_CCW ->
                             PdfCharCell(cell.char, p.left, p.bottom, p.right, p.bottom)
                         else ->
                             PdfCharCell(cell.char, p.right, p.top, p.right, p.bottom)
@@ -332,7 +373,6 @@ class PdfTextPage private constructor(
                 repaired += fixed
                 prev = fixed
             }
-            if (repaired.isEmpty()) return empty(pageIndex)
 
             // Pass 2: group into lines geometrically. A cell joins the
             // open line when its centre on the cross axis is within

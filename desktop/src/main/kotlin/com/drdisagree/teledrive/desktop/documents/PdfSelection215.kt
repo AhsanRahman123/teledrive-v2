@@ -384,13 +384,20 @@ class PdfPageBoundsRegistry {
 
     fun boundsOf(page: Int): PdfPageBounds? = pages[page]
 
-    /** The page under a viewport-local pointer, or null (surround). */
+    /**
+     * The page under a viewport-local pointer, or null (surround).
+     * When rects overlap (a recycled page's stale bounds over the
+     * live one), the SMALLEST containing rect wins — hash order
+     * used to decide, which could anchor a press to a page that is
+     * not the one under the pointer (2.1.7).
+     */
     fun pageAt(pointerX: Float, pointerY: Float): Int? {
         val wx = pointerX + viewport.left
         val wy = pointerY + viewport.top
-        return pages.entries.firstOrNull { (_, rect) ->
-            rect.contains(wx, wy)
-        }?.key
+        return pages.entries
+            .filter { (_, rect) -> rect.contains(wx, wy) }
+            .minByOrNull { (_, rect) -> rect.width * rect.height }
+            ?.key
     }
 
     /** Pointer as page fractions, from the page's CURRENT bounds. */
@@ -406,4 +413,73 @@ class PdfPageBoundsRegistry {
             bounds.width, bounds.height
         )
     }
+}
+
+/**
+ * One in-flight text extraction per (page, rotation) (2.1.7).
+ * ensureTextPage used to launch a fresh extraction on EVERY call —
+ * page composition, every press, every drag move while the model
+ * was missing — and each duplicate queued on PDFium's single native
+ * thread and re-extracted the page, starving renders (the zoom
+ * delay) and delaying the very model selection was waiting for.
+ * [tryStart] admits exactly one; the rest are told it is coming.
+ */
+class PdfTextExtractionGate {
+    private val inFlight = HashSet<PdfTextModelKey>()
+
+    @Synchronized
+    fun tryStart(key: PdfTextModelKey): Boolean = inFlight.add(key)
+
+    @Synchronized
+    fun finish(key: PdfTextModelKey) {
+        inFlight.remove(key)
+    }
+
+    @Synchronized
+    fun isInFlight(key: PdfTextModelKey): Boolean = key in inFlight
+}
+
+/**
+ * Resolve a drag that finished before its text model landed
+ * (2.1.7): the press and release fractions were stored, and when
+ * extraction completes the selection is exactly what the same drag
+ * would have made with the model present. Null for a scanned page
+ * (no cells) — the caller says so instead of selecting nothing
+ * silently.
+ */
+fun pdfResolvePendingSelection(
+    anchorFraction: Pair<Float, Float>,
+    focusFraction: Pair<Float, Float>,
+    nearestCell: (Float, Float) -> Int?,
+    flowRange: (Int, Int) -> IntRange?
+): IntRange? {
+    val anchor = nearestCell(anchorFraction.first, anchorFraction.second)
+        ?: return null
+    val focus = nearestCell(focusFraction.first, focusFraction.second)
+        ?: return null
+    return flowRange(anchor, focus)
+}
+
+/**
+ * Native-work priority on PDFium's single thread (2.1.7): what the
+ * user is looking at (page render, text extraction for selection)
+ * runs before background work (thumbnails, page-size census,
+ * outline). One FIFO queue for everything meant a zoom render
+ * waited behind hundreds of page-size calls and thumbnail renders
+ * — the "huge delay at some zoom levels". Lower runs first; ties
+ * keep submission order.
+ */
+enum class PdfNativePriority(val rank: Int) {
+    USER(0), BACKGROUND(1)
+}
+
+fun pdfNativeTaskOrder(
+    aPriority: PdfNativePriority,
+    aSequence: Long,
+    bPriority: PdfNativePriority,
+    bSequence: Long
+): Int = if (aPriority.rank != bPriority.rank) {
+    aPriority.rank - bPriority.rank
+} else {
+    aSequence.compareTo(bSequence)
 }
