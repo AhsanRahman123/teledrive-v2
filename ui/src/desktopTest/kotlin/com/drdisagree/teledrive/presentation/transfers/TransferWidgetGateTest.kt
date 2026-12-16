@@ -50,10 +50,33 @@ class TransferWidgetGateTest {
     }
 
     @Test
-    fun `hide is locked while a transfer is active`() {
-        assertFalse(widgetHideAllowed(1))
-        assertFalse(widgetHideAllowed(3))
+    fun `hide always hides, even while a transfer is active`() {
+        // 2.1.6 verdict: "hide-transfer-widget doesn't work" —
+        // the old lock disabled hide exactly while work ran.
+        assertTrue(widgetHideAllowed(1))
+        assertTrue(widgetHideAllowed(3))
         assertTrue(widgetHideAllowed(0))
+        // Hidden means the edge tab, whatever the style; one
+        // tap restores (two-way door).
+        assertEquals(
+            WidgetFace.EDGE_TAB,
+            widgetFace(TransferWidgetStyle.BUBBLE, hidden = true, panelOpen = false)
+        )
+        assertEquals(
+            WidgetFace.EDGE_TAB,
+            widgetFace(TransferWidgetStyle.STRIP, hidden = true, panelOpen = true)
+        )
+    }
+
+    @Test
+    fun `stage word shows while preparing and yields to moving bytes`() {
+        val preparing = task("a", TransferType.UPLOAD, TransferState.RUNNING, 0, 100)
+            .copy(stage = com.drdisagree.teledrive.domain.model.TransferStage.PREPARING)
+        assertEquals("Preparing…", transferStageLabel(listOf(preparing)))
+        val moving = task("b", TransferType.UPLOAD, TransferState.RUNNING, 50, 100)
+            .copy(speedBytesPerSecond = 1_000)
+        assertEquals(null, transferStageLabel(listOf(preparing, moving)))
+        assertEquals(null, transferStageLabel(listOf(moving)))
     }
 
     @Test
@@ -85,6 +108,24 @@ class TransferWidgetGateTest {
         priority = 0, errorMessage = null, speedBytesPerSecond = 0,
         createdAt = createdAt, updatedAt = 0, completedAt = null
     )
+
+    @Test
+    fun `moving and preparing counts are said separately`() {
+        // "2 running" while one file moved and one sat in
+        // Preparing read as a lie (2.1.6 addendum).
+        val moving = task("a", TransferType.UPLOAD, TransferState.RUNNING, 50, 100)
+        val preparing = task("b", TransferType.UPLOAD, TransferState.RUNNING, 0, 100)
+            .copy(stage = com.drdisagree.teledrive.domain.model.TransferStage.PREPARING)
+        assertEquals(1, transferMovingCount(listOf(moving, preparing)))
+        val summary = transferStripSummary(
+            activeTasks = listOf(moving, preparing),
+            activeCount = 2,
+            pausedCount = 0
+        )
+        assertEquals(2, summary.runningCount)
+        assertEquals(1, summary.movingCount)
+        assertEquals(1, summary.preparingCount)
+    }
 
     @Test
     fun `overall percent includes queued bytes from repository totals`() {

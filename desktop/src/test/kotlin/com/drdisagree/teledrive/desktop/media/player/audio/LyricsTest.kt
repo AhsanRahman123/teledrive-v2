@@ -165,17 +165,27 @@ class AudioFilterChainTest {
     @Test
     fun `chains compose in one string`() {
         assertEquals("", AudioFilterChain.build())
-        assertEquals("loudnorm", AudioFilterChain.build(loudnessNormalization = true))
         val chain = AudioFilterChain.build(
             preset = AudioEffectPreset.BASS,
-            loudnessNormalization = true,
             karaokeQuick = true,
             pitchPercent = 110
         )
-        assertTrue(chain.startsWith("loudnorm,"))
         assertTrue(chain.contains("equalizer=f=60"))
         assertTrue(chain.contains("rubberband=pitch-scale=1.1"))
         assertTrue(chain.endsWith(AudioFilterChain.KARAOKE_FILTER))
+    }
+
+    @Test
+    fun `removed loudness cannot ride back in through an old preset`() {
+        // Loudness normalisation was removed at his order
+        // (2.1.6); a preset saved while it existed is stripped.
+        assertEquals(
+            "equalizer=f=100:width_type=o:width=2:g=5",
+            AudioFilterChain.build(
+                savedChain = "loudnorm,equalizer=f=100:width_type=o:width=2:g=5"
+            )
+        )
+        assertEquals("", AudioFilterChain.build(savedChain = "loudnorm"))
     }
 
     @Test

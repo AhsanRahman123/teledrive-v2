@@ -120,6 +120,13 @@ class SettingsViewModel(
         cacheRepository.observeStats(),
         syncRepository.syncing
     ) { prefs, currentUser, connection, cacheStats, syncing ->
+        // Remember the last real preferences process-wide: every
+        // section creates a fresh ViewModel, and starting each
+        // one from a blank loading spinner was the 2.1.6
+        // "settings opens blank white" verdict. The next section
+        // opens instantly on the true values; the flow then
+        // confirms them.
+        lastKnownPreferences = prefs
         SettingsUiState(
             preferences = prefs,
             user = currentUser,
@@ -128,7 +135,18 @@ class SettingsViewModel(
             syncing = syncing,
             loading = false
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        lastKnownPreferences?.let {
+            SettingsUiState(preferences = it, loading = false)
+        } ?: SettingsUiState()
+    )
+
+    companion object {
+        @Volatile
+        private var lastKnownPreferences: UserPreferences? = null
+    }
 
     init {
         viewModelScope.launch {

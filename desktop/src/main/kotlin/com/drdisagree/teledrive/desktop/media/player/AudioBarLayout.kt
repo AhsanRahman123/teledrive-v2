@@ -57,9 +57,7 @@ internal data class AudioBarLayout(
         const val TRANSPORT_GAP_DP = 8
 
         /** Transport row at its widest: shuffle, previous, play,
-         *  next, repeat with 8 dp gaps. Podcast ±15 s buttons
-         *  replace shuffle/repeat, never add to them, and drop
-         *  to the overflow menu below 560 dp. */
+         *  next, repeat with 8 dp gaps. */
         const val TRANSPORT_WIDTH_DP =
             ICON_TARGET_DP * 4 + PLAY_BUTTON_DP + TRANSPORT_GAP_DP * 4
 

@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.core.transfer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,5 +64,19 @@ class ProgressTickerTest {
         // Movement again measures from the frozen point.
         val resumed = ticker.tick(15_000_000, 4_100)
         assertTrue(resumed != null && resumed > 0)
+    }
+
+    @Test
+    fun `progress writes are throttled, first lands at once`() {
+        // A database write per TDLib progress event invalidated
+        // the shell's queries many times a second and flickered
+        // the Appearance page during uploads (2.1.6).
+        val gate = ProgressWriteGate(intervalMs = 250)
+        assertTrue(gate.shouldWrite(0))
+        assertFalse(gate.shouldWrite(10))
+        assertFalse(gate.shouldWrite(249))
+        assertTrue(gate.shouldWrite(250))
+        assertFalse(gate.shouldWrite(300))
+        assertTrue(gate.shouldWrite(1_000))
     }
 }

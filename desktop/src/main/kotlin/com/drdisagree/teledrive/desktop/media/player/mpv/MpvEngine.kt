@@ -347,7 +347,7 @@ internal class MpvEngine(
     }
 
     /** Replaces the whole audio-filter chain in one property write —
-     *  effects, loudness and the karaoke reducer compose into one chain
+     *  effects and the karaoke reducer compose into one chain
      *  (see AudioFilterChain). An empty chain clears all filters. */
     fun setAudioFilterChain(chain: String) = submit { context ->
         setProperty(context, "af", chain)
@@ -423,15 +423,6 @@ internal class MpvEngine(
 
     fun setAudioDelay(seconds: Double) = submit { context ->
         setProperty(context, "audio-delay", seconds.toString())
-    }
-
-    /** Volume leveling (loudnorm) as an audio-filter toggle. */
-    fun setLoudnessNormalization(on: Boolean) = submit { context ->
-        if (on) {
-            command(context, "af", "add", "loudnorm")
-        } else {
-            command(context, "af", "remove", "loudnorm")
-        }
     }
 
     fun toggleStats() = submit { context ->

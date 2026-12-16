@@ -104,6 +104,70 @@ object EngineIdentity {
     fun tagsBelong(engineFileId: String?, currentFileId: String?): Boolean =
         engineFileId != null && engineFileId == currentFileId
 
+    /**
+     * The engine's tag/duration/position signature at the moment
+     * the identity advanced. [engineFileId] is set optimistically
+     * on a gapless/manual next (the entry is already loaded
+     * behind the current track), but the engine keeps reporting
+     * the PREVIOUS song's tags, duration and position until mpv
+     * actually switches — trusting the flag alone dressed the
+     * new song's centre title/album/bottom bar/lyrics in the old
+     * song (2.1.6 next-track verdict: header and art advanced,
+     * everything else stayed). The engine state only belongs to
+     * the new song once its signature has moved off this
+     * snapshot: different tags, a different duration, or the
+     * position restarting near zero. Until then the queue
+     * item's own name/duration are the truth on screen, exactly
+     * like the not-yet-loaded case — one atomic switch, never a
+     * straddle. A duplicate song with identical tags/duration
+     * simply keeps its filename metadata, which is still its
+     * own; the position restart confirms it in practice.
+     */
+    data class EngineSnapshot(
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val durationMs: Long = 0L,
+        val positionMs: Long = 0L
+    )
+
+    fun engineConfirmed(
+        snapshot: EngineSnapshot?,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        positionMs: Long
+    ): Boolean {
+        // No snapshot: nothing was playing before, so whatever
+        // the engine reports is this song's.
+        val before = snapshot ?: return true
+        if (title != before.title || artist != before.artist ||
+            album != before.album
+        ) {
+            return true
+        }
+        if (durationMs > 0 && durationMs != before.durationMs) return true
+        // The new track starts at (or resumes near) its own
+        // beginning: a position far behind the snapshot's is the
+        // switch landing, even when tags and duration match.
+        if (before.positionMs > RESTART_DROP_MS &&
+            positionMs < before.positionMs - RESTART_DROP_MS
+        ) {
+            return true
+        }
+        // First load ever: the snapshot was empty and the engine
+        // now knows a duration or is playing from the start.
+        if (before.durationMs == 0L && before.title.isBlank() &&
+            (durationMs > 0 || positionMs > 0)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private const val RESTART_DROP_MS = 2_000L
+
     fun displayDurationMs(
         engineFileId: String?,
         currentFileId: String?,

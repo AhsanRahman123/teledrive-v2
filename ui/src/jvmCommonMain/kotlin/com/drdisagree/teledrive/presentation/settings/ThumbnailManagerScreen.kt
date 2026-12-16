@@ -1025,6 +1025,7 @@ private fun ThumbnailQueueSection(onBack: () -> Unit) {
                     ((progress.sessionDone + progress.sessionFailed).toFloat() /
                         sessionTotal).coerceIn(0f, 1f)
                 },
+                drawStopIndicator = {},
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)

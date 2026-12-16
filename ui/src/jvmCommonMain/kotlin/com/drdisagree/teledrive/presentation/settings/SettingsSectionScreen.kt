@@ -423,12 +423,19 @@ fun SettingsSectionScreen(
         }
     }
 
-    val scrollState = rememberScrollState()
+    // Keyed by section: the same composable serves every
+    // section, so an unkeyed scroll state carried the previous
+    // page's scroll into the next — headings arrived clipped
+    // and pre-scrolled (2.1.6). Every section opens at the top.
+    val scrollState = remember(section) {
+        androidx.compose.foundation.ScrollState(0)
+    }
     val lifted by rememberToolbarLift(scrollState)
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
+            Column {
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
                 title = { Text(stringResource(section.titleRes)) },
@@ -443,6 +450,12 @@ fun SettingsSectionScreen(
                     }
                 }
             )
+            if (lifted) {
+                androidx.compose.material3.HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+            }
         }
     ) { padding ->
         if (state.loading) {
@@ -466,7 +479,10 @@ fun SettingsSectionScreen(
                     .fillMaxSize()
                     .padding(
                         top = padding.calculateTopPadding(),
-                        bottom = padding.calculateBottomPadding()
+                        bottom = padding.calculateBottomPadding(),
+                        // Same chevron-pill gutter as the
+                        // scrolling sections.
+                        end = 88.dp
                     )
             ) {
                 toolSection()
@@ -484,6 +500,10 @@ fun SettingsSectionScreen(
                 .fillMaxSize()
                 .middleMouseAutoscroll(scrollState)
                 .verticalScroll(scrollState)
+                // Right gutter for the floating first/last
+                // chevron pill and the scrollbar: they float
+                // over empty space, never over a toggle.
+                .padding(end = 88.dp, bottom = 24.dp)
         ) {
             Spacer(Modifier.height(8.dp))
             when (section) {
@@ -1833,7 +1853,19 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     )
                 }
                 Text(
-                    text = stringResource(Res.string.settings_transfer_widget_preview),
+                    text = if (prefs.transferWidgetStyle ==
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetStyle.BUBBLE
+                    ) {
+                        "The bubble floats at the side while files " +
+                            "move. Drag it to move it, tap it for " +
+                            "details, hide it and a small Show tab " +
+                            "stays to bring it back."
+                    } else {
+                        stringResource(
+                            Res.string.settings_transfer_widget_preview
+                        )
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)
@@ -1879,7 +1911,14 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "42% overall",
+                        text = if (prefs.transferWidgetStyle ==
+                            com.drdisagree.teledrive.domain.model
+                                .TransferWidgetStyle.BUBBLE
+                        ) {
+                            "Bubble"
+                        } else {
+                            "Bottom strip"
+                        },
                         color = previewContent,
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1
@@ -1899,7 +1938,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                             .TRANSFER_WIDGET_COLOR_COUNT) {
                         val swatch = com.drdisagree.teledrive.presentation.transfers
                             .transferWidgetColor(index)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
@@ -1922,21 +1960,19 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                     }
                                 },
                             contentAlignment = Alignment.Center
-                        ) {}
-                        if (index == 0) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.settings_transfer_widget_color_accent
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        }
+                        ) {
+                            if (prefs.transferWidgetColor == index) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                     // Custom colour, like the accent picker.
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
+                    Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
@@ -1972,16 +2008,15 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                        }
-                        Text(
-                            text = stringResource(
-                                Res.string.settings_transfer_widget_color_custom
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1
-                        )
                     }
                 }
+                Text(
+                    text = "The first dot follows your accent colour. " +
+                        "The + dot is a custom colour.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
         }
     }
@@ -3015,7 +3050,11 @@ private fun AccentSwatch(
                 when {
                     brush != null -> Modifier.background(brush)
                     color != null -> Modifier.background(color)
-                    else -> Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+                    // Default accent dot shows the colour it
+                    // actually gives: the theme primary. A
+                    // surfaceVariant fill was an invisible
+                    // near-white swatch on the light card.
+                    else -> Modifier.background(MaterialTheme.colorScheme.primary)
                 }
             )
             .border(
@@ -3037,7 +3076,8 @@ private fun AccentSwatch(
                 tint = when {
                     color != null && color.relativeLuminance() > 0.35f -> Color.Black
                     color != null -> Color.White
-                    else -> MaterialTheme.colorScheme.onSurface
+                    brush != null -> Color.White
+                    else -> MaterialTheme.colorScheme.onPrimary
                 },
                 modifier = Modifier.size(18.dp)
             )

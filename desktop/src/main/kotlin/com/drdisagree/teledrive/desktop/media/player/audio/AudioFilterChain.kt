@@ -4,8 +4,8 @@ import java.util.prefs.Preferences
 
 /**
  * Audio effects as one mpv `af` chain (spec §7.1: tempo/pitch/reverb
- * presets incl. Slowed+reverb and Nightcore, loudness normalisation,
- * user-saved presets — the Option A filter surface). Everything the
+ * presets incl. Slowed+reverb and Nightcore, user-saved presets —
+ * the Option A filter surface). Everything the
  * player applies composes into a single chain string, written to the
  * engine in one property set, so effects never fight each other.
  *
@@ -24,20 +24,32 @@ object AudioFilterChain {
 
     /**
      * Builds the one chain for the engine. [savedChain] (a user-saved
-     * preset) replaces the built-in preset's chain; loudness and the
-     * quick karaoke reducer compose around whichever base is chosen.
+     * preset) replaces the built-in preset's chain; the quick
+     * karaoke reducer composes around whichever base is chosen.
      * [pitchPercent] is an independent pitch shift (100 = none).
+     *
+     * Loudness normalisation was removed at his order (2.1.6:
+     * "doesn't work — remove this one"); a preset saved while it
+     * existed may still carry its `loudnorm` filter, which is
+     * stripped here so the removed feature cannot ride back in
+     * through an old preset.
      */
     fun build(
         preset: AudioEffectPreset = AudioEffectPreset.FLAT,
         savedChain: String? = null,
-        loudnessNormalization: Boolean = false,
         karaokeQuick: Boolean = false,
         pitchPercent: Int = 100
     ): String {
         val parts = mutableListOf<String>()
-        if (loudnessNormalization) parts += "loudnorm"
-        val base = savedChain ?: preset.chain
+        val base = (savedChain ?: preset.chain)
+            .split(',')
+            .filter {
+                val token = it.trim()
+                token.isNotBlank() && token != "loudnorm" &&
+                    !token.startsWith("loudnorm=") &&
+                    !token.startsWith("loudnorm:")
+            }
+            .joinToString(",")
         if (base.isNotBlank()) parts += base
         if (pitchPercent != 100) {
             parts += "rubberband=pitch-scale=${pitchPercent / 100.0}"

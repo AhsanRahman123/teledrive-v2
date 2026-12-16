@@ -148,9 +148,11 @@ interface TransferDao {
     @Query("UPDATE transfers SET localPath = :localPath WHERE id = :id")
     suspend fun setLocalPath(id: String, localPath: String?)
 
+    /** Stage writes land only while the row is still running: a
+     *  cancel/pause that already settled the row wins, always. */
     @Query(
         """UPDATE transfers SET stage = :stage, speedBytesPerSecond = 0,
-           updatedAt = :updatedAt WHERE id = :id"""
+           updatedAt = :updatedAt WHERE id = :id AND state = 'RUNNING'"""
     )
     suspend fun setStage(id: String, stage: TransferStage?, updatedAt: Long)
 
@@ -162,10 +164,11 @@ interface TransferDao {
     )
     suspend fun setRetryWait(id: String, error: String, updatedAt: Long): Int
 
+    /** Progress lands only while running (see setStage). */
     @Query(
         """UPDATE transfers SET transferredBytes = :transferred, speedBytesPerSecond = :speed,
            stage = NULL, errorMessage = NULL,
-           updatedAt = :updatedAt WHERE id = :id"""
+           updatedAt = :updatedAt WHERE id = :id AND state = 'RUNNING'"""
     )
     suspend fun updateProgress(id: String, transferred: Long, speed: Long, updatedAt: Long)
 
@@ -218,16 +221,19 @@ interface TransferDao {
     )
     suspend fun setFailed(id: String, state: TransferState, error: String?, updatedAt: Long)
 
+    /** Completion lands only from RUNNING: a cancel pressed at
+     *  the finish line wins and the row stays cancelled. */
     @Query(
         """UPDATE transfers SET state = :completed, transferredBytes = sizeBytes,
            stage = NULL, errorMessage = NULL, speedBytesPerSecond = 0,
-           completedAt = :completedAt, updatedAt = :completedAt WHERE id = :id"""
+           completedAt = :completedAt, updatedAt = :completedAt
+           WHERE id = :id AND state = 'RUNNING'"""
     )
     suspend fun setCompleted(
         id: String,
         completedAt: Long,
         completed: TransferState = TransferState.COMPLETED
-    )
+    ): Int
 
     @Query("UPDATE transfers SET state = 'QUEUED', telegramFileId = NULL WHERE state = 'RUNNING'")
     suspend fun requeueRunning()

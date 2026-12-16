@@ -474,7 +474,9 @@ private fun DirectLookPane(
     // preview (see DesktopPreviewScreen): local paths preload for
     // gapless; streamed preloads answer null to protect the one stream.
     val audioQueueItems = remember(audioQueueFiles) {
-        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L) }
+        audioQueueFiles.map {
+            AudioQueueItem(it.id, it.name, it.durationMs ?: 0L, localPath = it.localPath)
+        }
     }
     val audioStartIndex = remember(audioQueueFiles, file.id) {
         audioQueueFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)

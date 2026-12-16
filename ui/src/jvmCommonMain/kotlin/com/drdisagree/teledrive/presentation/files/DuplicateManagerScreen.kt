@@ -363,7 +363,8 @@ fun DuplicateManagerScreen(
         if (state.totalFiles > 0) {
             val progress = state.scannedFiles.toFloat() / state.totalFiles.toFloat()
             LinearProgressIndicator(
-                progress = progress.coerceIn(0f, 1f),
+                progress = { progress.coerceIn(0f, 1f) },
+                drawStopIndicator = {},
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             )
             Text(
