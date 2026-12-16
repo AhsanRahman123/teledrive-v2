@@ -9,9 +9,15 @@ import com.sun.jna.ptr.IntByReference
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import com.drdisagree.teledrive.desktop.documents.PdfNativePriority
+import com.drdisagree.teledrive.desktop.documents.pdfNativeTaskOrder
 import java.util.concurrent.Callable
-import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -43,13 +49,21 @@ data class PdfRenderedPage(
     val height: Int,
     val bgra: ByteArray
 ) {
+    // Converted once and kept with the cached render (2.1.7): the
+    // conversion copies the whole bitmap, and re-doing it on the UI
+    // thread for every tile instance at high zoom was part of the
+    // zoom-in stall.
+    @Volatile
+    private var cachedBitmap: ImageBitmap? = null
+
     /** The Skia conversion pattern from ComposeVideoSurface. */
     fun toImageBitmap(): ImageBitmap {
+        cachedBitmap?.let { return it }
         val bitmap = Bitmap()
         val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
         bitmap.allocPixels(info)
         bitmap.installPixels(info, bgra, width * 4)
-        return bitmap.asComposeImageBitmap()
+        return bitmap.asComposeImageBitmap().also { cachedBitmap = it }
     }
 
     override fun equals(other: Any?): Boolean {
@@ -80,7 +94,27 @@ class PdfiumDocument private constructor(
     val pageCount: Int
 ) : AutoCloseable {
 
-    private val executor = Executors.newSingleThreadExecutor { runnable ->
+    // One native thread, two lanes (2.1.7): user work (the page on
+    // screen, its text layer) jumps ahead of queued background work
+    // (thumbnails, page-size census, outline) instead of waiting
+    // FIFO behind all of it — that queue was the zoom delay.
+    private val taskSequence = AtomicLong(0)
+
+    private class NativeTask<T>(
+        val priority: PdfNativePriority,
+        val sequence: Long,
+        callable: Callable<T>
+    ) : FutureTask<T>(callable), Comparable<NativeTask<*>> {
+        override fun compareTo(other: NativeTask<*>): Int =
+            pdfNativeTaskOrder(
+                priority, sequence, other.priority, other.sequence
+            )
+    }
+
+    private val executor = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        PriorityBlockingQueue<Runnable>()
+    ) { runnable ->
         Thread(runnable, "pdfium-document").apply { isDaemon = true }
     }
     private val closed = AtomicBoolean(false)
@@ -95,10 +129,18 @@ class PdfiumDocument private constructor(
         ): Boolean = size > MAX_TEXT_CACHE_ENTRIES
     }
 
-    private fun <T> onNative(block: () -> T): T? {
+    private fun <T> onNative(
+        priority: PdfNativePriority = PdfNativePriority.USER,
+        block: () -> T
+    ): T? {
         if (closed.get()) return null
         return runCatching {
-            executor.submit(Callable { block() }).get()
+            val task = NativeTask(
+                priority, taskSequence.incrementAndGet(),
+                Callable { block() }
+            )
+            executor.execute(task)
+            task.get()
         }.getOrNull()
     }
 
@@ -106,7 +148,7 @@ class PdfiumDocument private constructor(
 
     /** Unrotated page size in points (the viewer's own rotation not applied). */
     fun pageSizePoints(index: Int): PdfSizeF =
-        onNative {
+        onNative(PdfNativePriority.BACKGROUND) {
             val page = lib.FPDF_LoadPage(document, index) ?: return@onNative PdfSizeF(0f, 0f)
             try {
                 PdfSizeF(lib.FPDF_GetPageWidthF(page), lib.FPDF_GetPageHeightF(page))
@@ -115,6 +157,43 @@ class PdfiumDocument private constructor(
             }
         } ?: PdfSizeF(0f, 0f)
 
+    /**
+     * Every page's size in chunked background native tasks (2.1.7).
+     * The viewer used to queue one task per page — hundreds of
+     * them — ahead of the first render and text extraction on the
+     * single native thread. One giant task would fix the queue
+     * but could not be pre-empted: a user render arriving mid-
+     * census would wait for the whole book. Chunks of 24 let
+     * user work interleave between them.
+     */
+    fun pageSizesPoints(): List<PdfSizeF> {
+        val sizes = ArrayList<PdfSizeF>(pageCount)
+        var start = 0
+        while (start < pageCount) {
+            val end = minOf(start + 24, pageCount)
+            val chunk = onNative(PdfNativePriority.BACKGROUND) {
+                (start until end).map { index ->
+                    val page = lib.FPDF_LoadPage(document, index)
+                    if (page == null) {
+                        PdfSizeF(0f, 0f)
+                    } else {
+                        try {
+                            PdfSizeF(
+                                lib.FPDF_GetPageWidthF(page),
+                                lib.FPDF_GetPageHeightF(page)
+                            )
+                        } finally {
+                            lib.FPDF_ClosePage(page)
+                        }
+                    }
+                }
+            } ?: return emptyList()
+            sizes += chunk
+            start = end
+        }
+        return sizes
+    }
+
     // ---- Rendering ----
 
     /**
@@ -122,8 +201,18 @@ class PdfiumDocument private constructor(
      * probe proved: when [isCancelled] reports true the render is abandoned
      * via FPDF_RenderPage_Close and null is returned.
      */
-    fun render(request: PdfRenderRequest, isCancelled: () -> Boolean = { false }): PdfRenderedPage? =
-        onNative {
+    fun render(
+        request: PdfRenderRequest,
+        background: Boolean = false,
+        isCancelled: () -> Boolean = { false }
+    ): PdfRenderedPage? =
+        onNative(
+            if (background) {
+                PdfNativePriority.BACKGROUND
+            } else {
+                PdfNativePriority.USER
+            }
+        ) {
             // A superseded zoom step queued behind other work is
             // dropped here, before any native call, instead of
             // running FIFO to completion ahead of the current zoom.
@@ -184,7 +273,7 @@ class PdfiumDocument private constructor(
     // ---- Text ----
 
     fun hasText(index: Int): Boolean =
-        onNative {
+        onNative(PdfNativePriority.BACKGROUND) {
             val page = lib.FPDF_LoadPage(document, index) ?: return@onNative false
             try {
                 val textPage = lib.FPDFText_LoadPage(page) ?: return@onNative false
@@ -209,9 +298,21 @@ class PdfiumDocument private constructor(
     fun textPage(index: Int, rotationQuarter: Int): PdfTextPage? {
         val key = TextKey(index, ((rotationQuarter % 4) + 4) % 4)
         synchronized(textCache) { textCache[key]?.let { return it } }
-        val result = onNative { extractTextPage(index, key.rotationQuarter) }
-        if (result != null) synchronized(textCache) { textCache[key] = result }
-        return result
+        return onNative {
+            // Double-checked AND cached inside the native task:
+            // duplicates that queued while the first extraction ran
+            // return its result instead of extracting the page
+            // again. Caching on the caller thread after get()
+            // raced the next queued duplicate, which could start
+            // before the cache write landed.
+            synchronized(textCache) { textCache[key] } ?: run {
+                val extracted = extractTextPage(index, key.rotationQuarter)
+                if (extracted != null) {
+                    synchronized(textCache) { textCache[key] = extracted }
+                }
+                extracted
+            }
+        }
     }
 
     private fun extractTextPage(index: Int, rotationQuarter: Int): PdfTextPage? {
@@ -317,7 +418,7 @@ class PdfiumDocument private constructor(
     // ---- Outline ----
 
     fun outline(): List<PdfOutlineEntry> =
-        onNative {
+        onNative(PdfNativePriority.BACKGROUND) {
             walkBookmarks(parent = null, level = 0, visited = HashSet())
         } ?: emptyList()
 
@@ -502,8 +603,21 @@ class PdfiumDocument private constructor(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         synchronized(textCache) { textCache.clear() }
+        // The close task is USER priority and jumps the queue;
+        // anything still queued behind it would then run against
+        // a closed document. Cancel queued work first — callers
+        // blocked in onNative get a CancellationException, which
+        // runCatching already turns into the null they expect.
+        val queued = ArrayList<Runnable>()
+        executor.queue.drainTo(queued)
+        queued.forEach { (it as? FutureTask<*>)?.cancel(false) }
         runCatching {
-            executor.submit { runCatching { lib.FPDF_CloseDocument(document) } }.get()
+            val task = NativeTask(
+                PdfNativePriority.USER, taskSequence.incrementAndGet(),
+                Callable { runCatching { lib.FPDF_CloseDocument(document) } }
+            )
+            executor.execute(task)
+            task.get()
         }
         executor.shutdown()
     }

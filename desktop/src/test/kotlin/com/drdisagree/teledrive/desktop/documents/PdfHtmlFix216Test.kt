@@ -114,8 +114,11 @@ class PdfHtmlFix216Test {
             HtmlLoadTimeoutAction.GIVE_UP,
             htmlLoadTimeoutAction(HtmlLoadStage.RENDERING, retriesUsed = 1)
         )
+        // 2.1.7: the retry also produced no DOM — fail honestly
+        // with Try again / Open in browser, never a blank page
+        // with the label quietly cleared.
         assertEquals(
-            HtmlLoadTimeoutAction.GIVE_UP,
+            HtmlLoadTimeoutAction.FAIL,
             htmlLoadTimeoutAction(HtmlLoadStage.STILL_LOADING, retriesUsed = 1)
         )
         assertEquals(

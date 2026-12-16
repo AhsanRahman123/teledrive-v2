@@ -369,7 +369,13 @@ private fun DirectLookOverlay(
                     )
                 }
             }
-            if (state.zoomFactor != 1f) {
+            // Image zoom readout only: documents carry their own
+            // per-file zoom in their toolbar (2.1.7), and showing
+            // the image percent over an HTML/PDF page read as a
+            // second, contradictory zoom.
+            if (state.zoomFactor != 1f && file != null &&
+                MimeTypes.isImage(file.mimeType)
+            ) {
                 Text(
                     text = "${(state.zoomFactor * 100).toInt()}%",
                     style = MaterialTheme.typography.labelLarge,
@@ -1098,6 +1104,10 @@ private fun DirectLookPane(
                 onTextScaleChange = {},
                 onOpenUrl = { url -> urlOpener.open(url) },
                 modifier = Modifier.fillMaxSize(),
+                // Snackbar is an in-window popup: stand the
+                // heavyweight HTML surface down while it is up.
+                overlayOpen =
+                    snackbarHostState.currentSnackbarData != null,
                 onEscape = {
                     if (entryStack.isNotEmpty()) {
                         entryStack = entryStack.dropLast(1)
@@ -1129,6 +1139,8 @@ private fun DirectLookPane(
                         onTextScaleChange = {},
                         onOpenUrl = { url -> urlOpener.open(url) },
                         modifier = Modifier.fillMaxSize(),
+                        overlayOpen =
+                            snackbarHostState.currentSnackbarData != null,
                         onEscape = {
                             if (entryStack.isNotEmpty()) {
                                 entryStack = entryStack.dropLast(1)
@@ -1164,7 +1176,7 @@ private fun DirectLookPane(
                             text = current.text,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = MaterialTheme.typography.bodyMedium.fontSize * zoomFactor,
+                                fontSize = MaterialTheme.typography.bodyMedium.fontSize,
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
                             linkColor = MaterialTheme.colorScheme.primary,

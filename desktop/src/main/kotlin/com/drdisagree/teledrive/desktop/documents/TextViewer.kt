@@ -16,9 +16,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,6 +53,18 @@ internal const val TEXT_SCALE_MAX = 3.0f
 
 internal fun zoomTextScale(current: Float, factor: Float): Float =
     (current * factor).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+
+/** One text zoom step: five points on the percent grid (2.1.7). */
+internal fun textZoomStep(current: Float, direction: Int): Float {
+    val percent = kotlin.math.round(current * 100f).toInt()
+    val snapped = (percent / 5) * 5
+    val next = when {
+        direction > 0 -> snapped + 5
+        direction < 0 -> if (snapped < percent) snapped else snapped - 5
+        else -> percent
+    }
+    return (next / 100f).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+}
 
 /**
  * The one place text zoom becomes a style: font size AND line height
@@ -92,10 +107,29 @@ fun TextViewer(
     onOpenUrl: (String) -> Unit,
     truncated: Boolean = false,
     truncatedNote: String? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Per-file zoom identity (2.1.7 addendum): a new TXT starts
+    // at 100% and remembers its own zoom; the global text scale
+    // (shared with HTML/MD) is deliberately not read or written,
+    // so 186% in HTML no longer opens TXT at 127%-style carry.
+    fileKey: String = ""
 ) {
-    val currentScale by rememberUpdatedState(textScale)
-    val currentOnScale by rememberUpdatedState(onTextScaleChange)
+    var zoom by remember(fileKey) {
+        mutableStateOf(
+            if (fileKey.isEmpty()) {
+                1f
+            } else {
+                HtmlZoomStore.zoomFor("txt:$fileKey")
+                    .coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+            }
+        )
+    }
+    LaunchedEffect(zoom, fileKey) {
+        if (fileKey.isNotEmpty()) {
+            HtmlZoomStore.remember("txt:$fileKey", zoom)
+        }
+    }
+    val currentScale by rememberUpdatedState(zoom)
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -103,26 +137,31 @@ fun TextViewer(
         ) {
             TooltipIconButton(
                 tooltip = stringResource(DesktopRes.string.image_zoom_out),
-                onClick = { onTextScaleChange(zoomTextScale(textScale, 1f / 1.15f)) },
-                enabled = textScale > TEXT_SCALE_MIN
+                onClick = { zoom = textZoomStep(zoom, -1) },
+                enabled = zoom > TEXT_SCALE_MIN
             ) {
                 Icon(
                     Icons.Filled.Remove,
                     contentDescription = stringResource(DesktopRes.string.image_zoom_out)
                 )
             }
-            TextButton(onClick = { onTextScaleChange(1f) }) {
-                Text(
-                    stringResource(
-                        DesktopRes.string.image_zoom_percent,
-                        (textScale * 100).roundToInt()
-                    )
-                )
+            Text(
+                stringResource(
+                    DesktopRes.string.image_zoom_percent,
+                    (zoom * 100).roundToInt()
+                ),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            TextButton(
+                onClick = { zoom = 1f },
+                enabled = zoom != 1f
+            ) {
+                Text("Reset 100%")
             }
             TooltipIconButton(
                 tooltip = stringResource(DesktopRes.string.image_zoom_in),
-                onClick = { onTextScaleChange(zoomTextScale(textScale, 1.15f)) },
-                enabled = textScale < TEXT_SCALE_MAX
+                onClick = { zoom = textZoomStep(zoom, 1) },
+                enabled = zoom < TEXT_SCALE_MAX
             ) {
                 Icon(
                     Icons.Filled.Add,
@@ -142,17 +181,15 @@ fun TextViewer(
                                 val change = event.changes.firstOrNull() ?: continue
                                 if (event.keyboardModifiers.isCtrlPressed) {
                                     change.consume()
-                                    val factor = if (change.scrollDelta.y < 0) {
-                                        1.1f
-                                    } else {
-                                        1f / 1.1f
-                                    }
-                                    // Read the CURRENT scale every notch:
-                                    // capturing it in the pointerInput
-                                    // closure made every notch recompute
-                                    // from the first scale.
-                                    currentOnScale(
-                                        zoomTextScale(currentScale, factor)
+                                    // Smooth, proportional to the
+                                    // wheel delta; read the CURRENT
+                                    // scale every notch.
+                                    val factor = kotlin.math.exp(
+                                        -change.scrollDelta.y
+                                            .coerceIn(-6f, 6f) * 0.12f
+                                    )
+                                    zoom = zoomTextScale(
+                                        currentScale, factor
                                     )
                                 }
                             }
@@ -172,7 +209,7 @@ fun TextViewer(
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurface
                         ),
-                        textScale
+                        zoom
                     )
                 )
                 if (truncated && truncatedNote != null) {

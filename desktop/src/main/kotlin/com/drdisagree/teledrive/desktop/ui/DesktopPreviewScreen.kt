@@ -428,7 +428,14 @@ fun DesktopPreviewScreen(
     // painted behind the page, so Share looked dead (2.1.5).
     // Focus reclaim keeps using overlayOpen alone, so a toast
     // never steals the page's keyboard focus.
-    val surfaceStandDown = overlayOpen ||
+    // 2.1.7: only IN-WINDOW popups stand the HTML heavyweight
+    // surface down. Dialog windows (file info, rename, trash,
+    // copy/move pickers, entry info) are separate top-level
+    // windows above the page; standing down for them left a blank
+    // white stage under the dialog scrim, which read as a broken
+    // sheet. The overflow menu and the snackbar are popups in this
+    // window, so they still stand it down (and the stage dims).
+    val htmlPopupStandDown = showOverflow ||
         snackbarHostState.currentSnackbarData != null
 
     // Parity item 45: black background behind image/video previews
@@ -923,7 +930,7 @@ fun DesktopPreviewScreen(
                         onBack = onBack,
                         onEntryNavigationChanged = { entryNavigation = it },
                         onExitArchive = onBack,
-                        overlayOpen = surfaceStandDown,
+                        overlayOpen = htmlPopupStandDown,
                         onSwitchFile = { direction -> switchFile(direction) }
                     )
                     }
@@ -2015,10 +2022,25 @@ private fun PreviewPane(
         if (!heavyReady) {
             // Handover in progress: the previous viewer's release is
             // completing before this pane's heavy content may compose.
-            // Named and dark — never the white blank freeze.
+            // Named stage on the viewer's own ground (2.1.7
+            // addendum): black only for image/video, where the
+            // stage is black; a document/MD/HTML/PDF opens on the
+            // theme surface — no black full-screen flash.
+            val mediaStage = MimeTypes.isImage(effectiveFile.mimeType) ||
+                MimeTypes.isVideo(effectiveFile.mimeType)
+            val stageBackground = if (mediaStage) {
+                Color.Black
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+            val stageContent = if (mediaStage) {
+                Color.White
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
             Box(
                 modifier = Modifier.fillMaxSize()
-                    .background(Color.Black),
+                    .background(stageBackground),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -2029,7 +2051,7 @@ private fun PreviewPane(
                     CircularWavyProgressIndicator(modifier = Modifier.size(56.dp))
                     Text(
                         text = "Preparing ${effectiveFile.name}…",
-                        color = Color.White,
+                        color = stageContent,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -2037,7 +2059,7 @@ private fun PreviewPane(
                     )
                     Text(
                         text = "Opening viewer…",
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = stageContent.copy(alpha = 0.75f),
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center
                     )
@@ -2064,7 +2086,25 @@ private fun PreviewPane(
                 }
             )
         } else when (val current = effectiveContent) {
-            is PreviewContent.Loading -> LoadingState()
+            is PreviewContent.Loading -> Column(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(
+                    12.dp, Alignment.CenterVertically
+                )
+            ) {
+                CircularWavyProgressIndicator(
+                    modifier = Modifier.size(48.dp)
+                )
+                Text(
+                    text = "Opening ${effectiveFile.name}…",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             is PreviewContent.DownloadProgress -> Column(
                 modifier = Modifier
@@ -2412,7 +2452,13 @@ private fun PreviewPane(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(bottom = 16.dp)
                                     )
-                                    HtmlTextBlocks(text = current.text, textScale = textScale)
+                                    HtmlTextBlocks(
+                                        text = current.text,
+                                        // Per-file reset (2.1.7):
+                                        // never the global scale
+                                        // another viewer set.
+                                        textScale = 1f
+                                    )
                                 }
                             }
                         }
@@ -2422,6 +2468,7 @@ private fun PreviewPane(
                         textScale = textScale,
                         onTextScaleChange = viewModel::setTextScale,
                         onOpenUrl = { url -> urlOpener.open(url) },
+                        fileKey = effectiveFile.id,
                         truncated = current.truncated,
                         truncatedNote = stringResource(
                             Res.string.preview_truncated_download_view
