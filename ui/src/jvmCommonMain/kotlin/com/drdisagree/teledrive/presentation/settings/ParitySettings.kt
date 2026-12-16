@@ -44,7 +44,7 @@ import com.drdisagree.teledrive.domain.model.PlayerTheme
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.ThumbnailSize
 import com.drdisagree.teledrive.domain.model.UserPreferences
-import com.drdisagree.teledrive.domain.model.ensureReadableArgb
+import com.drdisagree.teledrive.domain.model.playerChromeTokens
 import com.drdisagree.teledrive.presentation.components.ApkIconColor
 import com.drdisagree.teledrive.presentation.components.FolderIconColor
 import com.drdisagree.teledrive.presentation.components.ProgramIconColor
@@ -54,17 +54,18 @@ import com.drdisagree.teledrive.presentation.components.iconFor
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.presentation.components.iconColor
 
+// One dot per distinct hue — near-duplicate teals/purples read as
+// the same colour twice (2.1.6 verdict).
 private val SWATCHES = listOf(
-    0xFF4F86F7L, 0xFF9B5DE5L, 0xFF00A896L, 0xFFD97706L, 0xFFF2617AL,
-    0xFF3FA34DL, 0xFF5B7FA6L, 0xFFF4A62AL, 0xFFE5484DL, 0xFF12A594L,
-    0xFF6E56CFL, 0xFF8A93A6L
+    0xFF4F86F7L, 0xFF9B5DE5L, 0xFF00A896L, 0xFFD97706L,
+    0xFF3FA34DL, 0xFFF4A62AL, 0xFFE5484DL, 0xFF8A93A6L
 )
 
 @Composable
 private fun <T> ChipRow(
     title: String,
     options: List<Pair<T, String>>,
-    selected: T,
+    selected: T?,
     onSelect: (T) -> Unit
 ) {
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -331,8 +332,27 @@ fun PlaybackParitySection(
                     PlayerIconColor.BLACK to "Black",
                     PlayerIconColor.WHITE to "White"
                 ),
-                selected = prefs.playerIconColor,
-                onSelect = { color -> update { it.copy(playerIconColor = color) } }
+                // No chip reads selected while a custom colour is
+                // the one actually applied (2.1.7).
+                selected = prefs.playerIconColor.takeIf {
+                    PlayerCustomColorsCodec.parse(
+                        prefs.playerCustomColors
+                    )["dark.icon"] == null
+                },
+                // Picking Theme/Black/White must take effect at once:
+                // a stale custom colour used to silently override the
+                // chip, so White appeared to change the red preview
+                // instead (2.1.6 cross-wired verdict).
+                onSelect = { color ->
+                    update {
+                        it.copy(
+                            playerIconColor = color,
+                            playerCustomColors = PlayerCustomColorsCodec.withValue(
+                                it.playerCustomColors, "dark.icon", null
+                            )
+                        )
+                    }
+                }
             )
         }
         add {
@@ -347,61 +367,100 @@ fun PlaybackParitySection(
             )
         }
         add {
-            // White/black scene preview with the contrast guard applied.
-            val backingAlpha = if (prefs.playerBackingStrength == PlayerBackingStrength.STRONG) {
-                0.90f
-            } else {
-                0.55f
+            // Preview = the player's exact tokens (playerChromeTokens,
+            // shared with RestoredVideoPlayer): theme, icon colour,
+            // custom colour and backing resolve identically here and
+            // in the player, on a bright scene and a dark scene.
+            val appDark = MaterialTheme.colorScheme.background.let {
+                (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
             }
-            val customIcon = PlayerCustomColorsCodec.parse(prefs.playerCustomColors)["dark.icon"]
+            val tokens = playerChromeTokens(
+                theme = prefs.playerTheme,
+                iconColor = prefs.playerIconColor,
+                customIconArgb = PlayerCustomColorsCodec.parse(
+                    prefs.playerCustomColors
+                )["dark.icon"],
+                backing = prefs.playerBackingStrength,
+                appDark = appDark
+            )
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text("Preview on white and black scenes", style = MaterialTheme.typography.bodyLarge)
+                Text("Preview on bright and dark scenes", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(8.dp))
+                // The real tray, miniaturised (2.1.7): seek row,
+                // transport row and labelled sliders in the exact
+                // player tokens — not a pill that resembles nothing.
+                val tint = Color(tokens.tintArgb)
+                val backing = Color(tokens.backingArgb)
+                    .copy(alpha = tokens.backingAlpha)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(Color.White, Color.Black).forEach { scene ->
-                        val backingArgb = if (prefs.playerTheme == PlayerTheme.LIGHT) {
-                            0xFFFFFFFFL
-                        } else {
-                            0xFF000000L
-                        }
-                        val composited = com.drdisagree.teledrive.domain.model.compositeArgbOver(
-                            (backingAlpha * 255).toLong().shl(24) or (backingArgb and 0xFFFFFFL),
-                            if (scene == Color.White) 0xFFFFFFFFL else 0xFF000000L
-                        )
-                        val wanted = customIcon ?: when (prefs.playerIconColor) {
-                            PlayerIconColor.BLACK -> 0xFF000000L
-                            PlayerIconColor.WHITE -> 0xFFFFFFFFL
-                            PlayerIconColor.THEME_DEFAULT ->
-                                if (prefs.playerTheme == PlayerTheme.LIGHT) {
-                                    0xFF000000L
-                                } else {
-                                    0xFFFFFFFFL
+                    listOf(Color.White to "Bright scene", Color.Black to "Dark scene")
+                        .forEach { (scene, label) ->
+                            Column(modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(scene)
+                                        .border(
+                                            1.dp, MaterialTheme.colorScheme.outline,
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .padding(8.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(backing)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text("0:42", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Box(
+                                                modifier = Modifier.weight(1f).height(4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(tint.copy(alpha = 0.35f))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth(0.35f)
+                                                        .height(4.dp)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.primary
+                                                        )
+                                                )
+                                            }
+                                            Text("-1:58", color = tint, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text("⏮  ▶  ⏭", color = tint)
+                                            Text("Volume 80%", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Text("Brightness 100%", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Text("1.5x  ⟳", color = tint, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
                                 }
-                        }
-                        val glyph = Color(ensureReadableArgb(wanted, composited))
-                        Box(
-                            modifier = Modifier.weight(1f).height(64.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(scene)
-                                .border(
-                                    1.dp, MaterialTheme.colorScheme.outline,
-                                    RoundedCornerShape(10.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .background(Color(composited))
-                                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                            ) {
-                                Text("▶  1.5x  ⏭", color = glyph)
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
                             }
                         }
-                    }
                 }
                 Text(
-                    "Icons are kept readable on every scene; a colour that " +
-                        "would vanish is replaced automatically.",
+                    if (tokens.tintSubstituted) {
+                        "That icon colour would vanish on one scene, so a " +
+                            "readable colour is used instead — exactly as " +
+                            "shown here and in the player."
+                    } else {
+                        "This is exactly how the player controls will look."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)
@@ -416,11 +475,29 @@ fun PlaybackParitySection(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val selectedCustom = PlayerCustomColorsCodec.parse(
+                        prefs.playerCustomColors
+                    )["dark.icon"]
                     SWATCHES.forEach { argb ->
                         Box(
                             modifier = Modifier.size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
+                                .then(
+                                    if (selectedCustom == argb) {
+                                        Modifier.border(
+                                            3.dp,
+                                            MaterialTheme.colorScheme.primary,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier.border(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outline,
+                                            CircleShape
+                                        )
+                                    }
+                                )
                                 .clickable {
                                     update {
                                         it.copy(

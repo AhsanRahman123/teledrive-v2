@@ -423,7 +423,9 @@ fun SettingsSectionScreen(
         }
     }
 
-    val scrollState = rememberScrollState()
+    // One scroll position PER section: the shared state opened
+    // Playback pre-scrolled with its heading clipped (2.1.6).
+    val scrollState = remember(section) { androidx.compose.foundation.ScrollState(0) }
     val lifted by rememberToolbarLift(scrollState)
 
     Scaffold(
@@ -445,7 +447,11 @@ fun SettingsSectionScreen(
             )
         }
     ) { padding ->
-        if (state.loading) {
+        // Playback renders immediately with the preferences it has
+        // (they update in place when the flow lands): gating it on
+        // the combined loading state — cache stats, connection, user
+        // — showed a blank white spinner for ~2s (2.1.6 verdict).
+        if (state.loading && section != SettingsSectionType.PLAYBACK) {
             LoadingState(modifier = Modifier.padding(padding))
             return@Scaffold
         }
@@ -477,7 +483,10 @@ fun SettingsSectionScreen(
             state = scrollState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = padding.calculateTopPadding())
+                .padding(
+                    top = padding.calculateTopPadding(),
+                    bottom = padding.calculateBottomPadding()
+                )
         ) {
         Column(
             modifier = Modifier

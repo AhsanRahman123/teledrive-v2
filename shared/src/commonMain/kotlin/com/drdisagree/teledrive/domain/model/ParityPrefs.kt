@@ -206,3 +206,62 @@ fun playerChromeTintArgb(
     // backing alpha in that case (see RestoredVideoPlayer).
     return ARGB_WHITE
 }
+
+/**
+ * The one chrome-token decision for the video player AND its Settings
+ * preview (2.1.7): theme, icon colour (custom wins only while set),
+ * and backing strength resolve to exactly the backing + glyph colours
+ * both surfaces render, so the preview can never promise a look the
+ * player does not deliver (2.1.6: preview alphas .55/.90 vs player
+ * .45/.80, Transparent and Auto ignored in preview, a stale custom
+ * colour silently overriding the Black/White chips).
+ *
+ * Backing alphas have a floor: at the old Soft 0.45 the surface over
+ * the opposite scene was mid-grey and NO glyph colour read on both a
+ * white and a black scene — Light looked washed out and only one
+ * combination was acceptable. Soft 0.78 / Strong 0.95 /
+ * Transparent 0.55 keep the three looks visibly different while the
+ * glyph guard below can always find a colour reading at >= 3:1
+ * (WCAG non-text) on both scenes.
+ */
+data class PlayerChromeTokens(
+    val backingArgb: Long,
+    val backingAlpha: Float,
+    val tintArgb: Long,
+    /** True when the chosen icon colour had to be replaced to stay readable. */
+    val tintSubstituted: Boolean
+)
+
+fun playerChromeTokens(
+    theme: PlayerTheme,
+    iconColor: PlayerIconColor,
+    customIconArgb: Long?,
+    backing: PlayerBackingStrength,
+    appDark: Boolean
+): PlayerChromeTokens {
+    val darkChrome = when (theme) {
+        PlayerTheme.DARK -> true
+        PlayerTheme.LIGHT -> false
+        PlayerTheme.AUTO, PlayerTheme.TRANSPARENT -> appDark
+    }
+    val backingArgb = if (darkChrome) ARGB_BLACK else ARGB_WHITE
+    val backingAlpha = when (theme) {
+        // Transparent still honours backing strength (Soft lighter
+        // than Strong) — a control that changes nothing is for show.
+        PlayerTheme.TRANSPARENT -> when (backing) {
+            PlayerBackingStrength.SOFT -> 0.55f
+            PlayerBackingStrength.STRONG -> 0.70f
+        }
+        else -> when (backing) {
+            PlayerBackingStrength.SOFT -> 0.78f
+            PlayerBackingStrength.STRONG -> 0.95f
+        }
+    }
+    val chosen = customIconArgb ?: when (iconColor) {
+        PlayerIconColor.BLACK -> ARGB_BLACK
+        PlayerIconColor.WHITE -> ARGB_WHITE
+        PlayerIconColor.THEME_DEFAULT -> if (darkChrome) ARGB_WHITE else ARGB_BLACK
+    }
+    val tint = playerChromeTintArgb(chosen, backingArgb, backingAlpha)
+    return PlayerChromeTokens(backingArgb, backingAlpha, tint, tint != chosen)
+}

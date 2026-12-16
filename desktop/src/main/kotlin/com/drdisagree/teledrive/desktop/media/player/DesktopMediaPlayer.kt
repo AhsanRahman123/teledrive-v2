@@ -115,11 +115,62 @@ fun DesktopMediaPlayer(
     }
 
     // -- Video (and audio fallback when libmpv is unavailable). --
-    // Engine availability is checked synchronously, exactly as the
-    // old app did (restored 2.1.5): no "Starting the video engine"
-    // gate screen — that gate held for ~25 s on his PC in 2.1.4.
-    // The lazy factory is created on first open and cached after.
-    if (!VlcPlayback.available) {
+    // Engine creation runs off the UI thread (2.1.7): the old
+    // synchronous check created libVLC inside composition on first
+    // open, freezing the window on a black Preparing screen while
+    // nothing else could proceed. Now the named stage shows only
+    // until the factory lands (parallel with the stream prime);
+    // every later open is instant because the factory is cached.
+    var engineReady by remember {
+        mutableStateOf<Boolean?>(if (VlcPlayback.isFactoryReady) {
+            VlcPlayback.available
+        } else {
+            null
+        })
+    }
+    LaunchedEffect(Unit) {
+        if (engineReady == null) {
+            engineReady = kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO
+            ) { VlcPlayback.available }
+        }
+    }
+    if (engineReady == null) {
+        Box(
+            modifier = modifier.fillMaxSize().background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 32.dp)
+            ) {
+                Text(
+                    text = if (title.isBlank()) {
+                        "Preparing video…"
+                    } else {
+                        "Preparing $title…"
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Starting the video engine…",
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
+                onClose?.let { close ->
+                    TextButton(onClick = close) {
+                        Text("Cancel", color = Color.White)
+                    }
+                }
+            }
+        }
+        return
+    }
+    if (engineReady == false) {
         Box(
             modifier = modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center
@@ -244,7 +295,15 @@ fun DesktopMediaPlayer(
         } else {
             emptyList()
         },
-        currentQueueItemId = currentVideoQueueItemId ?: currentIndex.toString(),
+        // Highlight must equal now-playing (2.1.7): the folder
+        // queue is keyed by file id, the local playlist by index;
+        // passing the file id into an index-keyed queue (or the
+        // reverse) highlighted the wrong row.
+        currentQueueItemId = if (videoQueueItems.isNotEmpty()) {
+            currentVideoQueueItemId ?: currentIndex.toString()
+        } else {
+            currentIndex.toString()
+        },
         sleepTimerLabel = sleepLabel,
         sleepStopRequest = sleepStopRequest,
         sleepAtTrackEnd = sleepAtTrackEnd,
@@ -288,7 +347,15 @@ fun DesktopMediaPlayer(
                 }
                 repeatAll || PlayerSettings.autoNext ->
                     if (onNextVideo != null) {
-                        if (hasNextVideo) onNextVideo()
+                        when {
+                            hasNextVideo -> onNextVideo()
+                            // Loop all wraps the folder queue to its
+                            // first video; without this the last item
+                            // just froze on Finished (2.1.7).
+                            repeatAll && videoQueueItems.size > 1 ->
+                                onSelectVideoQueueItem
+                                    ?.invoke(videoQueueItems.first().id)
+                        }
                     } else {
                         order.onEnded(currentIndex)?.let { currentIndex = it }
                     }

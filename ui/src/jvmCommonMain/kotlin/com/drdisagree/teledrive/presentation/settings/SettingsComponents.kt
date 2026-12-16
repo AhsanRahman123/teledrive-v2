@@ -187,9 +187,19 @@ fun SettingsSliderRow(
             value = value.toFloat(),
             onValueChange = { onChange(it.toInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
-            steps = (range.last - range.first - 1).coerceAtLeast(0)
+            // Tick marks only for small ranges: the lyrics-offset
+            // range (-5000..5000) drew ~10000 ticks and read as two
+            // sliders stacked (2.1.6 verdict). Snapping stays in
+            // onChange, where the caller rounds.
+            steps = sliderTickSteps(range)
         )
     }
 }
 
 private val ROW_ICON_SIZE = 24.dp
+
+/** Visible tick steps for a settings slider; 0 = one clean track. */
+internal fun sliderTickSteps(range: IntRange): Int {
+    val span = range.last - range.first
+    return if (span in 2..20) span - 1 else 0
+}

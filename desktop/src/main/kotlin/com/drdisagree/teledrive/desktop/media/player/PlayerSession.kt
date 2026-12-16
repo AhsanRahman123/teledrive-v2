@@ -86,6 +86,15 @@ internal class PlayerSession(
     private val audioExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "PlayerSession-audio").apply { isDaemon = true }
     }
+    // Play/pause on their OWN thread (2.1.7), the volume lesson applied
+    // to transport: they queued on the one FIFO behind a blocking
+    // stop()/setTime() against a starved stream, so pause landed and
+    // resume sat behind the block — "paused it, it's not resuming
+    // anymore". One dedicated FIFO keeps press order (pause then play
+    // can never invert) while never waiting on start/seek/stop.
+    private val transportExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "PlayerSession-transport").apply { isDaemon = true }
+    }
     private val machine = AppearanceSwapMachine()
 
     @Volatile
@@ -145,6 +154,14 @@ internal class PlayerSession(
                 // best-effort.
                 runCatching { task.run() }
             }
+        }
+    }
+
+    /** Play/pause only: never queued behind start/stop/seek. */
+    fun submitTransport(task: Runnable) {
+        if (released) return
+        runCatching {
+            transportExecutor.execute { runCatching { task.run() } }
         }
     }
 
@@ -389,6 +406,7 @@ internal class PlayerSession(
         }
         runCatching { swapExecutor.shutdownNow() }
         runCatching { audioExecutor.shutdownNow() }
+        runCatching { transportExecutor.shutdownNow() }
         // shutdownNow, not shutdown: a command blocked in a media
         // start must not keep the session (and its stream) alive
         // after the viewer has left.

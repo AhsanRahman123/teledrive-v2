@@ -11,6 +11,9 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 
@@ -66,6 +69,17 @@ class MediaStreamServer {
             active = nextStream
             activeStreamId = streamId
             previous?.shutdown()
+            // Prime immediately (2.1.7): resolving the file and
+            // starting its download from byte 0 used to wait for the
+            // player's first HTTP request, serialising engine start
+            // -> probe -> resolve -> download. Serving now kicks the
+            // resolve/prime off in parallel with the engine start,
+            // and caches the size so HEAD/probe answers never queue
+            // behind a main-reader chunk for it.
+            nextStream.scope.launch {
+                runCatching { nextStream.source.size() }
+                    .onSuccess { size -> nextStream.cachedSize = size }
+            }
         }
         val encodedName = URLEncoder.encode(fileName, StandardCharsets.UTF_8)
             .replace("+", "%20")
@@ -185,7 +199,10 @@ class MediaStreamServer {
     }
 
     private fun respond(exchange: HttpExchange, stream: ActiveStream) {
-        val size = lockedRead(stream) { stream.source.size() }
+        val size = stream.cachedSize.takeIf { it > 0L }
+            ?: lockedRead(stream, epoch = 0L) {
+                stream.source.size().also { stream.cachedSize = it }
+            }
         if (size <= 0L) {
             exchange.sendResponseHeaders(404, -1)
             return
@@ -243,12 +260,20 @@ class MediaStreamServer {
                 stream.isCurrentMainReader(epoch)
             ) {
                 val toRead = minOf(CHUNK.toLong(), end - position + 1).toInt()
-                val data = lockedRead(stream) {
+                val data = lockedRead(stream, epoch) {
                     stream.source.read(position, toRead, epoch)
                 }
                 if (data.isEmpty()) break
                 output.write(data)
                 output.flush()
+                if (stream.firstByteAtMs == 0L) {
+                    SafeLog.d(
+                        TAG,
+                        "first byte for ${stream.key} after " +
+                            "${System.currentTimeMillis() - stream.servedAtMs}ms " +
+                            "(range start $start)"
+                    )
+                }
                 stream.noteServed(data.size)
                 position += data.size
             }
@@ -256,17 +281,75 @@ class MediaStreamServer {
         }
     }
 
-    private fun <T> lockedRead(stream: ActiveStream, block: suspend () -> T): T =
-        runBlocking {
-            stream.scope.async {
-                stream.readLock.withLock { block() }
-            }.await()
+    /**
+     * One serialized source read, with probe priority (2.1.7).
+     *
+     * Reads stay serialized — one Telegram download, no competing
+     * readers — but a main-reader chunk can block inside its byte
+     * wait for seconds, and the demuxer's bounded probe (the moov /
+     * header read playback cannot start without) used to queue
+     * behind it, then behind the next chunk, and so on: a small MP4
+     * sat on Preparing while its own download flowed past the probe.
+     * Now a main read runs in slices; when a probe is waiting, the
+     * slice is cancelled (the byte wait is cancellable and the same
+     * position is simply re-read after the probe) and the probe takes
+     * the lock next. Probes themselves are bounded, so playback
+     * resumes right after.
+     */
+    private fun <T> lockedRead(
+        stream: ActiveStream,
+        epoch: Long,
+        block: suspend () -> T
+    ): T = runBlocking {
+        if (epoch == 0L) {
+            stream.probeWaiters.incrementAndGet()
+            try {
+                stream.scope.async {
+                    stream.readLock.withLock { block() }
+                }.await()
+            } finally {
+                stream.probeWaiters.decrementAndGet()
+            }
+        } else {
+            while (true) {
+                val slice = stream.scope.async {
+                    stream.readLock.withLock { block() }
+                }
+                var result: T? = null
+                var done = false
+                while (!done) {
+                    val awaited = withTimeoutOrNull(MAIN_READ_SLICE_MS) {
+                        slice.await()
+                    }
+                    if (awaited != null || slice.isCompleted) {
+                        result = slice.await()
+                        done = true
+                    } else if (stream.probeWaiters.get() > 0 && !stream.closed) {
+                        // Yield to the waiting probe; re-read the same
+                        // position afterwards. Cancellation only ends
+                        // the byte wait — no bytes were consumed.
+                        slice.cancel()
+                        runCatching { slice.await() }
+                        delay(PROBE_YIELD_MS)
+                        break
+                    }
+                }
+                if (done) {
+                    @Suppress("UNCHECKED_CAST")
+                    return@runBlocking result as T
+                }
+            }
+            @Suppress("UNREACHABLE_CODE")
+            throw IllegalStateException("unreachable")
         }
+    }
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val CONTEXT = "/stream"
-        const val CHUNK = 64 * 1024
+        const val CHUNK = 256 * 1024
+        const val MAIN_READ_SLICE_MS = 120L
+        const val PROBE_YIELD_MS = 15L
         const val FALLBACK_MIME = "application/octet-stream"
         const val TAG = "MediaStreamServer"
     }

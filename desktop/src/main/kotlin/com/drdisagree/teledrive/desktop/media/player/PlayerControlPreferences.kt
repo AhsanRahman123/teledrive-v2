@@ -25,11 +25,20 @@ internal data class PlayerControlPreferences(
      * (2.1.2: "It's black. It's good") and asked for it as a settings
      * option — on by default, switchable off and back on.
      */
-    val showBlackOverlay: Boolean = true
+    val showBlackOverlay: Boolean = true,
+    /**
+     * Last brightness the user set (0-100), or -1 when he never set
+     * one. Once set it is HIS value: it survives videos and restarts
+     * exactly (0% stays 0%), and monitor polling must never overwrite
+     * it with whatever the display reports back (2.1.6: set 0%, next
+     * video showed 100%).
+     */
+    val brightness: Int = -1
 ) {
     fun normalized(): PlayerControlPreferences = copy(
         hideDelayMillis = hideDelayMillis.coerceIn(MIN_HIDE_DELAY_MS, MAX_HIDE_DELAY_MS),
-        volume = volume.coerceIn(0, MAX_PLAYER_VOLUME)
+        volume = volume.coerceIn(0, MAX_PLAYER_VOLUME),
+        brightness = brightness.coerceIn(-1, 100)
     )
 
     companion object {
@@ -89,7 +98,8 @@ internal object PlayerControlPreferencesStore {
             hideDelayMillis = long(KEY_HIDE_DELAY, 3_000L),
             rememberVolume = bool(KEY_REMEMBER_VOLUME, true),
             volume = int(KEY_VOLUME, 100),
-            showBlackOverlay = bool(KEY_BLACK_OVERLAY, true)
+            showBlackOverlay = bool(KEY_BLACK_OVERLAY, true),
+            brightness = int(KEY_BRIGHTNESS, -1)
         ).normalized()
     }.getOrDefault(PlayerControlPreferences())
 
@@ -100,6 +110,14 @@ internal object PlayerControlPreferencesStore {
      * writer, never by the slider callback or keyboard handler.
      */
     fun saveVolume(value: Int) = saveVolume(preferences, value)
+
+    /** Persist only the last brightness; debounced writer, like volume. */
+    fun saveBrightness(value: Int) {
+        runCatching {
+            preferences.putInt(KEY_BRIGHTNESS, value.coerceIn(0, 100))
+            preferences.flush()
+        }
+    }
 
     internal fun saveVolume(target: Preferences, value: Int) {
         runCatching {
@@ -119,6 +137,7 @@ internal object PlayerControlPreferencesStore {
             target.putBoolean(KEY_REMEMBER_VOLUME, normalized.rememberVolume)
             target.putInt(KEY_VOLUME, normalized.volume)
             target.putBoolean(KEY_BLACK_OVERLAY, normalized.showBlackOverlay)
+            target.putInt(KEY_BRIGHTNESS, normalized.brightness)
             target.flush()
         }
     }
@@ -131,4 +150,5 @@ internal object PlayerControlPreferencesStore {
     private const val KEY_REMEMBER_VOLUME = "remember_volume_across_media"
     private const val KEY_VOLUME = "last_player_volume"
     private const val KEY_BLACK_OVERLAY = "show_black_overlay"
+    private const val KEY_BRIGHTNESS = "last_player_brightness"
 }
