@@ -1971,7 +1971,13 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                 Icon(
                                     Icons.Filled.Check,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    // Light accent/amber swatch: a white
+                                    // check vanished (bug hunt).
+                                    tint = if (swatch.relativeLuminance() > 0.35f) {
+                                        Color.Black
+                                    } else {
+                                        Color.White
+                                    },
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -2012,7 +2018,20 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                             Text(
                                 "+",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                // On a set custom colour the plus must
+                                // read against that colour, not the theme.
+                                color = if (prefs.transferWidgetCustomColorArgb != 0) {
+                                    val custom = androidx.compose.ui.graphics.Color(
+                                        prefs.transferWidgetCustomColorArgb
+                                    )
+                                    if (custom.relativeLuminance() > 0.35f) {
+                                        Color.Black
+                                    } else {
+                                        Color.White
+                                    }
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
                             )
                     }
                 }

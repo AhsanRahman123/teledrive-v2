@@ -3791,10 +3791,12 @@ private fun PlayerLookPanel(
 ) {
     @Composable
     fun LookRow(label: String, content: @Composable () -> Unit) {
-        Row(
+        // FlowRow: the Icons row (chips + 8 swatches) clipped in a
+        // narrow player window (bug hunt).
+        androidx.compose.foundation.layout.FlowRow(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(

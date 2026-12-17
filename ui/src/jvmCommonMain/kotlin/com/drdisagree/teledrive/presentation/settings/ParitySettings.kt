@@ -512,8 +512,10 @@ fun PlaybackParitySection(
                                             }
                                             Text("-1:58", color = tint, style = MaterialTheme.typography.labelSmall)
                                         }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
+                                        // FlowRow: at narrow settings width
+                                        // this tray row clipped (bug hunt).
+                                        FlowRow(
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Text("⏮  ▶  ⏭", color = tint)
