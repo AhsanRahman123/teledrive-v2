@@ -62,6 +62,10 @@ object VideoFrameThumbnailer {
     }
 
     private fun grabAt(lib: LibMpv, video: File, outDir: File, startSeconds: Int): BufferedImage? {
+        // Each offset gets a clean directory: a leftover frame from
+        // an earlier offset must not pose as this offset's frame
+        // when this grab writes nothing (bug hunt).
+        outDir.listFiles()?.forEach { it.delete() }
         val context = lib.mpv_create() ?: return null
         try {
             fun option(name: String, value: String) {

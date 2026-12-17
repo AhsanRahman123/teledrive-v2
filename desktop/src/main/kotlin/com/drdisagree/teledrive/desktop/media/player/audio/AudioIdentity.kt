@@ -148,12 +148,19 @@ object EngineIdentity {
             return true
         }
         if (durationMs > 0 && durationMs != before.durationMs) return true
-        // The new track starts at (or resumes near) its own
-        // beginning: a position far behind the snapshot's is the
-        // switch landing, even when tags and duration match.
+        // The new track starts at its own beginning: a clear
+        // position drop is the switch landing, even when tags and
+        // duration match (a duplicate). The drop bar is small: with
+        // the old 2s bar, Next pressed 1s into a duplicate never
+        // confirmed and the position readout froze (bug hunt). A
+        // resume point far ahead of the snapshot is likewise the
+        // new track, not the old one continuing.
         if (before.positionMs > RESTART_DROP_MS &&
             positionMs < before.positionMs - RESTART_DROP_MS
         ) {
+            return true
+        }
+        if (positionMs > before.positionMs + RESUME_JUMP_MS) {
             return true
         }
         // First load ever: the snapshot was empty and the engine
@@ -166,7 +173,8 @@ object EngineIdentity {
         return false
     }
 
-    private const val RESTART_DROP_MS = 2_000L
+    private const val RESTART_DROP_MS = 500L
+    private const val RESUME_JUMP_MS = 5_000L
 
     fun displayDurationMs(
         engineFileId: String?,

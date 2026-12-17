@@ -104,6 +104,36 @@ class SliceDAudio217Test {
     }
 
     @Test
+    fun `duplicate next pressed early still confirms`() {
+        // Bug hunt: identical tags/duration, Next at 1.2s. The old
+        // 2s restart-drop bar never confirmed; position froze.
+        val before = EngineIdentity.EngineSnapshot(
+            title = "Song", artist = "Artist", album = "Album",
+            durationMs = 240_000L, positionMs = 1_200L
+        )
+        assertTrue(
+            EngineIdentity.engineConfirmed(
+                before, "Song", "Artist", "Album",
+                durationMs = 240_000L, positionMs = 150L
+            )
+        )
+        // Old duplicate still playing on: no confirmation.
+        assertFalse(
+            EngineIdentity.engineConfirmed(
+                before, "Song", "Artist", "Album",
+                durationMs = 240_000L, positionMs = 1_600L
+            )
+        )
+        // Duplicate with a resume point far ahead confirms.
+        assertTrue(
+            EngineIdentity.engineConfirmed(
+                before, "Song", "Artist", "Album",
+                durationMs = 240_000L, positionMs = 62_000L
+            )
+        )
+    }
+
+    @Test
     fun `first load confirms from an empty snapshot`() {
         val empty = EngineIdentity.EngineSnapshot()
         assertFalse(
