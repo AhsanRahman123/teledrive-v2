@@ -78,4 +78,19 @@ class LayoutZoomIsolationTest {
         assertEquals(FolderViewState.MAX_DETAILS_ZOOM, s.detailsZoom, 0f)
         assertEquals(1f, s.listZoom, 0f)
     }
+
+    @Test
+    fun `collection and gallery keys keep per-layout zoom too`() {
+        // Bug hunt: Collections/Gallery still used the old
+        // layout-switching zoom; their memory keys must round-trip
+        // list/details zoom like Files folders do.
+        val zoomed = state(ViewMode.LIST).copy(listZoom = 1.4f, detailsZoom = 0.8f)
+        for (key in listOf(
+            FolderViewMemory.collectionKey("FAVORITES"),
+            FolderViewMemory.GALLERY_KEY
+        )) {
+            val encoded = FolderViewMemory.withEntryKey("", key, zoomed)
+            assertEquals(zoomed, FolderViewMemory.entryKey(encoded, key))
+        }
+    }
 }

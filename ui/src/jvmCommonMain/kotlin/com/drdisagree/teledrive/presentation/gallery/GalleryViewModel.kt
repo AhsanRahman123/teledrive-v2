@@ -62,7 +62,6 @@ import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.ListPosition
-import com.drdisagree.teledrive.presentation.components.GridZoomLevel
 import com.drdisagree.teledrive.presentation.components.MAX_GRID_COLUMNS
 import com.drdisagree.teledrive.presentation.components.MIN_GRID_COLUMNS
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
@@ -439,18 +438,20 @@ class GalleryViewModel(
         combine(
             albums,
             settingsRepository.preferences
-                .map { galleryView(it).viewMode }
+                .map { galleryView(it).let { view -> view.viewMode to view.layoutZoom } }
                 .distinctUntilChanged()
-        ) { albumList, mode -> albumList to mode }
+        ) { albumList, modeAndZoom -> albumList to modeAndZoom }
     ) { (currentTab, currentFilters), (field, direction), selectionState, sizes, extras ->
         val (selected, capabilities) = selectionState
-        val (albumList, mode) = extras
+        val (albumList, modeAndZoom) = extras
+        val (mode, layoutZoom) = modeAndZoom
         val (gridSize, albumGridSize, headerCollapsed) = sizes
         GalleryUiState(
             tab = currentTab,
             albums = albumList,
             albumTitle = route?.title,
             viewMode = mode,
+            layoutZoom = layoutZoom,
             isAlbumView = isAlbumView,
             gridSize = gridSize,
             albumGridSize = albumGridSize,
@@ -610,9 +611,11 @@ class GalleryViewModel(
         }
     }
 
-    fun zoomIn() = applyZoom(GridZoomLevel::zoomedIn)
+    // Per-layout zoom isolation like Files (his spec): Grid by
+    // columns, List/Details scale rows, never switch layout.
+    fun zoomIn() = applyZoom(zoomIn = true)
 
-    fun zoomOut() = applyZoom(GridZoomLevel::zoomedOut)
+    fun zoomOut() = applyZoom(zoomIn = false)
 
     fun zoomAlbumsIn() = stepAlbumColumns(-1)
 
@@ -629,15 +632,12 @@ class GalleryViewModel(
         }
     }
 
-    private fun applyZoom(transform: (GridZoomLevel) -> GridZoomLevel) {
+    private fun applyZoom(zoomIn: Boolean) {
         viewModelScope.launch {
             settingsRepository.update { prefs ->
-                val current = galleryView(prefs)
-                val next = transform(GridZoomLevel(current.viewMode, current.gridSize))
+                val next = galleryView(prefs).withLayoutZoom(zoomIn)
                 prefs.copy(galleryViewMode = next.viewMode, galleryGridSize = next.gridSize)
-                    .withGalleryView {
-                        it.copy(viewMode = next.viewMode, gridSize = next.gridSize)
-                    }
+                    .withGalleryView { next }
             }
         }
     }

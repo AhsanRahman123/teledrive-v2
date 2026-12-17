@@ -167,37 +167,26 @@ class CollectionViewModel(
         }
     }
 
-    /** Ctrl+scroll layout zoom, like Gallery/Files (wholeness). */
-    fun zoomIn() = applyZoom(
-        com.drdisagree.teledrive.presentation.components.GridZoomLevel::zoomedIn
-    )
+    /**
+     * Ctrl+scroll layout zoom. Per-layout isolation like Files
+     * (his spec): Grid zooms by columns, List/Details scale rows,
+     * zooming never switches layout or touches another layout.
+     */
+    fun zoomIn() = applyZoom(zoomIn = true)
 
-    fun zoomOut() = applyZoom(
-        com.drdisagree.teledrive.presentation.components.GridZoomLevel::zoomedOut
-    )
+    fun zoomOut() = applyZoom(zoomIn = false)
 
-    private fun applyZoom(
-        transform: (com.drdisagree.teledrive.presentation.components.GridZoomLevel) ->
-            com.drdisagree.teledrive.presentation.components.GridZoomLevel
-    ) {
+    private fun applyZoom(zoomIn: Boolean) {
         viewModelScope.launch {
             settingsRepository.update { prefs ->
                 val current = com.drdisagree.teledrive.domain.model.FolderViewMemory
                     .resolveKey(prefs.folderViewMemory, memoryKey, prefs)
-                val next = transform(
-                    com.drdisagree.teledrive.presentation.components.GridZoomLevel(
-                        current.viewMode, current.gridSize
-                    )
-                )
                 prefs.copy(
                     folderViewMemory = com.drdisagree.teledrive.domain.model.FolderViewMemory
                         .withEntryKey(
                             prefs.folderViewMemory,
                             memoryKey,
-                            current.copy(
-                                viewMode = next.viewMode,
-                                gridSize = next.gridSize
-                            )
+                            current.withLayoutZoom(zoomIn)
                         )
                 )
             }

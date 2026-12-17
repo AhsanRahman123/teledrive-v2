@@ -26,6 +26,8 @@ data class GalleryUiState(
     val albums: List<MediaAlbum> = emptyList(),
     val albumTitle: String? = null,
     val viewMode: ViewMode = ViewMode.GRID,
+    /** Per-layout zoom scale for List/Details rows (1 in Grid). */
+    val layoutZoom: Float = 1f,
     val isAlbumView: Boolean = false,
     val gridSize: Int = 3,
     val albumGridSize: Int = 3,

@@ -1335,7 +1335,11 @@ fun GalleryScreen(
                         description = stringResource(Res.string.gallery_photos_videos_appear_here)
                     )
 
-                    state.viewMode != ViewMode.GRID -> DesktopVerticalScrollContainer(
+                    state.viewMode != ViewMode.GRID ->
+                        com.drdisagree.teledrive.presentation.components.LayoutZoomDensity(
+                            state.layoutZoom
+                        ) {
+                        DesktopVerticalScrollContainer(
                         state = mediaListState,
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1478,6 +1482,7 @@ fun GalleryScreen(
                     }
                     }
 
+                        }
                     else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val columns = galleryColumns(
                             state.gridSize,

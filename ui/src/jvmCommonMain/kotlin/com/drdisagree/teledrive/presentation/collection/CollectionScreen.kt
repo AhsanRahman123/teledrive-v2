@@ -844,6 +844,9 @@ fun CollectionScreen(
             )
             return@Scaffold
         }
+        com.drdisagree.teledrive.presentation.components.LayoutZoomDensity(
+            viewState.layoutZoom
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -975,6 +978,7 @@ fun CollectionScreen(
             state = listState,
             modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
         )
+        }
         CursorAnchoredActionMenu(
             anchor = contextMenuAnchor,
             actions = selectionMenuActions
