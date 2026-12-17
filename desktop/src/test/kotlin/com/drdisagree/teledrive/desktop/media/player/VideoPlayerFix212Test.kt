@@ -62,22 +62,26 @@ class VideoPlayerFix212Test {
     // -- Problem 1: leaving stops the stream, even mid-read. --
 
     @Test
-    fun `stream shutdown closes the source only after the in-flight read ends`() {
+    fun `stream shutdown closes the source at once, even mid-read`() {
+        // 2.1.7 reversed the 2.1.2 rule: waiting for the last read
+        // let a starved download keep pulling against the video
+        // that replaced it. Shutdown closes the source now (on a
+        // side thread); byte sources refuse to reopen after close.
         val sourceClosed = AtomicBoolean(false)
         val stream = ActiveStream(fakeSource(sourceClosed), "video/x-matroska")
         assertTrue(stream.beginRead())
         stream.shutdown()
         assertTrue(stream.closed)
-        assertFalse(
-            "source must stay open while a read is in flight",
-            sourceClosed.get()
-        )
         assertFalse("no new reads after shutdown", stream.beginRead())
-        stream.endRead()
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!sourceClosed.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
         assertTrue(
-            "last in-flight read ending closes the source",
+            "source closes at once, not after the in-flight read",
             sourceClosed.get()
         )
+        stream.endRead()
         stream.shutdown() // idempotent
     }
 
@@ -86,6 +90,13 @@ class VideoPlayerFix212Test {
         val sourceClosed = AtomicBoolean(false)
         val stream = ActiveStream(fakeSource(sourceClosed), "video/x-matroska")
         stream.shutdown()
+        // 2.1.7: close is dispatched at once on a side thread (it
+        // crosses into TDLib and shutdown runs on the UI thread),
+        // so completion lands just after shutdown() returns.
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!sourceClosed.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
         assertTrue(sourceClosed.get())
     }
 

@@ -149,7 +149,11 @@ class VideoImageFix216Test {
     @Test
     fun `new main range reader supersedes the old seek position`() {
         val server = MediaStreamServer()
-        val size = 4L * 1024 * 1024
+        // 16 MiB since 2.1.7 quadrupled the server chunk to
+        // 256 KiB: at 4 MiB the old reader legitimately delivers
+        // half the file in the 250 ms before the seek arrives,
+        // which is throughput, not a supersede failure.
+        val size = 16L * 1024 * 1024
         val url = server.serve("movie", "movie.mkv", "video/x-matroska") {
             SlowSource(size)
         }
@@ -171,7 +175,7 @@ class VideoImageFix216Test {
             }
             Thread.sleep(250) // let the first reader get going
             // Far seek: a new open-ended reader near the end.
-            val seekAt = 3L * 1024 * 1024
+            val seekAt = 12L * 1024 * 1024
             val second = openRange(url, "bytes=$seekAt-")
             val secondBytes = pool.submit<Long> {
                 second.use { input ->
