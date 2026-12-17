@@ -162,6 +162,7 @@ import com.drdisagree.teledrive.desktop.resources.player_lyrics
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_from
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_improve
 import com.drdisagree.teledrive.desktop.resources.player_lyrics_nudge
+import com.drdisagree.teledrive.desktop.resources.player_lyrics_source_title
 import com.drdisagree.teledrive.desktop.resources.player_minutes_value
 import com.drdisagree.teledrive.desktop.resources.player_more_controls
 import com.drdisagree.teledrive.desktop.resources.player_move_down
@@ -2171,7 +2172,12 @@ private fun LyricsPanel(
                         // Searching is said once, in the panel
                         // body; the footer repeating it was the
                         // duplicated "Searching LRCLIB…" line.
-                        else -> stringResource(Res.string.player_lyrics)
+                        // The footer button opens the source
+                        // picker, so it says that — a bare
+                        // "Lyrics" duplicated the panel pill.
+                        else -> stringResource(
+                            Res.string.player_lyrics_source_title
+                        )
                     },
                     fontSize = 12.sp,
                     color = if (rawDocument != null && hasLyrics) {
