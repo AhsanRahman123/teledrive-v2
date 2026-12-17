@@ -126,6 +126,8 @@ fun SettingsClickRow(
 @Composable
 fun SettingsInfoRow(
     title: String,
+    subtitle: String? = null,
+    icon: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -134,11 +136,20 @@ fun SettingsInfoRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f)
-        )
+        RowIcon(icon)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            subtitle?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         trailing?.let {
             Spacer(Modifier.width(16.dp))
             it()

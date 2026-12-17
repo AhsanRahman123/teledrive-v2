@@ -679,7 +679,7 @@ private fun AccountSection(
 
     SettingsGroup {
         add {
-            SettingsClickRow(
+            SettingsInfoRow(
                 title = state.user?.let {
                     listOf(it.firstName, it.lastName).filter(String::isNotBlank)
                         .joinToString(" ")
@@ -697,7 +697,6 @@ private fun AccountSection(
                     )
                     if (state.user?.isPremium == true) append(" · Premium (4 GB uploads)")
                 },
-                onClick = { }
             )
         }
         add {
