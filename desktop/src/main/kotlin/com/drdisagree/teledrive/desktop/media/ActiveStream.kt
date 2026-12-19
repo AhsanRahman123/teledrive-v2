@@ -26,15 +26,6 @@ internal class ActiveStream(
     val readLock = Mutex()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /**
-     * Bounded demuxer probes (moov/header/tail) waiting for [readLock].
-     * A main-reader chunk read can block for as long as its bytes take
-     * to download; without priority the probe that lets playback start
-     * at all queues behind it chunk after chunk (2.1.7 open-path fix:
-     * the server yields the lock to a waiting probe between slices).
-     */
-    val probeWaiters = java.util.concurrent.atomic.AtomicInteger(0)
-
     /** File size once known; HEAD/probe answers never queue for it again. */
     @Volatile
     var cachedSize: Long = -1L
@@ -43,24 +34,6 @@ internal class ActiveStream(
     val servedAtMs: Long = System.currentTimeMillis()
     @Volatile
     var firstByteAtMs: Long = 0L
-
-    /**
-     * Main-reader epoch (2.1.6): a seek's new open-ended connection
-     * supersedes the previous main reader, whose loop then ends and
-     * whose in-flight source read stands down, instead of the two
-     * positions fighting over the one Telegram download (far-seek
-     * freeze). Small bounded probes never take an epoch.
-     */
-    private val mainEpoch = java.util.concurrent.atomic.AtomicLong(0L)
-
-    fun newMainReader(): Long {
-        val epoch = mainEpoch.incrementAndGet()
-        runCatching { source.onReaderEpoch(epoch) }
-        return epoch
-    }
-
-    fun isCurrentMainReader(epoch: Long): Boolean =
-        epoch == 0L || epoch == mainEpoch.get()
 
     @Volatile
     var closed = false

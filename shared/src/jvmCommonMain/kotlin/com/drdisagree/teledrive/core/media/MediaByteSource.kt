@@ -1,34 +1,19 @@
 package com.drdisagree.teledrive.core.media
 
 /**
- * Reads block until the range is buffered; an empty array marks the
- * end of the stream. This is the old (1.6.26) player's contract,
- * restored in 2.1.5: one reader at a time (the stream server
- * serializes), no background reads, no window arbitration.
+ * Reads block until the WHOLE range is buffered and return exactly
+ * the requested bytes (clamped at EOF), or throw; an empty array
+ * marks the end of the stream or a closed source. This is the old
+ * (1.6.26) player's contract: ReadFilePart is all-or-nothing, so a
+ * read that returns on partial coverage throws inside the HTTP
+ * body. One reader at a time (the stream server serializes), no
+ * background reads, no window arbitration, no reader epochs.
  */
 interface MediaByteSource : AutoCloseable {
 
     suspend fun size(): Long
 
     suspend fun read(position: Long, count: Int): ByteArray
-
-    /**
-     * Read as the main reader of [epoch] (2.1.6). A seek opens a new
-     * main reader while the old connection is still streaming its old
-     * position; both then fight over the file's ONE Telegram download,
-     * re-targeting it back and forth so neither position ever buffers
-     * — Pranto's far-seek freeze (data flowing, picture frozen ~38 s,
-     * seek-back never recovering). The newest epoch wins: once
-     * [onReaderEpoch] announces a newer epoch, reads carrying an older
-     * one return empty promptly instead of waiting or re-targeting.
-     * Epoch 0 is a probe (demuxer header/tail): never superseded and
-     * never superseding.
-     */
-    suspend fun read(position: Long, count: Int, epoch: Long): ByteArray =
-        read(position, count)
-
-    /** Announces the newest main-reader [epoch]; older reads stand down. */
-    fun onReaderEpoch(epoch: Long) {}
 
     /**
      * True download progress for the Preparing/buffering readout, or

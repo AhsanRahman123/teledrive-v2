@@ -188,7 +188,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * The old-app player, restored faithfully in 2.1.5 at Pranto's
  * order: libVLC through vlcj's callback surface, frames conflated
  * into Compose, controls overlaid in the same Compose tree, media
- * started with `media().start(mrl)` and no options, transport /
+ * started with v1's bounded start proof and no options, transport /
  * seek / volume all on the session's one FIFO executor, seek
  * committed once on release. Approved tweaks kept: black overlay,
  * resume, subtitles, speed, next/prev, custom seek interval,
@@ -701,13 +701,17 @@ internal fun RestoredVideoPlayer(
         // instance (see PlayerSession).
         //
         // Start with no media options (the old app's address and
-        // options, unchanged), but NON-blocking (2.1.6): the 2.1.5
-        // blocking media().start() held the session's one FIFO
-        // executor until playing/error, so volume, pause and seek
-        // queued behind it for seconds — and closing the viewer
-        // then raced native release against a start still blocked
-        // inside libVLC (his crash verdict). play() returns at once;
-        // playing/error events drive the state, as they already did.
+        // options, unchanged), with v1's bounded start proof
+        // restored (2026-12-19 slice 1): 2.1.6 made play()
+        // non-blocking and dropped BoundedMediaStart, so a source
+        // that errored or wedged before Playing had no timeout and
+        // its error/finished was dropped by the event gate —
+        // black Preparing forever. startMediaBoundedOutcome plays
+        // identically and caps the proof wait at 10 s; failure
+        // lands in the branch below and surfaces honestly.
+        // Volume and play/pause keep their own threads (the minor
+        // v1 fixes), so they never queue behind this wait; seek and
+        // rate queue at most the bound, exactly as in v1.
         // No :network-caching/:http-reconnect options ride along.
         val isRestart = restartTick > 0
         playbackIntent.reset()
@@ -769,21 +773,55 @@ internal fun RestoredVideoPlayer(
                     // stop() has completed the outgoing native transition; only now allow
                     // this source's render callbacks into the generation-tagged frame channel.
                     eventGate.setAcceptsFrames(true)
-                    val started = runCatching {
-                        nativePlayer.media().play(mrl)
-                    }.getOrDefault(false)
+                    // Bounded start (v1 1.6.26 P4, restored): caps
+                    // the proof wait so one wedged source cannot
+                    // block every later switch/control, and an
+                    // error/timeout surfaces within 10 s instead of
+                    // black forever.
+                    val outcome = startMediaBoundedOutcome(nativePlayer, mrl)
                     val stillCurrent = eventGate.generation() == mediaGeneration
-                    if (!started && stillCurrent) {
-                        run {
+                    if (!stillCurrent) {
+                        // The generation moved on while the start was
+                        // waiting. Clean up ONLY when this task's
+                        // player still owns the gate (v1 PC-11 trap:
+                        // an appearance swap candidate owns it then).
+                        if (eventGate.isCurrent(nativePlayer)) {
                             eventGate.closeEvents()
-                            // Keep this generation associated with the selected MRL so the
-                            // user can retry playback with the normal Play control. Its render
-                            // callbacks must remain accepted during that retry.
-                            eventGate.setAcceptsFrames(true)
-                            playerScope.launch {
-                                playing = false
-                                finished = true
-                                buffering = false
+                            eventGate.setAcceptsFrames(false)
+                            eventGate.clearExpected(mediaGeneration)
+                            runCatching { nativePlayer.controls().stop() }
+                        }
+                    } else if (outcome == MediaStartOutcome.FAILED) {
+                        eventGate.closeEvents()
+                        // Keep this generation associated with the selected MRL so the
+                        // user can retry playback with the normal Play control. Its render
+                        // callbacks must remain accepted during that retry.
+                        eventGate.setAcceptsFrames(true)
+                        playerScope.launch {
+                            playing = false
+                            finished = true
+                            buffering = false
+                        }
+                    } else if (outcome == MediaStartOutcome.FINISHED &&
+                        !eventGate.eventsOpen()
+                    ) {
+                        // Finished before Playing: the event gate
+                        // dropped that report (closeEvents guard),
+                        // so this branch is the one place the
+                        // completed playback is surfaced — finished
+                        // state plus the same auto-next door the
+                        // finished event uses. If playing opened the
+                        // gate first, the event handler owns it and
+                        // this does not run twice.
+                        eventGate.closeEvents()
+                        playerScope.launch {
+                            playing = false
+                            finished = true
+                            buffering = false
+                            if (!latestRepeatOne.value ||
+                                latestSleepAtTrackEnd.value
+                            ) {
+                                latestOnPlaybackFinished.value()
                             }
                         }
                     }

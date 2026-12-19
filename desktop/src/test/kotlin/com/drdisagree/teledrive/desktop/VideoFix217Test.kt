@@ -36,10 +36,11 @@ import org.junit.Test
 class VideoFix217Test {
 
     /**
-     * Source whose main-position reads stall (bytes not downloaded
-     * yet) while probe-position reads answer at once — the moov-at-
-     * tail small MP4. Before the fix the probe queued behind the
-     * stalled main chunk read for the whole stall.
+     * Source whose reads at position 0 stall (bytes not downloaded
+     * yet) while other positions answer at once — the moov-at-tail
+     * small MP4. v1 semantics (restored 2026-12-19): connections
+     * serialize behind the read lock and every response completes
+     * whole; no probe jumps the queue by cancelling the main read.
      */
     private class StalledMainSource(
         private val size: Long,
@@ -52,15 +53,8 @@ class VideoFix217Test {
             return size
         }
 
-        override suspend fun read(position: Long, count: Int): ByteArray =
-            read(position, count, epoch = 0L)
-
-        override suspend fun read(
-            position: Long,
-            count: Int,
-            epoch: Long
-        ): ByteArray {
-            if (epoch != 0L) delay(stallMs) // main reader: starved
+        override suspend fun read(position: Long, count: Int): ByteArray {
+            if (position == 0L) delay(stallMs) // main reader: starved
             val n = minOf(count.toLong(), size - position).toInt()
             if (n <= 0) return ByteArray(0)
             return ByteArray(n) { 0x2A }
@@ -162,7 +156,7 @@ class VideoFix217Test {
     }
 
     @Test
-    fun `probe jumps a stalled main reader instead of queueing behind it`() {
+    fun `probe and main both complete whole serialized as v1`() {
         val server = MediaStreamServer()
         val size = 4L * 1024 * 1024
         val source = StalledMainSource(size, stallMs = 3_000)
@@ -193,17 +187,11 @@ class VideoFix217Test {
                 }
             }
             Thread.sleep(300) // main reader is inside its stall
-            val probeStart = System.currentTimeMillis()
             val probe = openRange(url, "bytes=${size - 4096}-")
             val probeBytes = probe.use { it.readBytes().size }
-            val probeMs = System.currentTimeMillis() - probeStart
             assertEquals(4096, probeBytes)
-            assertTrue(
-                "probe answered in ${probeMs}ms, not behind the 3s stall",
-                probeMs < 1_500
-            )
-            server.shutdownStream("movie")
-            mainDrain.get(10, TimeUnit.SECONDS)
+            // The main response was never truncated by the probe.
+            assertEquals(size, mainDrain.get(15, TimeUnit.SECONDS))
         } finally {
             pool.shutdownNow()
             server.stop()

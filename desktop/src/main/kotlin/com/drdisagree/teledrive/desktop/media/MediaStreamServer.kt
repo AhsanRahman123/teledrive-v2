@@ -11,9 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.Executors
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
 
@@ -23,10 +21,15 @@ import kotlinx.coroutines.sync.withLock
  *
  * The old (1.6.26) mechanism, restored in 2.1.5: exactly one active
  * stream; serving a new file shuts the previous one down; reads are
- * serialized behind the stream's read lock. 2.1.3/2.1.4's keyed
- * multi-stream registry, chunk cache, read-ahead and neighbour
- * warming are gone — on his PC they froze seeks and collapsed the
- * network while the old single stream played and seeked.
+ * serialized behind the stream's read lock; every response carries
+ * its exact Content-Length. 2.1.6/2.1.7 layered main-reader epoch
+ * supersession (a second main connection truncated the first),
+ * chunked encoding for main readers (no length for VLC to seek or
+ * buffer against) and probe-priority read cancellation on top —
+ * none of it was in v1, and the player never reached Playing.
+ * Removed 2026-12-19 (slice 1, faithful v1 restore); the keyed
+ * serve/reuse, progress readout and immediate shutdown on switch
+ * stay, as they do not change the wire behaviour.
  */
 class MediaStreamServer {
 
@@ -200,7 +203,7 @@ class MediaStreamServer {
 
     private fun respond(exchange: HttpExchange, stream: ActiveStream) {
         val size = stream.cachedSize.takeIf { it > 0L }
-            ?: lockedRead(stream, epoch = 0L) {
+            ?: lockedRead(stream) {
                 stream.source.size().also { stream.cachedSize = it }
             }
         if (size <= 0L) {
@@ -220,17 +223,7 @@ class MediaStreamServer {
         val end = range?.last ?: (size - 1)
         val length = end - start + 1
 
-        // Newest main reader wins (2.1.6): an open-ended or large
-        // GET is playback/seek; taking a fresh epoch cuts the old
-        // main connection off at its next chunk and stands its
-        // in-flight read down. Small bounded probes (moov/header)
-        // keep epoch 0 and never disturb playback.
         val isHead = exchange.requestMethod.equals("HEAD", ignoreCase = true)
-        val epoch = if (!isHead && isMainStreamRange(range, length, size)) {
-            stream.newMainReader()
-        } else {
-            0L
-        }
 
         exchange.responseHeaders.add("Content-Type", stream.mimeType)
         exchange.responseHeaders.add("Accept-Ranges", "bytes")
@@ -241,27 +234,18 @@ class MediaStreamServer {
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1)
             return
         }
-        // A main reader may be superseded mid-body (seek) or shut
-        // down (switch away): promising the full Content-Length
-        // then stopping early leaves the old connection hanging
-        // open waiting for bytes that will never come. Chunked
-        // encoding ends the body cleanly whenever the loop ends;
-        // Content-Range still carries the true size for the
-        // player's duration/seek math. Probes always complete, so
-        // they keep their exact length.
-        exchange.sendResponseHeaders(
-            if (range != null) 206 else 200,
-            if (epoch != 0L) 0L else length
-        )
+        // Exact length, as v1 sent it: VLC's HTTP access seeks and
+        // buffers against Content-Length/Content-Range. Chunked
+        // main responses (2.1.6) gave it neither a length nor a
+        // clean truncation signal.
+        exchange.sendResponseHeaders(if (range != null) 206 else 200, length)
 
         exchange.responseBody.use { output ->
             var position = start
-            while (position <= end && !stream.closed &&
-                stream.isCurrentMainReader(epoch)
-            ) {
+            while (position <= end && !stream.closed) {
                 val toRead = minOf(CHUNK.toLong(), end - position + 1).toInt()
-                val data = lockedRead(stream, epoch) {
-                    stream.source.read(position, toRead, epoch)
+                val data = lockedRead(stream) {
+                    stream.source.read(position, toRead)
                 }
                 if (data.isEmpty()) break
                 output.write(data)
@@ -282,74 +266,25 @@ class MediaStreamServer {
     }
 
     /**
-     * One serialized source read, with probe priority (2.1.7).
-     *
-     * Reads stay serialized — one Telegram download, no competing
-     * readers — but a main-reader chunk can block inside its byte
-     * wait for seconds, and the demuxer's bounded probe (the moov /
-     * header read playback cannot start without) used to queue
-     * behind it, then behind the next chunk, and so on: a small MP4
-     * sat on Preparing while its own download flowed past the probe.
-     * Now a main read runs in slices; when a probe is waiting, the
-     * slice is cancelled (the byte wait is cancellable and the same
-     * position is simply re-read after the probe) and the probe takes
-     * the lock next. Probes themselves are bounded, so playback
-     * resumes right after.
+     * One serialized source read, exactly as v1: connections take
+     * turns behind the read lock, one chunk at a time. No slicing,
+     * no cancellation of an in-flight read — cancelling and
+     * re-reading churned the file's one Telegram download window
+     * (each re-read re-requested its position).
      */
     private fun <T> lockedRead(
         stream: ActiveStream,
-        epoch: Long,
         block: suspend () -> T
     ): T = runBlocking {
-        if (epoch == 0L) {
-            stream.probeWaiters.incrementAndGet()
-            try {
-                stream.scope.async {
-                    stream.readLock.withLock { block() }
-                }.await()
-            } finally {
-                stream.probeWaiters.decrementAndGet()
-            }
-        } else {
-            while (true) {
-                val slice = stream.scope.async {
-                    stream.readLock.withLock { block() }
-                }
-                var result: T? = null
-                var done = false
-                while (!done) {
-                    val awaited = withTimeoutOrNull(MAIN_READ_SLICE_MS) {
-                        slice.await()
-                    }
-                    if (awaited != null || slice.isCompleted) {
-                        result = slice.await()
-                        done = true
-                    } else if (stream.probeWaiters.get() > 0 && !stream.closed) {
-                        // Yield to the waiting probe; re-read the same
-                        // position afterwards. Cancellation only ends
-                        // the byte wait — no bytes were consumed.
-                        slice.cancel()
-                        runCatching { slice.await() }
-                        delay(PROBE_YIELD_MS)
-                        break
-                    }
-                }
-                if (done) {
-                    @Suppress("UNCHECKED_CAST")
-                    return@runBlocking result as T
-                }
-            }
-            @Suppress("UNREACHABLE_CODE")
-            throw IllegalStateException("unreachable")
-        }
+        stream.scope.async {
+            stream.readLock.withLock { block() }
+        }.await()
     }
 
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val CONTEXT = "/stream"
         const val CHUNK = 256 * 1024
-        const val MAIN_READ_SLICE_MS = 120L
-        const val PROBE_YIELD_MS = 15L
         const val FALLBACK_MIME = "application/octet-stream"
         const val TAG = "MediaStreamServer"
     }
@@ -382,19 +317,3 @@ internal fun parseStreamRange(header: String?, size: Long): LongRange? {
         }
     }
 }
-
-/**
- * Playback/seek connections are open-ended or large; demuxer probes
- * are small bounded ranges. Only the former supersede the previous
- * main reader (2.1.6 far-seek fix) — a tail probe must never cut
- * playback off, and a seek must never fight the position it left.
- */
-internal fun isMainStreamRange(
-    range: LongRange?,
-    length: Long,
-    size: Long
-): Boolean = range == null || length > MAIN_RANGE_MIN_BYTES ||
-    (range.last >= size - 1 && length > PROBE_MAX_BYTES)
-
-private const val MAIN_RANGE_MIN_BYTES = 8L * 1024 * 1024
-private const val PROBE_MAX_BYTES = 256L * 1024

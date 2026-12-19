@@ -94,7 +94,9 @@ class OldPlayerRestoreStreamTest {
             val tail = 499L * 1024 * 1024
             val data = readFully(source, tail, 64 * 1024)
             assertEquals(64 * 1024, data.size)
-            assertEquals(tail to 0L, telegram.rangeRequests.last())
+            // v1 range-only rule: request exactly the window needed,
+            // never an unbounded download from the tail.
+            assertEquals(tail to 64L * 1024, telegram.rangeRequests.last())
         } finally {
             source.close()
         }
