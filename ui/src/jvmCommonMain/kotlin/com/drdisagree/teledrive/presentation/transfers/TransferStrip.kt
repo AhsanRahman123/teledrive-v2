@@ -1,5 +1,8 @@
 package com.drdisagree.teledrive.presentation.transfers
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,6 +89,7 @@ import com.drdisagree.teledrive.resources.bubble_retrying
 import com.drdisagree.teledrive.resources.bubble_show
 import com.drdisagree.teledrive.resources.bubble_show_transfers
 import com.drdisagree.teledrive.resources.bubble_stalled
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -381,6 +385,43 @@ class WidgetDragTracker(
 fun clampBubbleOffset(value: Dp, margin: Dp, max: Dp): Dp =
     value.coerceIn(margin, max.coerceAtLeast(margin))
 
+/**
+ * 1:1 drag offset from a pointer position reported in the dragged
+ * surface's LOCAL coordinates (slice 9, D21/D41). The surface is
+ * translated by the offset itself, so local = screen - translation:
+ * feeding the local position straight back (the old maths) made the
+ * bubble chase the pointer at half speed and clip at edges.
+ * Rebuilding the screen position first — local + current
+ * translation — makes the surface follow the pointer exactly.
+ * [start] is the offset where the drag began, [grabLocal] the local
+ * grab point; the result is clamped to [min]..[max].
+ */
+fun dragOffsetFromLocal(
+    start: Float,
+    grabLocal: Float,
+    currentLocal: Float,
+    currentTranslation: Float,
+    min: Float,
+    max: Float
+): Float = (start + (currentLocal + currentTranslation) - (grabLocal + start))
+    .coerceIn(min, max.coerceAtLeast(min))
+
+/** Where the bubble docks on release: the nearer side edge. */
+fun bubbleSnapTargetX(offset: Float, margin: Float, max: Float): Float =
+    if (offset < (margin + max) / 2f) margin else max.coerceAtLeast(margin)
+
+/**
+ * Idle form (slice 9, D29 decision): the widget is always visible
+ * on shell routes, small and out of the way while nothing moves —
+ * compact bubble / compact strip — and full-size while work runs
+ * or the panel is open. Failed-only still counts as idle; its
+ * count rides on the compact form.
+ */
+fun widgetIdleCompact(
+    summary: TransferStripSummary,
+    panelOpen: Boolean
+): Boolean = !panelOpen && !summary.visible
+
 private data class TransferWidgetData(
     val summary: TransferStripSummary,
     val rows: List<TransferTask>
@@ -499,11 +540,12 @@ fun transferWidgetContentColor(colorIndex: Int): androidx.compose.ui.graphics.Co
 /**
  * The floating transfer widget in the user's chosen shape: bottom
  * strip or draggable bubble. The host gates it to shell routes
- * (see [transferWidgetVisible]); here it appears while work
- * exists (active, paused or failed), tap opens the summary
- * panel, hide leaves an edge tab, and new work un-hides. It is
- * not permanent furniture while fully idle — the Appearance
- * preview shows the chosen shape there instead.
+ * (see [transferWidgetVisible]). It is always visible there
+ * (slice 9, D29 decision, Android parity): full-size while work
+ * exists, a small compact form while idle that stays out of the
+ * way of controls, tap opens the summary panel, hide leaves a
+ * visible Show tab, and new work un-hides. One widget only — the
+ * Appearance settings show this live one, no preview duplicate.
  */
 @Composable
 fun TransferWidget(
@@ -546,9 +588,7 @@ fun TransferWidget(
     val bubbleXPx = remember { mutableFloatStateOf(-1f) }
     val bubbleYPx = remember { mutableFloatStateOf(-1f) }
 
-    val workExists = summary.activeCount > 0 ||
-        summary.pausedCount > 0 || summary.failedCount > 0
-    if (!workExists && !panelOpen) return
+    val compactIdle = widgetIdleCompact(summary, panelOpen)
 
     Box(modifier = modifier) {
         when (widgetFace(style, hidden, panelOpen)) {
@@ -565,6 +605,7 @@ fun TransferWidget(
             WidgetFace.BUBBLE -> {
                 TransferBubble(
                     summary = summary,
+                    compactIdle = compactIdle,
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
                     savedPosition = position,
@@ -639,6 +680,7 @@ fun TransferWidget(
                     }
                     TransferStrip(
                         summary = summary,
+                        compactIdle = compactIdle,
                         colorIndex = colorIndex,
                         customColorArgb = customColorArgb,
                         onTap = { panelOpen = !panelOpen },
@@ -665,7 +707,13 @@ fun TransferWidget(
     }
 }
 
-/** Hide collapses to this slim edge tab; tap restores (two-way). */
+/**
+ * Hide collapses to this Show tab; tap restores (two-way). It is a
+ * real labelled tab anchored to the right edge — the old 16 dp
+ * icon in 6 dp padding was a barely visible clipped sliver (D27).
+ * Same widget colour/accent as the bubble and strip, so the three
+ * forms read as one thing in every theme.
+ */
 @Composable
 private fun EdgeTab(
     summary: TransferStripSummary,
@@ -674,30 +722,34 @@ private fun EdgeTab(
     onRestore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val count = summary.activeCount + summary.pausedCount
     Surface(
-        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
+        shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
         color = transferWidgetColor(colorIndex, customColorArgb),
         contentColor = transferWidgetContentColor(colorIndex),
         shadowElevation = 6.dp,
-        modifier = modifier.clickable(role = Role.Button, onClick = onRestore)
+        modifier = modifier
+            .widthIn(min = 76.dp)
+            .clickable(role = Role.Button, onClick = onRestore)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.padding(
+                start = 12.dp, end = 10.dp, top = 12.dp, bottom = 12.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 Icons.Filled.SwapVert,
                 contentDescription = stringResource(Res.string.bubble_show),
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(20.dp)
             )
-            val count = summary.activeCount + summary.pausedCount
-            if (count > 0) {
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
-            }
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (count > 0) "Show · $count" else "Show",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1
+            )
         }
     }
 }
@@ -1004,6 +1056,7 @@ private fun PanelRow(
 @Composable
 private fun TransferStrip(
     summary: TransferStripSummary,
+    compactIdle: Boolean = false,
     colorIndex: Int,
     customColorArgb: Int,
     onTap: () -> Unit,
@@ -1025,7 +1078,13 @@ private fun TransferStrip(
         contentColor = content,
         shadowElevation = 8.dp,
         modifier = Modifier
-            .widthIn(min = 300.dp, max = 440.dp)
+            // Idle strip is small and out of the way; full width
+            // only while work runs (bottom-strip behaviour itself
+            // — dock, tap-for-panel, hide — is unchanged).
+            .widthIn(
+                min = if (compactIdle) 208.dp else 300.dp,
+                max = if (compactIdle) 320.dp else 440.dp
+            )
             .graphicsLayer { translationX = dragXPx.floatValue }
     ) {
         Column(
@@ -1072,9 +1131,20 @@ private fun TransferStrip(
                                             )
                                         ) {
                                             change.consume()
+                                            // 1:1: rebuild the screen
+                                            // position from local +
+                                            // translation (slice 9).
                                             dragXPx.floatValue =
-                                                change.position.x -
-                                                    down.position.x
+                                                dragOffsetFromLocal(
+                                                    start = 0f,
+                                                    grabLocal = down.position.x,
+                                                    currentLocal =
+                                                        change.position.x,
+                                                    currentTranslation =
+                                                        dragXPx.floatValue,
+                                                    min = -10000f,
+                                                    max = 10000f
+                                                )
                                         }
                                     }
                                     when (tracker.finish(cancelled = !released)) {
@@ -1283,6 +1353,7 @@ private fun TransferStrip(
 @Composable
 private fun TransferBubble(
     summary: TransferStripSummary,
+    compactIdle: Boolean = false,
     colorIndex: Int,
     customColorArgb: Int,
     savedPosition: String,
@@ -1296,9 +1367,14 @@ private fun TransferBubble(
     val idle = !summary.visible
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnPosition by rememberUpdatedState(onPositionChange)
+    val scope = rememberCoroutineScope()
+    var snapJob by remember { mutableStateOf<Job?>(null) }
+    // Idle bubble is small and out of the way; full circle while
+    // work runs. Docked edges stay docked across the size change.
+    val bubbleSize = if (compactIdle) 56.dp else 88.dp
 
     BoxWithConstraints(modifier = modifier) {
-        val bubbleSizePx = with(density) { 88.dp.toPx() }
+        val bubbleSizePx = with(density) { bubbleSize.toPx() }
         val marginPx = with(density) { 12.dp.toPx() }
         val maxXPx = (constraints.maxWidth - bubbleSizePx - marginPx)
             .coerceAtLeast(marginPx)
@@ -1307,8 +1383,25 @@ private fun TransferBubble(
 
         // Seed once from the saved fractions (margined range, never
         // the raw window edge); later prefs emissions must not
-        // reset a live position.
+        // reset a live position. When the window or the idle/full
+        // size changes the range, a bubble docked at an edge stays
+        // docked at that edge instead of floating off it.
+        var prevMaxX by remember { mutableFloatStateOf(-1f) }
+        var prevMaxY by remember { mutableFloatStateOf(-1f) }
         LaunchedEffect(maxXPx, maxYPx) {
+            if (offsetXPx.floatValue >= 0f && prevMaxX > 0f) {
+                if (kotlin.math.abs(offsetXPx.floatValue - prevMaxX) <= 1f) {
+                    // Range changed under a snap: the edge wins.
+                    snapJob?.cancel()
+                    snapJob = null
+                    offsetXPx.floatValue = maxXPx
+                }
+                if (kotlin.math.abs(offsetYPx.floatValue - prevMaxY) <= 1f) {
+                    offsetYPx.floatValue = maxYPx
+                }
+            }
+            prevMaxX = maxXPx
+            prevMaxY = maxYPx
             if (offsetXPx.floatValue < 0f && constraints.maxWidth > 0) {
                 val saved = savedPosition.split(',')
                     .mapNotNull { it.toFloatOrNull() }
@@ -1348,7 +1441,7 @@ private fun TransferBubble(
                         .coerceIn(marginPx, maxYPx)
                     alpha = if (idle) 0.92f else 1f
                 }
-                .size(88.dp)
+                .size(bubbleSize)
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1362,10 +1455,17 @@ private fun TransferBubble(
                             }
                             val down = downEvent.changes.firstOrNull()
                                 ?: continue
+                            // A grab mid-snap takes over instantly.
+                            snapJob?.cancel()
+                            snapJob = null
                             val grabX = down.position.x
                             val grabY = down.position.y
                             val startX = offsetXPx.floatValue
+                                .coerceIn(marginPx, currentMaxX)
                             val startY = offsetYPx.floatValue
+                                .coerceIn(marginPx, currentMaxY)
+                            offsetXPx.floatValue = startX
+                            offsetYPx.floatValue = startY
                             val tracker = WidgetDragTracker(grabX, grabY)
                             var released = false
                             while (!released) {
@@ -1385,34 +1485,52 @@ private fun TransferBubble(
                                     )
                                 ) {
                                     change.consume()
-                                    offsetXPx.floatValue =
-                                        (startX + change.position.x - grabX)
-                                            .coerceIn(marginPx, currentMaxX)
-                                    offsetYPx.floatValue =
-                                        (startY + change.position.y - grabY)
-                                            .coerceIn(marginPx, currentMaxY)
+                                    // 1:1 tracking (slice 9): the
+                                    // pointer position is local to
+                                    // the translated bubble, so the
+                                    // screen position is rebuilt
+                                    // before applying the delta.
+                                    offsetXPx.floatValue = dragOffsetFromLocal(
+                                        start = startX,
+                                        grabLocal = grabX,
+                                        currentLocal = change.position.x,
+                                        currentTranslation =
+                                            offsetXPx.floatValue,
+                                        min = marginPx,
+                                        max = currentMaxX
+                                    )
+                                    offsetYPx.floatValue = dragOffsetFromLocal(
+                                        start = startY,
+                                        grabLocal = grabY,
+                                        currentLocal = change.position.y,
+                                        currentTranslation =
+                                            offsetYPx.floatValue,
+                                        min = marginPx,
+                                        max = currentMaxY
+                                    )
                                 }
                             }
                             when (tracker.finish(cancelled = !released)) {
                                 WidgetDragOutcome.TAP -> currentOnTap()
                                 WidgetDragOutcome.PERSIST -> {
-                                    // Snap to the nearer side edge:
-                                    // a bubble parked mid-window
-                                    // covers the search box and
-                                    // controls under it.
-                                    offsetXPx.floatValue =
-                                        if (offsetXPx.floatValue <
-                                            (marginPx + currentMaxX) / 2f
-                                        ) {
-                                            marginPx
-                                        } else {
-                                            currentMaxX
-                                        }
+                                    // Animated snap to the nearer
+                                    // side edge: a bubble parked
+                                    // mid-window covers the search
+                                    // box and controls under it, and
+                                    // the old instant jump read as a
+                                    // glitch (D21/D41). The saved
+                                    // position is the snap target,
+                                    // written exactly once.
+                                    val targetX = bubbleSnapTargetX(
+                                        offsetXPx.floatValue,
+                                        marginPx,
+                                        currentMaxX
+                                    )
                                     if (currentMaxX > marginPx &&
                                         currentMaxY > marginPx
                                     ) {
                                         currentOnPosition(
-                                            "${((offsetXPx.floatValue - marginPx) /
+                                            "${((targetX - marginPx) /
                                                 (currentMaxX - marginPx))
                                                 .coerceIn(0f, 1f)}," +
                                                 "${((offsetYPx.floatValue - marginPx) /
@@ -1420,11 +1538,47 @@ private fun TransferBubble(
                                                     .coerceIn(0f, 1f)}"
                                         )
                                     }
+                                    val fromX = offsetXPx.floatValue
+                                    snapJob = scope.launch {
+                                        Animatable(fromX).animateTo(
+                                            targetX,
+                                            tween(
+                                                durationMillis = 220,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ) {
+                                            offsetXPx.floatValue = value
+                                        }
+                                    }
                                 }
 
                                 WidgetDragOutcome.RESTORE -> {
-                                    offsetXPx.floatValue = startX
-                                    offsetYPx.floatValue = startY
+                                    val fromX = offsetXPx.floatValue
+                                    val fromY = offsetYPx.floatValue
+                                    snapJob = scope.launch {
+                                        val animX = Animatable(fromX)
+                                        val animY = Animatable(fromY)
+                                        launch {
+                                            animX.animateTo(
+                                                startX,
+                                                tween(
+                                                    durationMillis = 180,
+                                                    easing = FastOutSlowInEasing
+                                                )
+                                            ) {
+                                                offsetXPx.floatValue = value
+                                            }
+                                        }
+                                        animY.animateTo(
+                                            startY,
+                                            tween(
+                                                durationMillis = 180,
+                                                easing = FastOutSlowInEasing
+                                            )
+                                        ) {
+                                            offsetYPx.floatValue = value
+                                        }
+                                    }
                                 }
 
                                 WidgetDragOutcome.NONE -> Unit
@@ -1435,9 +1589,9 @@ private fun TransferBubble(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(8.dp)
+                modifier = Modifier.padding(if (compactIdle) 4.dp else 8.dp)
             ) {
-                if (summary.totalBytes > 0) {
+                if (summary.totalBytes > 0 && !compactIdle) {
                     CircularProgressIndicator(
                         progress = { summary.progress },
                         modifier = Modifier.size(72.dp),
@@ -1462,22 +1616,40 @@ private fun TransferBubble(
                         },
                         contentDescription =
                             stringResource(Res.string.bubble_show_transfers),
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(if (compactIdle) 18.dp else 20.dp)
                     )
                     if (idle) {
                         Text(
                             text = "Idle",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = if (compactIdle) {
+                                MaterialTheme.typography.labelSmall
+                            } else {
+                                MaterialTheme.typography.labelMedium
+                            },
                             maxLines = 1
                         )
-                        idleCountLines(summary).forEach { line ->
+                        // Compact circle carries one count line —
+                        // failed first, it is the one that needs
+                        // him; the panel has the rest.
+                        val lines = idleCountLines(summary)
+                        val shown = if (compactIdle) {
+                            listOfNotNull(
+                                lines.firstOrNull { it.endsWith("failed") }
+                                    ?: lines.firstOrNull()
+                            )
+                        } else {
+                            lines
+                        }
+                        shown.forEach { line ->
                             Text(
                                 text = line,
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.widthIn(max = 68.dp)
+                                modifier = Modifier.widthIn(
+                                    max = if (compactIdle) 48.dp else 68.dp
+                                )
                             )
                         }
                     } else {

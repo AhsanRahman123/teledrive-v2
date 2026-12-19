@@ -862,6 +862,10 @@
     <string name="settings_section_keyboard_title">Keyboard shortcuts</string>
     <string name="shell_new_tab">New tab</string>
     <string name="shell_split_view">Split view</string>
+    <string name="shell_detail_preview">Preview</string>
+    <string name="shell_detail_note">Note</string>
+    <string name="shell_detail_duplicates">Duplicates</string>
+    <string name="shell_detail_empty_items">Empty items</string>
     <string name="settings_section_keyboard_subtitle">Remap the shell's shortcuts</string>
     <string name="keyboard_search_hint">Search commands</string>
     <string name="keyboard_reset_all">Reset all to defaults</string>
@@ -1075,7 +1079,7 @@
     <string name="settings_parallel_uploads">Simultaneous uploads</string>
     <string name="settings_parallel_downloads">Simultaneous downloads</string>
     <string name="settings_show_transfer_bubble">Show transfer widget</string>
-    <string name="settings_show_transfer_bubble_subtitle">Bottom strip with live transfer progress and pause, resume and cancel controls</string>
+    <string name="settings_show_transfer_bubble_subtitle">Floating bubble or bottom strip with live transfer progress and pause, resume and cancel controls</string>
     <string name="settings_transfer_notifications">Transfer finished</string>
     <string name="bubble_transferred_of">%1$s of %2$s · %3$d%</string>
     <string name="bubble_queue_waiting">Queue · %1$d waiting</string>
@@ -1319,7 +1323,7 @@
     <string name="settings_section_storage_explorer_title">Storage Explorer</string>
     <string name="settings_section_storage_explorer_subtitle">Browse app data and cache on this device</string>
     <string name="settings_section_local_copies_title">Local copies</string>
-    <string name="settings_section_local_copies_subtitle">Backed-up files still on this device</string>
+    <string name="settings_section_local_copies_subtitle">Backed-up files from all your drives still on this device</string>
     <string name="settings_section_thumbnail_manager_title">Thumbnail manager</string>
     <string name="settings_section_thumbnail_manager_subtitle">Preview rules, cache and queue</string>
     <string name="settings_preview_background">Image and video background</string>
@@ -1335,7 +1339,7 @@
     <string name="settings_tools_load_more">Load more</string>
     <string name="settings_tools_up">Up</string>
     <string name="settings_tools_storage_explainer">Every file the app keeps on this computer: cache, thumbnails, Telegram data and downloads. Protected rows cannot be deleted here because the app needs them to work; ticking a folder or location also selects everything deletable inside it.</string>
-    <string name="settings_tools_local_explainer">Only the copies of your channel files that this computer downloaded for offline use. Deleting one here never deletes it from your channel; it just frees space on this computer. Everything else the app keeps lives in Storage Explorer.</string>
+    <string name="settings_tools_local_explainer">Copies from all your drives that this computer downloaded for offline use, each labelled with its drive. Deleting one here never deletes it from your channel; it just frees space on this computer. Everything else the app keeps lives in Storage Explorer.</string>
     <string name="settings_tools_all_files">All files (including protected)</string>
     <string name="settings_tools_protected">Protected — cannot delete here</string>
     <string name="settings_tools_contains_below">Contains the locations below — ticking it selects everything deletable inside</string>
@@ -1396,8 +1400,8 @@
     <string name="settings_tools_clear_telegram_cache_title">Clear Telegram downloaded cache?</string>
     <string name="settings_tools_clear_telegram_cache_message">Telegram removes its downloaded file cache. Your files stay in your drive and can be downloaded again.</string>
     <string name="settings_tools_modified">Modified: %1$s</string>
-    <string name="settings_tools_local_total">%1$d backed-up files shown · %2$s of copies on this PC</string>
-    <string name="settings_tools_local_empty">No backed-up files have a local copy on this device.</string>
+    <string name="settings_tools_local_total">%1$d backed-up files shown across all drives · %2$s of copies on this PC</string>
+    <string name="settings_tools_local_empty">No backed-up files from any drive have a local copy on this device.</string>
     <string name="settings_tools_local_missing">Copy already gone from this PC</string>
     <string name="settings_tools_local_on_disk">Copy on this PC</string>
     <string name="settings_tools_reveal_copy">Reveal app copy</string>
@@ -1528,7 +1532,7 @@
     <string name="shell_split_pane">Split pane</string>
     <string name="settings_accent_follow_current">Following Windows accent now</string>
     <string name="settings_accent_follow_unread">Windows accent could not be read on this PC — pick a colour above instead</string>
-    <string name="settings_transfer_widget_preview">The strip appears at the bottom-right while files move. Hide it and a small Show tab stays there to bring it back.</string>
+    <string name="settings_transfer_widget_preview">The strip stays at the bottom corner, small while nothing moves. Hide it and a Show tab stays there to bring it back. The live strip on this screen is the one you are styling.</string>
 
     <!-- Restored old-player strings (2.1.2) -->
     <string name="player_subtitle_appearance">Subtitle appearance and position</string>

@@ -167,6 +167,7 @@ fun CollectionScreen(
     val selectionMode = selection.isNotEmpty() || folderSelection.isNotEmpty() ||
         selectionModeEnabled
     val selectionCount = selection.size + folderSelection.size
+    val selectionTotals by viewModel.selectionTotals.collectAsStateWithLifecycle()
     val allSelected by viewModel.allSelected.collectAsStateWithLifecycle()
     val downloads by viewModel.downloads.collectAsStateWithLifecycle()
     val missingCount by viewModel.missingCount.collectAsStateWithLifecycle()
@@ -338,7 +339,15 @@ fun CollectionScreen(
                 SideEffect { selectionMenuActions = selectionActions }
                 PaneBar(
                     title = if (selectionMode) {
-                        stringResource(Res.string.common_selection_count, selectionCount)
+                        com.drdisagree.teledrive.presentation.components
+                            .selectionHeaderText(
+                                com.drdisagree.teledrive.presentation.components
+                                    .selectionHeaderParts(
+                                        folderCount = folderSelection.size,
+                                        totals = selectionTotals
+                                    ),
+                                selectedItems = selectionCount
+                            )
                     } else {
                         stringResource(viewModel.type.titleRes)
                     },
@@ -847,6 +856,7 @@ fun CollectionScreen(
                     ShellStatus(
                         itemCount = visibleFolders.size + maxOf(totalCount, files.observedItemCount),
                         selectedCount = selectionCount,
+                        selectedBytes = selectionTotals.totalBytes,
                         note = subtype?.label
                     )
                 }
@@ -998,6 +1008,7 @@ fun CollectionScreen(
                 ShellStatus(
                     itemCount = visibleFolders.size + maxOf(totalCount, files.observedItemCount),
                     selectedCount = selectionCount,
+                    selectedBytes = selectionTotals.totalBytes,
                     note = subtype?.label
                 )
             }

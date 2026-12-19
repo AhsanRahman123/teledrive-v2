@@ -14,3 +14,9 @@ data class FolderTotalSize(
     val folderId: String,
     val totalBytes: Long
 )
+
+/** Distinct files a selection covers, folder contents included (slice 9). */
+data class SelectionTotalsRow(
+    val fileCount: Int,
+    val totalBytes: Long
+)

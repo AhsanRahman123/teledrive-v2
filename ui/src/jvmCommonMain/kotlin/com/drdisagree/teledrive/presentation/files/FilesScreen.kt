@@ -892,20 +892,27 @@ fun FilesScreen(
                         ) { it.id }
                         SideEffect { selectionMenuActions = appliedActions }
                         PaneBar(
-                            // Live count + size while banding (Arke).
-                            title = if (state.capabilities.selectedBytes > 0) {
-                                stringResource(
-                                    Res.string.common_selection_count_size,
-                                    state.selectionCount,
-                                    com.drdisagree.teledrive.presentation.common
-                                        .Formatters.bytes(state.capabilities.selectedBytes)
-                                )
-                            } else {
-                                stringResource(
-                                    Res.string.common_selection_count,
-                                    state.selectionCount
-                                )
-                            },
+                            // Live true totals while banding: files
+                            // covered (folder contents included),
+                            // folders, bytes — one set of units.
+                            title = com.drdisagree.teledrive.presentation
+                                .components.selectionHeaderText(
+                                    com.drdisagree.teledrive.presentation
+                                        .components.selectionHeaderParts(
+                                            folderCount =
+                                                state.folderSelection.size,
+                                            totals = com.drdisagree.teledrive
+                                                .domain.model.SelectionTotals(
+                                                    fileCount = state
+                                                        .capabilities
+                                                        .selectedFileCount,
+                                                    totalBytes = state
+                                                        .capabilities
+                                                        .selectedBytes
+                                                )
+                                        ),
+                                    selectedItems = state.selectionCount
+                                ),
                             navigationIcon = {
                                 TooltipIconButton(
                                     tooltip = stringResource(Res.string.common_clear_selection),

@@ -1864,10 +1864,11 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                         com.drdisagree.teledrive.domain.model
                             .TransferWidgetStyle.BUBBLE
                     ) {
-                        "The bubble floats at the side while files " +
-                            "move. Drag it to move it, tap it for " +
-                            "details, hide it and a small Show tab " +
-                            "stays to bring it back."
+                        "The bubble stays at the side, small while " +
+                            "nothing moves. Drag it to move it, tap " +
+                            "it for details, hide it and a Show tab " +
+                            "stays to bring it back. The live bubble " +
+                            "on this screen is the one you are styling."
                     } else {
                         stringResource(
                             Res.string.settings_transfer_widget_preview
@@ -1877,60 +1878,10 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)
                 )
-                // Live preview of the chosen shape/colour: the
-                // widget itself only appears while work exists, so
-                // choosing a style while idle must still show what
-                // was chosen (2.1.2 looked broken otherwise).
-                val previewColor = com.drdisagree.teledrive.presentation
-                    .transfers.transferWidgetColor(
-                        prefs.transferWidgetColor,
-                        prefs.transferWidgetCustomColorArgb
-                    )
-                val previewContent = com.drdisagree.teledrive.presentation
-                    .transfers.transferWidgetContentColor(
-                        prefs.transferWidgetColor
-                    )
-                Box(
-                    modifier = Modifier
-                        .padding(top = 8.dp)
-                        .then(
-                            if (prefs.transferWidgetStyle ==
-                                com.drdisagree.teledrive.domain.model
-                                    .TransferWidgetStyle.BUBBLE
-                            ) {
-                                Modifier.size(72.dp)
-                            } else {
-                                Modifier.widthIn(min = 240.dp, max = 320.dp)
-                            }
-                        )
-                        .clip(
-                            if (prefs.transferWidgetStyle ==
-                                com.drdisagree.teledrive.domain.model
-                                    .TransferWidgetStyle.BUBBLE
-                            ) {
-                                CircleShape
-                            } else {
-                                RoundedCornerShape(18.dp)
-                            }
-                        )
-                        .background(previewColor)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (prefs.transferWidgetStyle ==
-                            com.drdisagree.teledrive.domain.model
-                                .TransferWidgetStyle.BUBBLE
-                        ) {
-                            "Bubble"
-                        } else {
-                            "Bottom strip"
-                        },
-                        color = previewContent,
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
-                    )
-                }
+                // No preview duplicate (slice 9, D22): the widget
+                // is always visible on this screen, small while
+                // idle, so style and colour choices show on the
+                // one live bubble/strip itself.
                 Text(
                     text = stringResource(Res.string.settings_transfer_widget_colour),
                     style = MaterialTheme.typography.bodyLarge,

@@ -46,6 +46,7 @@ import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
+import com.drdisagree.teledrive.domain.model.SelectionTotals
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.repository.FileRepository
@@ -315,12 +316,12 @@ class FileRepositoryImpl(
 
     override fun observeFavoriteFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeFavorites(chatId).map { list -> list.map { it.toDomain() } }
+            folderDao.observeFavorites(chatId).withTotalSizes(chatId)
         }
 
     override fun observeAvailableOfflineFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeAvailableOffline(chatId).map { list -> list.map { it.toDomain() } }
+            folderDao.observeAvailableOffline(chatId).withTotalSizes(chatId)
         }
 
     override fun observeAvailableOfflineMissingIds(): Flow<List<String>> =
@@ -330,12 +331,12 @@ class FileRepositoryImpl(
 
     override fun observeArchivedFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeArchived(chatId).map { list -> list.map { it.toDomain() } }
+            folderDao.observeArchived(chatId).withTotalSizes(chatId)
         }
 
     override fun observeHiddenFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeHidden(chatId).map { list -> list.map { it.toDomain() } }
+            folderDao.observeHidden(chatId).withTotalSizes(chatId)
         }
 
     override suspend fun folderNamesIn(parentId: String?): List<String> =
@@ -740,6 +741,24 @@ class FileRepositoryImpl(
 
     override fun observeFilesByIds(ids: List<String>): Flow<List<DriveFile>> =
         fileDao.observeByIds(ids).map { rows -> rows.map { it.toDomain() } }
+
+    override fun observeSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotals> =
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            flowOf(SelectionTotals())
+        } else {
+            // Sentinel instead of an empty IN list (Room/SQLite).
+            fileDao.observeSelectionTotals(
+                fileIds.ifEmpty { listOf("") },
+                folderIds.ifEmpty { listOf("") }
+            ).map { SelectionTotals(it.fileCount, it.totalBytes) }
+        }
+
+    override fun observeLocalCopiesAllDrives(): Flow<List<DriveFile>> =
+        fileDao.observeLocalCopiesAllDrives()
+            .map { rows -> rows.map { it.toDomain() } }
 
     override suspend fun filesByIds(ids: List<String>): List<DriveFile> =
         fileDao.byIds(ids).map { it.toDomain() }

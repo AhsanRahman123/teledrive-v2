@@ -101,6 +101,19 @@ class CollectionViewModel(
     private val _folderSelection = MutableStateFlow<Set<String>>(emptySet())
     val folderSelection: StateFlow<Set<String>> = _folderSelection.asStateFlow()
 
+    /** True selection totals, folder contents included (slice 9, D23). */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectionTotals: StateFlow<com.drdisagree.teledrive.domain.model.SelectionTotals> =
+        combine(_selection, _folderSelection) { ids, folderIds -> ids to folderIds }
+            .flatMapLatest { (ids, folderIds) ->
+                fileRepository.observeSelectionTotals(ids.toList(), folderIds.toList())
+            }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                com.drdisagree.teledrive.domain.model.SelectionTotals()
+            )
+
     /** Favourite display aliases (Part 10.2), for the Favourites section's folder rows. */
     val favoriteAliases: StateFlow<Map<String, String>> =
         if (type == CollectionType.FAVORITES) {

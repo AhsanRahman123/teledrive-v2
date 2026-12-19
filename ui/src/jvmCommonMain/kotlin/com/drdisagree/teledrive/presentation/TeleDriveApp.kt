@@ -153,10 +153,19 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.mutableLongStateOf
 import com.drdisagree.teledrive.domain.repository.FileRepository
+import com.drdisagree.teledrive.presentation.tabs.ShellDetailKind
 import com.drdisagree.teledrive.presentation.tabs.ShellRouteKeys
 import com.drdisagree.teledrive.presentation.tabs.ShellSession
 import com.drdisagree.teledrive.presentation.tabs.ShellSessionCodec
 import com.drdisagree.teledrive.presentation.tabs.ShellTab
+import com.drdisagree.teledrive.presentation.tabs.shellDetailOf
+import com.drdisagree.teledrive.presentation.tabs.shellTabDisplayLabel
+import com.drdisagree.teledrive.resources.proxy_title
+import com.drdisagree.teledrive.resources.settings_exclusions
+import com.drdisagree.teledrive.resources.shell_detail_duplicates
+import com.drdisagree.teledrive.resources.shell_detail_empty_items
+import com.drdisagree.teledrive.resources.shell_detail_note
+import com.drdisagree.teledrive.resources.shell_detail_preview
 import com.drdisagree.teledrive.resources.about_update_ready
 import com.drdisagree.teledrive.resources.about_update_title
 import com.drdisagree.teledrive.resources.keyboard_command_close_tab
@@ -411,6 +420,7 @@ internal fun RailShell(
                     tabs = shellTabs,
                     activeTabId = activeTabId,
                     folderNames = folderNames,
+                    activeDetailLabel = shellDetailLabel(currentRoute),
                     splitOpen = splitOpen,
                     onActivate = onActivateTab,
                     onClose = onCloseTab,
@@ -1447,6 +1457,7 @@ internal fun ShellTabStrip(
     activeTabId: Long?,
     folderNames: Map<String, String>,
     splitOpen: Boolean,
+    activeDetailLabel: String? = null,
     onActivate: (ShellTab) -> Unit,
     onClose: (ShellTab) -> Unit,
     onNew: () -> Unit,
@@ -1518,12 +1529,29 @@ internal fun ShellTabStrip(
                         )
                     ) {
                         Text(
-                            text = shellTabLabel(tab, folderNames),
+                            text = if (active) {
+                                shellTabDisplayLabel(
+                                    shellTabLabel(tab, folderNames),
+                                    activeDetailLabel
+                                )
+                            } else {
+                                shellTabLabel(tab, folderNames)
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelLarge,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.widthIn(min = 48.dp, max = 180.dp)
+                            modifier = Modifier.widthIn(
+                                min = 48.dp,
+                                // Detail labels ("Transfers ›
+                                // Appearance") need the room or
+                                // the truth ellipsises away.
+                                max = if (active && activeDetailLabel != null) {
+                                    240.dp
+                                } else {
+                                    180.dp
+                                }
+                            )
                         )
                         if (tabs.size > 1) {
                             TooltipIconButton(
@@ -1585,6 +1613,37 @@ internal fun ShellTabStrip(
                 }
             )
         }
+    }
+}
+
+/**
+ * The detail screen covering the active tab, named truthfully
+ * (slice 9, D25): Appearance over Transfers reads
+ * "Transfers › Appearance", never just "Transfers".
+ */
+@Composable
+private fun shellDetailLabel(route: Route?): String? {
+    val detail = shellDetailOf(route) ?: return null
+    return when (detail.kind) {
+        ShellDetailKind.SETTINGS_SECTION -> detail.title
+            ?.let { name ->
+                runCatching {
+                    com.drdisagree.teledrive.presentation.settings
+                        .SettingsSectionType.valueOf(name)
+                }.getOrNull()
+            }
+            ?.let { stringResource(it.titleRes) }
+            ?: detail.title
+        ShellDetailKind.PREVIEW -> stringResource(Res.string.shell_detail_preview)
+        ShellDetailKind.NOTE -> detail.title?.takeIf { it.isNotBlank() }
+            ?: stringResource(Res.string.shell_detail_note)
+        ShellDetailKind.ALBUM -> detail.title
+        ShellDetailKind.DUPLICATES ->
+            stringResource(Res.string.shell_detail_duplicates)
+        ShellDetailKind.EMPTY_ITEMS ->
+            stringResource(Res.string.shell_detail_empty_items)
+        ShellDetailKind.EXCLUSIONS -> stringResource(Res.string.settings_exclusions)
+        ShellDetailKind.PROXY -> stringResource(Res.string.proxy_title)
     }
 }
 

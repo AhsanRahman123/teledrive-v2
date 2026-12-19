@@ -1370,6 +1370,40 @@ fun StorageExplorerSection() {
 // Local-copy inventory (item 36)
 // ---------------------------------------------------------------------
 
+/**
+ * Local Copies scope (slice 9, D36): copies from EVERY drive, not
+ * just the active one — other drives' copies used to be invisible,
+ * reading as "no copies" while they took space on this PC. Only
+ * copies with a Telegram original belong here; local-only files
+ * are the user's only copy and never appear as removable.
+ */
+fun localCopiesInScope(
+    files: List<com.drdisagree.teledrive.domain.model.DriveFile>
+): List<com.drdisagree.teledrive.domain.model.DriveFile> =
+    files.filter { it.hasLocalCopy && it.hasRemoteCopy && !it.isTrashed }
+
+/** Which drive a copy belongs to, for the row label. */
+fun localCopyDriveLabel(
+    file: com.drdisagree.teledrive.domain.model.DriveFile,
+    channels: List<com.drdisagree.teledrive.domain.model.DriveChannel>
+): String =
+    channels.firstOrNull { it.chatId == file.chatId }?.displayName
+        ?: "Another drive"
+
+/**
+ * Whether removing this copy here can actually happen: the
+ * Telegram copy must be confirmed backed up, and available-offline
+ * files are kept by design. Rows that fail this say so instead of
+ * letting the confirm dialog promise a removal that skips them.
+ */
+fun localCopyRemovable(
+    file: com.drdisagree.teledrive.domain.model.DriveFile
+): Boolean =
+    file.hasLocalCopy && file.hasRemoteCopy && !file.isTrashed &&
+        file.backupState ==
+        com.drdisagree.teledrive.domain.model.BackupState.BACKED_UP &&
+        !file.isAvailableOffline
+
 @Composable
 fun LocalCopiesSection() {
     val fileRepository = koinInject<FileRepository>()
@@ -1380,13 +1414,16 @@ fun LocalCopiesSection() {
     var existenceFilter by remember { mutableStateOf("ALL") }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var confirmFree by remember { mutableStateOf(false) }
-    val files by fileRepository.observeFiles(
-        FileQuerySpec(showHidden = true, showArchived = true)
-    ).collectAsStateWithLifecycle(emptyList())
+    // All drives, labelled per row (slice 9, D36): the old
+    // active-drive scope hid other drives' copies entirely.
+    val channelRepository =
+        koinInject<com.drdisagree.teledrive.domain.repository.ChannelRepository>()
+    val channels by channelRepository.observeChannels()
+        .collectAsStateWithLifecycle(emptyList())
+    val files by fileRepository.observeLocalCopiesAllDrives()
+        .collectAsStateWithLifecycle(emptyList())
 
-    val localCopies = remember(files) {
-        files.filter { it.hasLocalCopy && it.hasRemoteCopy && !it.isTrashed }
-    }
+    val localCopies = remember(files) { localCopiesInScope(files) }
     val visible = remember(localCopies, query, sort, existenceFilter) {
         val filtered = localCopies.filter { file ->
             (query.isBlank() ||
@@ -1418,8 +1455,14 @@ fun LocalCopiesSection() {
 
     if (confirmFree) {
         val chosen = localCopies.filter { it.id in selected }
-        val onPc = chosen.filter { it.localPath?.let { path -> File(path).exists() } == true }
-        val gone = chosen.size - onPc.size
+        // Only confirmed backed-up copies can be removed; the
+        // dialog counts what will really happen, not the selection.
+        val removable = chosen.filter { localCopyRemovable(it) }
+        val kept = chosen.size - removable.size
+        val onPc = removable.filter {
+            it.localPath?.let { path -> File(path).exists() } == true
+        }
+        val gone = removable.size - onPc.size
         val onPcBytes = onPc.sumOf { file ->
             file.localPath?.let { File(it).length() } ?: 0L
         }
@@ -1430,6 +1473,12 @@ fun LocalCopiesSection() {
                 " on this PC (" + Formatters.bytes(onPcBytes) + ") will be removed." +
                 if (gone > 0) {
                     " " + gone + " already gone — only the record is cleaned up."
+                } else {
+                    ""
+                } +
+                if (kept > 0) {
+                    " " + kept + " will be kept: the Telegram copy is not " +
+                        "confirmed yet, or the file is marked available offline."
                 } else {
                     ""
                 },
@@ -1586,12 +1635,19 @@ fun LocalCopiesSection() {
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                if (exists) {
-                                    "Copy on this PC · Telegram copy is safe · " + path
-                                } else {
-                                    "Copy already gone from this PC — " +
-                                        "removing only cleans the record · " + path
-                                },
+                                localCopyDriveLabel(file, channels) + " · " +
+                                    when {
+                                        !localCopyRemovable(file) ->
+                                            "Kept: Telegram copy not confirmed " +
+                                                "yet, or available offline · " + path
+                                        exists ->
+                                            "Copy on this PC · Telegram copy " +
+                                                "is safe · " + path
+                                        else ->
+                                            "Copy already gone from this PC — " +
+                                                "removing only cleans the " +
+                                                "record · " + path
+                                    },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

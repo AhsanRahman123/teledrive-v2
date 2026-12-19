@@ -44,6 +44,55 @@ object ShellRouteKeys {
     }
 }
 
+/** Detail screens that live inside a tab without being tabs (slice 9). */
+enum class ShellDetailKind {
+    SETTINGS_SECTION,
+    PREVIEW,
+    NOTE,
+    ALBUM,
+    DUPLICATES,
+    EMPTY_ITEMS,
+    EXCLUSIONS,
+    PROXY
+}
+
+/**
+ * A detail screen currently covering its origin tab. [title] carries
+ * the route's own name where it has one (settings section key,
+ * album/note title); the shell resolves the rest from resources.
+ */
+data class ShellDetail(
+    val kind: ShellDetailKind,
+    val title: String? = null
+)
+
+/**
+ * Which detail screen [route] is, or null for a top-level place
+ * (those are tabs themselves). Before this, opening Appearance
+ * from Transfers left the active pill reading only "Transfers"
+ * while Appearance was on screen (D25).
+ */
+fun shellDetailOf(route: Route?): ShellDetail? = when (route) {
+    is Route.SettingsSection ->
+        ShellDetail(ShellDetailKind.SETTINGS_SECTION, route.section)
+    is Route.Preview -> ShellDetail(ShellDetailKind.PREVIEW)
+    is Route.NoteEditor -> ShellDetail(ShellDetailKind.NOTE, route.title)
+    is Route.GalleryAlbum -> ShellDetail(ShellDetailKind.ALBUM, route.title)
+    is Route.DuplicateManager -> ShellDetail(ShellDetailKind.DUPLICATES)
+    is Route.EmptyItems -> ShellDetail(ShellDetailKind.EMPTY_ITEMS)
+    Route.Exclusions -> ShellDetail(ShellDetailKind.EXCLUSIONS)
+    Route.Proxy -> ShellDetail(ShellDetailKind.PROXY)
+    else -> null
+}
+
+/**
+ * Active tab label: the origin place, plus the detail screen now
+ * covering it ("Transfers › Appearance"), so the pill never names
+ * a screen that is not showing. Clicking still returns to origin.
+ */
+fun shellTabDisplayLabel(originLabel: String, detailLabel: String?): String =
+    if (detailLabel.isNullOrBlank()) originLabel else "$originLabel › $detailLabel"
+
 /** The persisted desktop shell session (Part 2: full session restore). */
 data class ShellSession(
     val tabs: List<Route>,

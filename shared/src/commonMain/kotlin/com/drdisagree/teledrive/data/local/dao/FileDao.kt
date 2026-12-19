@@ -140,6 +140,46 @@ interface FileDao {
     @Query("SELECT * FROM files WHERE id IN (:ids)")
     fun observeByIds(ids: List<String>): Flow<List<FileEntity>>
 
+    /**
+     * True selection totals (slice 9, D23): distinct live files the
+     * selection covers — loose ids plus everything inside the
+     * selected folder trees, each file once even when both. Callers
+     * pass a sentinel id instead of an empty list.
+     */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders WHERE id IN (:folderIds)
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.parentId = tree.id
+               WHERE child.trashedAt IS NULL
+           )
+           SELECT COUNT(*) AS fileCount,
+                  COALESCE(SUM(sizeBytes), 0) AS totalBytes
+             FROM files
+            WHERE trashedAt IS NULL
+              AND (id IN (:fileIds)
+                   OR folderId IN (SELECT id FROM tree))"""
+    )
+    fun observeSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotalsRow>
+
+    /**
+     * Local copies on EVERY drive (slice 9, D36): a copy whose
+     * Telegram original exists, whichever channel owns it. The
+     * active-drive scope hid other drives' copies entirely.
+     */
+    @Query(
+        """SELECT * FROM files
+            WHERE localPath IS NOT NULL
+              AND messageId IS NOT NULL
+              AND chatId IS NOT NULL
+              AND trashedAt IS NULL"""
+    )
+    fun observeLocalCopiesAllDrives(): Flow<List<FileEntity>>
+
     @Query("SELECT * FROM files WHERE localPath = :path AND chatId IS :chatId LIMIT 1")
     suspend fun byLocalPath(path: String, chatId: Long?): FileEntity?
 

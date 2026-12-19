@@ -18,7 +18,10 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.core.files.fileKindCounts
 import com.drdisagree.teledrive.domain.model.ChannelKindUsage
+import com.drdisagree.teledrive.domain.model.SelectionTotals
 import com.drdisagree.teledrive.domain.model.StorageSlice
+import com.drdisagree.teledrive.domain.model.selectionTotalsOf
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.Flow
@@ -166,6 +169,39 @@ interface FileRepository {
     ): AppResult<DriveFile>
 
     fun observeFilesByIds(ids: List<String>): Flow<List<DriveFile>>
+
+    /**
+     * True totals for a mixed file+folder selection (slice 9, D23):
+     * distinct files covered, folder contents included, each once.
+     * The default unions the folder trees at subscription time; the
+     * real implementation observes them live.
+     */
+    fun observeSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotals> =
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            flowOf(SelectionTotals())
+        } else {
+            kotlinx.coroutines.flow.flow {
+                val ids = (fileIds + folderIds.flatMap { fileIdsInTree(it) })
+                    .distinct()
+                emitAll(
+                    observeFilesByIds(ids).map { selectionTotalsOf(it) }
+                )
+            }
+        }
+
+    /**
+     * Local copies across ALL drives (slice 9, D36), never just the
+     * active one. The default is the active-drive scope; the real
+     * implementation reads every channel's copies.
+     */
+    fun observeLocalCopiesAllDrives(): Flow<List<DriveFile>> =
+        observeFiles(FileQuerySpec(showHidden = true, showArchived = true))
+            .map { files ->
+                files.filter { it.hasLocalCopy && it.hasRemoteCopy && !it.isTrashed }
+            }
 
     suspend fun filesByIds(ids: List<String>): List<DriveFile>
 

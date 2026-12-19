@@ -374,20 +374,34 @@ class FilesViewModel(
      * Follows the selected rows, so an action taken from the menu updates the menu that is still
      * open.
      */
-    private val selectionCapabilities: Flow<Pair<Set<String>, SelectionCapabilities>> = selection
-        .flatMapLatest { ids ->
-            if (ids.isEmpty()) {
-                flowOf(ids to SelectionCapabilities.of(emptyList()))
-            } else {
-                flow {
-                    fileRepository.reconcileLocalCopies(ids.toList())
-                    emitAll(
-                        fileRepository.observeFilesByIds(ids.toList())
-                            .map { files -> ids to SelectionCapabilities.of(files) }
+    private val selectionCapabilities: Flow<Pair<Set<String>, SelectionCapabilities>> =
+        combine(selection, folderSelection) { ids, folderIds -> ids to folderIds }
+            .flatMapLatest { (ids, folderIds) ->
+                val capabilities = if (ids.isEmpty()) {
+                    flowOf(SelectionCapabilities.of(emptyList()))
+                } else {
+                    flow {
+                        fileRepository.reconcileLocalCopies(ids.toList())
+                        emitAll(
+                            fileRepository.observeFilesByIds(ids.toList())
+                                .map { files -> SelectionCapabilities.of(files) }
+                        )
+                    }
+                }
+                // Header/status size is the true selection total:
+                // folder contents included, each file once (D23).
+                combine(
+                    capabilities,
+                    fileRepository.observeSelectionTotals(
+                        ids.toList(), folderIds.toList()
+                    )
+                ) { caps, totals ->
+                    ids to caps.copy(
+                        selectedBytes = totals.totalBytes,
+                        selectedFileCount = totals.fileCount
                     )
                 }
             }
-        }
 
     val uiState: StateFlow<FilesUiState> = combine(kindCounts, combine(
         settingsRepository.preferences,
