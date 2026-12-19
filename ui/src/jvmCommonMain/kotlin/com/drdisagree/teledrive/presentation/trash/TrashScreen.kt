@@ -22,7 +22,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Deselect
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.TrashItem
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.common.Formatters
@@ -100,6 +103,9 @@ import com.drdisagree.teledrive.resources.common_delete_forever
 import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_expand
 import com.drdisagree.teledrive.resources.common_restore
+import com.drdisagree.teledrive.resources.common_share
+import com.drdisagree.teledrive.resources.files_copy_files
+import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.files_invert_selection
@@ -226,7 +232,40 @@ fun TrashScreen(
             val clipboardManager =
                 androidx.compose.ui.platform.LocalClipboardManager.current
             val copyScope = rememberCoroutineScope()
+            val fileSharer = LocalFileSharer.current
+            val shareChooserTitle =
+                stringResource(Res.string.preview_share_chooser_title)
             val selectionActions = listOf(
+                // Share copies the link here too (slice 3); the
+                // local files themselves are "Copy files" below.
+                MenuAction(
+                    label = stringResource(Res.string.common_share),
+                    icon = Icons.Filled.Share
+                ) {
+                    copyScope.launch {
+                        val plan = viewModel.sharePlanForSelection()
+                        if (!plan.isEmpty) {
+                            clipboardManager.setText(
+                                androidx.compose.ui.text.AnnotatedString(plan.text)
+                            )
+                        }
+                        viewModel.notifyLinksCopied(plan)
+                    }
+                },
+                MenuAction(
+                    label = stringResource(Res.string.files_copy_files),
+                    icon = Icons.Filled.ContentCopy
+                ) {
+                    copyScope.launch {
+                        val plan = viewModel.copyFilesPlanForSelection()
+                        if (!plan.isEmpty) {
+                            fileSharer.share(
+                                plan.localPaths, plan.mimeType, shareChooserTitle
+                            )
+                        }
+                        viewModel.notifyCopyFiles(plan)
+                    }
+                },
                 MenuAction(
                     label = if (state.selection.size == 1) {
                         "Copy link"

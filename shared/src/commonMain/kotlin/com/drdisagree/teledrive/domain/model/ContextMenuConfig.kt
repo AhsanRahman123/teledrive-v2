@@ -24,6 +24,7 @@ object ContextMenuConfig {
     const val SHELF = "shelf"
     const val COPY_PATH = "copy_path"
     const val COPY_LINK = "copy_link"
+    const val COPY_FILES = "copy_files"
     const val COPY = "copy"
     const val STORAGE = "storage"
     const val ORGANIZE = "organize"
@@ -35,7 +36,7 @@ object ContextMenuConfig {
     // first — Share, Download, Favorite, Shelf — not buried in
     // Storage/Organize submenus.
     val ENTRY_IDS: List<String> = listOf(
-        SHARE, DOWNLOAD, FAVORITE, SHELF, COPY_LINK, COPY, COMPRESS, RENAME,
+        SHARE, DOWNLOAD, FAVORITE, SHELF, COPY_LINK, COPY_FILES, COPY, COMPRESS, RENAME,
         BATCH_RENAME, PLAYLIST, COPY_PATH, STORAGE, ORGANIZE, EDIT_NOTE,
         DETAILS, TRASH
     )

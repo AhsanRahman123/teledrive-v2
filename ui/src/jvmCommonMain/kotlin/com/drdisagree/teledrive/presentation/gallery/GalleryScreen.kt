@@ -68,6 +68,7 @@ import com.drdisagree.teledrive.resources.common_share
 import com.drdisagree.teledrive.resources.files_add_to_shelf
 import androidx.compose.material.icons.filled.BookmarkAdd
 import com.drdisagree.teledrive.resources.files_copy
+import com.drdisagree.teledrive.resources.files_copy_files
 import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.resources.files_copy_to
@@ -661,6 +662,13 @@ fun GalleryScreen(
                             label = stringResource(Res.string.common_share),
                             icon = Icons.Filled.Share
                         ) { viewModel.shareSelected() }
+                    )
+                    // Copy files: local copies, separate from Share.
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.files_copy_files),
+                            icon = Icons.Filled.ContentCopy
+                        ) { viewModel.copyFilesSelected() }
                     )
                     add(
                         MenuAction(

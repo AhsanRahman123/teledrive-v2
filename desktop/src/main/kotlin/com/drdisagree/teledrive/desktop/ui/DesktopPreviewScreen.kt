@@ -159,6 +159,7 @@ import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.common.load
@@ -195,7 +196,11 @@ import com.drdisagree.teledrive.resources.files_share_copied
 import com.drdisagree.teledrive.resources.common_upload
 import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
+import com.drdisagree.teledrive.resources.files_copy_files
+import com.drdisagree.teledrive.resources.files_copy_files_none
 import com.drdisagree.teledrive.resources.files_copy_link
+import com.drdisagree.teledrive.resources.files_share_copied_count
+import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.files_copy_to
 import com.drdisagree.teledrive.resources.files_link_copied
 import com.drdisagree.teledrive.resources.files_link_unavailable
@@ -1308,6 +1313,33 @@ private fun PreviewOverflowMenu(
                 }
             }
         )
+        // Copy files: the local copy itself, separate from Share
+        // above (which copies the link). Shown only with a local
+        // copy; the toast stays honest if it vanished meanwhile.
+        if (localPath != null) {
+            val fileSharer = LocalFileSharer.current
+            val chooserTitle = stringResource(Res.string.preview_share_chooser_title)
+            CompactMenuItem(
+                icon = Icons.Filled.ContentCopy,
+                text = { Text(stringResource(Res.string.files_copy_files)) },
+                onClick = {
+                    onDismiss()
+                    val exists = File(localPath).isFile
+                    if (exists) {
+                        fileSharer.share(listOf(localPath), file.mimeType, chooserTitle)
+                    }
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (exists) {
+                                getString(Res.string.files_share_copied_count, 1)
+                            } else {
+                                getString(Res.string.files_copy_files_none)
+                            }
+                        )
+                    }
+                }
+            )
+        }
         if (fileRevealer != null && localPath != null) {
             CompactMenuItem(
             icon = Icons.Filled.FolderOpen,

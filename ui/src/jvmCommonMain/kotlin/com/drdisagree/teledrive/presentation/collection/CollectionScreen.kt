@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.CloudDownload
@@ -125,6 +126,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Share
+import com.drdisagree.teledrive.resources.files_copy_files
 import com.drdisagree.teledrive.resources.files_copy_link
 import kotlinx.coroutines.launch
 import com.drdisagree.teledrive.resources.common_select
@@ -276,6 +278,13 @@ fun CollectionScreen(
                                 label = stringResource(Res.string.common_share),
                                 icon = Icons.Filled.Share
                             ) { viewModel.shareSelected() }
+                        )
+                        // Copy files: local copies, separate from Share.
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.files_copy_files),
+                                icon = Icons.Filled.ContentCopy
+                            ) { viewModel.copyFilesSelected() }
                         )
                     }
                     add(

@@ -377,7 +377,6 @@
     <string name="files_search">Поиск</string>
     <string name="files_share_destination_confirm">Сохранить сюда</string>
     <string name="files_share_destination_title">Сохранить отправленные файлы в</string>
-    <string name="files_share_needs_local">Скачайте эти файлы перед отправкой</string>
     <string name="files_show_in_file_manager">Показать в файловом менеджере</string>
     <string name="files_sort">Сортировка</string>
     <string name="files_sort_ascending">По возрастанию</string>

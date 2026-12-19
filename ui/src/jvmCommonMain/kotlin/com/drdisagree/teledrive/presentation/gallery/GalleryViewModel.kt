@@ -16,6 +16,8 @@ import androidx.paging.cachedIn
 import androidx.paging.insertSeparators
 import androidx.paging.map
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copy_files_none
+import com.drdisagree.teledrive.resources.files_copy_files_partial
 import com.drdisagree.teledrive.resources.files_share_partial
 import com.drdisagree.teledrive.resources.files_share_links_copied
 import com.drdisagree.teledrive.resources.files_share_copied_count
@@ -27,6 +29,7 @@ import com.drdisagree.teledrive.resources.files_favorite_removed
 import com.drdisagree.teledrive.resources.files_favorite_added
 import com.drdisagree.teledrive.presentation.files.LinkPlan
 import com.drdisagree.teledrive.presentation.files.planLinks
+import com.drdisagree.teledrive.presentation.files.planCopyFiles
 import com.drdisagree.teledrive.presentation.files.planShare
 import com.drdisagree.teledrive.resources.files_copied_count
 import com.drdisagree.teledrive.resources.common_drive_root
@@ -750,41 +753,68 @@ class GalleryViewModel(
         }
     }
 
+    /**
+     * Share ALWAYS copies the link (his rule, slice 3): every file
+     * that has one, local copy or not; left-outs are only files
+     * with no link yet. Copying local files is [copyFilesSelected].
+     */
     fun shareSelected() {
         val ids = selection.value.toList()
         if (ids.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
             val plan = planShare(fileRepository.getFiles(ids))
-            when {
-                plan.isEmpty ->
-                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
-                plan.localPaths.isNotEmpty() -> {
-                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+            if (plan.isEmpty) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+            } else {
+                _shareRequests.tryEmit(
+                    ShareRequest(
+                        paths = emptyList(), mimeType = "text/plain",
+                        text = plan.text
+                    )
+                )
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_share_links_copied, plan.links.size
+                    )
+                )
+                if (plan.leftOutNames.isNotEmpty()) {
                     _messages.tryEmit(
                         UiText.Resource(
-                            Res.string.files_share_copied_count, plan.localPaths.size
-                        )
-                    )
-                }
-                else -> {
-                    _shareRequests.tryEmit(
-                        ShareRequest(
-                            paths = emptyList(), mimeType = "text/plain",
-                            text = plan.links.joinToString("\n")
-                        )
-                    )
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_share_links_copied, plan.links.size
+                            Res.string.files_share_partial, plan.leftOutNames.size
                         )
                     )
                 }
             }
-            val partial = plan.leftOutNames.size +
-                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
-            if (partial > 0 && !plan.isEmpty) {
-                _messages.tryEmit(UiText.Resource(Res.string.files_share_partial, partial))
+        }
+    }
+
+    /** The separate "Copy files" action: local copies as a file list. */
+    fun copyFilesSelected() {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val plan = planCopyFiles(fileRepository.getFiles(ids))
+            if (plan.isEmpty) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_copy_files_none)
+                )
+            } else {
+                _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_share_copied_count, plan.localPaths.size
+                    )
+                )
+                if (plan.leftOutNames.isNotEmpty()) {
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_copy_files_partial,
+                            plan.leftOutNames.size
+                        )
+                    )
+                }
             }
         }
     }

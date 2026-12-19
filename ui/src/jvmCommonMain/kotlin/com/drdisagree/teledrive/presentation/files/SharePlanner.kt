@@ -5,51 +5,18 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import java.io.File
 
 /**
- * What Share will actually do for a selection, decided in one place
- * so Files, Collections and Gallery behave the same (side note 2:
- * Share on two videos did nothing — local paths were handed to a
- * silent clipboard copy, or the whole share was refused because one
- * file had no local copy).
+ * What Share and Copy link will actually do for a selection, decided
+ * in one place so Files, Gallery, Collections, Search, Trash and
+ * preview behave the same.
  *
- * Rule: files that exist on this PC are shared as files; the rest
- * fall back to their Telegram links; anything with neither is named
- * as left out. Share always produces an outcome the caller can
- * announce — never silence.
+ * His rule (slice 3, D05/D30/D31): Share ALWAYS copies the link —
+ * every surface, downloaded or not, trashed or not. A local copy
+ * never wins over the link and links are never dropped because
+ * another selected file happens to be local. The left-out list
+ * names only files that truly have no link yet, so the partial
+ * toast can never lie. Copying the local files themselves is a
+ * separate action, labelled exactly "Copy files" ([planCopyFiles]).
  */
-data class SharePlan(
-    val localPaths: List<String>,
-    val links: List<String>,
-    val leftOutNames: List<String>,
-    val mimeType: String
-) {
-    val isEmpty: Boolean get() = localPaths.isEmpty() && links.isEmpty()
-}
-
-fun planShare(files: List<DriveFile>): SharePlan {
-    val local = mutableListOf<String>()
-    val links = mutableListOf<String>()
-    val leftOut = mutableListOf<String>()
-    // Mixed folder+file selections can name a file twice (once
-    // directly, once inside its folder): share it once.
-    for (file in files.distinctBy { it.id }) {
-        val path = file.localPath?.takeIf { File(it).isFile }
-        val link = TelegramMessageLink.of(file.chatId, file.messageId)
-        when {
-            path != null -> local += path
-            link != null -> links += link
-            else -> leftOut += file.name
-        }
-    }
-    return SharePlan(
-        localPaths = local,
-        links = links,
-        leftOutNames = leftOut,
-        mimeType = files.distinctBy { it.id }
-            .map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
-    )
-}
-
-/** Item 1 remainder: Copy link for many files / any folder. */
 data class LinkPlan(
     val links: List<String>,
     val leftOutNames: List<String>
@@ -75,4 +42,40 @@ fun planLinks(files: List<DriveFile>): LinkPlan {
         }
     }
     return LinkPlan(links, leftOut)
+}
+
+/** Share is Copy link under its own name: same plan, every surface. */
+fun planShare(files: List<DriveFile>): LinkPlan = planLinks(files)
+
+/**
+ * The separate "Copy files" action: existing local copies only, as
+ * a clipboard file list for Explorer. Files without a local copy on
+ * this PC are named left out; there is no link fallback here, just
+ * as Share has no file fallback.
+ */
+data class CopyFilesPlan(
+    val localPaths: List<String>,
+    val leftOutNames: List<String>,
+    val mimeType: String
+) {
+    val isEmpty: Boolean get() = localPaths.isEmpty()
+}
+
+fun planCopyFiles(files: List<DriveFile>): CopyFilesPlan {
+    val local = mutableListOf<String>()
+    val leftOut = mutableListOf<String>()
+    for (file in files.distinctBy { it.id }) {
+        val path = file.localPath?.takeIf { File(it).isFile }
+        if (path != null) {
+            if (path !in local) local += path
+        } else {
+            leftOut += file.name
+        }
+    }
+    return CopyFilesPlan(
+        localPaths = local,
+        leftOutNames = leftOut,
+        mimeType = files.distinctBy { it.id }
+            .map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+    )
 }

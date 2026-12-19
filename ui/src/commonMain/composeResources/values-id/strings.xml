@@ -338,7 +338,6 @@
     <string name="files_search">Cari</string>
     <string name="files_share_destination_confirm">Simpan di sini</string>
     <string name="files_share_destination_title">Simpan file yang dibagikan ke</string>
-    <string name="files_share_needs_local">Unduh file ini sebelum membagikannya</string>
     <string name="files_show_in_file_manager">Tampilkan di pengelola file</string>
     <string name="files_sort">Urutkan</string>
     <string name="files_sort_ascending">Menaik</string>

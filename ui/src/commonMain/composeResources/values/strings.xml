@@ -432,7 +432,7 @@
     <string name="files_storage_locations">Storage locations / Free up space</string>
     <string name="files_share_destination_confirm">Save here</string>
     <string name="files_share_destination_title">Save shared files to</string>
-    <string name="files_share_needs_local">Download these files before sharing them</string>
+    <string name="files_share_needs_local">No link yet for the selected files — nothing copied</string>
     <string name="files_show_in_file_manager">Show in file manager</string>
     <string name="files_sort">Sort</string>
     <string name="files_change_view">Change view</string>
@@ -1503,7 +1503,10 @@
     <string name="files_compress_failed">Compress failed — no zip was created</string>
     <string name="files_share_copied_count">%1$d file(s) copied — paste them into Explorer or another app</string>
     <string name="files_share_links_copied">%1$d link(s) copied — paste anywhere to share</string>
-    <string name="files_share_partial">Shared what could be shared; %1$d file(s) have no local copy or link</string>
+    <string name="files_share_partial">%1$d file(s) left out (no link yet)</string>
+    <string name="files_copy_files">Copy files</string>
+    <string name="files_copy_files_none">No local copy on this PC for the selected files — nothing copied</string>
+    <string name="files_copy_files_partial">%1$d file(s) left out (no local copy on this PC)</string>
     <string name="bubble_show">Show transfer widget</string>
     <string name="bubble_idle">Transfers idle</string>
     <string name="bubble_retrying">%1$d waiting to retry</string>

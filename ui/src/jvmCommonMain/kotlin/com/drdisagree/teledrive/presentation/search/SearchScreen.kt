@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Archive
@@ -88,6 +89,7 @@ import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkele
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.presentation.preview.rememberDirectLookPreview
 import com.drdisagree.teledrive.resources.files_compress_zip
+import com.drdisagree.teledrive.resources.files_copy_files
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.app_backed_up
 import com.drdisagree.teledrive.resources.app_no_results
@@ -696,6 +698,13 @@ private fun SearchSelectionBar(
                 label = stringResource(Res.string.common_share),
                 icon = Icons.Filled.Share
             ) { viewModel.shareSelected() }
+        )
+        // Copy files: local copies, separate from Share.
+        add(
+            MenuAction(
+                label = stringResource(Res.string.files_copy_files),
+                icon = Icons.Filled.ContentCopy
+            ) { viewModel.copyFilesSelected() }
         )
         add(
             MenuAction(

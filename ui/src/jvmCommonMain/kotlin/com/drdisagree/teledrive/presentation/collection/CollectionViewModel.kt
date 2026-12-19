@@ -31,6 +31,8 @@ import com.drdisagree.teledrive.resources.files_copied_to_clipboard
 import com.drdisagree.teledrive.resources.files_queued_for_download
 import com.drdisagree.teledrive.resources.files_share_empty_folder
 import com.drdisagree.teledrive.resources.files_share_needs_local
+import com.drdisagree.teledrive.resources.files_copy_files_none
+import com.drdisagree.teledrive.resources.files_copy_files_partial
 import com.drdisagree.teledrive.resources.files_share_partial
 import com.drdisagree.teledrive.resources.files_share_links_copied
 import com.drdisagree.teledrive.resources.files_share_copied_count
@@ -40,6 +42,7 @@ import com.drdisagree.teledrive.resources.files_favorite_removed
 import com.drdisagree.teledrive.resources.files_favorite_added
 import com.drdisagree.teledrive.presentation.files.LinkPlan
 import com.drdisagree.teledrive.presentation.files.planLinks
+import com.drdisagree.teledrive.presentation.files.planCopyFiles
 import com.drdisagree.teledrive.presentation.files.planShare
 import com.drdisagree.teledrive.presentation.files.ShareRequest
 import com.drdisagree.teledrive.resources.files_link_copied
@@ -498,18 +501,18 @@ class CollectionViewModel(
         }
     }
 
-    /** Share works here too (two videos in Videos did nothing). */
+    /**
+     * Share ALWAYS copies the link (his rule, slice 3): every file
+     * that has one, local copy or not; left-outs are only files
+     * with no link yet. Copying local files is [copyFilesSelected].
+     */
     fun shareSelected() {
         val fileIds = _selection.value.toList()
         val folderIds = _folderSelection.value.toList()
         if (fileIds.isEmpty() && folderIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            // Folders expand to every file in their tree; mixed
-            // selections dedupe (2.1.2 folder sharing).
-            val ids = (fileIds +
-                folderIds.flatMap { fileRepository.fileIdsInTree(it) })
-                .distinct()
+            val ids = expandedSelectionIds(fileIds, folderIds)
             if (ids.isEmpty()) {
                 _messages.tryEmit(
                     UiText.Resource(Res.string.files_share_empty_folder)
@@ -517,41 +520,77 @@ class CollectionViewModel(
                 return@launch
             }
             val plan = planShare(fileRepository.getFiles(ids))
-            when {
-                plan.isEmpty ->
-                    _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
-                plan.localPaths.isNotEmpty() -> {
-                    _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_share_copied_count, plan.localPaths.size
-                        )
+            if (plan.isEmpty) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
+            } else {
+                _shareRequests.tryEmit(
+                    ShareRequest(
+                        paths = emptyList(),
+                        mimeType = "text/plain",
+                        text = plan.text
                     )
-                }
-                else -> {
-                    _shareRequests.tryEmit(
-                        ShareRequest(
-                            paths = emptyList(),
-                            mimeType = "text/plain",
-                            text = plan.links.joinToString("\n")
-                        )
-                    )
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_share_links_copied, plan.links.size
-                        )
-                    )
-                }
-            }
-            val partial = plan.leftOutNames.size +
-                if (plan.localPaths.isNotEmpty()) plan.links.size else 0
-            if (partial > 0 && !plan.isEmpty) {
-                _messages.tryEmit(
-                    UiText.Resource(Res.string.files_share_partial, partial)
                 )
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_share_links_copied, plan.links.size
+                    )
+                )
+                if (plan.leftOutNames.isNotEmpty()) {
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_share_partial, plan.leftOutNames.size
+                        )
+                    )
+                }
             }
         }
     }
+
+    /** The separate "Copy files" action: local copies as a file list. */
+    fun copyFilesSelected() {
+        val fileIds = _selection.value.toList()
+        val folderIds = _folderSelection.value.toList()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val ids = expandedSelectionIds(fileIds, folderIds)
+            if (ids.isEmpty()) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_share_empty_folder)
+                )
+                return@launch
+            }
+            val plan = planCopyFiles(fileRepository.getFiles(ids))
+            if (plan.isEmpty) {
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_copy_files_none)
+                )
+            } else {
+                _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
+                _messages.tryEmit(
+                    UiText.Resource(
+                        Res.string.files_share_copied_count, plan.localPaths.size
+                    )
+                )
+                if (plan.leftOutNames.isNotEmpty()) {
+                    _messages.tryEmit(
+                        UiText.Resource(
+                            Res.string.files_copy_files_partial,
+                            plan.leftOutNames.size
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // Folders expand to every file in their tree; mixed selections
+    // dedupe (2.1.2 folder sharing).
+    private suspend fun expandedSelectionIds(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): List<String> = (fileIds +
+        folderIds.flatMap { fileRepository.fileIdsInTree(it) }).distinct()
 
     /** Favorite toggle with feedback, same as Files (A18). */
     fun favoriteSelected(favorite: Boolean) {

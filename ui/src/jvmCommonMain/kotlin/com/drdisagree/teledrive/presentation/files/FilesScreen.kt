@@ -279,6 +279,7 @@ import com.drdisagree.teledrive.resources.files_rename_folder
 import com.drdisagree.teledrive.resources.files_add_to_shelf
 import com.drdisagree.teledrive.resources.files_batch_rename
 import com.drdisagree.teledrive.resources.files_compress_zip
+import com.drdisagree.teledrive.resources.files_copy_files
 import com.drdisagree.teledrive.resources.files_copy_link
 import com.drdisagree.teledrive.resources.files_copy_path
 import com.drdisagree.teledrive.resources.files_open_as_playlist
@@ -821,6 +822,15 @@ fun FilesScreen(
                                         viewModel.notifyLinksCopied(plan)
                                     }
                                 }
+                            )
+                            // Copy files: the local copies themselves,
+                            // separate from Share (which copies links).
+                            add(
+                                MenuAction(
+                                    label = stringResource(Res.string.files_copy_files),
+                                    id = ContextMenuConfig.COPY_FILES,
+                                    icon = Icons.Filled.ContentCopy
+                                ) { viewModel.copyFilesSelected() }
                             )
                             if (filesOnly) {
                                 add(

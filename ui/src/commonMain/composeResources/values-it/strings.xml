@@ -349,7 +349,6 @@
     <string name="files_search">Cerca</string>
     <string name="files_share_destination_confirm">Salva qui</string>
     <string name="files_share_destination_title">Salva i file condivisi in</string>
-    <string name="files_share_needs_local">Scarica questi file prima di condividerli</string>
     <string name="files_show_in_file_manager">Mostra nel gestore file</string>
     <string name="files_sort">Ordina</string>
     <string name="files_sort_ascending">Crescente</string>

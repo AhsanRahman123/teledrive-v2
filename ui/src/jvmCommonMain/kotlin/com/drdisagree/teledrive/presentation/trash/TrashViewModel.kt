@@ -12,6 +12,9 @@ import com.drdisagree.teledrive.resources.trash_restored_all
 import com.drdisagree.teledrive.resources.trash_restoring_items_all
 import com.drdisagree.teledrive.resources.trash_restoring_items
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.files_copy_files_none
+import com.drdisagree.teledrive.resources.files_copy_files_partial
+import com.drdisagree.teledrive.resources.files_share_copied_count
 import com.drdisagree.teledrive.resources.message_trash_emptied
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.DriveFolder
@@ -204,6 +207,62 @@ class TrashViewModel(
         return com.drdisagree.teledrive.presentation.files.planLinks(
             fileRepository.getFiles(ids)
         )
+    }
+
+    /**
+     * Share in Trash copies the link, same as every other surface
+     * (slice 3 decision); restore/delete reverse paths unchanged.
+     */
+    suspend fun sharePlanForSelection():
+        com.drdisagree.teledrive.presentation.files.LinkPlan {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) {
+            return com.drdisagree.teledrive.presentation.files.LinkPlan(
+                emptyList(), emptyList()
+            )
+        }
+        return com.drdisagree.teledrive.presentation.files.planShare(
+            fileRepository.getFiles(ids)
+        )
+    }
+
+    /** The separate "Copy files" action: local copies as a file list. */
+    suspend fun copyFilesPlanForSelection():
+        com.drdisagree.teledrive.presentation.files.CopyFilesPlan {
+        val ids = selection.value.toList()
+        if (ids.isEmpty()) {
+            return com.drdisagree.teledrive.presentation.files.CopyFilesPlan(
+                emptyList(), emptyList(), "*/*"
+            )
+        }
+        return com.drdisagree.teledrive.presentation.files.planCopyFiles(
+            fileRepository.getFiles(ids)
+        )
+    }
+
+    fun notifyCopyFiles(
+        plan: com.drdisagree.teledrive.presentation.files.CopyFilesPlan
+    ) {
+        if (plan.isEmpty) {
+            _messages.tryEmit(
+                com.drdisagree.teledrive.presentation.common.UiText.Resource(
+                    Res.string.files_copy_files_none
+                )
+            )
+            return
+        }
+        _messages.tryEmit(
+            com.drdisagree.teledrive.presentation.common.UiText.Resource(
+                Res.string.files_share_copied_count, plan.localPaths.size
+            )
+        )
+        if (plan.leftOutNames.isNotEmpty()) {
+            _messages.tryEmit(
+                com.drdisagree.teledrive.presentation.common.UiText.Resource(
+                    Res.string.files_copy_files_partial, plan.leftOutNames.size
+                )
+            )
+        }
     }
 
     fun notifyLinksCopied(
