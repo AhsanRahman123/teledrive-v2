@@ -36,6 +36,8 @@ import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -931,18 +933,30 @@ class TransferExecutor(
      * Runs optional [block] work for at most [budgetMs], answering
      * pause/cancel promptly instead of after the wait. Past the
      * budget the work is abandoned and null returned — the caller
-     * proceeds without it. A blocking native call inside [block]
-     * (a video frame grab) finishes on its own thread; only the
-     * upload stops waiting for it.
+     * proceeds without it.
+     *
+     * The work runs DETACHED, in its own supervisor scope, never as
+     * a child of the upload: [block] can block non-cancellably
+     * (VideoFrameThumbnailer.grabFrame waits on a java semaphore
+     * and Thread.sleep polling up to its 8 s deadline, longer
+     * queued), and a child async inside coroutineScope is joined
+     * even after cancel() — the old shape let that blocking grab
+     * hold the upload past the budget (guardian F1). Here expiry,
+     * pause and cancel only stop the upload WAITING: cancel()
+     * still reaches the cancellable parts (semaphore queue, IO),
+     * a blocking call already running finishes on its own thread
+     * and its result is discarded, and nothing joins it.
      */
     private suspend fun <T> awaitWithControl(
         transferId: String,
         budgetMs: Long,
         block: suspend () -> T
-    ): T? = coroutineScope {
-        val work = async { block() }
-        val watcher = launch {
-            while (work.isActive) {
+    ): T? {
+        val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            .async { block() }
+        val deadlineNanos = System.nanoTime() + budgetMs * 1_000_000L
+        try {
+            while (true) {
                 when (transferDao.byId(transferId)?.state) {
                     TransferState.PAUSED -> {
                         work.cancel()
@@ -952,15 +966,24 @@ class TransferExecutor(
                         work.cancel()
                         throw TransferControlException(paused = false)
                     }
-                    else -> delay(CONTROL_POLL_MS)
+                    else -> Unit
                 }
+                val remainingMs =
+                    (deadlineNanos - System.nanoTime()) / 1_000_000L
+                if (remainingMs <= 0) {
+                    work.cancel()
+                    return null
+                }
+                val result = withTimeoutOrNull(
+                    minOf(remainingMs, CONTROL_POLL_MS).milliseconds
+                ) { work.await() }
+                // Null means the poll slice expired OR the block
+                // itself returned null; only completion tells apart.
+                if (work.isCompleted) return result
             }
-        }
-        try {
-            withTimeoutOrNull(budgetMs.milliseconds) { work.await() }
-                .also { if (it == null) work.cancel() }
-        } finally {
-            watcher.cancel()
+        } catch (cancelled: CancellationException) {
+            work.cancel()
+            throw cancelled
         }
     }
 

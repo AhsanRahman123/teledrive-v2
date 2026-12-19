@@ -25,6 +25,8 @@ import com.drdisagree.teledrive.domain.model.TransferType
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.testing.unused
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -129,6 +131,34 @@ class UploadStageTest {
         ) = Unit
     }
 
+    /**
+     * Blocks NON-cancellably, like the real video frame grab
+     * (java semaphore acquire + Thread.sleep polling): coroutine
+     * cancellation cannot interrupt it. The delay()-based fake
+     * above cannot catch a scope that joins its child on cancel
+     * (guardian F1) — this one can.
+     */
+    private inner class BlockingThumbnailStore : ThumbnailStore {
+        val release = CountDownLatch(1)
+        var stageAtCall: TransferStage? = null
+
+        override suspend fun thumbnailBytes(fileId: String): ByteArray? = null
+
+        override suspend fun uploadThumbnailFile(fileId: String): File? {
+            stageAtCall = transfers.byId(TRANSFER_ID)?.stage
+            release.await(60, TimeUnit.SECONDS)
+            return null
+        }
+
+        override suspend fun storeFromDecrypted(fileId: String, plain: File) = Unit
+
+        override suspend fun storeFromStream(
+            fileId: String,
+            parts: List<MediaPart>,
+            encrypted: Boolean
+        ) = Unit
+    }
+
     private suspend fun seed() {
         files.upsert(
             FileEntity(
@@ -221,6 +251,35 @@ class UploadStageTest {
                 telegram.stagesSeen
             )
             assertEquals(TransferStage.THUMBNAIL, thumbnails.stageAtCall)
+        }
+
+@Test
+    fun `blocking thumbnail grab cannot hold the upload past its budget`() =
+        runBlocking {
+            seed()
+            val telegram = RecordingTelegram()
+            val thumbnails = BlockingThumbnailStore()
+            try {
+                val startedAt = System.currentTimeMillis()
+                val outcome = withTimeout(20.seconds) {
+                    executor(telegram, thumbnails)
+                        .execute(transfers.byId(TRANSFER_ID)!!)
+                }
+                val elapsed = System.currentTimeMillis() - startedAt
+
+                assertEquals(TransferOutcome.Completed, outcome)
+                assertEquals(1, telegram.uploads)
+                assertEquals(TransferStage.THUMBNAIL, thumbnails.stageAtCall)
+                // Proceeds at the ~5 s budget: not instantly (the
+                // budget was really waited) and not when the
+                // blocking grab eventually returns (60 s latch).
+                assertTrue(
+                    "upload left thumbnail stage after ${elapsed}ms",
+                    elapsed in 4_000..9_000
+                )
+            } finally {
+                thumbnails.release.countDown()
+            }
         }
 
     @Test
