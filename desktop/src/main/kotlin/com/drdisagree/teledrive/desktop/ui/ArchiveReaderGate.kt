@@ -1,0 +1,309 @@
+package com.drdisagree.teledrive.desktop.ui
+
+import com.drdisagree.teledrive.desktop.archive.ArchiveGuard
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+/**
+ * Who is using the one archive reader, in grant order (slice 8,
+ * D19/D45). The reader is not thread-safe, so exactly one job holds
+ * it — but a plain FIFO mutex made a jumped-to picture queue behind
+ * every thumbnail job launched before the click, with a bare
+ * "Loading" and a 180 s timeout as the only honesty. Grant order is
+ * now by who asked: the entry the user just opened first, then a
+ * user extraction, then neighbour prefetch, then thumbnails.
+ */
+enum class ArchiveReaderWork {
+    USER_OPEN,
+    USER_EXTRACT,
+    PREFETCH,
+    THUMBNAIL
+}
+
+/** One holder/waiter on the reader. [label] is the entry path. */
+data class ArchiveReaderWaiter(
+    val token: Long,
+    val work: ArchiveReaderWork,
+    val label: String
+)
+
+/** True state of the reader queue, for named progress. */
+data class ArchiveReaderSnapshot(
+    val holder: ArchiveReaderWaiter?,
+    val waiting: List<ArchiveReaderWaiter>
+)
+
+/**
+ * How many jobs truly run before [token]: the holder (unless it is
+ * [token] itself) plus every waiter that grants earlier. -1 when
+ * [token] is neither holding nor waiting.
+ */
+internal fun archiveQueueAhead(
+    snapshot: ArchiveReaderSnapshot,
+    token: Long
+): Int {
+    if (snapshot.holder?.token == token) return 0
+    val self = snapshot.waiting.firstOrNull { it.token == token }
+        ?: return -1
+    val waitersAhead = snapshot.waiting.count { other ->
+        other.token != token &&
+            (other.work.ordinal < self.work.ordinal ||
+                (other.work == self.work && other.token < self.token))
+    }
+    return waitersAhead + if (snapshot.holder != null) 1 else 0
+}
+
+/** Where an entry open is, in words the UI can name honestly. */
+enum class ArchiveOpenStage {
+    /** Listing shown from cache; the reader itself still opening. */
+    WAITING_ARCHIVE,
+
+    /** Queued on the reader behind [ArchiveOpenProgress.ahead] jobs. */
+    QUEUED,
+
+    /** Extracting now; bytes are the true written count. */
+    EXTRACTING
+}
+
+/** Live, honest state of one entry open (D45: queue + bytes). */
+data class ArchiveOpenProgress(
+    val entryPath: String,
+    val stage: ArchiveOpenStage,
+    val ahead: Int,
+    val holderWork: ArchiveReaderWork?,
+    val holderLabel: String?,
+    val writtenBytes: Long,
+    val totalBytes: Long
+)
+
+/**
+ * Percent only against the entry's own listed size, and only while
+ * the written count is within it — never invented, never past 100.
+ */
+internal fun archiveOpenPercent(writtenBytes: Long, totalBytes: Long): Int? =
+    if (totalBytes <= 0L || writtenBytes < 0L || writtenBytes > totalBytes) {
+        null
+    } else {
+        (writtenBytes * 100L / totalBytes).toInt()
+    }
+
+/** The one progress line for an entry open; [bytes] formats counts. */
+internal fun archiveOpenProgressText(
+    progress: ArchiveOpenProgress,
+    bytes: (Long) -> String
+): String {
+    val name = progress.entryPath.substringAfterLast('/')
+    return when (progress.stage) {
+        ArchiveOpenStage.WAITING_ARCHIVE ->
+            "Opening the archive first, then $name…"
+        ArchiveOpenStage.QUEUED -> when {
+            progress.ahead <= 1 && progress.holderWork ==
+                ArchiveReaderWork.THUMBNAIL ->
+                "Waiting for a thumbnail to finish — $name is next"
+            progress.ahead <= 1 && progress.holderWork ==
+                ArchiveReaderWork.PREFETCH ->
+                "Waiting for the next picture to prepare — $name is next"
+            progress.ahead <= 1 ->
+                "Waiting for the current archive job — $name is next"
+            else ->
+                "Queued behind ${progress.ahead} archive jobs — " +
+                    "opening $name"
+        }
+        ArchiveOpenStage.EXTRACTING -> {
+            val percent = archiveOpenPercent(
+                progress.writtenBytes, progress.totalBytes
+            )
+            when {
+                progress.writtenBytes > 0L && percent != null ->
+                    "Opening $name — ${bytes(progress.writtenBytes)} of " +
+                        "${bytes(progress.totalBytes)} ($percent%)"
+                progress.writtenBytes > 0L ->
+                    "Opening $name — ${bytes(progress.writtenBytes)} so far"
+                progress.totalBytes > 0L ->
+                    "Opening $name (${bytes(progress.totalBytes)})…"
+                else -> "Opening $name…"
+            }
+        }
+    }
+}
+
+/**
+ * Priority gate for the one archive reader. A user open/extract
+ * arriving while thumbnail or prefetch work holds the reader aborts
+ * that work through its [ArchiveGuard] (readers check it on every
+ * write), so the open waits for at most one write chunk, not a whole
+ * remote thumbnail fetch. The one exception: prefetch extracting
+ * exactly the entry being opened is left to finish — the open takes
+ * its cache hit instead of throwing the work away.
+ *
+ * [block] runs on the caller's thread (call from IO); it is the
+ * blocking reader work itself.
+ */
+class ArchiveReaderGate {
+
+    private class Waiter(
+        val info: ArchiveReaderWaiter,
+        val guard: ArchiveGuard?,
+        var continuation: CancellableContinuation<Unit>? = null,
+        var resumed: Boolean = false
+    )
+
+    private val lock = Any()
+    private val tokens = AtomicLong(0)
+    private var holder: Waiter? = null
+    private val waiting = mutableListOf<Waiter>()
+
+    /** Called (outside the lock) whenever holder/queue changes. */
+    @Volatile
+    var onSnapshot: ((ArchiveReaderSnapshot) -> Unit)? = null
+
+    fun snapshot(): ArchiveReaderSnapshot = synchronized(lock) {
+        ArchiveReaderSnapshot(
+            holder = holder?.info,
+            waiting = waiting.map { it.info }
+        )
+    }
+
+    private fun publish() {
+        onSnapshot?.invoke(snapshot())
+    }
+
+    suspend fun <T> withReader(
+        work: ArchiveReaderWork,
+        label: String,
+        guard: ArchiveGuard? = null,
+        onQueued: ((token: Long) -> Unit)? = null,
+        block: () -> T
+    ): T {
+        val waiter = Waiter(
+            ArchiveReaderWaiter(tokens.incrementAndGet(), work, label),
+            guard
+        )
+        acquire(waiter, onQueued)
+        try {
+            // Cancelled in the grant race: never run the work.
+            currentCoroutineContext().ensureActive()
+            return block()
+        } finally {
+            release(waiter)
+        }
+    }
+
+    private suspend fun acquire(
+        waiter: Waiter,
+        onQueued: ((token: Long) -> Unit)?
+    ) {
+        var abortHolder: ArchiveGuard? = null
+        val grantedNow = synchronized(lock) {
+            if (holder == null && waiting.isEmpty()) {
+                holder = waiter
+                waiter.resumed = true
+                waiter.guard?.restart()
+                true
+            } else {
+                waiting += waiter
+                val current = holder
+                if (current != null &&
+                    (waiter.info.work == ArchiveReaderWork.USER_OPEN ||
+                        waiter.info.work == ArchiveReaderWork.USER_EXTRACT) &&
+                    (current.info.work == ArchiveReaderWork.PREFETCH ||
+                        current.info.work == ArchiveReaderWork.THUMBNAIL) &&
+                    current.info.label != waiter.info.label
+                ) {
+                    abortHolder = current.guard
+                }
+                false
+            }
+        }
+        // Abort outside the lock: the holder's next write throws,
+        // it releases, and grant order puts this waiter next.
+        abortHolder?.let { it.cancelled = true }
+        publish()
+        if (grantedNow) return
+        onQueued?.invoke(waiter.info.token)
+        try {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                var resumeNow = false
+                synchronized(lock) {
+                    if (holder === waiter) {
+                        // Granted between enqueue and suspension.
+                        waiter.resumed = true
+                        resumeNow = true
+                    } else {
+                        waiter.continuation = continuation
+                    }
+                }
+                if (resumeNow) {
+                    continuation.resume(Unit)
+                } else {
+                    continuation.invokeOnCancellation {
+                        var next: Waiter? = null
+                        synchronized(lock) {
+                            if (waiting.remove(waiter)) {
+                                // Left the queue; nothing to grant.
+                            } else if (holder === waiter && !waiter.resumed) {
+                                // Granted but never resumed: hand the
+                                // reader straight to the next waiter.
+                                holder = null
+                                next = grantNextLocked()
+                                next?.resumed = true
+                            }
+                        }
+                        next?.continuation?.resume(Unit)
+                        publish()
+                    }
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // Granted and cancelled in the same breath: the
+            // suspension threw before withReader's finally could
+            // release, so hand the reader on here or it strands.
+            var next: Waiter? = null
+            synchronized(lock) {
+                waiting.remove(waiter)
+                if (holder === waiter) {
+                    holder = null
+                    next = grantNextLocked()
+                    next?.resumed = true
+                }
+            }
+            next?.continuation?.resume(Unit)
+            publish()
+            throw cancelled
+        }
+        publish()
+    }
+
+    /** Caller holds [lock]; holder must already be null. */
+    private fun grantNextLocked(): Waiter? {
+        if (holder != null || waiting.isEmpty()) return null
+        val next = waiting.minWithOrNull(
+            compareBy<Waiter> { it.info.work.ordinal }
+                .thenBy { it.info.token }
+        ) ?: return null
+        waiting.remove(next)
+        holder = next
+        next.guard?.restart()
+        return next
+    }
+
+    private fun release(waiter: Waiter) {
+        var next: Waiter? = null
+        synchronized(lock) {
+            if (holder === waiter) {
+                holder = null
+                next = grantNextLocked()
+            }
+        }
+        val granted = next
+        if (granted != null) {
+            synchronized(lock) { granted.resumed = true }
+            granted.continuation?.resume(Unit)
+        }
+        publish()
+    }
+}

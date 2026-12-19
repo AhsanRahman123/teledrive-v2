@@ -39,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -835,8 +836,14 @@ private fun DirectLookPane(
                         archiveState?.currentFolder.orEmpty()
                     } else {
                         ""
-                    }
+                    },
+                    openingEntry = (entryOwner ?: archiveState)
+                        ?.openingEntry != null
                 )) {
+                    ArchiveEscapeAction.CANCEL_OPENING -> {
+                        (entryOwner ?: archiveState)?.cancelOpeningEntry()
+                        true
+                    }
                     ArchiveEscapeAction.CLOSE_ENTRY -> {
                         entryStack = entryStack.dropLast(1)
                         true
@@ -863,8 +870,30 @@ private fun DirectLookPane(
             ) {
                 ArchiveEntryBackChip(
                     archiveName = file.name,
-                    onBack = { entryStack = entryStack.dropLast(1) }
+                    onBack = {
+                        entryOwner?.cancelOpeningEntry()
+                        entryStack = entryStack.dropLast(1)
+                    }
                 )
+                val progressOwner = entryOwner
+                progressOwner?.openProgress?.let { progress ->
+                    Text(
+                        text = com.drdisagree.teledrive.desktop.ui
+                            .archiveOpenProgressText(progress) {
+                                com.drdisagree.teledrive.presentation
+                                    .common.Formatters.bytes(it)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style
+                            .TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    TextButton(
+                        onClick = { progressOwner.cancelOpeningEntry() }
+                    ) { Text("Cancel") }
+                }
                 val owner = entryOwner
                 val siblingCount = owner?.openedSiblings?.size ?: 0
                 val siblingIndex = owner?.openedSiblingIndex() ?: -1

@@ -69,8 +69,19 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
         return parsed.map { it.info }
     }
 
-    /** Extracts one entry to [destination], fetching only its bytes. */
-    suspend fun extract(path: String, destination: File) {
+    /**
+     * Extracts one entry to [destination], fetching only its bytes.
+     * [guard] is checked per fetched chunk, so an abort (a user
+     * entry open preempting thumbnail work, a cancel, the open
+     * deadline) stops the fetch instead of running to the end;
+     * [onProgress] reports true decompressed bytes written.
+     */
+    suspend fun extract(
+        path: String,
+        destination: File,
+        guard: ArchiveGuard = ArchiveGuard(),
+        onProgress: (written: Long, total: Long) -> Unit = { _, _ -> }
+    ) {
         val entry = entriesByPath[path]
             ?: throw CorruptArchiveException("Entry not in this archive: $path")
         if (entry.info.encrypted) throw PasswordRequiredException()
@@ -88,14 +99,27 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
         var position = entry.localHeaderOffset + LOCAL_HEADER_SIZE + nameLength + extraLength
         var remaining = entry.info.compressedBytes
         destination.parentFile?.mkdirs()
+        var written = 0L
         FileOutputStream(destination).use { fileOut ->
+            val counting = object : java.io.FilterOutputStream(fileOut) {
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    super.write(b, off, len)
+                    written += len
+                }
+
+                override fun write(b: Int) {
+                    super.write(b)
+                    written += 1
+                }
+            }
             val out = if (entry.method == METHOD_DEFLATED) {
-                InflaterOutputStream(fileOut, Inflater(true))
+                InflaterOutputStream(counting, Inflater(true))
             } else {
-                fileOut
+                counting
             }
             out.use { stream ->
                 while (remaining > 0) {
+                    guard.check()
                     val chunk = minOf(remaining, READ_CHUNK.toLong()).toInt()
                     val bytes = readFully(position, chunk)
                     if (bytes.isEmpty()) {
@@ -104,9 +128,14 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
                     stream.write(bytes)
                     position += bytes.size
                     remaining -= bytes.size
+                    onProgress(
+                        minOf(written, entry.info.sizeBytes),
+                        entry.info.sizeBytes
+                    )
                 }
             }
         }
+        onProgress(entry.info.sizeBytes, entry.info.sizeBytes)
         if (destination.length() != entry.info.sizeBytes) {
             throw CorruptArchiveException("This entry did not unpack to its listed size")
         }

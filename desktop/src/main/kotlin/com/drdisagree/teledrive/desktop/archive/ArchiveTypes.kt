@@ -69,7 +69,17 @@ class ArchiveGuard(
     private val deadlineMillis: Long = Long.MAX_VALUE,
     @Volatile var cancelled: Boolean = false
 ) {
-    private val startedAt = System.currentTimeMillis()
+    @Volatile
+    private var startedAt = System.currentTimeMillis()
+
+    /**
+     * Restart the deadline clock. The reader gate calls this when
+     * work is granted the reader, so the deadline bounds the work
+     * itself, not the time it spent queued behind other entries.
+     */
+    fun restart() {
+        startedAt = System.currentTimeMillis()
+    }
 
     fun check() {
         if (cancelled) throw ArchiveAbortedException("Archive operation cancelled")

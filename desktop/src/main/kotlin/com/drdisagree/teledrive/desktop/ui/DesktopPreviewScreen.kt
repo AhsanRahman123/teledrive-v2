@@ -2093,7 +2093,12 @@ private fun PreviewPane(
                     canNext = siblingIndex in 0 until siblingCount - 1,
                     onPrevious = { switchEntry(ownerState.siblingEntry(-1)) },
                     onNext = { switchEntry(ownerState.siblingEntry(1)) },
-                    onBackToArchive = { entryStack = entryStack.dropLast(1) },
+                    onBackToArchive = {
+                        // Back leaves the entry; an opening in flight
+                        // must not land afterwards and resurrect it.
+                        ownerState?.cancelOpeningEntry()
+                        entryStack = entryStack.dropLast(1)
+                    },
                     entryName = entryFile.name,
                     entryTypeLabel = entryFile.name
                         .substringAfterLast('.', "")
@@ -2172,8 +2177,14 @@ private fun PreviewPane(
                         archiveState?.currentFolder.orEmpty()
                     } else {
                         ""
-                    }
+                    },
+                    openingEntry = (ownerState ?: archiveState)
+                        ?.openingEntry != null
                 )) {
+                    ArchiveEscapeAction.CANCEL_OPENING -> {
+                        (ownerState ?: archiveState)?.cancelOpeningEntry()
+                        true
+                    }
                     ArchiveEscapeAction.CLOSE_ENTRY -> {
                         entryStack = entryStack.dropLast(1)
                         true
@@ -2211,27 +2222,29 @@ private fun PreviewPane(
             ) {
                 ArchiveEntryBackChip(
                     archiveName = file.name,
-                    onBack = { entryStack = entryStack.dropLast(1) }
+                    onBack = {
+                        ownerState?.cancelOpeningEntry()
+                        entryStack = entryStack.dropLast(1)
+                    }
                 )
                 // Honest entry-open state in the nav row itself: the
                 // picture being fetched is named with its true size,
                 // and a failed open offers retry here — never a
                 // silent stuck "Loading picture…" over the old image.
-                ownerState?.openingEntry?.let { openingPath ->
-                    val opening = ownerState.openedSiblings
-                        .firstOrNull { it.path == openingPath }
+                ownerState?.openProgress?.let { progress ->
                     Text(
-                        text = "Opening " +
-                            openingPath.substringAfterLast('/') +
-                            (opening?.let {
-                                " (" + Formatters.bytes(it.sizeBytes) + ")"
-                            } ?: "") + "\u2026",
+                        text = archiveOpenProgressText(progress) {
+                            Formatters.bytes(it)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    androidx.compose.material3.TextButton(
+                        onClick = { ownerState.cancelOpeningEntry() }
+                    ) { Text("Cancel") }
                 }
                 ownerState?.openError?.let { message ->
                     Text(

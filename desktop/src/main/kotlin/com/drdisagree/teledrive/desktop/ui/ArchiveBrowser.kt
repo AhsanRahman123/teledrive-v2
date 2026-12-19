@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.TableRows
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -304,6 +306,7 @@ internal fun ArchiveBrowserPane(
                         state.extract(state.selection.toList(), downloads, archiveName)
                     },
                     missingThumbnails = state.missingThumbnailCount(),
+                    thumbnailsInFlight = state.thumbnailsInFlightCount,
                     onGenerateThumbnails = { state.generateThumbnails() }
                 )
                 if (state.isRemote) {
@@ -312,32 +315,87 @@ internal fun ArchiveBrowserPane(
                             ?: stringResource(DesktopRes.string.archive_remote_browsing_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
                     )
                 }
                 state.openError?.let { message ->
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                    )
-                }
-                state.openingEntry?.let { entryPath ->
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    ) {
                         Text(
-                            text = stringResource(
-                                DesktopRes.string.archive_extracting_entry,
-                                entryPath.substringAfterLast('/')
-                            ) + (state.openedSiblings
-                                .firstOrNull { it.path == entryPath }
-                                ?.let {
-                                    " (" + Formatters.bytes(it.sizeBytes) + ")"
-                                } ?: ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        if (state.lastOpenEntry != null) {
+                            TextButton(onClick = {
+                                val target = state.lastOpenEntry
+                                state.retryLastOpen { file ->
+                                    if (target != null) {
+                                        onOpenEntryFile(target, file)
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    stringResource(
+                                        DesktopRes.string.archive_try_again
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                state.openProgress?.let { progress ->
+                    Column(
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp, vertical = 2.dp
+                        )
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = archiveOpenProgressText(progress) {
+                                    Formatters.bytes(it)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme
+                                    .colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { state.cancelOpeningEntry() },
+                                contentPadding = PaddingValues(
+                                    horizontal = 8.dp, vertical = 0.dp
+                                ),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text(
+                                    stringResource(
+                                        DesktopRes.string.archive_cancel_button
+                                    )
+                                )
+                            }
+                        }
+                        val percent = archiveOpenPercent(
+                            progress.writtenBytes, progress.totalBytes
+                        )
+                        if (progress.stage ==
+                            ArchiveOpenStage.EXTRACTING && percent != null
+                        ) {
+                            LinearProgressIndicator(
+                                progress = { percent / 100f },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
                 if (state.query.isNotBlank() && state.rows().isEmpty()) {
@@ -357,7 +415,7 @@ internal fun ArchiveBrowserPane(
                 // must be discoverable before anything is selected
                 // (two-way doors), without eating reading space.
                 Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
                         .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -413,51 +471,156 @@ private fun ArchiveHeader(
     onExtractSelected: () -> Unit,
     onDownloadSelected: () -> Unit,
     missingThumbnails: Int = 0,
+    thumbnailsInFlight: Int = 0,
     onGenerateThumbnails: () -> Unit = {}
 ) {
+    // Content first (D18): one 44dp search/action row and one slim
+    // counts row. The old header stacked counts, packed summary,
+    // buttons and a 56dp search field (~140dp with the selection
+    // bar) before the first entry; the listing now starts ~40dp
+    // higher. No title/back here either: the preview top bar
+    // already carries the archive name and the back arrow.
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // No title/back here: the preview top bar already
-            // carries the archive name and the back arrow —
-            // repeating both was the duplicated header (2.1.7).
-            // Folder-up is the breadcrumb below; Esc still steps
-            // search -> folder -> out.
-            Spacer(Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = stringResource(DesktopRes.string.archive_entries_count, entryCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < 560.dp
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = { state.updateQuery(it) },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                DesktopRes.string.archive_search_hint
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                    },
+                    trailingIcon = if (state.query.isNotEmpty()) {
+                        {
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    DesktopRes.string.archive_search_clear
+                                ),
+                                onClick = { state.updateQuery("") }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = stringResource(
+                                        DesktopRes.string.archive_search_clear
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f).height(44.dp)
+                        .reportTextInputFocus()
                 )
-                if (packedSummary != null) {
+                ArchiveSortMenu(state)
+                ArchiveLayoutToggle(state)
+                if (thumbnailsInFlight > 0) {
                     Text(
-                        text = if (packedSummary.savedPercent != null) {
-                            stringResource(
-                                DesktopRes.string.archive_packed_summary_saved,
-                                Formatters.bytes(packedSummary.packedBytes),
-                                Formatters.bytes(packedSummary.unpackedBytes),
-                                packedSummary.savedPercent
-                            )
+                        text = if (narrow) {
+                            "Thumbs… $thumbnailsInFlight"
                         } else {
-                            stringResource(
-                                DesktopRes.string.archive_packed_summary,
-                                Formatters.bytes(packedSummary.packedBytes),
-                                Formatters.bytes(packedSummary.unpackedBytes)
-                            )
+                            "Making thumbnails… $thumbnailsInFlight"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
+                } else if (missingThumbnails > 0) {
+                    if (narrow) {
+                        TooltipIconButton(
+                            tooltip = "Generate thumbnails " +
+                                "($missingThumbnails)",
+                            onClick = onGenerateThumbnails
+                        ) {
+                            Icon(
+                                Icons.Filled.Image,
+                                contentDescription = "Generate thumbnails"
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onGenerateThumbnails,
+                            contentPadding = PaddingValues(
+                                horizontal = 10.dp, vertical = 0.dp
+                            ),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Thumbnails ($missingThumbnails)")
+                        }
+                    }
+                }
+                if (narrow) {
+                    TooltipIconButton(
+                        tooltip = stringResource(
+                            DesktopRes.string.archive_extract_all
+                        ),
+                        onClick = onExtractAll
+                    ) {
+                        Icon(
+                            Icons.Filled.Download,
+                            contentDescription = stringResource(
+                                DesktopRes.string.archive_extract_all
+                            )
+                        )
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onExtractAll,
+                        contentPadding = PaddingValues(
+                            horizontal = 10.dp, vertical = 0.dp
+                        ),
+                        modifier = Modifier.height(36.dp)
+                    ) {
+                        Text(
+                            stringResource(
+                                DesktopRes.string.archive_extract_all
+                            )
+                        )
+                    }
                 }
             }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.heightIn(min = 28.dp)
+        ) {
+            Text(
+                text = archiveHeaderSummaryText(
+                    entryCount, packedSummary
+                ) { Formatters.bytes(it) },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             if (state.selection.isNotEmpty()) {
-                OutlinedButton(onClick = onDownloadSelected) {
+                TextButton(
+                    onClick = onDownloadSelected,
+                    contentPadding = PaddingValues(
+                        horizontal = 8.dp, vertical = 0.dp
+                    ),
+                    modifier = Modifier.height(32.dp)
+                ) {
                     Text(
                         stringResource(
                             DesktopRes.string.archive_download_selected,
@@ -465,7 +628,13 @@ private fun ArchiveHeader(
                         )
                     )
                 }
-                Button(onClick = onExtractSelected) {
+                TextButton(
+                    onClick = onExtractSelected,
+                    contentPadding = PaddingValues(
+                        horizontal = 8.dp, vertical = 0.dp
+                    ),
+                    modifier = Modifier.height(32.dp)
+                ) {
                     Text(
                         stringResource(
                             DesktopRes.string.archive_extract_selected,
@@ -474,60 +643,34 @@ private fun ArchiveHeader(
                     )
                 }
             }
-            if (missingThumbnails > 0) {
-                OutlinedButton(onClick = onGenerateThumbnails) {
-                    Text("Generate thumbnails ($missingThumbnails)")
-                }
-            }
-            OutlinedButton(onClick = onExtractAll) {
-                Text(stringResource(DesktopRes.string.archive_extract_all))
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = { state.updateQuery(it) },
-                placeholder = { Text(stringResource(DesktopRes.string.archive_search_hint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = if (state.query.isNotEmpty()) {
-                    {
-                        TooltipIconButton(
-                            tooltip = stringResource( DesktopRes.string.archive_search_clear ),
-                            onClick = { state.updateQuery("") }) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = stringResource(
-                                    DesktopRes.string.archive_search_clear
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
-                modifier = Modifier.weight(1f).reportTextInputFocus()
-            )
-            ArchiveSortMenu(state)
-            ArchiveLayoutToggle(state)
         }
         // Breadcrumb: root + one chip per folder segment, only
         // inside a folder — at the root it is dead header space.
         if (state.crumbs().isNotEmpty()) Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.height(32.dp)
         ) {
             val crumbs = state.crumbs()
-            TextButton(onClick = { state.navigateToCrumb(-1) }) {
+            TextButton(
+                onClick = { state.navigateToCrumb(-1) },
+                contentPadding = PaddingValues(
+                    horizontal = 8.dp, vertical = 0.dp
+                ),
+                modifier = Modifier.height(32.dp)
+            ) {
                 Text(stringResource(DesktopRes.string.archive_root))
             }
             crumbs.forEachIndexed { index, segment ->
                 Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = { state.navigateToCrumb(index) }) {
-                    Text(segment)
+                TextButton(
+                    onClick = { state.navigateToCrumb(index) },
+                    contentPadding = PaddingValues(
+                        horizontal = 8.dp, vertical = 0.dp
+                    ),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(segment, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

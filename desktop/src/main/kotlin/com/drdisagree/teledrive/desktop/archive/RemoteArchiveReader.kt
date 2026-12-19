@@ -48,8 +48,10 @@ class RemoteArchiveReader private constructor(
                 ?: throw CorruptArchiveException("Entry not in this archive: $entryPath")
             guard.check()
             dest.parentFile?.mkdirs()
-            runBlocking { zip.extract(entryPath, dest) }
-            onProgress(entry.sizeBytes, entry.sizeBytes)
+            // Guard + true bytes through the ranged fetch (slice 8):
+            // this path used to report progress only at the end and
+            // could not be aborted mid-entry at all.
+            runBlocking { zip.extract(entryPath, dest, guard, onProgress) }
             return
         }
         val reader = delegate
