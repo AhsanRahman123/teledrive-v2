@@ -3,9 +3,11 @@ package com.drdisagree.teledrive.data.repository
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.common.throttleLatest
 import com.drdisagree.teledrive.core.telegram.StorageChannel
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramException
+import com.drdisagree.teledrive.data.local.dao.DriveCountsRow
 import com.drdisagree.teledrive.data.local.dao.StorageChannelDao
 import com.drdisagree.teledrive.data.local.entity.StorageChannelEntity
 import com.drdisagree.teledrive.domain.model.DriveChannel
@@ -16,6 +18,7 @@ import com.drdisagree.teledrive.domain.repository.SyncRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -32,12 +35,29 @@ class ChannelRepositoryImpl(
     private val exclusionRepository: ExclusionRepository
 ) : ChannelRepository {
 
+    /**
+     * Counts are live (D13/D14/D35): the files table is observed
+     * through one grouped counts pass, so uploads landing, trashing,
+     * restoring and sync inserts move every drive's numbers on this
+     * same collection — no restart, and "Look for drives" is no
+     * longer the only (ineffective) door. The counts leg is throttled
+     * (first value at once, then at most one pass per
+     * [COUNTS_THROTTLE_MS]) and de-duplicated, so a write burst on a
+     * huge index cannot turn into a full rescan per row, while the
+     * numbers still climb within half a second of the last write.
+     */
     override fun observeChannels(): Flow<List<DriveChannel>> = combine(
         channelDao.observeAll(),
         settingsRepository.preferences.map { it.storageChatId },
-        syncRepository.lockedFileCounts
-    ) { channels, activeId, locked ->
-        channels.map { channel -> channel.toDomain(activeId, locked[channel.chatId] ?: 0) }
+        syncRepository.lockedFileCounts,
+        channelDao.observeDriveCounts()
+            .throttleLatest(COUNTS_THROTTLE_MS)
+            .distinctUntilChanged()
+    ) { channels, activeId, locked, counts ->
+        val byChat = counts.associateBy { it.chatId }
+        channels.map { channel ->
+            channel.toDomain(activeId, locked[channel.chatId] ?: 0, byChat[channel.chatId])
+        }
     }
 
     override suspend fun refresh(): AppResult<List<DriveChannel>> = runTelegram {
@@ -82,7 +102,10 @@ class ChannelRepositoryImpl(
                     forget(stale.chatId)
                 }
             }
-        AppResult.Success(channelDao.all().map { it.toDomain(activeId) })
+        val counts = channelDao.driveCounts().associateBy { it.chatId }
+        AppResult.Success(
+            channelDao.all().map { it.toDomain(activeId, counts = counts[it.chatId]) }
+        )
     }
 
     /**
@@ -154,7 +177,9 @@ class ChannelRepositoryImpl(
         )
         seedDefaultsOnce(created.chatId)
         SafeLog.d(TAG, "Registered a new drive channel")
-        AppResult.Success(channelDao.byId(created.chatId)!!.toDomain(activeId = null))
+        AppResult.Success(
+            channelDao.byId(created.chatId)!!.toDomain(activeId = null, counts = null)
+        )
     }
 
     override suspend fun switchTo(chatId: Long, index: Boolean): AppResult<Unit> {
@@ -253,23 +278,29 @@ class ChannelRepositoryImpl(
         SafeLog.d(TAG, "Removed a drive from this device")
     }
 
-    private suspend fun StorageChannelEntity.toDomain(
+    /**
+     * [counts] is the live grouped pass; null means the drive has no
+     * file rows (true zeros) or was just created empty. No per-drive
+     * suspend queries here any more — they were the snapshot.
+     */
+    private fun StorageChannelEntity.toDomain(
         activeId: Long?,
-        lockedFiles: Int = 0
+        lockedFiles: Int = 0,
+        counts: DriveCountsRow?
     ) = DriveChannel(
         chatId = chatId,
         title = title,
-        fileCount = channelDao.fileCount(chatId),
+        fileCount = counts?.fileCount ?: 0,
         remoteFileCount = remoteFileCount,
-        storedBytes = channelDao.storedBytes(chatId),
+        storedBytes = counts?.storedBytes ?: 0,
         backupFolders = backupFolders.toFolderSet(),
         photoPath = photoPath?.takeIf { File(it).exists() },
         isActive = chatId == activeId,
-        isIndexed = lastOpenedAt > 0 || channelDao.fileCount(chatId) > 0,
+        isIndexed = lastOpenedAt > 0 || (counts?.fileCount ?: 0) > 0,
         lastOpenedAt = lastOpenedAt,
         lockedFiles = lockedFiles,
-        pendingFiles = channelDao.pendingCount(chatId),
-        missingFiles = channelDao.missingCount(chatId)
+        pendingFiles = counts?.pendingFiles ?: 0,
+        missingFiles = counts?.missingFiles ?: 0
     )
 
     private fun String.toFolderSet(): Set<String> =
@@ -296,5 +327,6 @@ class ChannelRepositoryImpl(
         const val DISCOVERY_ATTEMPTS = 4
         const val DISCOVERY_RETRY_MS = 1_500L
         const val FOLDER_SEPARATOR = "\n"
+        const val COUNTS_THROTTLE_MS = 400L
     }
 }

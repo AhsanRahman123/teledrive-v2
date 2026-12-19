@@ -325,6 +325,7 @@
     <string name="home_backup_just_now">Last backup just now</string>
     <string name="home_backup_never">No backup yet</string>
     <string name="home_backup_nothing_to_back_up">Nothing to back up</string>
+    <string name="home_counting_files">Counting files…</string>
     <string name="home_backup_paused">Backup paused</string>
     <string name="home_cancel_backup_action">Cancel backup</string>
     <string name="home_cancel_backup_title">Cancel backup?</string>

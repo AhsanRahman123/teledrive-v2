@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -97,6 +98,7 @@ import com.drdisagree.teledrive.resources.channels_delete_title
 import com.drdisagree.teledrive.resources.channels_drive_actions
 import com.drdisagree.teledrive.resources.channels_drive_name
 import com.drdisagree.teledrive.resources.channels_look_drives
+import com.drdisagree.teledrive.resources.channels_looking_for_drives
 import com.drdisagree.teledrive.resources.channels_new_drive
 import com.drdisagree.teledrive.resources.channels_no_drives_yet
 import com.drdisagree.teledrive.resources.channels_open_drive
@@ -120,6 +122,7 @@ fun ChannelsScreen(
     viewModel: ChannelsViewModel = koinViewModel()
 ) {
     val channels by viewModel.channels.collectAsStateWithLifecycle()
+    val channelsLoaded by viewModel.loaded.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -213,6 +216,24 @@ fun ChannelsScreen(
             )
         }
     ) { padding ->
+        // Empty is not loading (D15): until the first emission this
+        // says it is looking, never "No drives yet".
+        if (channelsListState(channelsLoaded, channels) == ChannelsListState.LOADING) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = stringResource(Res.string.channels_looking_for_drives),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            return@Scaffold
+        }
         if (channels.isEmpty()) {
             EmptyState(
                 icon = Icons.Filled.CloudQueue,

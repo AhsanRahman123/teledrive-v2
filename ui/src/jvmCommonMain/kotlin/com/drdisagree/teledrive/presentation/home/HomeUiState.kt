@@ -9,8 +9,18 @@ import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.StorageSlice
 
+/**
+ * Paint-first state (D16/D38): the initial value is already the real
+ * Home in the chosen layout/theme — there is no skeleton gate. Each
+ * source fills its own slice as it arrives; until [countsKnown] /
+ * [storageKnown] / [connectionKnown] the numbers are not shown as
+ * fact (no placeholder zero, no stale claim), the card says it is
+ * counting instead.
+ */
 data class HomeUiState(
-    val loading: Boolean = true,
+    val countsKnown: Boolean = false,
+    val storageKnown: Boolean = false,
+    val connectionKnown: Boolean = false,
     val connection: TelegramConnectionState = TelegramConnectionState.CONNECTING,
     val offline: Boolean = false,
     val totalFiles: Int = 0,

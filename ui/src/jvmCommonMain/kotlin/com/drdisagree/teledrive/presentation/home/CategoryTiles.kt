@@ -30,6 +30,7 @@ import com.drdisagree.teledrive.presentation.components.label
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.file_count
 import com.drdisagree.teledrive.resources.home_category_tile_summary
+import com.drdisagree.teledrive.resources.home_counting_files
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -45,6 +46,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun CategoryTiles(
     slices: List<StorageSlice>,
+    countsKnown: Boolean = true,
     onOpenCollection: (CollectionType) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -62,6 +64,7 @@ internal fun CategoryTiles(
                     CategoryTile(
                         category = category,
                         slice = byCategory[category],
+                        countsKnown = countsKnown,
                         onClick = { onOpenCollection(CollectionType.forCategory(category)) },
                         modifier = Modifier.weight(1f)
                     )
@@ -78,6 +81,7 @@ internal fun CategoryTiles(
 private fun CategoryTile(
     category: FileCategory,
     slice: StorageSlice?,
+    countsKnown: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -113,11 +117,17 @@ private fun CategoryTile(
         )
         Spacer(Modifier.height(2.dp))
         Text(
-            text = stringResource(
-                Res.string.home_category_tile_summary,
-                pluralStringResource(Res.plurals.file_count, count, count),
-                Formatters.bytes(slice?.totalBytes ?: 0)
-            ),
+            // Unknown is not zero (D16): until the first storage pass
+            // lands the tile says it is counting, never "0 files".
+            text = if (!countsKnown) {
+                stringResource(Res.string.home_counting_files)
+            } else {
+                stringResource(
+                    Res.string.home_category_tile_summary,
+                    pluralStringResource(Res.plurals.file_count, count, count),
+                    Formatters.bytes(slice?.totalBytes ?: 0)
+                )
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

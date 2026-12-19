@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.presentation.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.common.throttleLatest
 import com.drdisagree.teledrive.core.network.NetworkMonitor
 import com.drdisagree.teledrive.core.network.NetworkStatus
 import com.drdisagree.teledrive.core.permissions.PermissionChecker
@@ -17,7 +19,6 @@ import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.DriveChannel
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.domain.model.FavouritePresentation
-import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.BackupRepository
 import com.drdisagree.teledrive.domain.repository.ChannelRepository
@@ -34,9 +35,7 @@ import com.drdisagree.teledrive.resources.home_nothing_new_to_back_up
 import com.drdisagree.teledrive.resources.home_queued_files
 import com.drdisagree.teledrive.resources.home_switched_drive
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,11 +45,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -108,10 +107,9 @@ class HomeViewModel(
         }
     }
 
-    @OptIn(FlowPreview::class)
     private val counts: Flow<HomeCounts> = activeChannel.observe().flatMapLatest { chatId ->
         fileDao.observeHomeAggregates(chatId)
-            .debounce(COUNTS_DEBOUNCE_MS.milliseconds)
+            .throttleLatest(COUNTS_THROTTLE_MS)
             .distinctUntilChanged()
             .map { aggregates ->
                 HomeCounts(
@@ -125,12 +123,6 @@ class HomeViewModel(
                 )
             }
     }
-
-    private val countsAndStorage: Flow<Triple<HomeCounts, List<StorageSlice>, Long?>> = combine(
-        counts,
-        fileRepository.observeStorageByCategory(),
-        backupRepository.observeLastBackupAt()
-    ) { totals, slices, lastBackupAt -> Triple(totals, slices, lastBackupAt) }
 
     /**
      * Favourite folders in the user's own presentation order, with their
@@ -148,86 +140,162 @@ class HomeViewModel(
                     FavouritePresentation.decode(encoded).aliases
         }
 
-    val uiState: StateFlow<HomeUiState> = combine(
-        countsAndStorage,
-        combine(
-            fileRepository.observeRecent(60),
-            settingsRepository.preferences
-        ) { recents, prefs ->
-            com.drdisagree.teledrive.domain.model.mergeRecent(
-                recents,
-                com.drdisagree.teledrive.domain.model.RecentDismissedCodec
-                    .parse(prefs.recentDismissedIds),
-                12
-            )
-        },
-        presentedFavorites,
-        transferRepository.observeActiveCount(),
-        combine(
-            backupRepository.observeActiveSession(),
-            telegramAuthRepository.connectionState,
-            networkMonitor.status,
-            missingPermissions,
-            combine(
-                settingsRepository.preferences,
-                syncRepository.syncing,
-                activeDrive,
-                powerMonitor.charging,
-                ::HomeSettings
-            )
-        ) { session, connection, network, missing, settings ->
-            val (prefs, syncing, drive, charging) = settings
-            HomeMisc(
-                syncing,
-                session,
-                connection,
-                network,
-                missing,
-                drive,
-                prefs.autoBackupEnabled,
-                prefs.appLockEnabled,
-                prefs.showArchivedFiles,
-                prefs.showHiddenFiles,
-                prefs.showRecentFiles,
-                BackupGate.hold(prefs, network, charging)
-            )
+    /**
+     * Paint first, count live (D16/D38). The old state was one combine
+     * of ~13 flows: Home showed a skeleton until the slowest leg
+     * (counting a huge index) emitted, ~27 s on his data. Now the
+     * initial state is the real Home and every source updates only
+     * its own slice as it arrives — counting never gates paint or
+     * scroll, and unknown numbers are labelled counting, never zero.
+     * First-arrival times are logged per source so a cold start can
+     * be read from the log instead of guessed.
+     */
+    private val _uiState = MutableStateFlow(HomeUiState())
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val openedAtMs = System.currentTimeMillis()
+    private val firstArrivals = mutableSetOf<String>()
+
+    private fun logFirstArrival(source: String) {
+        synchronized(firstArrivals) {
+            if (firstArrivals.add(source)) {
+                SafeLog.d(
+                    TAG,
+                    "Home $source arrived in " +
+                        "${System.currentTimeMillis() - openedAtMs} ms"
+                )
+            }
         }
-    ) { countsWithStorage, recents, favorites, activeTransfers, misc ->
-        val (counts, storage, lastBackupAt) = countsWithStorage
-        val (syncing, session, connection, network, missing, drive) = misc
-        val appLockEnabled = misc.appLockEnabled
-        val showArchived = misc.showArchivedSection
-        val showHidden = misc.showHiddenSection
-        HomeUiState(
-            loading = false,
-            connection = connection,
-            offline = network == NetworkStatus.UNAVAILABLE,
-            totalFiles = counts.total,
-            remoteBytes = counts.remoteBytes,
-            backedUpCount = counts.backedUp,
-            pendingCount = counts.pending,
-            localOnlyCount = counts.localOnly,
-            failedCount = counts.failed,
-            recentFiles = recents,
-            favoriteFolders = favorites.first,
-            favoriteAliases = favorites.second,
-            activeBackup = session,
-            missingPermissions = missing,
-            backupFoldersSelected = drive?.backupFolders?.isNotEmpty() == true,
-            activeChannel = drive,
-            storage = storage,
-            autoBackupEnabled = misc.autoBackupEnabled,
-            lastBackupAt = lastBackupAt,
-            appLockEnabled = appLockEnabled,
-            rebuilding = syncing,
-            showArchivedSection = showArchived,
-            showHiddenSection = showHidden,
-            showRecentSection = misc.showRecentSection,
-            activeTransferCount = activeTransfers,
-            offlineBytes = counts.offlineBytes,
-            backupHold = misc.backupHold
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    }
+
+    init {
+        viewModelScope.launch {
+            counts.collect { totals ->
+                logFirstArrival("counts")
+                _uiState.update {
+                    it.copy(
+                        countsKnown = true,
+                        totalFiles = totals.total,
+                        remoteBytes = totals.remoteBytes,
+                        backedUpCount = totals.backedUp,
+                        pendingCount = totals.pending,
+                        localOnlyCount = totals.localOnly,
+                        failedCount = totals.failed,
+                        offlineBytes = totals.offlineBytes
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            fileRepository.observeStorageByCategory()
+                .throttleLatest(COUNTS_THROTTLE_MS)
+                .distinctUntilChanged()
+                .collect { slices ->
+                    logFirstArrival("storage")
+                    _uiState.update {
+                        it.copy(storageKnown = true, storage = slices)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            backupRepository.observeLastBackupAt().collect { lastBackupAt ->
+                _uiState.update { it.copy(lastBackupAt = lastBackupAt) }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                fileRepository.observeRecent(60),
+                settingsRepository.preferences
+            ) { recents, prefs ->
+                com.drdisagree.teledrive.domain.model.mergeRecent(
+                    recents,
+                    com.drdisagree.teledrive.domain.model.RecentDismissedCodec
+                        .parse(prefs.recentDismissedIds),
+                    12
+                )
+            }.collect { recents ->
+                logFirstArrival("recents")
+                _uiState.update { it.copy(recentFiles = recents) }
+            }
+        }
+        viewModelScope.launch {
+            presentedFavorites.collect { favorites ->
+                logFirstArrival("favorites")
+                _uiState.update {
+                    it.copy(
+                        favoriteFolders = favorites.first,
+                        favoriteAliases = favorites.second
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            transferRepository.observeActiveCount().collect { active ->
+                _uiState.update { it.copy(activeTransferCount = active) }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                backupRepository.observeActiveSession(),
+                telegramAuthRepository.connectionState,
+                networkMonitor.status,
+                missingPermissions,
+                combine(
+                    settingsRepository.preferences,
+                    syncRepository.syncing,
+                    powerMonitor.charging,
+                    ::HomeSettings
+                )
+            ) { session, connection, network, missing, settings ->
+                val (prefs, syncing, charging) = settings
+                HomeMisc(
+                    syncing,
+                    session,
+                    connection,
+                    network,
+                    missing,
+                    prefs.autoBackupEnabled,
+                    prefs.appLockEnabled,
+                    prefs.showArchivedFiles,
+                    prefs.showHiddenFiles,
+                    prefs.showRecentFiles,
+                    BackupGate.hold(prefs, network, charging)
+                )
+            }.collect { misc ->
+                logFirstArrival("status")
+                _uiState.update {
+                    it.copy(
+                        connectionKnown = true,
+                        connection = misc.connection,
+                        offline = misc.network == NetworkStatus.UNAVAILABLE,
+                        activeBackup = misc.session,
+                        missingPermissions = misc.missing,
+                        autoBackupEnabled = misc.autoBackupEnabled,
+                        appLockEnabled = misc.appLockEnabled,
+                        rebuilding = misc.syncing,
+                        showArchivedSection = misc.showArchivedSection,
+                        showHiddenSection = misc.showHiddenSection,
+                        showRecentSection = misc.showRecentSection,
+                        backupHold = misc.backupHold
+                    )
+                }
+            }
+        }
+        // The drive slice rides the live-counts channel flow; kept
+        // separate so its counting pass can never gate status paint.
+        viewModelScope.launch {
+            activeDrive.collect { drive ->
+                logFirstArrival("drive")
+                _uiState.update {
+                    it.copy(
+                        activeChannel = drive,
+                        backupFoldersSelected =
+                            drive?.backupFolders?.isNotEmpty() == true
+                    )
+                }
+            }
+        }
+    }
 
     /** A folder scan never reaches files added by hand, or canceled or failed on their way up. */
     fun backUpPending() {
@@ -396,7 +464,8 @@ class HomeViewModel(
     }
 
     private companion object {
-        const val COUNTS_DEBOUNCE_MS = 300L
+        const val TAG = "Home"
+        const val COUNTS_THROTTLE_MS = 300L
         val firstConnectClaimed = AtomicBoolean(false)
     }
 }

@@ -209,6 +209,7 @@ import com.drdisagree.teledrive.resources.home_status_connected
 import com.drdisagree.teledrive.resources.home_status_connecting
 import com.drdisagree.teledrive.resources.home_status_offline
 import com.drdisagree.teledrive.resources.home_status_syncing
+import com.drdisagree.teledrive.resources.home_counting_files
 import com.drdisagree.teledrive.resources.home_status_rebuilding
 import com.drdisagree.teledrive.resources.home_storage_percent
 import com.drdisagree.teledrive.resources.home_storage_percent_min
@@ -254,7 +255,6 @@ fun HomeScreen(
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val sections by viewModel.sections.collectAsStateWithLifecycle()
     var lastConnectionStatus by remember { mutableStateOf<ConnectionStatus?>(null) }
     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
     val syncCardState by viewModel.syncCardState.collectAsStateWithLifecycle()
@@ -305,7 +305,7 @@ fun HomeScreen(
     val status = rememberConnectionStatus(
         offline = state.offline,
         connection = state.connection,
-        known = !state.loading,
+        known = state.connectionKnown,
         claimFirstConnect = viewModel::claimFirstConnect
     )
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
@@ -371,18 +371,6 @@ fun HomeScreen(
             )
         }
     ) { padding ->
-        if (state.loading) {
-            HomeSkeleton(
-                sections = sections,
-                showBackupCard = capabilities.supportsAutoBackup,
-                contentPadding = padding.add(
-                    horizontal = 16.dp,
-                    top = 8.dp,
-                    bottom = 24.dp + LocalBottomBarInset.current
-                )
-            )
-            return@Scaffold
-        }
         DesktopVerticalScrollContainer(
             state = homeListState,
             modifier = Modifier.fillMaxSize()
@@ -453,6 +441,7 @@ fun HomeScreen(
                     Spacer(Modifier.height(8.dp))
                     CategoryTiles(
                         slices = state.storage,
+                        countsKnown = state.storageKnown,
                         onOpenCollection = onOpenCollection
                     )
                 }
@@ -1220,6 +1209,9 @@ private fun BackupCard(
                                 stringResource(Res.string.home_backup_paused)
 
                             state.rebuilding -> stringResource(Res.string.home_status_rebuilding)
+                            !state.countsKnown ->
+                                stringResource(Res.string.home_counting_files)
+
                             state.totalFiles == 0 ->
                                 stringResource(Res.string.home_backup_nothing_to_back_up)
 
@@ -1241,6 +1233,7 @@ private fun BackupCard(
                     )
                     Text(
                         text = backupFreshnessLabel(
+                            countsKnown = state.countsKnown,
                             autoBackupEnabled = state.autoBackupEnabled,
                             lastBackupAt = state.lastBackupAt,
                             totalFiles = state.totalFiles,
@@ -1546,11 +1539,13 @@ private fun StorageLegend(slices: List<StorageSlice>, totalBytes: Long) {
 
 @Composable
 private fun backupFreshnessLabel(
+    countsKnown: Boolean,
     autoBackupEnabled: Boolean,
     lastBackupAt: Long?,
     totalFiles: Int,
     backedUpCount: Int
 ): String = when {
+    !countsKnown -> stringResource(Res.string.home_counting_files)
     !autoBackupEnabled -> stringResource(Res.string.home_backup_auto_off)
     /* Files indexed from an existing channel are already safe even though this
        device never ran a session, so claiming "no backup yet" would be wrong. */
