@@ -147,10 +147,12 @@ class TransferExecutor(
         }
 
     private suspend fun executeUploadInner(transfer: TransferEntity): TransferOutcome {
-        // Hashing/staging/resolving can take a while on a big file;
-        // the row must say so instead of looking stalled at 0%.
+        // Every stage is named live (D33): checking (limits/hash),
+        // thumbnail, sealing, waiting for Telegram, then bytes.
+        // One "Preparing" bucket hid which step held the file for
+        // a minute at 0 B (D04).
         transferDao.setStage(
-            transfer.id, TransferStage.PREPARING, System.currentTimeMillis()
+            transfer.id, TransferStage.CHECKING, System.currentTimeMillis()
         )
         val fileId = transfer.fileId
             ?: return TransferOutcome.Failed(messages.noFileReference)
@@ -196,8 +198,41 @@ class TransferExecutor(
         val supersededMessageId = entity.messageId
             ?.takeIf { entity.chatId == chatId && filePartDao.countOf(entity.id) == 0 }
 
-        val rawIconPath = thumbnailStore.uploadThumbnailFile(entity.id)?.absolutePath
-        val iconFileId = apkIconUploader.uploadIconIfApk(entity, chatId, encrypt)
+        // Thumbnail/icon work is decoration, never the upload's
+        // critical path (D04): a cache miss queues behind tile
+        // generation and serialised video frame grabs, which held
+        // both claimed uploads at "Preparing · 0 B" for over a
+        // minute. Named, bounded, and skipped past the budget —
+        // the tile is generated later and Telegram makes its own
+        // preview meanwhile. Pause/cancel answer inside the wait,
+        // not after it. Encrypted non-APK uploads need no preview
+        // at all, so they do not even ask.
+        transferDao.setStage(
+            transfer.id, TransferStage.THUMBNAIL, System.currentTimeMillis()
+        )
+        val isApk = com.drdisagree.teledrive.core.files.MimeTypes
+            .isApk(entity.mimeType, entity.name)
+        val thumbnailWork = if (encrypt && !isApk) {
+            null
+        } else {
+            awaitWithControl(transfer.id, THUMBNAIL_BUDGET_MS) {
+                // Decoration failing must never fail the upload:
+                // side features work separately or not at all.
+                try {
+                    val raw = thumbnailStore.uploadThumbnailFile(entity.id)?.absolutePath
+                    val icon = apkIconUploader.uploadIconIfApk(entity, chatId, encrypt)
+                    raw to icon
+                } catch (control: TransferControlException) {
+                    throw control
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null to null
+                }
+            }
+        }
+        val rawIconPath = thumbnailWork?.first
+        val iconFileId = thumbnailWork?.second
         val previewPath = if (encrypt) null else rawIconPath
 
         val manifest = RemoteFileManifest(
@@ -262,6 +297,13 @@ class TransferExecutor(
         // upload flow is being collected, so without this the
         // upload started anyway after a cancel.
         checkControl(transfer.id)
+        // Pacer/flood wait and TDLib's own start happen before the
+        // first progress event; name them instead of leaving the
+        // row on the previous stage at 0 B. First progress clears
+        // the stage (updateProgress), which is "sending bytes".
+        transferDao.setStage(
+            transfer.id, TransferStage.WAITING_TELEGRAM, System.currentTimeMillis()
+        )
         val startedAt = System.currentTimeMillis()
         val ticker = ProgressTicker().apply { start(0, startedAt) }
         val writeGate = ProgressWriteGate()
@@ -400,6 +442,9 @@ class TransferExecutor(
         supersededMessageId: Long?,
         previewPath: String?
     ): TransferOutcome {
+        transferDao.setStage(
+            transfer.id, TransferStage.WAITING_TELEGRAM, System.currentTimeMillis()
+        )
         val ticker = ProgressTicker().apply { start(0, System.currentTimeMillis()) }
         val writeGate = ProgressWriteGate()
         var outcome: TransferOutcome =
@@ -436,7 +481,14 @@ class TransferExecutor(
                         }
 
                         is PartUploadEvent.PartDone -> {
-                            transferDao.setStage(transfer.id, null, System.currentTimeMillis())
+                            // Between parts the next send's pacer
+                            // wait is Telegram's again, named —
+                            // not a stale-speed blank.
+                            transferDao.setStage(
+                                transfer.id,
+                                TransferStage.WAITING_TELEGRAM,
+                                System.currentTimeMillis()
+                            )
                             checkControl(transfer.id)
                         }
 
@@ -543,8 +595,10 @@ class TransferExecutor(
     }
 
     private suspend fun executeDownload(transfer: TransferEntity): TransferOutcome {
+        // Same honesty as upload: until the first byte lands the
+        // wait is Telegram's, named as such.
         transferDao.setStage(
-            transfer.id, TransferStage.PREPARING, System.currentTimeMillis()
+            transfer.id, TransferStage.WAITING_TELEGRAM, System.currentTimeMillis()
         )
         val fileId = transfer.fileId
             ?: return TransferOutcome.Failed(messages.noFileReference)
@@ -873,6 +927,43 @@ class TransferExecutor(
         }
     }
 
+    /**
+     * Runs optional [block] work for at most [budgetMs], answering
+     * pause/cancel promptly instead of after the wait. Past the
+     * budget the work is abandoned and null returned — the caller
+     * proceeds without it. A blocking native call inside [block]
+     * (a video frame grab) finishes on its own thread; only the
+     * upload stops waiting for it.
+     */
+    private suspend fun <T> awaitWithControl(
+        transferId: String,
+        budgetMs: Long,
+        block: suspend () -> T
+    ): T? = coroutineScope {
+        val work = async { block() }
+        val watcher = launch {
+            while (work.isActive) {
+                when (transferDao.byId(transferId)?.state) {
+                    TransferState.PAUSED -> {
+                        work.cancel()
+                        throw TransferControlException(paused = true)
+                    }
+                    TransferState.CANCELLED -> {
+                        work.cancel()
+                        throw TransferControlException(paused = false)
+                    }
+                    else -> delay(CONTROL_POLL_MS)
+                }
+            }
+        }
+        try {
+            withTimeoutOrNull(budgetMs.milliseconds) { work.await() }
+                .also { if (it == null) work.cancel() }
+        } finally {
+            watcher.cancel()
+        }
+    }
+
     private suspend fun checkControl(transferId: String) {
         when (transferDao.byId(transferId)?.state) {
             TransferState.PAUSED -> throw TransferControlException(paused = true)
@@ -902,6 +993,10 @@ class TransferExecutor(
             uploadSize: Long,
             splitsIntoParts: Boolean
         ): Boolean = !splitsIntoParts && uploadSize <= EAGER_HASH_LIMIT
+        // Thumbnail/icon budget on the upload path: a cached or
+        // healthy grab lands well inside it; a queued one is
+        // skipped instead of holding the file at 0 B (D04).
+        private const val THUMBNAIL_BUDGET_MS = 5_000L
         private const val SPACE_MARGIN_BYTES = 256L * 1024 * 1024
         private const val STALL_TIMEOUT_MS = 60_000L
         private const val STALL_CODE = 408

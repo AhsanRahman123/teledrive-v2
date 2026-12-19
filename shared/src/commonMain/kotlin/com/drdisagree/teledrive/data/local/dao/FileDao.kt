@@ -34,10 +34,16 @@ interface FileDao {
     )
     suspend fun liveMatchesBySize(sizeBytes: Long, chatId: Long?): List<FileEntity>
 
+    // Drive usage counts only what Telegram actually holds
+    // (messageId set): a still-preparing/uploading file was
+    // counted in drive totals before a byte moved, then dropped
+    // out on cancel (D26). Folder counts still include it — the
+    // tile is right there in the folder, uploading.
     @Query(
         """SELECT category, COUNT(*) AS fileCount, SUM(sizeBytes) AS totalBytes
              FROM files
             WHERE chatId IS :chatId AND trashedAt IS NULL
+              AND messageId IS NOT NULL
               AND isHidden = 0 AND isArchived = 0
             GROUP BY category
             ORDER BY totalBytes DESC"""
@@ -52,6 +58,7 @@ interface FileDao {
                   SUM(CASE WHEN trashedAt IS NOT NULL THEN 1 ELSE 0 END) AS trashedCount,
                   COALESCE(SUM(CASE WHEN trashedAt IS NOT NULL THEN sizeBytes ELSE 0 END), 0) AS trashedBytes
              FROM files
+            WHERE messageId IS NOT NULL
             GROUP BY chatId, category"""
     )
     fun observeChannelKindUsage(): Flow<List<ChannelKindUsageRow>>

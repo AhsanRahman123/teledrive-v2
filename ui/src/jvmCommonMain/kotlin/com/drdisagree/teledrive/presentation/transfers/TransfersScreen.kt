@@ -116,6 +116,9 @@ import com.drdisagree.teledrive.resources.common_retry
 import com.drdisagree.teledrive.resources.transfer_stage_joining
 import com.drdisagree.teledrive.resources.transfer_stage_retrying
 import com.drdisagree.teledrive.resources.transfer_stage_preparing
+import com.drdisagree.teledrive.resources.transfer_stage_checking
+import com.drdisagree.teledrive.resources.transfer_stage_thumbnail
+import com.drdisagree.teledrive.resources.transfer_stage_waiting_telegram
 import com.drdisagree.teledrive.resources.transfer_stage_sealing
 import com.drdisagree.teledrive.resources.transfer_stage_verifying
 import com.drdisagree.teledrive.resources.transfer_type_backup
@@ -669,6 +672,10 @@ fun TransfersScreen(
                             add(
                                 "$count " + when (stage) {
                                     TransferStage.PREPARING -> "preparing"
+                                    TransferStage.CHECKING -> "checking file"
+                                    TransferStage.THUMBNAIL -> "making thumbnail"
+                                    TransferStage.WAITING_TELEGRAM ->
+                                        "waiting for Telegram"
                                     TransferStage.SEALING -> "sealing"
                                     TransferStage.JOINING -> "joining parts"
                                     TransferStage.VERIFYING -> "verifying"
@@ -1274,6 +1281,9 @@ private const val SPEED_STALE_AFTER_MS = 5_000L
 private fun stageLabel(stage: TransferStage): String = stringResource(
     when (stage) {
         TransferStage.PREPARING -> Res.string.transfer_stage_preparing
+        TransferStage.CHECKING -> Res.string.transfer_stage_checking
+        TransferStage.THUMBNAIL -> Res.string.transfer_stage_thumbnail
+        TransferStage.WAITING_TELEGRAM -> Res.string.transfer_stage_waiting_telegram
         TransferStage.RETRYING -> Res.string.transfer_stage_retrying
         TransferStage.SEALING -> Res.string.transfer_stage_sealing
         TransferStage.JOINING -> Res.string.transfer_stage_joining
@@ -1302,6 +1312,15 @@ private fun transferStateLabel(transfer: TransferTask, speedClock: Long): String
             transfer.state == TransferState.RUNNING &&
                     transfer.stage == TransferStage.PREPARING ->
                 Res.string.transfer_stage_preparing
+            transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.CHECKING ->
+                Res.string.transfer_stage_checking
+            transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.THUMBNAIL ->
+                Res.string.transfer_stage_thumbnail
+            transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.WAITING_TELEGRAM ->
+                Res.string.transfer_stage_waiting_telegram
             transfer.state == TransferState.RUNNING &&
                     transfer.stage == null &&
                     speedClock - transfer.updatedAt > SPEED_STALE_AFTER_MS ->

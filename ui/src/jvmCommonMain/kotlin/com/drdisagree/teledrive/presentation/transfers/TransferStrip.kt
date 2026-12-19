@@ -258,6 +258,12 @@ fun transferStageLabel(
     return when (staged.stage) {
         com.drdisagree.teledrive.domain.model.TransferStage.PREPARING ->
             "Preparing…"
+        com.drdisagree.teledrive.domain.model.TransferStage.CHECKING ->
+            "Checking file…"
+        com.drdisagree.teledrive.domain.model.TransferStage.THUMBNAIL ->
+            "Making thumbnail…"
+        com.drdisagree.teledrive.domain.model.TransferStage.WAITING_TELEGRAM ->
+            "Waiting for Telegram…"
         com.drdisagree.teledrive.domain.model.TransferStage.SEALING ->
             "Sealing…"
         com.drdisagree.teledrive.domain.model.TransferStage.JOINING ->

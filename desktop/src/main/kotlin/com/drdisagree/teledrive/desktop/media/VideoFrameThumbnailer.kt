@@ -25,15 +25,18 @@ import javax.imageio.ImageIO
  */
 object VideoFrameThumbnailer {
 
-    private val grabLock = Any()
+    private val grabPermits = java.util.concurrent.Semaphore(MAX_PARALLEL_GRABS)
 
     fun grabFrame(video: File): BufferedImage? {
         if (!video.exists()) return null
         val lib = MpvPlayback.library() ?: return null
-        synchronized(grabLock) {
+        grabPermits.acquire()
+        try {
             return runCatching { grab(lib, video) }
                 .onFailure { SafeLog.w(TAG, "frame grab failed for ${video.name}", it) }
                 .getOrNull()
+        } finally {
+            grabPermits.release()
         }
     }
 
@@ -45,8 +48,13 @@ object VideoFrameThumbnailer {
             // brightest seen (Recent thumbnails near-black, 2.1.7).
             var brightest: BufferedImage? = null
             var brightestLuma = -1.0
+            // One total budget across offsets, not 6 s each: a
+            // dark/failing video must not hold its permit (and
+            // everything queued behind it) for 24 s.
+            val deadline = System.nanoTime() + TOTAL_DEADLINE_NANOS
             for (offset in intArrayOf(5, 2, 1, 0)) {
-                val frame = grabAt(lib, video, outDir, startSeconds = offset)
+                if (System.nanoTime() >= deadline) break
+                val frame = grabAt(lib, video, outDir, startSeconds = offset, deadline)
                     ?: continue
                 val luma = meanLuminance(frame)
                 if (luma > brightestLuma) {
@@ -61,7 +69,13 @@ object VideoFrameThumbnailer {
         }
     }
 
-    private fun grabAt(lib: LibMpv, video: File, outDir: File, startSeconds: Int): BufferedImage? {
+    private fun grabAt(
+        lib: LibMpv,
+        video: File,
+        outDir: File,
+        startSeconds: Int,
+        totalDeadline: Long
+    ): BufferedImage? {
         // Each offset gets a clean directory: a leftover frame from
         // an earlier offset must not pose as this offset's frame
         // when this grab writes nothing (bug hunt).
@@ -82,7 +96,7 @@ object VideoFrameThumbnailer {
             if (lib.mpv_initialize(context) != 0) return null
             lib.mpv_command(context, mpvArgs("loadfile", video.absolutePath))
 
-            val deadline = System.nanoTime() + DEADLINE_NANOS
+            val deadline = minOf(System.nanoTime() + DEADLINE_NANOS, totalDeadline)
             var frame: File? = null
             while (System.nanoTime() < deadline) {
                 frame = outDir.listFiles()
@@ -120,6 +134,8 @@ object VideoFrameThumbnailer {
     private const val POLL_MS = 100L
     private const val STABLE_MS = 150L
     private const val DEADLINE_NANOS = 6_000_000_000L
+    private const val TOTAL_DEADLINE_NANOS = 8_000_000_000L
+    private const val MAX_PARALLEL_GRABS = 2
 }
 
 

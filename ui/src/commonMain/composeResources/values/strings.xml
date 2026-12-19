@@ -1516,6 +1516,9 @@
     <string name="bubble_close_panel">Close panel</string>
     <string name="transfers_retrying_in">%1$s — retry %2$d of %3$d in %4$d s</string>
     <string name="transfer_stage_preparing">Preparing</string>
+    <string name="transfer_stage_checking">Checking file</string>
+    <string name="transfer_stage_thumbnail">Making thumbnail</string>
+    <string name="transfer_stage_waiting_telegram">Waiting for Telegram</string>
     <string name="transfer_stage_retrying">Waiting to retry</string>
     <string name="shell_close_split">Close split pane</string>
     <string name="shell_split_pane">Split pane</string>
