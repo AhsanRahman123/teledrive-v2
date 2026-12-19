@@ -246,11 +246,18 @@ class MediaStreamServer {
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1)
             return
         }
-        // Exact length, as v1 sent it: VLC's HTTP access seeks and
-        // buffers against Content-Length/Content-Range. Chunked
-        // main responses (2.1.6) gave it neither a length nor a
-        // clean truncation signal.
-        exchange.sendResponseHeaders(if (range != null) 206 else 200, length)
+        // Probes keep exact Content-Length (they always complete
+        // whole). A main reader may be superseded mid-body (seek)
+        // or shut down (switch away): promising the full length
+        // then stopping early leaves the old connection hanging
+        // open for bytes that will never come (CI 2026-12-19,
+        // read timeouts on every OS). Chunked ends the body
+        // cleanly whenever the loop ends; Content-Range still
+        // carries the true size for duration/seek math.
+        exchange.sendResponseHeaders(
+            if (range != null) 206 else 200,
+            if (epoch != 0L) 0L else length
+        )
 
         exchange.responseBody.use { output ->
             var position = start

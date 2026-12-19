@@ -1724,7 +1724,12 @@ internal fun PlayCircleButton(
             modifier = Modifier.size(AudioBarLayout.PLAY_BUTTON_DP.dp)
                 .clip(CircleShape)
                 .background(accent)
-                .clickable(role = Role.Button, onClick = onClick),
+                .clickable(role = Role.Button, onClick = onClick)
+                // The disc keeps its name while the loading
+                // spinner stands in for the glyph (slice 5):
+                // without this the control vanishes from
+                // semantics/accessibility exactly while loading.
+                .semantics { contentDescription = tooltip },
             contentAlignment = Alignment.Center
         ) {
             // Honest loading on switch at every width (slice 5):

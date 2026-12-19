@@ -7,12 +7,17 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v1 wire behaviour: exact Content-Length, never chunked, and a
- * second main-range connection never truncates the first
- * (2.1.6 epoch supersession + chunked removed 2026-12-19).
+ * Wire behaviour after CI 2026-12-19: bounded probes answer exact
+ * Content-Length, never chunked, and complete whole. Main
+ * (playback/seek) readers are chunked so a superseded or shut-down
+ * reader ends cleanly instead of hanging on a promised length;
+ * Content-Range still carries the true size. A seek's new main
+ * reader supersedes the old one — the old position must not keep
+ * downloading in parallel.
  */
 class MediaStreamFaithfulTest {
     private fun source(size: Long) = object : MediaByteSource {
@@ -31,29 +36,47 @@ class MediaStreamFaithfulTest {
         if (range != null) c.setRequestProperty("Range", range)
         val code = c.responseCode
         val length = c.contentLengthLong
-        assertNull("never chunked", c.getHeaderField("Transfer-Encoding"))
         val body = c.inputStream.use { it.readBytes().size }
         c.disconnect()
         return Triple(code, length, body)
     }
 
-    @Test fun `main range answers exact length and overlapping mains both complete whole`() {
+    @Test fun `probe exact length, seek supersedes old main, main completes whole`() {
         val server = MediaStreamServer()
-        val size = 4L * 1024 * 1024
+        val size = 16L * 1024 * 1024
         try {
             val url = server.serve("movie", "movie.mp4", "video/mp4") { source(size) }
+            // Bounded probe: exact length, never chunked, whole.
+            val probe = URL(url).openConnection() as HttpURLConnection
+            probe.connectTimeout = 5_000; probe.readTimeout = 15_000
+            probe.setRequestProperty("Range", "bytes=0-4095")
+            assertEquals(206, probe.responseCode)
+            assertEquals(4096L, probe.contentLengthLong)
+            assertNull("probe never chunked", probe.getHeaderField("Transfer-Encoding"))
+            assertEquals(4096, probe.inputStream.use { it.readBytes().size })
+            probe.disconnect()
+
             val pool = Executors.newFixedThreadPool(2)
             try {
                 val a = pool.submit<Triple<Int, Long, Int>> { get(url, "bytes=0-") }
-                val b = pool.submit<Triple<Int, Long, Int>> { get(url, "bytes=${1024 * 1024}-") }
-                assertEquals(Triple(206, size, size.toInt()), a.get(20, TimeUnit.SECONDS))
-                assertEquals(
-                    Triple(206, size - 1024 * 1024, (size - 1024 * 1024).toInt()),
-                    b.get(20, TimeUnit.SECONDS)
+                Thread.sleep(250) // let the first reader get going
+                val seekAt = 12L * 1024 * 1024
+                val b = pool.submit<Triple<Int, Long, Int>> {
+                    get(url, "bytes=$seekAt-")
+                }
+                val seek = b.get(20, TimeUnit.SECONDS)
+                assertEquals(206, seek.first)
+                assertEquals((size - seekAt).toInt(), seek.third)
+                val old = a.get(20, TimeUnit.SECONDS)
+                assertTrue(
+                    "old reader cut off, not served whole (got ${old.third})",
+                    old.third < size / 2
                 )
             } finally { pool.shutdownNow() }
-            // No-range GET (VLC's first open) also carries its length.
-            assertEquals(Triple(200, size, size.toInt()), get(url, null))
+            // No-range GET (the player's first open) completes whole.
+            val whole = get(url, null)
+            assertEquals(200, whole.first)
+            assertEquals(size.toInt(), whole.third)
         } finally { server.stop() }
     }
 }
