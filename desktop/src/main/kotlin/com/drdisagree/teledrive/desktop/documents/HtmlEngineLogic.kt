@@ -389,13 +389,16 @@ internal fun htmlToolbarPlan(
     val all = HtmlToolbarGroup.entries.filter {
         it != HtmlToolbarGroup.FULLSCREEN || hasFullscreen
     }.toSet()
+    // Reload is always in the row (slice 4, D39): it is the way
+    // out of a stuck page, so it never hides in More at any
+    // width. Zoom + Find + Reload fit the narrowest pane.
     val inRow = mutableSetOf(
-        HtmlToolbarGroup.ZOOM, HtmlToolbarGroup.FIND
+        HtmlToolbarGroup.ZOOM, HtmlToolbarGroup.FIND,
+        HtmlToolbarGroup.RELOAD
     )
     // Widest first: each group joins the row only when the whole
     // row still fits, so alignment holds at every common width.
-    if (widthDp >= 740) inRow += HtmlToolbarGroup.SELECT_COPY
-    if (widthDp >= 850) inRow += HtmlToolbarGroup.RELOAD
+    if (widthDp >= 760) inRow += HtmlToolbarGroup.SELECT_COPY
     if (widthDp >= 1010 && hasFullscreen) {
         inRow += HtmlToolbarGroup.FULLSCREEN
     }
@@ -417,8 +420,123 @@ internal fun htmlFullscreenKey(
 
 internal data class HtmlBridgeMessage(
     val kind: HtmlBridgeKind,
-    val value: Int
+    val value: Int,
+    /** Page href for DOM_READY / LOAD_COMPLETE identity (slice 4). */
+    val href: String? = null
 )
+
+/**
+ * Navigation issued only once the heavyweight peer is showing
+ * (slice 4, Flaw A). Removing a heavyweight AWT component destroys
+ * its native peer; a setUrl issued inside the SwingPanel factory —
+ * before interop places the panel, mid peer-swap — can be applied
+ * to the dying controller or lost entirely, stranding the switch
+ * blank/black. So a navigation requested while not showing is
+ * queued, the latest request wins (rapid Prev/Next), and showing
+ * delivers it exactly once.
+ */
+internal class HtmlPendingNavigation {
+    private var pending: String? = null
+
+    /**
+     * Returns the uri to navigate to NOW, or null when queued
+     * until [onShowing]. A newer request replaces a queued one.
+     */
+    @Synchronized
+    fun request(uri: String, showing: Boolean): String? =
+        if (showing) {
+            pending = null
+            uri
+        } else {
+            pending = uri
+            null
+        }
+
+    /** The queued navigation, delivered once when the peer shows. */
+    @Synchronized
+    fun onShowing(): String? {
+        val uri = pending
+        pending = null
+        return uri
+    }
+
+    @Synchronized
+    fun clear() {
+        pending = null
+    }
+
+    @Synchronized
+    fun pendingUri(): String? = pending
+}
+
+/**
+ * One navigation identity for comparison: fragment stripped,
+ * scheme/host lowercased, file://localhost and file:/ folded to
+ * file:///, percent-escapes decoded as UTF-8 (File.toURI and
+ * Chromium encode the same path differently). Query stays: it is
+ * part of where the viewer actually is.
+ */
+internal fun normalizeHtmlNavUri(uri: String): String {
+    var text = uri.trim().substringBefore('#')
+    val schemeEnd = text.indexOf(':')
+    if (schemeEnd > 0) {
+        val scheme = text.substring(0, schemeEnd).lowercase()
+        var rest = text.substring(schemeEnd + 1)
+        if (scheme == "file") {
+            rest = rest.removePrefix("//localhost")
+            if (!rest.startsWith("///")) {
+                rest = "///" + rest.trimStart('/')
+            }
+        } else if (rest.startsWith("//")) {
+            val authority = rest.substring(2).substringBefore('/')
+            rest = "//" + authority.lowercase() +
+                rest.substring(2 + authority.length)
+        }
+        text = "$scheme:$rest"
+    }
+    return percentDecodeUtf8(text)
+}
+
+private fun percentDecodeUtf8(text: String): String {
+    if (!text.contains('%')) return text
+    val bytes = java.io.ByteArrayOutputStream(text.length)
+    var i = 0
+    while (i < text.length) {
+        val char = text[i]
+        if (char == '%' && i + 2 < text.length) {
+            val hex = text.substring(i + 1, i + 3).toIntOrNull(16)
+            if (hex != null) {
+                bytes.write(hex)
+                i += 3
+                continue
+            }
+        }
+        bytes.write(char.toString().toByteArray(Charsets.UTF_8))
+        i++
+    }
+    return String(bytes.toByteArray(), Charsets.UTF_8)
+}
+
+/**
+ * True only when a bridge DOM/load report belongs to the current
+ * navigation (slice 4, Flaw B). A late report from the previous
+ * page used to set pagePainted and clear the watchdog over a
+ * blank page; identity-less reports prove nothing and never match.
+ */
+internal fun htmlBridgeHrefMatches(
+    messageHref: String?,
+    currentUri: String?
+): Boolean {
+    if (messageHref.isNullOrBlank() || currentUri.isNullOrBlank()) {
+        return false
+    }
+    return normalizeHtmlNavUri(messageHref) ==
+        normalizeHtmlNavUri(currentUri)
+}
+
+/** Named stand-down stage under a dialog/menu (slice 4, Flaw C). */
+internal const val HTML_STAND_DOWN_LABEL =
+    "Page paused while a dialog is open"
 
 /** The page may only say these exact things to Java, nothing else. */
 internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? {
@@ -427,6 +545,18 @@ internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? {
         val delta = raw.substring(11).toIntOrNull() ?: return null
         if (delta == 0 || delta < -600 || delta > 600) return null
         return HtmlBridgeMessage(HtmlBridgeKind.ZOOM_WHEEL, delta)
+    }
+    // DOM/load carry the page's own href as navigation identity:
+    // "dom:file:///C:/docs/a.html" (slice 4, Flaw B).
+    if (raw.startsWith("dom:")) {
+        return HtmlBridgeMessage(
+            HtmlBridgeKind.DOM_READY, 0, raw.substring(4)
+        )
+    }
+    if (raw.startsWith("load:")) {
+        return HtmlBridgeMessage(
+            HtmlBridgeKind.LOAD_COMPLETE, 0, raw.substring(5)
+        )
     }
     return when (raw) {
         "switch:-1" -> HtmlBridgeMessage(HtmlBridgeKind.SWITCH, -1)
@@ -496,11 +626,15 @@ document.addEventListener('wheel',function(e){
   }
 },{capture:true,passive:false});
 if(window===window.top){
+  // DOM/load carry location.href: the holder only accepts a
+  // report that belongs to the current navigation, so a late
+  // report from the previous page cannot clear the watchdog
+  // over a blank switch (slice 4).
   if(document.readyState==='loading'){
-    document.addEventListener('DOMContentLoaded',function(){tell('dom');});
-  }else{tell('dom');}
-  if(document.readyState==='complete'){tell('load');}
-  else{window.addEventListener('load',function(){tell('load');});}
+    document.addEventListener('DOMContentLoaded',function(){tell('dom:'+location.href);});
+  }else{tell('dom:'+location.href);}
+  if(document.readyState==='complete'){tell('load:'+location.href);}
+  else{window.addEventListener('load',function(){tell('load:'+location.href);});}
 }
 try{
   var refuse=function(){
@@ -561,25 +695,113 @@ internal fun parseJsonStringOrNull(json: String?): String? {
     return out.toString()
 }
 
-/**
- * The find script, with the query escaped as a JS string literal —
- * a query containing a quote or backslash must search for itself,
- * never break (or inject into) the script. It returns the result:
- * evalAsync runs the snippet in an IIFE, so a bare expression would
- * resolve to null and find would always say "Not found".
- */
-internal fun htmlFindScript(query: String, backwards: Boolean): String {
-    val escaped = buildString {
-        query.forEach { char ->
-            when (char) {
-                '\\' -> append("\\\\")
-                '\'' -> append("\\'")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                else -> append(char)
-            }
+/** Query escaped as a JS string literal: searches for itself. */
+private fun htmlJsStringLiteral(text: String): String = buildString {
+    text.forEach { char ->
+        when (char) {
+            '\\' -> append("\\\\")
+            '\'' -> append("\\'")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            else -> append(char)
         }
     }
-    return "return window.find('$escaped', false, $backwards, true);"
 }
+
+/**
+ * Find in page with yellow highlights (slice 4, D09/D40 — he asked
+ * for yellow; window.find painted the browser selection colour).
+ * CSS Custom Highlight API: ranges over text nodes, all matches
+ * yellow, the current match amber, scrolled into view — the page
+ * DOM is never mutated (no <mark> wrapping, his scripts keep
+ * working). Same query steps next/previous with wrap; a new query
+ * rebuilds. Feature-detected: without CSS.highlights it falls
+ * back to window.find. Returns the match count (fallback: 1/0);
+ * evalAsync needs the explicit return or find always says
+ * "Not found". Matches spanning element boundaries are not
+ * counted — text-node ranges only, the honest limit of the API.
+ */
+internal fun htmlFindScript(query: String, backwards: Boolean): String {
+    val escaped = htmlJsStringLiteral(query)
+    return """
+return (function(){
+var q='$escaped';
+if(!q)return 0;
+if(!(window.CSS&&CSS.highlights&&window.Highlight)){
+  return window.find(q,false,$backwards,true)?1:0;
+}
+if(!document.getElementById('pranto-find-style')){
+  var st=document.createElement('style');
+  st.id='pranto-find-style';
+  st.textContent='::highlight(pranto-find){background-color:#ffe600;color:#000;}'+
+    '::highlight(pranto-find-current){background-color:#ff9800;color:#000;}';
+  (document.head||document.documentElement).appendChild(st);
+}
+var state=window.__prantoFind;
+if(!state||state.query!==q){
+  var ranges=[];
+  var needle=q.toLowerCase();
+  var walker=document.createTreeWalker(
+    document.body||document.documentElement,NodeFilter.SHOW_TEXT,{
+      acceptNode:function(node){
+        var p=node.parentElement;
+        if(!p)return NodeFilter.FILTER_REJECT;
+        var tag=p.tagName;
+        if(tag==='SCRIPT'||tag==='STYLE'||tag==='NOSCRIPT'||
+           tag==='TEXTAREA')return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+  var node;
+  while((node=walker.nextNode())&&ranges.length<5000){
+    var hay=node.nodeValue.toLowerCase();
+    var at=hay.indexOf(needle);
+    while(at>=0&&ranges.length<5000){
+      var range=document.createRange();
+      range.setStart(node,at);
+      range.setEnd(node,at+needle.length);
+      ranges.push(range);
+      at=hay.indexOf(needle,at+Math.max(1,needle.length));
+    }
+  }
+  state={query:q,ranges:ranges,index:-1};
+  window.__prantoFind=state;
+  if(ranges.length){
+    CSS.highlights.set('pranto-find',new Highlight(...ranges));
+  }else{
+    CSS.highlights.delete('pranto-find');
+    CSS.highlights.delete('pranto-find-current');
+  }
+}
+var n=state.ranges.length;
+if(!n)return 0;
+state.index=$backwards
+  ?(state.index-1+n)%n
+  :(state.index+1)%n;
+var current=state.ranges[state.index];
+CSS.highlights.set('pranto-find-current',new Highlight(current));
+var el=current.startContainer.parentElement;
+if(el)el.scrollIntoView({block:'center'});
+return n;
+})()
+""".trimIndent()
+}
+
+/** Honest find result: the true count, or plainly not found. */
+internal fun htmlFindResultLabel(count: Int): String = when {
+    count <= 0 -> "Not found"
+    count == 1 -> "1 match"
+    else -> "$count matches"
+}
+
+/** Find closed / query changed: no stale yellow left on the page. */
+internal fun htmlFindClearScript(): String = """
+(function(){
+window.__prantoFind=null;
+if(window.CSS&&CSS.highlights){
+  CSS.highlights.delete('pranto-find');
+  CSS.highlights.delete('pranto-find-current');
+}
+})()
+""".trimIndent()
 

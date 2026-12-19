@@ -56,19 +56,17 @@ class HtmlEnginePackagingTest {
 
     @Test
     fun findScriptEscapesTheQuery() {
-        // evalAsync runs the snippet in an IIFE: the result must be
-        // returned, a bare expression resolves to null.
-        assertEquals(
-            "return window.find('plain', false, false, true);",
-            htmlFindScript("plain", backwards = false)
-        )
-        assertEquals(
-            "return window.find('it\\'s \\\\ here', false, true, true);",
-            htmlFindScript("it's \\ here", backwards = true)
-        )
-        assertEquals(
-            "return window.find('a\\nb', false, false, true);",
-            htmlFindScript("a\nb", backwards = false)
-        )
+        // Slice 4: yellow CSS-highlight find (window.find only as
+        // fallback). evalAsync runs the snippet in an IIFE: the
+        // count must be returned, a bare expression resolves to
+        // null. The query is escaped, never injected raw.
+        val plain = htmlFindScript("plain", backwards = false)
+        assertTrue(plain.startsWith("return (function(){"))
+        assertTrue(plain.contains("var q='plain';"))
+        assertTrue(plain.contains("CSS.highlights"))
+        val hostile = htmlFindScript("it's \\ here", backwards = true)
+        assertTrue(hostile.contains("var q='it\\'s \\\\ here';"))
+        val newline = htmlFindScript("a\nb", backwards = false)
+        assertTrue(newline.contains("var q='a\\nb';"))
     }
 }

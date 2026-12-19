@@ -130,10 +130,11 @@ class HtmlWebView2EngineTest {
         assertTrue(script.contains("tell('zoom-in')"))
         assertTrue(script.contains("tell('zoom-out')"))
         assertTrue(script.contains("tell('zoom-reset')"))
-        // Load truth comes from the page itself.
+        // Load truth comes from the page itself, carrying its
+        // href as navigation identity (slice 4).
         assertTrue(script.contains("DOMContentLoaded"))
-        assertTrue(script.contains("tell('dom')"))
-        assertTrue(script.contains("tell('load')"))
+        assertTrue(script.contains("tell('dom:'+location.href)"))
+        assertTrue(script.contains("tell('load:'+location.href)"))
         // Fullscreen has no host API in swingwebview: the request is
         // refused in-page and handed to Java (open in browser), never
         // a stuck black pane.

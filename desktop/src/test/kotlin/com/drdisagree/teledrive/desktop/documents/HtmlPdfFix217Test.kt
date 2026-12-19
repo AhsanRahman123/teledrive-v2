@@ -194,9 +194,11 @@ class HtmlPdfFix217Test {
             assertTrue(HtmlToolbarGroup.FIND in plan.inRow)
         }
         // Narrow: secondary groups are in More, not clipped.
+        // Reload stays in the row at every width (slice 4, D39):
+        // it is the way out of a stuck page.
         val narrow = htmlToolbarPlan(520, hasFullscreen = true)
         assertTrue(HtmlToolbarGroup.SELECT_COPY in narrow.inOverflow)
-        assertTrue(HtmlToolbarGroup.RELOAD in narrow.inOverflow)
+        assertTrue(HtmlToolbarGroup.RELOAD in narrow.inRow)
         // Wide: everything in the row.
         val wide = htmlToolbarPlan(1400, hasFullscreen = true)
         assertTrue(wide.inOverflow.isEmpty())

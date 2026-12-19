@@ -443,14 +443,16 @@ fun DesktopPreviewScreen(
     // painted behind the page, so Share looked dead (2.1.5).
     // Focus reclaim keeps using overlayOpen alone, so a toast
     // never steals the page's keyboard focus.
-    // 2.1.7: only IN-WINDOW popups stand the HTML heavyweight
-    // surface down. Dialog windows (file info, rename, trash,
-    // copy/move pickers, entry info) are separate top-level
-    // windows above the page; standing down for them left a blank
-    // white stage under the dialog scrim, which read as a broken
-    // sheet. The overflow menu and the snackbar are popups in this
-    // window, so they still stand it down (and the stage dims).
-    val htmlPopupStandDown = showOverflow ||
+    // Slice 4 (D08/D34): EVERY overlay stands the HTML
+    // heavyweight surface down — overflow menu, snackbar, file
+    // info, rename, trash, copy/move pickers, entry info. The
+    // 2.1.7 exclusion of dialog windows rested on "separate
+    // top-level windows sit above the page", which his recording
+    // falsified: the info card painted BEHIND the page (the
+    // stand-down flipping as the menu closed re-raised the
+    // WebView2 child window over the dialog). The stage under a
+    // dialog is now a dimmed named placeholder, not blank white.
+    val htmlPopupStandDown = overlayOpen ||
         snackbarHostState.currentSnackbarData != null
 
     // Parity item 45: black background behind image/video previews
