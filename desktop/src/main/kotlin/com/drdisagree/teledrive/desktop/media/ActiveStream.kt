@@ -35,6 +35,22 @@ internal class ActiveStream(
     @Volatile
     var firstByteAtMs: Long = 0L
 
+    /**
+     * Main-reader epoch: a seek's new open-ended connection
+     * supersedes the previous main reader, whose loop ends and
+     * whose in-flight read stands down, instead of two positions
+     * fighting over the one Telegram download. Small bounded
+     * probes never take an epoch. (Removed in slice 1's v1
+     * restore; CI 2026-12-19 proved switching needs it — the old
+     * reader was served the whole file in parallel.)
+     */
+    private val mainEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun newMainReader(): Long = mainEpoch.incrementAndGet()
+
+    fun isCurrentMainReader(epoch: Long): Boolean =
+        epoch == 0L || epoch == mainEpoch.get()
+
     @Volatile
     var closed = false
         private set
