@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -2453,6 +2454,7 @@ private fun PlayerControlsBar(
                         label = { Text("Hours") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
+                            .reportTextInputFocus()
                     )
                     OutlinedTextField(
                         value = customSleepMinutes,
@@ -2460,6 +2462,7 @@ private fun PlayerControlsBar(
                         label = { Text("Minutes") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
+                            .reportTextInputFocus()
                     )
                 }
             },
@@ -2510,7 +2513,8 @@ private fun PlayerControlsBar(
                             { Text("Enter seconds, for example 7 or 1:30") }
                         } else {
                             null
-                        }
+                        },
+                        modifier = Modifier.reportTextInputFocus()
                     )
                 }
             },

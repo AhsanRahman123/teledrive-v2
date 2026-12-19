@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -211,7 +212,7 @@ internal fun LyricsRematchDialog(
                     onValueChange = { query = it },
                     label = { Text(stringResource(Res.string.player_search_hint_lyrics)) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).reportTextInputFocus()
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(
@@ -342,6 +343,7 @@ internal fun LyricsEditorDialog(
                 onValueChange = { pasteText = it },
                 label = { Text(stringResource(Res.string.player_paste_lrc)) },
                 modifier = Modifier.fillMaxWidth().heightIn(max = 90.dp)
+                    .reportTextInputFocus()
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = {
@@ -401,6 +403,7 @@ internal fun LyricsEditorDialog(
                                 },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
+                                    .reportTextInputFocus()
                             )
                         } else {
                             Text(

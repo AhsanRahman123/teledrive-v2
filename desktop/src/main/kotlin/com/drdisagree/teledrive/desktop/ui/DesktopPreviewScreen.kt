@@ -181,6 +181,9 @@ import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioSwitchOutcome
+import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
+import com.drdisagree.teledrive.desktop.window.SwitchKeyOutcome
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
@@ -406,31 +409,110 @@ fun DesktopPreviewScreen(
         showEntryInfo ||
         renameTarget != null || trashTarget != null ||
         copyTarget != null || moveTarget != null
-    fun switchFile(direction: Int) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val previewScope = rememberCoroutineScope()
+    fun showSwitchEnd(message: String) {
+        previewScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+    /**
+     * One switch door for arrows and W/E, answering what it did
+     * (slice 5, D10): an end is a named outcome with a word on
+     * screen, never a silent dead press.
+     */
+    fun switchFile(direction: Int): SwitchKeyOutcome {
         val nav = entryNavigation
-        when {
+        return when {
             nav != null -> {
-                if (direction < 0 && nav.canPrevious) nav.onPrevious()
-                if (direction > 0 && nav.canNext) nav.onNext()
+                when {
+                    direction < 0 && nav.canPrevious -> {
+                        nav.onPrevious()
+                        SwitchKeyOutcome.SWITCHED
+                    }
+                    direction > 0 && nav.canNext -> {
+                        nav.onNext()
+                        SwitchKeyOutcome.SWITCHED
+                    }
+                    else -> {
+                        showSwitchEnd(
+                            if (direction < 0) {
+                                "First entry in this archive"
+                            } else {
+                                "Last entry in this archive"
+                            }
+                        )
+                        SwitchKeyOutcome.QUEUE_END
+                    }
+                }
             }
             // One "next" meaning on an audio page: the arrows
             // and transport next/previous move within the audio
-            // queue and the header follows the playing song.
+            // queue and the header follows the playing song. The
+            // service publishes the queue-end notice itself.
             audioSessionOwnsPage && audioSession.hasSession -> {
-                if (direction < 0) {
-                    audioService.previous()
-                } else {
-                    audioService.next()
+                when (
+                    if (direction < 0) {
+                        audioService.previous()
+                    } else {
+                        audioService.next()
+                    }
+                ) {
+                    AudioSwitchOutcome.SWITCHED ->
+                        SwitchKeyOutcome.SWITCHED
+                    AudioSwitchOutcome.RESTARTED ->
+                        SwitchKeyOutcome.RESTARTED
+                    AudioSwitchOutcome.QUEUE_END ->
+                        SwitchKeyOutcome.QUEUE_END
+                    AudioSwitchOutcome.NO_SESSION ->
+                        SwitchKeyOutcome.NO_HANDLER
                 }
             }
             else -> {
-                index = (index + direction)
-                    .coerceIn(0, state.files.lastIndex.coerceAtLeast(0))
+                val target = index + direction
+                if (target !in state.files.indices) {
+                    showSwitchEnd(
+                        if (direction < 0) {
+                            "First file here"
+                        } else {
+                            "Last file here"
+                        }
+                    )
+                    SwitchKeyOutcome.QUEUE_END
+                } else {
+                    index = target
+                    SwitchKeyOutcome.SWITCHED
+                }
             }
         }
     }
+    // W/E route at the window level (WindowKeyShortcut), not
+    // through this shell's focus: focus competition with the
+    // audio face and clicks on header/menus/dialogs killed the
+    // keys with no reclaim on song switches (D10). The handler
+    // owns the guards — typing and overlays keep their letters —
+    // and answers a named outcome for the field log. No focus
+    // reclaiming is added for W/E; the existing reclaim below
+    // still serves arrows/Delete/Esc only.
+    val switchKeyHandler by androidx.compose.runtime.rememberUpdatedState(
+        { direction: Int ->
+            when {
+                ViewerTextInputFocus.isTextInputFocused ->
+                    SwitchKeyOutcome.GUARD_BLOCKED
+                overlayOpen -> SwitchKeyOutcome.OVERLAY_OPEN
+                else -> switchFile(direction)
+            }
+        }
+    )
+    DisposableEffect(Unit) {
+        val handler: (Int) -> SwitchKeyOutcome = { direction ->
+            switchKeyHandler(direction)
+        }
+        PreviewSwitchKeys.register(handler)
+        onDispose { PreviewSwitchKeys.unregister(handler) }
+    }
 
-    val snackbarHostState = remember { SnackbarHostState() }
     // Through the shared collector, not a raw showSnackbar: transfer
     // messages ("Download queued") carry the View downloads action
     // the old app had (2.1.2 image verdict problem 4), wired to
@@ -932,17 +1014,10 @@ fun DesktopPreviewScreen(
                             if (nav != null) nav.onBackToArchive() else onBack()
                             true
                         }
-                        // Old app: W/E previous/next file, Delete trash.
-                        // Bubble phase: a focused text field (PDF find)
-                        // consumes these first, so typing never navigates.
-                        Key.W -> {
-                            switchFile(-1)
-                            true
-                        }
-                        Key.E -> {
-                            switchFile(1)
-                            true
-                        }
+                        // W/E previous/next route at the window
+                        // level now (PreviewSwitchKeys, D10) — one
+                        // owner only, so a press can never switch
+                        // twice. Delete trash stays here.
                         Key.Delete -> {
                             if (headerFile != null && trashTarget == null) {
                                 trashTarget = headerFile

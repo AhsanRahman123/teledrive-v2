@@ -674,7 +674,10 @@ class LyricsService(
                 statuses = mapOf(LyricsSourceIds.LOCAL to LyricsSourceStatus.FOUND)
             )
         }
-        if (forceRetry) store.clearMissed(fileId)
+        if (forceRetry) {
+            store.clearMissed(fileId)
+            store.clearSettledVerdict(fileId)
+        }
         // Duration is part of the searched identity: a verdict
         // reached before the engine reported the track length
         // must not block the duration-aware search.
@@ -683,6 +686,35 @@ class LyricsService(
             LyricsMatch.normalize(meta.artist),
             (meta.durationMs / 1000).toString()
         ).joinToString("|")
+        // Settled verdict (slice 5, D12/D43): once a search has
+        // concluded for this file, revisits answer from cache —
+        // the network door reopens only for the one unspent
+        // refinement upgrade (tags after filename) or a manual
+        // retry. This holds for every caller, face and next-song
+        // warm-up alike, so warm-up work is never re-searched on
+        // arrival.
+        val settled = if (forceRetry) null else store.settledVerdict(fileId)
+        val networkAllowed = forceRetry || settled == null ||
+            settled.canUpgradeTo(identity)
+        // This search spends the upgrade when a settled verdict
+        // already stood; a first/manual search leaves it unspent.
+        val upgradeUsedAfter = settled != null
+        val isUpgradeSearch = settled != null && networkAllowed
+        var networkTimedOut = false
+        fun finish(resolution: LyricsResolution): LyricsResolution {
+            // A none verdict reached while a source timed out is
+            // not settled: that source was never truly searched.
+            // (Unavailable-by-design sources do not count.)
+            val verdict = LyricsSettledVerdict.of(
+                resolution.document, identity, upgradeUsedAfter
+            )
+            if (verdict.kind != LyricsSettledVerdict.Kind.NONE ||
+                !networkTimedOut
+            ) {
+                store.setSettledVerdict(fileId, verdict)
+            }
+            return resolution
+        }
         val order = store.sourceOrder()
         val disabled = store.disabledSources()
         val override = store.sourceOverride(fileId)
@@ -724,9 +756,16 @@ class LyricsService(
                 // an older build: evict it and re-match instead of
                 // serving it forever (#18). Cancellation is checked
                 // first: a search the user already left must not
-                // evict anything.
+                // evict anything. A settled, cache-only resolve
+                // never evicts either: with the network door shut
+                // there is nothing to replace shown lyrics with.
                 currentCoroutineContext().ensureActive()
-                store.evictCached(fileId, sourceId)
+                if (networkAllowed) {
+                    store.evictCached(fileId, sourceId)
+                } else {
+                    cached[sourceId] = document
+                    perSource[sourceId] = document
+                }
                 statuses[sourceId] = LyricsSourceStatus.REJECTED
             }
         }
@@ -740,13 +779,30 @@ class LyricsService(
                     meta = meta
                 )
             }
-            if (chosen != null) {
-                return LyricsResolution(
-                    document = chosen,
-                    perSource = perSource,
-                    statuses = statuses
+            // Cached plain lyrics do not answer an owed upgrade
+            // search: the refined identity gets its one chance at
+            // a synced cut, with the plain text kept as fallback.
+            val upgradeOwed = networkAllowed && settled != null &&
+                chosen != null && !chosen.isSynced &&
+                !chosen.instrumental && override == null
+            if (chosen != null && !upgradeOwed) {
+                return finish(
+                    LyricsResolution(
+                        document = chosen,
+                        perSource = perSource,
+                        statuses = statuses
+                    )
                 )
             }
+        }
+        if (!networkAllowed) {
+            // Settled and no upgrade owed: cache (or its honest
+            // absence) is the whole answer, zero network.
+            return LyricsResolution(
+                document = null,
+                perSource = perSource,
+                statuses = statuses
+            )
         }
 
         // Network, in the user's source order, bounded: the first
@@ -764,7 +820,13 @@ class LyricsService(
             if (sourceId in disabled) continue
             val client = clients[sourceId]
             if (client == null || !client.available) continue
-            if (!forceRetry && cached[sourceId] != null) continue
+            // An upgrade search re-asks sources holding only the
+            // plain cut: the refined identity may find synced.
+            if (!forceRetry && !isUpgradeSearch &&
+                cached[sourceId] != null
+            ) {
+                continue
+            }
             val userPicked = override == sourceId
             if (!forceRetry && !userPicked &&
                 store.recentlyMissed(fileId, sourceId, identity)
@@ -781,7 +843,10 @@ class LyricsService(
                 val box = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
                     listOf(client.fetch(meta))
                 }
-                if (box == null) timedOut = true
+                if (box == null) {
+                    timedOut = true
+                    networkTimedOut = true
+                }
                 box?.firstOrNull()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -825,19 +890,23 @@ class LyricsService(
             perSource[sourceId] = document
             statuses[sourceId] = LyricsSourceStatus.FOUND
             if (userPicked) {
-                return LyricsResolution(
-                    document = document,
-                    perSource = perSource,
-                    statuses = statuses
+                return finish(
+                    LyricsResolution(
+                        document = document,
+                        perSource = perSource,
+                        statuses = statuses
+                    )
                 )
             }
             if (document.isSynced || document.instrumental) {
                 // Found: stop searching. The remaining sources are
                 // not asked, so the panel settles on these lyrics.
-                return LyricsResolution(
-                    document = document,
-                    perSource = perSource,
-                    statuses = statuses
+                return finish(
+                    LyricsResolution(
+                        document = document,
+                        perSource = perSource,
+                        statuses = statuses
+                    )
                 )
             }
             if (plainFallback == null) plainFallback = document
@@ -851,8 +920,12 @@ class LyricsService(
                 meta = meta
             ) ?: plainFallback
         }
-        return LyricsResolution(
-            document = chosen, perSource = perSource, statuses = statuses
+        return finish(
+            LyricsResolution(
+                document = chosen,
+                perSource = perSource,
+                statuses = statuses
+            )
         )
     }
 

@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -508,7 +509,7 @@ private fun ArchiveHeader(
                     null
                 },
                 singleLine = true,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).reportTextInputFocus()
             )
             ArchiveSortMenu(state)
             ArchiveLayoutToggle(state)
@@ -1387,6 +1388,7 @@ private fun ArchivePasswordPrompt(wrongPassword: Boolean, onSubmit: (String) -> 
                 onDone = { if (password.isNotEmpty()) onSubmit(password) }
             ),
             modifier = Modifier.focusRequester(focusRequester)
+                .reportTextInputFocus()
         )
         Button(
             onClick = { onSubmit(password) },
@@ -1429,6 +1431,7 @@ private fun ArchivePasswordDialog(
                         onDone = { if (password.isNotEmpty()) onSubmit(password) }
                     ),
                     modifier = Modifier.focusRequester(focusRequester)
+                .reportTextInputFocus()
                 )
             }
         },

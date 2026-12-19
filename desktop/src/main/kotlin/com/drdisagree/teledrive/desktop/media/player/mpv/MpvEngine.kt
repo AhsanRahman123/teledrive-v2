@@ -32,6 +32,44 @@ internal data class MpvChapter(
     val timeMs: Long
 )
 
+/**
+ * The single-load command plan, pure so the pause intent is pinned
+ * by tests (slice 5, D11/D37): mpv's `pause` is a core property
+ * carried across `loadfile` unchanged, so a load that does not
+ * state its pause intent inherits whatever the previous song left
+ * — pause a song, switch to a streamed song (always this single
+ * load; streamed tracks never preload), and the new song loaded
+ * paused. Every load path now states autoplay explicitly; the
+ * playlist paths already did. `set` entries are property writes,
+ * the rest are mpv commands.
+ */
+internal fun mpvLoadCommands(
+    mrl: String,
+    startMs: Long,
+    autoplay: Boolean
+): List<List<String>> = buildList {
+    add(listOf("loadfile", mrl, "replace"))
+    if (startMs > 0) {
+        add(listOf("seek", (startMs / 1000.0).toString(), "absolute"))
+    }
+    add(listOf("set", "pause", if (autoplay) "no" else "yes"))
+}
+
+/** The watchdog-recovery plan: reopen at the frozen position and
+ *  play — recovery only fires while playing, and the reopened
+ *  stream must not inherit a pause either (D37 symmetry). */
+internal fun mpvRecoverCommands(
+    mrl: String,
+    positionMs: Long
+): List<List<String>> = buildList {
+    add(listOf("stop"))
+    add(listOf("loadfile", mrl, "replace"))
+    if (positionMs > 0) {
+        add(listOf("seek", (positionMs / 1000.0).toString(), "absolute"))
+    }
+    add(listOf("set", "pause", "no"))
+}
+
 internal data class MpvPlaybackState(
     val ready: Boolean = false,
     val failed: Boolean = false,
@@ -134,6 +172,7 @@ internal class MpvEngine(
         java.util.concurrent.atomic.AtomicBoolean(false)
     private var pendingMrl: String? = null
     private var pendingStartMs: Long = 0L
+    private var pendingAutoplay: Boolean = true
     private var currentMrl: String? = null
     private var wasEnded = false
     private var lastPollAtMs = 0L
@@ -218,9 +257,10 @@ internal class MpvEngine(
         ctx = created
         _state.value = _state.value.copy(ready = true)
         pendingMrl?.let { mrl ->
-            loadNow(mrl, pendingStartMs)
+            loadNow(mrl, pendingStartMs, pendingAutoplay)
             pendingMrl = null
             pendingStartMs = 0L
+            pendingAutoplay = true
         }
         executor.scheduleAtFixedRate(
             { runCatching { poll() } },
@@ -241,19 +281,26 @@ internal class MpvEngine(
         return 0L
     }
 
-    fun load(mrl: String, startMs: Long = 0L) {
+    /**
+     * Single load with explicit [autoplay] intent (D11/D37): a
+     * switch always lands playing unless the caller says
+     * otherwise — the previous song's pause never carries over.
+     * The pending-before-init path carries the same flag.
+     */
+    fun load(mrl: String, startMs: Long = 0L, autoplay: Boolean = true) {
         executor.execute {
             if (destroyed) return@execute
             if (ctx == null) {
                 pendingMrl = mrl
                 pendingStartMs = startMs
+                pendingAutoplay = autoplay
             } else {
-                loadNow(mrl, startMs)
+                loadNow(mrl, startMs, autoplay)
             }
         }
     }
 
-    private fun loadNow(mrl: String, startMs: Long) {
+    private fun loadNow(mrl: String, startMs: Long, autoplay: Boolean) {
         val context = ctx ?: return
         currentMrl = mrl
         wasEnded = false
@@ -263,11 +310,20 @@ internal class MpvEngine(
         cachedTrackKey = null
         cachedTracks = emptyList()
         watchdog.onLoadStarted()
-        command(context, "loadfile", mrl, "replace")
-        if (startMs > 0) {
-            command(context, "seek", (startMs / 1000.0).toString(), "absolute")
-        }
+        runPlan(context, mpvLoadCommands(mrl, startMs, autoplay))
         _state.value = _state.value.copy(ended = false, recoveries = 0)
+    }
+
+    /** Executes a pure command plan: `set` rows are property
+     *  writes, every other row is an mpv command. */
+    private fun runPlan(context: Pointer, plan: List<List<String>>) {
+        plan.forEach { row ->
+            if (row.firstOrNull() == "set" && row.size == 3) {
+                setProperty(context, row[1], row[2])
+            } else {
+                command(context, *row.toTypedArray())
+            }
+        }
     }
 
     // -- Instant controls: each submits its native call immediately. --
@@ -297,14 +353,21 @@ internal class MpvEngine(
     //    the mpv playlist so the advance between them is gapless, while
     //    PlaybackOrder — not mpv — decides what "next" is. --
 
-    /** Replaces the whole playlist with [mrls] and starts at [startPos]. */
-    fun loadPlaylist(mrls: List<String>, startPos: Int = 0) {
+    /** Replaces the whole playlist with [mrls] and starts at
+     *  [startPos], stating its pause intent like every load. */
+    fun loadPlaylist(
+        mrls: List<String>,
+        startPos: Int = 0,
+        autoplay: Boolean = true
+    ) {
         executor.execute {
             if (destroyed) return@execute
             val context = ctx ?: run {
                 // Headless engines initialise fast; if a load raced the
                 // init, keep the first entry as the pending single load.
                 pendingMrl = mrls.getOrNull(startPos) ?: mrls.firstOrNull()
+                pendingStartMs = 0L
+                pendingAutoplay = autoplay
                 return@execute
             }
             if (mrls.isEmpty()) return@execute
@@ -318,7 +381,7 @@ internal class MpvEngine(
             if (startPos > 0) {
                 setProperty(context, "playlist-pos", startPos.toString())
             }
-            setProperty(context, "pause", "no")
+            setProperty(context, "pause", if (autoplay) "no" else "yes")
             _state.value = _state.value.copy(ended = false, recoveries = 0)
         }
     }
@@ -588,11 +651,7 @@ internal class MpvEngine(
         val mrl = currentMrl ?: return
         SafeLog.w(TAG, "Wedged stream detected at ${positionMs}ms; reopening")
         watchdog.onRecoveryStarted()
-        command(context, "stop")
-        command(context, "loadfile", mrl, "replace")
-        if (positionMs > 0) {
-            command(context, "seek", (positionMs / 1000.0).toString(), "absolute")
-        }
+        runPlan(context, mpvRecoverCommands(mrl, positionMs))
         _state.value = _state.value.copy(recoveries = watchdog.recoveriesUsed())
     }
 

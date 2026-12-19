@@ -227,21 +227,172 @@ object LyricsDocumentMerge {
         if (rank(candidate) >= rank(existing)) candidate ?: existing else existing
 
     /**
-     * Whether a (re)search is worth running at all. Synced lyrics
-     * already showing end the matter until the user asks again;
-     * plain lyrics may be upgraded once per new identity (tags
-     * arriving after the filename-only pass); an identity already
-     * searched is not searched again.
+     * Whether a (re)search is worth running at all. Delegates to
+     * [LyricsSearchPolicy] (slice 5): the old rule let every
+     * identity refinement re-search plain/no lyrics forever.
      */
     fun shouldSearch(
         existing: LyricsDocument?,
         searchedIdentities: Set<String>,
         identity: String,
         forceRetry: Boolean
-    ): Boolean {
-        if (forceRetry) return true
-        if (existing != null && existing.isSynced) return false
-        if (existing?.instrumental == true) return false
-        return identity !in searchedIdentities
+    ): Boolean = LyricsSearchPolicy.decide(
+        existing = existing,
+        searchedIdentities = searchedIdentities,
+        identity = identity,
+        forceRetry = forceRetry,
+        settled = null
+    ) == LyricsSearchDecision.SEARCH
+}
+
+/**
+ * The settled lyrics verdict for one file, persisted per fileId
+ * (slice 5, D12/D43): what the search concluded, under which
+ * identity, and whether the one refinement upgrade has been
+ * spent. A revisit reads this instead of re-searching; manual
+ * retry ("Search again") is the only door back to the network.
+ */
+data class LyricsSettledVerdict(
+    val kind: Kind,
+    val identity: String,
+    val upgradeUsed: Boolean
+) {
+    enum class Kind { SYNCED, INSTRUMENTAL, PLAIN, NONE }
+
+    /**
+     * The single upgrade search: only a none/plain verdict, only
+     * once, only when the identity genuinely refined (embedded
+     * tags arriving after the filename-only pass). Synced and
+     * instrumental verdicts are already the best answer.
+     */
+    fun canUpgradeTo(newIdentity: String): Boolean =
+        !upgradeUsed &&
+            (kind == Kind.NONE || kind == Kind.PLAIN) &&
+            LyricsSearchPolicy.isRefinement(identity, newIdentity)
+
+    companion object {
+        fun of(
+            document: LyricsDocument?,
+            identity: String,
+            upgradeUsed: Boolean
+        ): LyricsSettledVerdict = LyricsSettledVerdict(
+            kind = when {
+                document == null -> Kind.NONE
+                document.instrumental -> Kind.INSTRUMENTAL
+                document.lines.isEmpty() -> Kind.NONE
+                document.isSynced -> Kind.SYNCED
+                else -> Kind.PLAIN
+            },
+            identity = identity,
+            upgradeUsed = upgradeUsed
+        )
     }
 }
+
+enum class LyricsSearchDecision { SEARCH, CACHE_ONLY, SKIP }
+
+/**
+ * When lyrics may be searched (slice 5, D12/D43). The identity
+ * starts filename-derived and refines when embedded tags land;
+ * the old rule treated every refinement as a fresh search, so
+ * plain/no lyrics re-searched (and flashed "Searching…") on
+ * every refinement and every revisit. Now: one search on the
+ * first identity, at most one upgrade search on a genuine
+ * refinement while the verdict is still none/plain, then the
+ * verdict settles per fileId. Duration jitter (179s → 180s as
+ * the engine settles) is not a refinement; duration becoming
+ * known after an unknown-duration pass is, because matching is
+ * keyed on length.
+ */
+object LyricsSearchPolicy {
+
+    /** Identities are `normalize(title)|normalize(artist)|durationSec`. */
+    fun isRefinement(previousIdentity: String, identity: String): Boolean {
+        if (previousIdentity == identity) return false
+        val before = previousIdentity.split('|')
+        val after = identity.split('|')
+        if (before.size < 3 || after.size < 3) {
+            // Not the stamped shape: any change counts, once —
+            // the budget in decide() still caps the total.
+            return true
+        }
+        if (before[0] != after[0] || before[1] != after[1]) return true
+        val beforeDuration = before[2].toLongOrNull() ?: 0L
+        val afterDuration = after[2].toLongOrNull() ?: 0L
+        return beforeDuration <= 0L && afterDuration > 0L
+    }
+
+    fun decide(
+        existing: LyricsDocument?,
+        searchedIdentities: Set<String>,
+        identity: String,
+        forceRetry: Boolean,
+        settled: LyricsSettledVerdict?
+    ): LyricsSearchDecision {
+        if (forceRetry) return LyricsSearchDecision.SEARCH
+        if (existing != null &&
+            (existing.isSynced || existing.instrumental)
+        ) {
+            return LyricsSearchDecision.SKIP
+        }
+        if (settled != null) {
+            // Settled: the network door is shut unless this is
+            // the one unspent refinement upgrade. Cache still
+            // answers so a revisit shows the found lyrics.
+            return if (settled.canUpgradeTo(identity) &&
+                identity !in searchedIdentities
+            ) {
+                LyricsSearchDecision.SEARCH
+            } else if (existing == null) {
+                LyricsSearchDecision.CACHE_ONLY
+            } else {
+                LyricsSearchDecision.SKIP
+            }
+        }
+        if (identity in searchedIdentities) {
+            return LyricsSearchDecision.SKIP
+        }
+        return when (searchedIdentities.size) {
+            0 -> LyricsSearchDecision.SEARCH
+            1 -> if (isRefinement(searchedIdentities.first(), identity)) {
+                LyricsSearchDecision.SEARCH
+            } else {
+                LyricsSearchDecision.SKIP
+            }
+            // First search + one upgrade already ran this visit.
+            else -> LyricsSearchDecision.SKIP
+        }
+    }
+
+    /**
+     * "Searching…" may only stand where no lyrics are showing:
+     * an upgrade search runs silently behind the plain lyrics
+     * already on screen and upgrades them in place.
+     */
+    fun showSearching(existing: LyricsDocument?): Boolean =
+        existing == null ||
+            (existing.lines.isEmpty() && !existing.instrumental)
+}
+
+/** What a previous press means (plan decision, slice 5). */
+enum class PreviousAction { RESTART, GO_PREVIOUS, RESTART_AT_START }
+
+/**
+ * Previous past the first few seconds restarts the song; at or
+ * under them it goes to the previous track. The position only
+ * counts when the engine is confirmed to be reporting THIS
+ * song — while the next address resolves, the position is the
+ * old song's and must not turn W into a restart.
+ */
+fun audioPreviousAction(
+    positionMs: Long,
+    engineOwnsConfirmed: Boolean,
+    hasPrevious: Boolean
+): PreviousAction = when {
+    engineOwnsConfirmed && positionMs > PREVIOUS_RESTART_MS ->
+        PreviousAction.RESTART
+    hasPrevious -> PreviousAction.GO_PREVIOUS
+    else -> PreviousAction.RESTART_AT_START
+}
+
+const val PREVIOUS_RESTART_MS: Long = 3_000L

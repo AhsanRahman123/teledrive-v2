@@ -35,6 +35,14 @@ data class AudioQueueItem(
     val localPath: String? = null
 )
 
+/** What a next/previous press actually did — never a silent
+ *  no-op (slice 5, D10): queue ends are named outcomes with a
+ *  notice the face/mini player shows. */
+enum class AudioSwitchOutcome { SWITCHED, RESTARTED, QUEUE_END, NO_SESSION }
+
+/** One transient word for the user (queue end / first song). */
+data class AudioNotice(val seq: Long, val message: String)
+
 internal data class AudioSessionState(
     val queue: List<AudioQueueItem> = emptyList(),
     val currentIndex: Int = -1,
@@ -119,6 +127,64 @@ internal class AudioPlaybackService internal constructor(
 
     private val _engineState = MutableStateFlow(MpvPlaybackState())
     val engineState: StateFlow<MpvPlaybackState> = _engineState.asStateFlow()
+
+    private val _notice = MutableStateFlow<AudioNotice?>(null)
+    val notice: StateFlow<AudioNotice?> = _notice.asStateFlow()
+    private var noticeSeq = 0L
+
+    private var lastNoticeAtMs = 0L
+    private var lastNoticeMessage: String? = null
+
+    private fun publishNotice(message: String) {
+        // Holding E at the queue end auto-repeats: the word
+        // stands, it does not re-publish ten times a second.
+        val now = System.currentTimeMillis()
+        if (message == lastNoticeMessage &&
+            now - lastNoticeAtMs < 1_000L
+        ) {
+            return
+        }
+        lastNoticeAtMs = now
+        lastNoticeMessage = message
+        noticeSeq++
+        _notice.value = AudioNotice(noticeSeq, message)
+        SafeLog.d(TAG, "notice: $message")
+    }
+
+    // Switch→playing instrumentation (slice 5): identity advance
+    // stamps the start; the first engine state that is both
+    // confirmed as this song and playing logs the elapsed time
+    // and whether the address was streamed or local, so his PC
+    // test produces numbers instead of impressions.
+    @Volatile
+    private var switchStartedAtMs: Long = 0L
+    @Volatile
+    private var switchToken: SongToken? = null
+    @Volatile
+    private var switchKind: String = "unknown"
+
+    private fun stampSwitch(token: SongToken) {
+        switchStartedAtMs = System.currentTimeMillis()
+        switchToken = token
+        switchKind = "unknown"
+    }
+
+    private fun noteSwitchPlaying(state: MpvPlaybackState) {
+        val token = switchToken ?: return
+        if (!state.playing) return
+        val session = _session.value
+        if (!session.engineConfirmed) return
+        if (!token.isCurrent(session.generation, session.currentItem?.fileId)) {
+            return
+        }
+        val elapsed = System.currentTimeMillis() - switchStartedAtMs
+        SafeLog.d(
+            TAG,
+            "switch->playing ${elapsed}ms kind=$switchKind " +
+                "file=${token.fileId}"
+        )
+        switchToken = null
+    }
 
     private var engine: MpvEngine? = null
     /** Guards every identity transition (queue/current/generation/
@@ -229,6 +295,7 @@ internal class AudioPlaybackService internal constructor(
                 created.state.collect { state ->
                     _engineState.value = state
                     confirmEngineIdentity(state)
+                    noteSwitchPlaying(state)
                     onEngineStateForResume(state)
                 }
             }
@@ -445,6 +512,7 @@ internal class AudioPlaybackService internal constructor(
             )
         }
         val token = SongToken(generation, items[start].fileId)
+        stampSwitch(token)
         scope.launch { loadWindow(start, token) }
     }
 
@@ -471,6 +539,7 @@ internal class AudioPlaybackService internal constructor(
             resumedPositionMs = null
         )
         return SongToken(generation, state.queue[index].fileId)
+            .also { stampSwitch(it) }
     }
 
     /** Keeps the session (same queue) but restarts at [index] — a
@@ -487,11 +556,16 @@ internal class AudioPlaybackService internal constructor(
         }
     }
 
-    fun next() {
+    fun next(): AudioSwitchOutcome {
         synchronized(identityLock) {
             val state = _session.value
-            if (!state.hasSession) return
-            val target = order.onNext(state.currentIndex) ?: return
+            if (!state.hasSession) return AudioSwitchOutcome.NO_SESSION
+            val target = order.onNext(state.currentIndex) ?: run {
+                // Queue end with repeat off: say so, never a
+                // silent dead press (D10).
+                publishNotice("Last song in the queue")
+                return AudioSwitchOutcome.QUEUE_END
+            }
             if (target == pendingNextIndex) {
                 // Already loaded behind the current track. The
                 // identity moves NOW, in the same write as the
@@ -508,6 +582,13 @@ internal class AudioPlaybackService internal constructor(
                 val token = advanceIdentityLocked(
                     target, engineFileId = targetItem.fileId
                 )
+                switchKind = if (
+                    currentMrl?.startsWith("http") == true
+                ) {
+                    "streamed"
+                } else {
+                    "local-preloaded"
+                }
                 ensureEngine()?.playlistPlayIndex(1)
                 shiftWindowLocked(target, token)
             } else {
@@ -517,29 +598,44 @@ internal class AudioPlaybackService internal constructor(
                 val token = advanceIdentityLocked(target)
                 scope.launch { loadWindow(target, token) }
             }
+            return AudioSwitchOutcome.SWITCHED
         }
     }
 
-    fun previous() {
+    fun previous(): AudioSwitchOutcome {
         val state = _session.value
-        if (!state.hasSession) return
-        // Past the first few seconds, "previous" restarts the song —
-        // the standard player behaviour. Only when the engine is
-        // really on this song: its position is otherwise the
-        // previous song's.
-        if (state.engineFileId == state.currentItem?.fileId &&
-            _engineState.value.positionMs > 3_000
-        ) {
-            ensureEngine()?.seekTo(0)
-            return
-        }
+        if (!state.hasSession) return AudioSwitchOutcome.NO_SESSION
+        // Past the first few seconds, "previous" restarts the
+        // song; at or under them it goes back (plan decision).
+        // The position only counts when the engine is confirmed
+        // to be reporting THIS song — while the next address
+        // resolves it is still the old song's position, and
+        // reading it turned W into a restart instead of a switch.
         val target = synchronized(identityLock) {
             order.onPrevious(_session.value.currentIndex)
-        } ?: run {
-            ensureEngine()?.seekTo(0)
-            return
         }
-        jumpTo(target)
+        return when (
+            audioPreviousAction(
+                positionMs = _engineState.value.positionMs,
+                engineOwnsConfirmed = state.engineConfirmed &&
+                    state.engineFileId == state.currentItem?.fileId,
+                hasPrevious = target != null
+            )
+        ) {
+            PreviousAction.RESTART -> {
+                ensureEngine()?.seekTo(0)
+                AudioSwitchOutcome.RESTARTED
+            }
+            PreviousAction.GO_PREVIOUS -> {
+                jumpTo(target!!)
+                AudioSwitchOutcome.SWITCHED
+            }
+            PreviousAction.RESTART_AT_START -> {
+                ensureEngine()?.seekTo(0)
+                publishNotice("First song in the queue")
+                AudioSwitchOutcome.RESTARTED
+            }
+        }
     }
 
     fun moveItem(from: Int, to: Int) {
@@ -689,6 +785,7 @@ internal class AudioPlaybackService internal constructor(
             currentMrlFileId = null
             pendingNextIndex = null
             pendingNextMrl = null
+            switchToken = null
             lastOpenedId = null
             explicitQueue = false
             _session.value = AudioSessionState(
@@ -859,10 +956,24 @@ internal class AudioPlaybackService internal constructor(
                 engineSnapshot = engineSnapshotNow(),
                 engineConfirmed = false
             )
-            if (nextMrl != null) {
-                engine.loadPlaylist(listOf(mrl, nextMrl), startPos = 0)
+            switchKind = if (mrl.startsWith("http")) {
+                "streamed"
             } else {
-                engine.load(mrl)
+                "local"
+            }
+            SafeLog.d(
+                TAG,
+                "load issued kind=$switchKind file=${item.fileId} " +
+                    "resolveMs=${System.currentTimeMillis() - switchStartedAtMs}"
+            )
+            // Explicit autoplay (D11/D37): a switch lands playing
+            // on every path, streamed single-load included.
+            if (nextMrl != null) {
+                engine.loadPlaylist(
+                    listOf(mrl, nextMrl), startPos = 0, autoplay = true
+                )
+            } else {
+                engine.load(mrl, autoplay = true)
             }
         }
         applyEffects()
@@ -926,6 +1037,11 @@ internal class AudioPlaybackService internal constructor(
             val token = advanceIdentityLocked(
                 next, engineFileId = targetItem.fileId
             )
+            switchKind = if (currentMrl?.startsWith("http") == true) {
+                "streamed"
+            } else {
+                "local-gapless"
+            }
             shiftWindowLocked(next, token)
         }
     }

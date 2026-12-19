@@ -92,6 +92,93 @@ internal fun keyBelongsToWindow(
     null -> fullscreen || windowFocused || windowActive
 }
 
+
+/** What one W/E press did, named for the field log (slice 5,
+ *  D10): a silent swallow must never happen again. */
+internal enum class SwitchKeyOutcome {
+    SWITCHED, RESTARTED, QUEUE_END,
+    GUARD_BLOCKED, OVERLAY_OPEN, NO_HANDLER
+}
+
+/** Plain W = previous, plain E = next. Ctrl/Alt/Meta chords are
+ *  never switch keys; Shift (capital W/E) still switches, as the
+ *  old Compose handler did. */
+internal fun switchKeyDirection(
+    keyCode: Int,
+    ctrl: Boolean,
+    alt: Boolean,
+    meta: Boolean
+): Int? {
+    if (ctrl || alt || meta) return null
+    return when (keyCode) {
+        KeyEvent.VK_W -> -1
+        KeyEvent.VK_E -> 1
+        else -> null
+    }
+}
+
+/** Only a claimed press consumes the key. Guard-blocked and
+ *  overlay outcomes leave the letter for the text field or menu
+ *  that owns it. */
+internal fun switchKeyConsumed(outcome: SwitchKeyOutcome): Boolean =
+    when (outcome) {
+        SwitchKeyOutcome.SWITCHED,
+        SwitchKeyOutcome.RESTARTED,
+        SwitchKeyOutcome.QUEUE_END -> true
+        SwitchKeyOutcome.GUARD_BLOCKED,
+        SwitchKeyOutcome.OVERLAY_OPEN,
+        SwitchKeyOutcome.NO_HANDLER -> false
+    }
+
+/**
+ * The one registered W/E handler (the preview shell, while it is
+ * composed). W/E used to live in a bubble-phase Compose handler
+ * on a focusable shell box, competing for focus with the audio
+ * face's own focusable box; a click on the header, a menu or a
+ * dialog moved focus out of the shell subtree and the keys died
+ * with no reclaim on song switches (D10). This registry is the
+ * proven F11/Esc route extended: the AWT dispatcher below
+ * consults it before any component, so focus cannot kill W/E —
+ * and no focus reclaiming is added. The handler itself owns the
+ * guards (text input, overlays) and answers a named outcome.
+ *
+ * [suspend] is the modal stand-down: DirectLook over the
+ * preview, or the audio face's own dialogs, suspend routing so
+ * W/E never switches files behind a modal surface. Counting,
+ * so nested modals cannot resume each other early.
+ */
+internal object PreviewSwitchKeys {
+    @Volatile
+    private var handler: ((Int) -> SwitchKeyOutcome)? = null
+    private var suspensions = 0
+
+    fun register(handler: (Int) -> SwitchKeyOutcome) {
+        this.handler = handler
+    }
+
+    fun unregister(handler: (Int) -> SwitchKeyOutcome) {
+        if (this.handler === handler) this.handler = null
+    }
+
+    @Synchronized
+    fun suspend() {
+        suspensions++
+    }
+
+    @Synchronized
+    fun resume() {
+        if (suspensions > 0) suspensions--
+    }
+
+    fun dispatch(direction: Int): SwitchKeyOutcome {
+        val current = handler ?: return SwitchKeyOutcome.NO_HANDLER
+        synchronized(this) {
+            if (suspensions > 0) return SwitchKeyOutcome.OVERLAY_OPEN
+        }
+        return current(direction)
+    }
+}
+
 /**
  * Routes F11 and Escape at the AWT window level rather than through
  * the Compose focus tree (restored from the old PC player, where
@@ -176,6 +263,51 @@ internal class WindowKeyShortcut(
     }
 
     private fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // W/E previous/next (slice 5, D10): routed here, before
+        // the Compose focus chain, through the one registered
+        // preview handler. Every outcome is logged; only a
+        // claimed press is consumed, so typing in search/find/
+        // rename/lyrics fields and menu mnemonics keep their
+        // letters. Auto-repeat is allowed: holding E walks the
+        // queue, and the service token logic discards stale
+        // loads from rapid switches.
+        val direction = switchKeyDirection(
+            keyCode = event.keyCode,
+            ctrl = event.isControlDown,
+            alt = event.isAltDown,
+            meta = event.isMetaDown
+        )
+        if (direction != null) {
+            if (event.id != KeyEvent.KEY_PRESSED) return false
+            if (!belongsToThisWindow(event)) {
+                SafeLog.d(
+                    "DesktopWindow",
+                    "Switch key ${event.keyCode} rejected by " +
+                        "belongs check (active=${window.isActive} " +
+                        "focused=${window.isFocused})"
+                )
+                return false
+            }
+            val outcome = runCatching {
+                PreviewSwitchKeys.dispatch(direction)
+            }.getOrElse { failure ->
+                SafeLog.w("DesktopWindow", "Switch key failed", failure)
+                SwitchKeyOutcome.NO_HANDLER
+            }
+            // Claimed and guard outcomes are debug; a queue end
+            // or an overlay swallow is field evidence at warn.
+            // Guard-blocked stays debug: it fires per letter
+            // while typing in a guarded field.
+            val line = "Switch key " +
+                "${if (direction < 0) "W" else "E"} outcome=$outcome"
+            when (outcome) {
+                SwitchKeyOutcome.QUEUE_END,
+                SwitchKeyOutcome.OVERLAY_OPEN ->
+                    SafeLog.w("DesktopWindow", line)
+                else -> SafeLog.d("DesktopWindow", line)
+            }
+            return switchKeyConsumed(outcome)
+        }
         if (event.keyCode != KeyEvent.VK_ESCAPE &&
             event.keyCode != KeyEvent.VK_F11
         ) {

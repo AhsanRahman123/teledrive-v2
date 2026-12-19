@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.directlook
 
+import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -288,6 +289,12 @@ private fun DirectLookOverlay(
         )
     }
     val file = state.current
+    // W/E never switches the preview behind this overlay
+    // (slice 5): suspend the window switch route while open.
+    DisposableEffect(Unit) {
+        PreviewSwitchKeys.suspend()
+        onDispose { PreviewSwitchKeys.resume() }
+    }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     val snackbarHostState = remember { SnackbarHostState() }

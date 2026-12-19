@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -644,6 +645,7 @@ internal fun DesktopUploadPickerDialog(
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                        .reportTextInputFocus()
                         .onFocusChanged { searchFocused = it.isFocused }
                 )
                 if (mode == DesktopPickerMode.FILES) {
@@ -1124,6 +1126,7 @@ internal fun DesktopUploadPickerDialog(
                         },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                            .reportTextInputFocus()
                     )
                 }
             },

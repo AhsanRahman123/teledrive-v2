@@ -128,6 +128,10 @@ import com.drdisagree.teledrive.desktop.media.player.audio.CoverSearchStage
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
 import com.drdisagree.teledrive.desktop.media.player.audio.EngineIdentity
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocumentMerge
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchDecision
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchPolicy
+import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.desktop.media.player.audio.SongToken
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricLine
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocument
@@ -270,6 +274,23 @@ internal fun MpvAudioPlayer(
     }
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
+    // Queue-end / first-song word (slice 5): shown as a pill
+    // above the bar for a few seconds, then gone. Seq-keyed so
+    // a repeat press re-shows it.
+    val audioNotice by service.notice.collectAsState()
+    var shownNotice by remember { mutableStateOf<String?>(null) }
+    // A notice from before this surface mounted is stale news.
+    var seenNoticeSeq by remember {
+        mutableLongStateOf(audioNotice?.seq ?: 0L)
+    }
+    LaunchedEffect(audioNotice?.seq) {
+        val notice = audioNotice ?: return@LaunchedEffect
+        if (notice.seq == seenNoticeSeq) return@LaunchedEffect
+        seenNoticeSeq = notice.seq
+        shownNotice = notice.message
+        delay(2_500)
+        if (shownNotice == notice.message) shownNotice = null
+    }
     val storagePaths = koinInject<AppStoragePaths>()
     val thumbnailStore = koinInject<ThumbnailStore>()
     val settingsRepository = koinInject<SettingsRepository>()
@@ -483,7 +504,8 @@ internal fun MpvAudioPlayer(
         }
     }
 
-    // Lyrics for the playing song. One search per identity;
+    // Lyrics for the playing song. One search plus at most one
+    // refinement upgrade, then settled per file (slice 5);
     // synced lyrics already showing are never re-searched or
     // replaced by a worse verdict; a result for a song already
     // left is discarded whole (2.1.3: endless searching, and
@@ -510,17 +532,38 @@ internal fun MpvAudioPlayer(
     ).joinToString("|")
     LaunchedEffect(songToken, lyricsIdentity, lyricsRetryTick) {
         val forceRetry = lyricsRetryTick != lyricsHandledRetryTick
-        if (!LyricsDocumentMerge.shouldSearch(
-                existing = chosenDocument,
-                searchedIdentities = lyricsSearchedIdentities,
-                identity = lyricsIdentity,
-                forceRetry = forceRetry
-            )
-        ) {
+        // Slice 5 (D12/D43): one search, at most one upgrade on
+        // identity refinement, then the per-file settled verdict
+        // answers revisits from cache. Manual retry is the only
+        // door back to the network.
+        val settled = withContext(Dispatchers.IO) {
+            lyricsStore.settledVerdict(currentFileId)
+        }
+        val decision = LyricsSearchPolicy.decide(
+            existing = chosenDocument,
+            searchedIdentities = lyricsSearchedIdentities,
+            identity = lyricsIdentity,
+            forceRetry = forceRetry,
+            settled = settled
+        )
+        if (decision == LyricsSearchDecision.SKIP) {
             lyricsSearchingSource = null
+            // A skipped first look (settled synced/instrumental
+            // already showing is impossible here, but a settled
+            // verdict with nothing loaded must not sit on
+            // "Looking…" forever): mark the panel decided.
+            if (resolution == null && chosenDocument != null) {
+                resolution = LyricsResolution(
+                    document = chosenDocument,
+                    perSource = emptyMap(),
+                    statuses = emptyMap()
+                )
+            }
             return@LaunchedEffect
         }
-        lyricsSearchedIdentities += lyricsIdentity
+        if (decision == LyricsSearchDecision.SEARCH) {
+            lyricsSearchedIdentities += lyricsIdentity
+        }
         lyricsHandledRetryTick = lyricsRetryTick
         val token = songToken
         val resolved = try {
@@ -529,7 +572,14 @@ internal fun MpvAudioPlayer(
                     currentFileId, meta,
                     forceRetry = forceRetry,
                     onProgress = { sourceId ->
-                        if (service.session.value.token == token) {
+                        // Never "Searching…" over lyrics already
+                        // showing: an upgrade search is silent and
+                        // upgrades in place.
+                        if (service.session.value.token == token &&
+                            LyricsSearchPolicy.showSearching(
+                                chosenDocument
+                            )
+                        ) {
                             lyricsSearchingSource = sourceId
                         }
                     }
@@ -644,6 +694,15 @@ internal fun MpvAudioPlayer(
     val audioLayerOpen by rememberUpdatedState(
         showOverflow || showSourcePicker || showRematch || showEditor
     )
+    // W/E must never switch songs behind this face's own
+    // dialogs or overflow menu (slice 5): suspend the window
+    // switch route while any layer is open.
+    DisposableEffect(audioLayerOpen) {
+        if (audioLayerOpen) PreviewSwitchKeys.suspend()
+        onDispose {
+            if (audioLayerOpen) PreviewSwitchKeys.resume()
+        }
+    }
     DisposableEffect(fullscreen) {
         val unregister = fullscreen?.registerEscapeHandler {
             if (audioLayerOpen) {
@@ -1270,6 +1329,9 @@ internal fun MpvAudioPlayer(
                             }
                             PlayCircleButton(
                                 playing = engineState.playing,
+                                loading = !session.finished &&
+                                    (!engineOwnsSong ||
+                                        engineState.pausedForCache),
                                 accent = tokens.accent,
                                 onAccent = tokens.onAccent,
                                 tooltip = stringResource(Res.string.player_play_pause),
@@ -1516,6 +1578,37 @@ colors = SliderDefaults.colors(
                 )
             }
         }
+
+        // Transient notice pill: centred above the bar (and the
+        // resume row when it stands), never over the controls.
+        shownNotice?.let { message ->
+            Box(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = (AudioBarLayout.BAR_HEIGHT_DP +
+                            if (session.resumedPositionMs != null) {
+                                AudioFaceLayout.RESUME_DP
+                            } else {
+                                0
+                            } + 12).dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 
     if (showSourcePicker) {
@@ -1623,7 +1716,8 @@ internal fun PlayCircleButton(
     accent: Color,
     tooltip: String,
     onClick: () -> Unit,
-    onAccent: Color? = null
+    onAccent: Color? = null,
+    loading: Boolean = false
 ) {
     TooltipAnchor(tooltip = tooltip) {
         Box(
@@ -1633,12 +1727,29 @@ internal fun PlayCircleButton(
                 .clickable(role = Role.Button, onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = tooltip,
-                tint = onAccent ?: MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(24.dp)
-            )
+            // Honest loading on switch at every width (slice 5):
+            // while the new song resolves/buffers the disc spins
+            // instead of wearing a Play glyph that reads as
+            // stopped. The "Loading…" word in the left zone says
+            // the same where that zone is shown.
+            if (loading && !playing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = onAccent ?: MaterialTheme.colorScheme.onPrimary,
+                    strokeWidth = 2.5.dp
+                )
+            } else {
+                Icon(
+                    imageVector = if (playing) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
+                    contentDescription = tooltip,
+                    tint = onAccent ?: MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }
@@ -2522,7 +2633,7 @@ private fun QueuePanel(
                 },
                 label = { Text(stringResource(Res.string.player_playlist_name)) },
                 singleLine = true,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).reportTextInputFocus()
             )
             Spacer(Modifier.width(8.dp))
             Button(
@@ -2748,7 +2859,7 @@ private fun EffectsPanel(
                 onValueChange = { newPresetName = it },
                 label = { Text(stringResource(Res.string.player_save_sound_as)) },
                 singleLine = true,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).reportTextInputFocus()
             )
             Spacer(Modifier.width(8.dp))
             Button(onClick = {

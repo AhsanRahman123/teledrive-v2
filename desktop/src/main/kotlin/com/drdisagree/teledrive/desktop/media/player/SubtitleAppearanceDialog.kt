@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -557,6 +558,7 @@ private fun PercentField(
         keyboardActions = KeyboardActions(onDone = { commit() }),
         modifier = Modifier
             .width(92.dp)
+            .reportTextInputFocus()
             .onFocusChanged { state ->
                 if (wasFocused && !state.isFocused) commit()
                 wasFocused = state.isFocused

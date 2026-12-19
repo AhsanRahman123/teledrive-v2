@@ -69,6 +69,24 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val service = AudioPlaybackService.instance
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
+    // Queue-end / first-song word in the subtitle slot (slice
+    // 5): a dead next press here says why, same as the face.
+    val audioNotice by service.notice.collectAsState()
+    var shownNotice by remember { mutableStateOf<String?>(null) }
+    // A notice from before this surface mounted is stale news.
+    var seenNoticeSeq by remember {
+        androidx.compose.runtime.mutableLongStateOf(
+            audioNotice?.seq ?: 0L
+        )
+    }
+    LaunchedEffect(audioNotice?.seq) {
+        val notice = audioNotice ?: return@LaunchedEffect
+        if (notice.seq == seenNoticeSeq) return@LaunchedEffect
+        seenNoticeSeq = notice.seq
+        shownNotice = notice.message
+        kotlinx.coroutines.delay(2_500)
+        if (shownNotice == notice.message) shownNotice = null
+    }
     // One control set at a time (field-test problem 20): while a
     // full player surface is open, this pill stands down instead
     // of overlapping its bottom bar.
@@ -142,7 +160,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 val engineOwnsSong = session.engineConfirmed &&
                     session.engineFileId == current.fileId
                 Text(
-                    text = ((if (engineOwnsSong) {
+                    text = shownNotice ?: ((if (engineOwnsSong) {
                         engineState.mediaArtist
                     } else {
                         ""
@@ -199,6 +217,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             }
             PlayCircleButton(
                 playing = engineState.playing,
+                loading = !session.finished &&
+                    (!(session.engineConfirmed &&
+                        session.engineFileId == current.fileId) ||
+                        engineState.pausedForCache),
                 accent = tokens.accent,
                 onAccent = tokens.onAccent,
                 tooltip = stringResource(Res.string.player_play_pause),

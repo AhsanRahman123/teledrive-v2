@@ -133,6 +133,40 @@ class LyricsStore(root: File) {
         }
     }
 
+    // -- Settled verdict per song (slice 5, D12/D43): what the
+    //    search concluded, so a revisit answers from cache
+    //    instead of re-searching. Manual retry clears it. --
+
+    fun settledVerdict(fileId: String): LyricsSettledVerdict? {
+        val raw = props().getProperty("settled.${safe(fileId)}")
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val parts = raw.split(';', limit = 3)
+        if (parts.size < 3) return null
+        val kind = runCatching {
+            LyricsSettledVerdict.Kind.valueOf(parts[0])
+        }.getOrNull() ?: return null
+        return LyricsSettledVerdict(
+            kind = kind,
+            identity = parts[2],
+            upgradeUsed = parts[1] == "1"
+        )
+    }
+
+    fun setSettledVerdict(fileId: String, verdict: LyricsSettledVerdict) {
+        mutateProps {
+            it.setProperty(
+                "settled.${safe(fileId)}",
+                "${verdict.kind.name};" +
+                    (if (verdict.upgradeUsed) "1" else "0") +
+                    ";${verdict.identity}"
+            )
+        }
+    }
+
+    fun clearSettledVerdict(fileId: String) {
+        mutateProps { it.remove("settled.${safe(fileId)}") }
+    }
+
     fun isInstrumental(fileId: String): Boolean =
         props().getProperty("instrumental.${safe(fileId)}") == "true"
 
