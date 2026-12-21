@@ -119,4 +119,21 @@ class WidgetFreePositionTest {
             )
         )
     }
+
+    @Test
+    fun `show tab seeds before measurement on first hide`() {
+        // G1: no saved position -> right edge, vertical middle,
+        // inside the container, from constraints alone.
+        val seed = showTabSeedOffset("", margin = 8f, maxX = 900f, maxY = 600f)
+        assertEquals(900f, seed.first, 0.01f)
+        assertEquals(304f, seed.second, 0.01f)
+        // Saved fraction is honoured.
+        val saved = showTabSeedOffset("0.25,0.75", 8f, 900f, 600f)
+        assertEquals(231f, saved.first, 0.01f)
+        assertEquals(452f, saved.second, 0.01f)
+        // Tiny container still seeds on screen.
+        val tiny = showTabSeedOffset("", 8f, 8f, 8f)
+        assertEquals(8f, tiny.first, 0.01f)
+        assertEquals(8f, tiny.second, 0.01f)
+    }
 }

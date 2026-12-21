@@ -438,6 +438,29 @@ fun freeWidgetFraction(offset: Float, margin: Float, max: Float): Float {
 fun clampFreeWidgetOffset(offset: Float, margin: Float, max: Float): Float =
     offset.coerceIn(margin, max.coerceAtLeast(margin))
 
+/**
+ * Show-tab seed before first measurement (G1): the tab must
+ * compose on first hide, so its first offset comes from the
+ * saved fraction (or right-edge/middle default) against the
+ * container alone — never from a measurement the un-composed
+ * tab cannot make.
+ */
+fun showTabSeedOffset(
+    savedPosition: String,
+    margin: Float,
+    maxX: Float,
+    maxY: Float
+): Pair<Float, Float> {
+    val saved = decodeFreeWidgetPosition(savedPosition)
+    return if (saved != null) {
+        freeWidgetOffset(saved.first, margin, maxX) to
+            freeWidgetOffset(saved.second, margin, maxY)
+    } else {
+        maxX.coerceAtLeast(margin) to
+            freeWidgetOffset(0.5f, margin, maxY)
+    }
+}
+
 /** Resize: same fraction of the new range, clamped on screen. */
 fun rescaleFreeWidgetOffset(
     offset: Float,
@@ -1023,23 +1046,29 @@ private fun EdgeTab(
             .coerceAtLeast(marginPx)
         var prevMaxX by remember { mutableFloatStateOf(-1f) }
         var prevMaxY by remember { mutableFloatStateOf(-1f) }
+        // Seed before measurement (G1): offsets start at -1 and
+        // the old early return kept the Surface from composing,
+        // so onSizeChanged never fired and the Show tab never
+        // appeared on first hide. Seed from constraints +
+        // saved/default now; measurement only refines clamps.
+        if (offsetXPx.floatValue < 0f && constraints.maxWidth > 0) {
+            val nominalTabPx = with(density) { 92.dp.toPx() }
+            val seedMaxX = (constraints.maxWidth - nominalTabPx - marginPx)
+                .coerceAtLeast(marginPx)
+            val seedMaxY = (constraints.maxHeight -
+                with(density) { 48.dp.toPx() } - marginPx)
+                .coerceAtLeast(marginPx)
+            val seed = showTabSeedOffset(
+                savedPosition, marginPx, seedMaxX, seedMaxY
+            )
+            offsetXPx.floatValue = seed.first
+            offsetYPx.floatValue = seed.second
+        }
         LaunchedEffect(maxXPx, maxYPx, tabWidthPx, tabHeightPx) {
             if (tabWidthPx <= 0f || constraints.maxWidth <= 0) {
                 return@LaunchedEffect
             }
-            if (offsetXPx.floatValue < 0f) {
-                val saved = decodeFreeWidgetPosition(savedPosition)
-                offsetXPx.floatValue = if (saved != null) {
-                    freeWidgetOffset(saved.first, marginPx, maxXPx)
-                } else {
-                    maxXPx
-                }
-                offsetYPx.floatValue = if (saved != null) {
-                    freeWidgetOffset(saved.second, marginPx, maxYPx)
-                } else {
-                    freeWidgetOffset(0.5f, marginPx, maxYPx)
-                }
-            } else if (prevMaxX > 0f &&
+            if (prevMaxX > 0f &&
                 (prevMaxX != maxXPx || prevMaxY != maxYPx)
             ) {
                 // Resize clamp: same fraction, fully on screen.
@@ -1053,7 +1082,6 @@ private fun EdgeTab(
             prevMaxX = maxXPx
             prevMaxY = maxYPx
         }
-        if (offsetXPx.floatValue < 0f) return@BoxWithConstraints
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
         Surface(
@@ -1879,7 +1907,6 @@ private fun TransferBubble(
                 }
             }
         }
-        if (offsetXPx.floatValue < 0f) return@BoxWithConstraints
 
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
