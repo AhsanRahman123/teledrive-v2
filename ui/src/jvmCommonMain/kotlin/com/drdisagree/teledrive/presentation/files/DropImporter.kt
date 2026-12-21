@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.presentation.files
 
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.FileNameUtils
+import com.drdisagree.teledrive.core.files.planImportSources
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -26,10 +27,15 @@ class DropImporter(
 ) {
     suspend fun import(uris: List<String>, targetFolderId: String? = null): UiText? {
         if (uris.isEmpty()) return null
-        val sources = uris.flatMap { uri -> fileImporter.expand(uri) }
+        val sources = planImportSources(uris.flatMap { uri -> fileImporter.expand(uri) })
         var imported = 0
         var failed = 0
         for (source in sources) {
+            if (source.folderOnly) {
+                fileRepository.resolveImportFolder(source.relativeFolder, targetFolderId)
+                continue
+            }
+            if (source.emptyFile) continue
             val destination = fileRepository.resolveImportFolder(
                 source.relativeFolder,
                 targetFolderId

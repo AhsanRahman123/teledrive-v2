@@ -2889,8 +2889,18 @@ private fun PreviewPane(
                     },
                     onUploadCopy = { copy ->
                         paneScope.launch {
+                            val taken = fileRepository.fileNamesIn(file.folderId)
+                                .mapTo(mutableSetOf()) { it.lowercase() }
+                            var displayName = copy.name
+                            if (displayName.lowercase() in taken) {
+                                displayName =
+                                    com.drdisagree.teledrive.core.files.FileNameUtils
+                                        .uniqueName(displayName) {
+                                            it.lowercase() in taken
+                                        }
+                            }
                             val imported = fileRepository.importLocalFileAsNew(
-                                copy.absolutePath, file.folderId, copy.name
+                                copy.absolutePath, file.folderId, displayName
                             )
                             val message = when (imported) {
                                 is AppResult.Success -> when (

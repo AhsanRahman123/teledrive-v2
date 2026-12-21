@@ -1733,6 +1733,11 @@ class FilesViewModel(
         return false
     }
 
+    private fun importSourceName(source: ImportSource): String =
+        source.reference.substringAfterLast('/').substringAfterLast('\\')
+            .substringBefore('?')
+            .ifEmpty { source.reference }
+
     private suspend fun runImport(
         sources: List<ImportSource>,
         target: String?
@@ -1756,13 +1761,13 @@ class FilesViewModel(
         sources.forEach { source ->
             if (source.emptyFile) {
                 emptySkipped++
-                return@forEachIndexed
+                return@forEach
             }
             if (source.folderOnly) {
                 // vc254: empty folders are created, structure mirrored.
                 fileRepository.resolveImportFolder(source.relativeFolder, target)
                 foldersCreated++
-                return@forEachIndexed
+                return@forEach
             }
             val destination = fileRepository.resolveImportFolder(
                 source.relativeFolder,
@@ -1772,12 +1777,14 @@ class FilesViewModel(
             if (file != null && file.sizeBytes == 0L) {
                 emptySkipped++
                 fileImporter.discard(file)
-                return@forEachIndexed
+                return@forEach
             }
             if (file == null) {
                 failedNames += importSourceName(source)
-                return@forEachIndexed
+                return@forEach
             }
+            val taken = takenNames(destination)
+            var displayName = file.name
             // Always a brand-new row: no silent skip, server-copy,
             // trash revive, or local-path dedupe. Name clash keeps
             // both by renaming the arrival; nothing is overwritten.
@@ -1848,7 +1855,7 @@ class FilesViewModel(
         }
         val withCounts = when {
             emptySkipped > 0 && imported == 0 && restored == 0 &&
-                duplicates == 0 && copied == 0 && failedNames.isEmpty() ->
+                copied == 0 && failedNames.isEmpty() ->
                 UiText.Plain(
                     "Skipped $emptySkipped empty file" +
                         if (emptySkipped == 1) "" else "s"

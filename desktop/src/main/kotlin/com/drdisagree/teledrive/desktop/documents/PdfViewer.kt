@@ -1170,10 +1170,14 @@ private fun PdfViewerContent(
         val doc = document ?: return
         scope.launch {
             val base = file.name.substringBeforeLast('.', file.name)
-            val target = File(
+            // Unique staging path per copy: a second annotated copy
+            // must never overwrite the local file an earlier row
+            // still points at while its upload is pending.
+            val staging = File(
                 System.getProperty("java.io.tmpdir"),
-                annotatedCopyName()
-            )
+                "td-annotated-" + java.util.UUID.randomUUID()
+            ).apply { mkdirs() }
+            val target = File(staging, annotatedCopyName())
             val ok = withContext(Dispatchers.IO) { doc.saveCopyTo(target) }
             if (ok) {
                 onUploadCopy(target)
