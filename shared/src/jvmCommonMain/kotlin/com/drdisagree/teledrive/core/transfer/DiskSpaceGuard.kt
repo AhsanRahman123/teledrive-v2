@@ -14,9 +14,14 @@ import kotlinx.coroutines.delay
  * truthfully so the caller can fail-with-retry instead of silently
  * hard-failing and losing the queue, or filling the disk mid-write.
  *
- * Unknown free space (usableSpace <= 0) never blocks: some filesystems
- * report 0 for "unknown", and blocking every transfer on that would be
- * worse than the guard.
+ * Unknown free space never blocks: some filesystems report 0 for
+ * "unknown", and blocking every transfer on that would be worse than
+ * the guard. But 0 on a directory that EXISTS is a genuinely full
+ * disk (File.usableSpace returns 0 there too) — guardian F5: the
+ * guard waited on a nearly-full disk yet waved transfers through at
+ * exactly 0 free, the mid-write failure it exists to prevent. So 0
+ * means full when the directory exists, unknown only when it does
+ * not (probe cannot run) or the probe reports negative.
  */
 object DiskSpaceGuard {
 
@@ -25,8 +30,16 @@ object DiskSpaceGuard {
     const val MARGIN_BYTES = 96L * 1024 * 1024
     const val RETRY_AFTER_SECONDS = 120
 
-    fun hasRoom(freeBytes: Long, neededBytes: Long, marginBytes: Long = MARGIN_BYTES): Boolean =
-        freeBytes <= 0 || freeBytes >= neededBytes + marginBytes
+    fun hasRoom(
+        freeBytes: Long,
+        neededBytes: Long,
+        marginBytes: Long = MARGIN_BYTES,
+        directoryExists: Boolean = true
+    ): Boolean = when {
+        freeBytes < 0 -> true
+        freeBytes == 0L && !directoryExists -> true
+        else -> freeBytes >= neededBytes + marginBytes
+    }
 
     /**
      * True when [neededBytes] fits in [directory] (now or within the
@@ -45,7 +58,7 @@ object DiskSpaceGuard {
         onWaiting: suspend () -> Unit = {},
         checkControl: suspend () -> Unit = {}
     ): Boolean {
-        if (hasRoom(freeBytes(), neededBytes, marginBytes)) return true
+        if (hasRoom(freeBytes(), neededBytes, marginBytes, directory.exists())) return true
         SafeLog.w(
             "DiskSpaceGuard",
             "Waiting for disk space: need $neededBytes + margin $marginBytes, " +
@@ -53,7 +66,7 @@ object DiskSpaceGuard {
         )
         onWaiting()
         var waitedMs = 0L
-        while (!hasRoom(freeBytes(), neededBytes, marginBytes)) {
+        while (!hasRoom(freeBytes(), neededBytes, marginBytes, directory.exists())) {
             checkControl()
             if (waitedMs >= waitMs) {
                 SafeLog.w(
