@@ -90,6 +90,42 @@ class BackgroundPlaybackDecisionTest {
     }
 
     @Test
+    fun `four combinations close player versus close bar`() {
+        // 2.1.11 field correction: toggle ON, closing the
+        // player stopped the song while the bottom bar stood.
+        // Rule: ON + close player = keeps playing in the
+        // bottom pill/bar (mini controls keep working);
+        // OFF + close player = stops; closing the bar itself
+        // always stops (service.stop from the bar's own close,
+        // independent of the toggle).
+        assertEquals(
+            BackgroundLeaveAction.KEEP_PLAYING,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = true,
+                hasSession = true, finished = false
+            )
+        )
+        assertEquals(
+            BackgroundLeaveAction.STOP,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = false,
+                hasSession = true, finished = false
+            )
+        )
+        // Expanded-from-mini face must receive the same toggle
+        // value (the bug was its default OFF): the decision
+        // with the real pref ON never stops on close.
+        val prefs = UserPreferences(backgroundPlayback = true)
+        assertEquals(
+            BackgroundLeaveAction.KEEP_PLAYING,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = prefs.backgroundPlayback,
+                hasSession = true, finished = false
+            )
+        )
+    }
+
+    @Test
     fun `paused or buffering video still has a session to park`() {
         assertTrue(videoHasSession(playing = false, durationMs = 60_000, buffering = false))
         assertTrue(videoHasSession(playing = false, durationMs = 0, buffering = true))

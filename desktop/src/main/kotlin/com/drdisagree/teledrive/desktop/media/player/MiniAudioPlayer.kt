@@ -56,6 +56,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.audioGlyphPlaying
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
@@ -316,6 +317,27 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     queueItems = session.queue,
                     startIndex = session.currentIndex,
                     modifier = Modifier.fillMaxSize(),
+                    // The shared background-playback toggle
+                    // (2.1.11 fix): without this the expanded
+                    // face defaulted to OFF, so closing it
+                    // stopped the song even with the toggle ON
+                    // and the bottom bar still standing. ON +
+                    // close keeps playing in the bottom bar;
+                    // only closing the bar itself (or OFF +
+                    // close) stops.
+                    backgroundPlayback =
+                        lookPrefs?.backgroundPlayback ?: false,
+                    onBackgroundPlaybackChange = { enabled ->
+                        kotlinx.coroutines.CoroutineScope(
+                            kotlinx.coroutines.Dispatchers.IO
+                        ).launch {
+                            settingsRepository.update {
+                                it.copy(
+                                    backgroundPlayback = enabled
+                                )
+                            }
+                        }
+                    },
                     // The dialog's close button owns the top strip;
                     // the face reserves it like the preview header.
                     topReserveDp = 56
