@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.documents
 
+import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -390,6 +391,13 @@ fun ComicViewer(
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    // Typing owns its keys everywhere (2.1.10),
+                    // same shared guard as W/E at the window
+                    // route: arrows/Home/End move the text
+                    // cursor while a field is focused.
+                    if (ViewerTextInputFocus.isTextInputFocused) {
+                        return@onPreviewKeyEvent false
+                    }
                     when (event.key) {
                         Key.DirectionRight -> {
                             step(if (rtl) -1 else 1)

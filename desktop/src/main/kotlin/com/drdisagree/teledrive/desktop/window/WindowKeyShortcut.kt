@@ -203,6 +203,48 @@ internal object PreviewSwitchKeys {
 }
 
 /**
+ * One owner's suspension lease (2.1.10, W/E dead in the music
+ * player): the audio face suspended routing while its overflow
+ * menu / lyrics dialogs were open via
+ * `DisposableEffect(audioLayerOpen) { if (open) suspend();
+ * onDispose { if (open) resume() } }` — but `audioLayerOpen`
+ * was a `rememberUpdatedState` delegate, so at dispose time
+ * (the layer just closed) it already read false and the resume
+ * never ran. Every menu/dialog close leaked one suspension and
+ * W/E stayed dead in every viewer until the app restarted.
+ *
+ * This lease owns the pairing itself: [setOpen] is idempotent,
+ * [close] releases exactly once whatever the last state was,
+ * and no caller reads a live value at dispose time. Pure, so
+ * the open/close cycle is pinned by tests.
+ */
+internal class SwitchKeySuspender(
+    private val suspend: () -> Unit = { PreviewSwitchKeys.suspend() },
+    private val resume: () -> Unit = { PreviewSwitchKeys.resume() }
+) {
+    private var held = false
+    private var closed = false
+
+    @Synchronized
+    fun setOpen(open: Boolean) {
+        if (closed || open == held) return
+        held = open
+        if (open) suspend() else resume()
+    }
+
+    /** Owner leaving composition: release if still held, once. */
+    @Synchronized
+    fun close() {
+        if (closed) return
+        closed = true
+        if (held) {
+            held = false
+            resume()
+        }
+    }
+}
+
+/**
  * Routes F11 and Escape at the AWT window level rather than through
  * the Compose focus tree (restored from the old PC player, where
  * this was learned the hard way; v2 dropped it and 2.1.0's video

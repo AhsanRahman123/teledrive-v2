@@ -259,7 +259,10 @@ fun DesktopMediaPlayer(
             if (onPreviousVideo != null) {
                 onPreviousVideo()
             } else {
-                order.onPrevious(currentIndex)?.let { currentIndex = it }
+                order.onPrevious(currentIndex)?.let { target ->
+                    order.commitPrevious(currentIndex, target)
+                    currentIndex = target
+                }
             }
         },
         onNext = {

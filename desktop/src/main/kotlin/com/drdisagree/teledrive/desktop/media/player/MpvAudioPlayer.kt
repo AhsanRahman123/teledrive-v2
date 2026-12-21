@@ -138,7 +138,8 @@ import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchDecision
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchPolicy
 import com.drdisagree.teledrive.desktop.media.player.audio.filterPlaylistNames
 import com.drdisagree.teledrive.desktop.media.player.audio.filterQueueIndices
-import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
+import com.drdisagree.teledrive.desktop.window.SwitchKeySuspender
+import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.desktop.media.player.audio.SongToken
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricLine
@@ -729,12 +730,17 @@ internal fun MpvAudioPlayer(
     )
     // W/E must never switch songs behind this face's own
     // dialogs or overflow menu (slice 5): suspend the window
-    // switch route while any layer is open.
-    DisposableEffect(audioLayerOpen) {
-        if (audioLayerOpen) PreviewSwitchKeys.suspend()
-        onDispose {
-            if (audioLayerOpen) PreviewSwitchKeys.resume()
-        }
+    // switch route while any layer is open. The lease owns the
+    // suspend/resume pairing (2.1.10): the old
+    // DisposableEffect(audioLayerOpen) read the
+    // rememberUpdatedState delegate at dispose time — already
+    // false after the layer closed — so resume never ran and
+    // W/E stayed dead in every viewer after the first menu or
+    // dialog closed here.
+    val switchKeySuspender = remember { SwitchKeySuspender() }
+    SideEffect { switchKeySuspender.setOpen(audioLayerOpen) }
+    DisposableEffect(Unit) {
+        onDispose { switchKeySuspender.close() }
     }
     DisposableEffect(fullscreen) {
         val unregister = fullscreen?.registerEscapeHandler {
@@ -816,6 +822,16 @@ internal fun MpvAudioPlayer(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Typing owns its keys (2.1.10): this preview
+                // handler runs before the focused field, so
+                // without the guard K/H/M/F/J/L, Space and the
+                // arrows were stolen from the queue search,
+                // playlist-name, preset-name and lyrics fields
+                // inside this face. W/E are guarded the same
+                // way at the window route.
+                if (ViewerTextInputFocus.isTextInputFocused) {
+                    return@onPreviewKeyEvent false
+                }
                 interactionTick++
                 when (event.key) {
                     Key.Spacebar, Key.K -> { togglePlay(); true }

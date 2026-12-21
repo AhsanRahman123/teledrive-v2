@@ -731,7 +731,23 @@ internal class AudioPlaybackService internal constructor(
                 AudioSwitchOutcome.RESTARTED
             }
             PreviousAction.GO_PREVIOUS -> {
-                jumpTo(target!!)
+                // Not jumpTo: that resets the shuffle history,
+                // so W in shuffle forgot what played before and
+                // the next E could not return (2.1.10).
+                // commitPrevious unwinds exactly one step.
+                synchronized(identityLock) {
+                    val current = _session.value
+                    if (target!! in current.queue.indices) {
+                        consecutiveLoadFailures = 0
+                        order.commitPrevious(
+                            current.currentIndex, target
+                        )
+                        pendingNextIndex = null
+                        pendingNextMrl = null
+                        val token = advanceIdentityLocked(target)
+                        scope.launch { loadWindow(target, token) }
+                    }
+                }
                 AudioSwitchOutcome.SWITCHED
             }
             PreviousAction.RESTART_AT_START -> {

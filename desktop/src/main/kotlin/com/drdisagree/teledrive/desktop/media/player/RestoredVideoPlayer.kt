@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -1933,6 +1934,15 @@ internal fun RestoredVideoPlayer(
             .focusRequester(playerFocusRequester)
             .onPreviewKeyEvent { event ->
                 if (showSubtitleSettings) return@onPreviewKeyEvent false
+                // Typing owns its keys (2.1.10): delay/subtitle
+                // fields inside this face report focus to the
+                // shared guard; plain letters, Space, Delete
+                // and arrows belong to the field, never to
+                // transport. W/E are guarded the same way at
+                // the window route.
+                if (ViewerTextInputFocus.isTextInputFocused) {
+                    return@onPreviewKeyEvent false
+                }
                 if (event.type == KeyEventType.KeyUp) {
                     if (event.key == Key.H) {
                         hKeyPressed = false

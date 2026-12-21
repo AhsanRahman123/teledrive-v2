@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.ui.image
 
+import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -541,6 +542,11 @@ fun ImageViewer(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // Typing owns its keys everywhere (2.1.10),
+                // same shared guard as W/E at the window route.
+                if (ViewerTextInputFocus.isTextInputFocused) {
+                    return@onPreviewKeyEvent false
+                }
                 val size = dims
                 when (event.key) {
                     Key.Plus, Key.Equals -> {

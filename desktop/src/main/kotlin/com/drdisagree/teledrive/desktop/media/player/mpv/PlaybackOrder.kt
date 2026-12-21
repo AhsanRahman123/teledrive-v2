@@ -39,6 +39,25 @@ internal class PlaybackOrder(
     /** The index the current permutation was built around. */
     private var shuffleAnchor = -1
 
+    /**
+     * Tracks actually played before the current one, most recent
+     * last (2.1.10): shuffle "previous" must walk back through
+     * what really played — sequential index-1 after a shuffled
+     * next landed on a song that never played before it, so
+     * E-then-W did not return. Recorded by [commitAdvance] (the
+     * one consuming step every real advance passes through) and
+     * unwound by [commitPrevious]. A manual jump / queue rebuild
+     * clears it: indices no longer mean the same songs.
+     */
+    private val history = ArrayDeque<Int>()
+
+    private fun recordHistory(index: Int) {
+        if (index !in 0 until size) return
+        if (history.lastOrNull() == index) return
+        history.addLast(index)
+        while (history.size > MAX_HISTORY) history.removeFirst()
+    }
+
     private fun ensureShuffleQueue(currentIndex: Int) {
         // Built once per cycle: an empty queue with an anchor is an
         // exhausted cycle, not a missing one.
@@ -121,8 +140,9 @@ internal class PlaybackOrder(
      * Sequential/repeat-one advances have nothing to consume.
      */
     fun commitAdvance(currentIndex: Int, targetIndex: Int) {
-        if (!shuffle || size <= 1) return
         if (targetIndex == currentIndex) return
+        recordHistory(currentIndex)
+        if (!shuffle || size <= 1) return
         ensureShuffleQueue(currentIndex)
         if (shuffleQueue.remove(targetIndex)) return
         if (shuffleQueue.isEmpty() && repeatMode == RepeatMode.ALL) {
@@ -146,14 +166,48 @@ internal class PlaybackOrder(
         return target
     }
 
+    /**
+     * What "previous" would play, without consuming anything
+     * (callers peek for has-previous). In shuffle it is the
+     * track that actually played before this one; with no
+     * history yet (shuffle just toggled on, or a manual jump)
+     * it falls back to the sequential neighbour. Sequential
+     * mode is unchanged: index-1, wrapping only under
+     * repeat-all, null at the first track otherwise.
+     */
     fun onPrevious(currentIndex: Int): Int? {
         if (size <= 0) return null
+        if (shuffle) {
+            val played = history.lastOrNull { it != currentIndex }
+            if (played != null) return played
+        }
         val previous = currentIndex - 1
         return when {
             previous >= 0 -> previous
             repeatMode == RepeatMode.ALL -> size - 1
             else -> null
         }
+    }
+
+    /**
+     * The consuming half of "previous": the move from
+     * [currentIndex] back to [targetIndex] is really happening.
+     * Unwinds the history entry it came from and, in shuffle,
+     * puts [currentIndex] back at the head of the permutation
+     * so the next "next" returns to it — W and E are exact
+     * reverses of each other. Sequential mode needs neither:
+     * next from index-1 is the current track already.
+     */
+    fun commitPrevious(currentIndex: Int, targetIndex: Int) {
+        if (history.lastOrNull() == targetIndex) history.removeLast()
+        if (!shuffle || size <= 1 || targetIndex == currentIndex) return
+        // No cycle built yet (previous was the sequential
+        // fallback): build the full permutation around the
+        // target first, or the queue would hold only the track
+        // being returned to and lose the rest of the cycle.
+        if (shuffleAnchor == -1) ensureShuffleQueue(targetIndex)
+        shuffleQueue.remove(currentIndex)
+        shuffleQueue.addFirst(currentIndex)
     }
 
     /** The user jumped straight to [index] (queue panel): it leaves the
@@ -165,5 +219,10 @@ internal class PlaybackOrder(
     fun resetShuffleHistory() {
         shuffleQueue.clear()
         shuffleAnchor = -1
+        history.clear()
+    }
+
+    private companion object {
+        const val MAX_HISTORY = 1024
     }
 }

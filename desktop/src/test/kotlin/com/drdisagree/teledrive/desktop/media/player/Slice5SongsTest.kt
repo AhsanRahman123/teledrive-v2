@@ -183,6 +183,26 @@ class Slice5SongsTest {
         assertEquals("b", service.session.value.currentItem?.fileId)
     }
 
+    @Test
+    fun `shuffle next then previous returns and next retraces`() {
+        // W/E in the music player (2.1.10): E follows the
+        // shuffle order, W returns to the song that played
+        // before it, and E again retraces — never a silent
+        // dead press or a jump to an unplayed neighbour.
+        val service = AudioPlaybackService(engineFactory = { null })
+        service.playQueue(
+            listOf("a", "b", "c", "d", "e", "f").map(::item), 0
+        )
+        service.setShuffle(true)
+        assertEquals(AudioSwitchOutcome.SWITCHED, service.next())
+        val shuffled = service.session.value.currentItem?.fileId
+        assertTrue(shuffled != null && shuffled != "a")
+        assertEquals(AudioSwitchOutcome.SWITCHED, service.previous())
+        assertEquals("a", service.session.value.currentItem?.fileId)
+        assertEquals(AudioSwitchOutcome.SWITCHED, service.next())
+        assertEquals(shuffled, service.session.value.currentItem?.fileId)
+    }
+
     // -- D10: the window-level W/E route. --
 
     @Test

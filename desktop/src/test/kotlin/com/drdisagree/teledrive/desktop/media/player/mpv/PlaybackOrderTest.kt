@@ -187,4 +187,90 @@ class PlaybackOrderTest {
         assertEquals(1, order.peekEnded(1))
         assertEquals(2, order.onNextPeek(1))
     }
+
+    // -- W/E in shuffle (2.1.10): previous walks what played. --
+
+    @Test
+    fun `shuffle next then previous returns to the song that played`() {
+        val order = PlaybackOrder(size = 6, random = Random(7))
+        order.shuffle = true
+        val first = 2
+        val second = order.onNext(first)!!
+        // Sequential index-1 would land elsewhere; previous is
+        // the track that actually played before.
+        assertEquals(first, order.onPrevious(second))
+        order.commitPrevious(second, first)
+        // And E after W returns to the song W came from.
+        assertEquals(second, order.onNextPeek(first))
+        assertEquals(second, order.onNext(first))
+        assertEquals(first, order.onPrevious(second))
+    }
+
+    @Test
+    fun `shuffle previous walks the played history in reverse`() {
+        val order = PlaybackOrder(size = 8, random = Random(11))
+        order.shuffle = true
+        val played = mutableListOf(0)
+        repeat(4) { played += order.onNext(played.last())!! }
+        var at = played.last()
+        for (expected in played.dropLast(1).reversed()) {
+            val target = order.onPrevious(at)
+            assertEquals(expected, target)
+            order.commitPrevious(at, target!!)
+            at = target
+        }
+        // Forward again retraces the same path.
+        for (expected in played.drop(1)) {
+            val target = order.onNext(at)
+            assertEquals(expected, target)
+            at = target!!
+        }
+    }
+
+    @Test
+    fun `shuffle previous without history falls back sequentially`() {
+        val order = PlaybackOrder(size = 5, random = Random(3))
+        order.shuffle = true
+        assertEquals(2, order.onPrevious(3))
+        assertNull(order.onPrevious(0))
+        order.repeatMode = RepeatMode.ALL
+        assertEquals(4, order.onPrevious(0))
+    }
+
+    @Test
+    fun `previous peek consumes nothing`() {
+        val order = PlaybackOrder(size = 6, random = Random(5))
+        order.shuffle = true
+        val second = order.onNext(0)!!
+        assertEquals(0, order.onPrevious(second))
+        assertEquals(0, order.onPrevious(second))
+        // The upcoming permutation is untouched by peeking.
+        val upcoming = order.upcomingOrder(second)
+        assertEquals(second, upcoming.first())
+        assertEquals((0 until 6).toSet(), upcoming.toSet() + 0)
+    }
+
+    @Test
+    fun `manual jump clears played history`() {
+        val order = PlaybackOrder(size = 6, random = Random(9))
+        order.shuffle = true
+        val second = order.onNext(0)!!
+        order.resetShuffleHistory()
+        // Back to the sequential fallback, not the stale past.
+        val expected = if (second > 0) second - 1 else null
+        assertEquals(expected, order.onPrevious(second))
+    }
+
+    @Test
+    fun `sequential previous and next are exact reverses at the ends`() {
+        val order = PlaybackOrder(size = 3, random = Random(1))
+        assertNull(order.onPrevious(0))
+        assertEquals(1, order.onNext(0))
+        assertEquals(0, order.onPrevious(1))
+        order.commitPrevious(1, 0)
+        assertEquals(1, order.onNext(0))
+        assertEquals(2, order.onNext(1))
+        assertNull(order.onNext(2))
+        assertEquals(1, order.onPrevious(2))
+    }
 }
