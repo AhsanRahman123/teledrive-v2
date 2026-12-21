@@ -513,7 +513,30 @@ class SettingsViewModel(
             if (log == null) {
                 _messages.tryEmit(UiText.Resource(Res.string.settings_debug_log_empty))
             } else {
-                _shareRequests.tryEmit(ShareRequest(listOf(log.absolutePath), "text/plain"))
+                _shareRequests.tryEmit(
+                    ShareRequest(
+                        listOf(log.absolutePath), "text/plain",
+                        onResult = { result ->
+                            // Visible confirmation (2.1.9): Share
+                            // log used to copy silently, so it
+                            // looked dead even when it worked.
+                            _messages.tryEmit(
+                                UiText.Plain(
+                                    if (result is
+                                        com.drdisagree.teledrive
+                                            .presentation.platform
+                                            .FileShareResult.Copied
+                                    ) {
+                                        "Log copied — paste it where " +
+                                            "you want to send it"
+                                    } else {
+                                        "Couldn't copy the log"
+                                    }
+                                )
+                            )
+                        }
+                    )
+                )
             }
         }
     }

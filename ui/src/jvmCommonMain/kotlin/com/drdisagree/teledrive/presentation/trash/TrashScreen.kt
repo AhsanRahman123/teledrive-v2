@@ -258,12 +258,15 @@ fun TrashScreen(
                 ) {
                     copyScope.launch {
                         val plan = viewModel.copyFilesPlanForSelection()
-                        if (!plan.isEmpty) {
+                        val result = if (!plan.isEmpty) {
                             fileSharer.share(
                                 plan.localPaths, plan.mimeType, shareChooserTitle
                             )
+                        } else {
+                            com.drdisagree.teledrive.presentation.platform
+                                .FileShareResult.Empty
                         }
-                        viewModel.notifyCopyFiles(plan)
+                        viewModel.notifyCopyFiles(plan, result)
                     }
                 },
                 MenuAction(

@@ -241,9 +241,26 @@ class TrashViewModel(
     }
 
     fun notifyCopyFiles(
-        plan: com.drdisagree.teledrive.presentation.files.CopyFilesPlan
+        plan: com.drdisagree.teledrive.presentation.files.CopyFilesPlan,
+        result: com.drdisagree.teledrive.presentation.platform
+            .FileShareResult =
+            com.drdisagree.teledrive.presentation.platform
+                .FileShareResult.Empty
     ) {
-        if (plan.isEmpty) {
+        if (result is com.drdisagree.teledrive.presentation.platform
+                .FileShareResult.Failed
+        ) {
+            _messages.tryEmit(
+                com.drdisagree.teledrive.presentation.common.UiText.Plain(
+                    "Couldn't copy files — clipboard unavailable"
+                )
+            )
+            return
+        }
+        if (plan.isEmpty || result is
+            com.drdisagree.teledrive.presentation.platform
+                .FileShareResult.Empty
+        ) {
             _messages.tryEmit(
                 com.drdisagree.teledrive.presentation.common.UiText.Resource(
                     Res.string.files_copy_files_none
@@ -253,7 +270,9 @@ class TrashViewModel(
         }
         _messages.tryEmit(
             com.drdisagree.teledrive.presentation.common.UiText.Resource(
-                Res.string.files_share_copied_count, plan.localPaths.size
+                Res.string.files_share_copied_count,
+                (result as com.drdisagree.teledrive.presentation.platform
+                    .FileShareResult.Copied).count
             )
         )
         if (plan.leftOutNames.isNotEmpty()) {

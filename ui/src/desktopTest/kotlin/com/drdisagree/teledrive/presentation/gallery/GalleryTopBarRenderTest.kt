@@ -75,7 +75,9 @@ class GalleryTopBarRenderTest {
             MaterialTheme {
                 CompositionLocalProvider(
                     LocalDeleteConsentLauncher provides DeleteConsentLauncher { _, _ -> },
-                    LocalFileSharer provides FileSharer { _, _, _ -> },
+                    LocalFileSharer provides FileSharer { _, _, _ ->
+                        com.drdisagree.teledrive.presentation.platform.FileShareResult.Copied(0)
+                    },
                     LocalPlatformCapabilities provides object : PlatformCapabilities {
                         override val supportsAutoBackup = false
                         override val requiresPermissions = false

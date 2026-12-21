@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import com.drdisagree.teledrive.presentation.platform.FileShareResult
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.UnsupportedFlavorException
 import java.io.File
@@ -27,5 +28,22 @@ class DesktopFileSharerTest {
     fun `other flavours are refused`() {
         DesktopFileSharer.FileListTransferable(listOf(File("a.txt")))
             .getTransferData(DataFlavor.stringFlavor)
+    }
+
+    @Test
+    fun `share of nothing existing returns Empty not silence`() {
+        // 2.1.9: callers toast from the result; an empty/missing
+        // set must answer Empty so the word shown is truthful.
+        assertEquals(
+            FileShareResult.Empty,
+            DesktopFileSharer().share(emptyList(), "text/plain", "Share")
+        )
+        assertEquals(
+            FileShareResult.Empty,
+            DesktopFileSharer().share(
+                listOf("/definitely/not/here-219.txt"),
+                "text/plain", "Share"
+            )
+        )
     }
 }

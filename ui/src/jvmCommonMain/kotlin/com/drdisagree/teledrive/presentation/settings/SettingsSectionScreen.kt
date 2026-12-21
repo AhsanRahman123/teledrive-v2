@@ -413,7 +413,10 @@ fun SettingsSectionScreen(
     val logChooserTitle = stringResource(Res.string.settings_share_debug_log)
     LaunchedEffect(Unit) {
         viewModel.shareRequests.collect { request ->
-            fileSharer.share(request.paths, request.mimeType, logChooserTitle)
+            val result = fileSharer.share(
+                request.paths, request.mimeType, logChooserTitle
+            )
+            request.onResult?.invoke(result)
         }
     }
     LaunchedEffect(Unit) {

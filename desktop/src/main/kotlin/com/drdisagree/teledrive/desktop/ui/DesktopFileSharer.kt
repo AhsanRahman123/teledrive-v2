@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.ui
 
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.presentation.platform.FileShareResult
 import com.drdisagree.teledrive.presentation.platform.FileSharer
 import java.awt.Toolkit
 import java.awt.datatransfer.DataFlavor
@@ -17,15 +18,22 @@ import java.io.File
  */
 class DesktopFileSharer : FileSharer {
 
-    override fun share(paths: List<String>, mimeType: String, chooserTitle: String) {
+    override fun share(
+        paths: List<String>,
+        mimeType: String,
+        chooserTitle: String
+    ): FileShareResult {
         val files = paths.map(::File).filter { it.exists() }
-        if (files.isEmpty()) return
-        runCatching {
+        if (files.isEmpty()) return FileShareResult.Empty
+        return runCatching {
             Toolkit.getDefaultToolkit().systemClipboard.setContents(
                 FileListTransferable(files),
                 null
             )
-        }.onFailure { SafeLog.w(TAG, "Could not copy files to the clipboard", it) }
+            FileShareResult.Copied(files.size)
+        }.onFailure {
+            SafeLog.w(TAG, "Could not copy files to the clipboard", it)
+        }.getOrDefault(FileShareResult.Failed)
     }
 
     internal class FileListTransferable(

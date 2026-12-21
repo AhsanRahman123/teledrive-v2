@@ -9,5 +9,13 @@ package com.drdisagree.teledrive.presentation.files
 data class ShareRequest(
     val paths: List<String>,
     val mimeType: String,
-    val text: String? = null
+    val text: String? = null,
+    /**
+     * Called by the screen with what the hand-off actually did,
+     * so the confirmation toast comes from the result (2.1.9),
+     * never optimistically before the clipboard write.
+     */
+    val onResult: ((
+        com.drdisagree.teledrive.presentation.platform.FileShareResult
+    ) -> Unit)? = null
 )

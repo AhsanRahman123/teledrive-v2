@@ -1432,16 +1432,30 @@ private fun PreviewOverflowMenu(
                 text = { Text(stringResource(Res.string.files_copy_files)) },
                 onClick = {
                     onDismiss()
-                    val exists = File(localPath).isFile
-                    if (exists) {
+                    val result = if (File(localPath).isFile) {
                         fileSharer.share(listOf(localPath), file.mimeType, chooserTitle)
+                    } else {
+                        com.drdisagree.teledrive.presentation.platform
+                            .FileShareResult.Empty
                     }
                     scope.launch {
                         snackbarHostState.showSnackbar(
-                            if (exists) {
-                                getString(Res.string.files_share_copied_count, 1)
-                            } else {
-                                getString(Res.string.files_copy_files_none)
+                            when (result) {
+                                is com.drdisagree.teledrive.presentation
+                                    .platform.FileShareResult.Copied ->
+                                    getString(
+                                        Res.string.files_share_copied_count,
+                                        result.count
+                                    )
+                                com.drdisagree.teledrive.presentation
+                                    .platform.FileShareResult.Empty ->
+                                    getString(
+                                        Res.string.files_copy_files_none
+                                    )
+                                com.drdisagree.teledrive.presentation
+                                    .platform.FileShareResult.Failed ->
+                                    "Couldn't copy file — " +
+                                        "clipboard unavailable"
                             }
                         )
                     }

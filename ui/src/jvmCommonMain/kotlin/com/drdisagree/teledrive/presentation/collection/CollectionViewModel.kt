@@ -22,6 +22,7 @@ import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.domain.usecase.MakeAvailableOfflineUseCase
 import com.drdisagree.teledrive.presentation.common.folderPathOrNull
 import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.platform.FileShareResult
 import com.drdisagree.teledrive.presentation.files.CutItems
 import com.drdisagree.teledrive.presentation.files.FileClipboard
 import com.drdisagree.teledrive.presentation.navigation.Route
@@ -536,25 +537,39 @@ class CollectionViewModel(
             if (plan.isEmpty) {
                 _messages.tryEmit(UiText.Resource(Res.string.files_share_needs_local))
             } else {
+                // Toast from the hand-off result, never
+                // optimistically before the clipboard write.
                 _shareRequests.tryEmit(
                     ShareRequest(
                         paths = emptyList(),
                         mimeType = "text/plain",
-                        text = plan.text
+                        text = plan.text,
+                        onResult = { result ->
+                            if (result is FileShareResult.Copied) {
+                                _messages.tryEmit(
+                                    UiText.Resource(
+                                        Res.string.files_share_links_copied,
+                                        plan.links.size
+                                    )
+                                )
+                                if (plan.leftOutNames.isNotEmpty()) {
+                                    _messages.tryEmit(
+                                        UiText.Resource(
+                                            Res.string.files_share_partial,
+                                            plan.leftOutNames.size
+                                        )
+                                    )
+                                }
+                            } else {
+                                _messages.tryEmit(
+                                    UiText.Plain(
+                                        "Couldn't copy links — clipboard unavailable"
+                                    )
+                                )
+                            }
+                        }
                     )
                 )
-                _messages.tryEmit(
-                    UiText.Resource(
-                        Res.string.files_share_links_copied, plan.links.size
-                    )
-                )
-                if (plan.leftOutNames.isNotEmpty()) {
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_share_partial, plan.leftOutNames.size
-                        )
-                    )
-                }
             }
         }
     }
@@ -579,20 +594,41 @@ class CollectionViewModel(
                     UiText.Resource(Res.string.files_copy_files_none)
                 )
             } else {
-                _shareRequests.tryEmit(ShareRequest(plan.localPaths, plan.mimeType))
-                _messages.tryEmit(
-                    UiText.Resource(
-                        Res.string.files_share_copied_count, plan.localPaths.size
+                _shareRequests.tryEmit(
+                    ShareRequest(
+                        plan.localPaths, plan.mimeType,
+                        onResult = { result ->
+                            when (result) {
+                                is FileShareResult.Copied -> {
+                                    _messages.tryEmit(
+                                        UiText.Resource(
+                                            Res.string.files_share_copied_count,
+                                            result.count
+                                        )
+                                    )
+                                    if (plan.leftOutNames.isNotEmpty()) {
+                                        _messages.tryEmit(
+                                            UiText.Resource(
+                                                Res.string.files_copy_files_partial,
+                                                plan.leftOutNames.size
+                                            )
+                                        )
+                                    }
+                                }
+                                FileShareResult.Empty -> _messages.tryEmit(
+                                    UiText.Resource(
+                                        Res.string.files_copy_files_none
+                                    )
+                                )
+                                FileShareResult.Failed -> _messages.tryEmit(
+                                    UiText.Plain(
+                                        "Couldn't copy files — clipboard unavailable"
+                                    )
+                                )
+                            }
+                        }
                     )
                 )
-                if (plan.leftOutNames.isNotEmpty()) {
-                    _messages.tryEmit(
-                        UiText.Resource(
-                            Res.string.files_copy_files_partial,
-                            plan.leftOutNames.size
-                        )
-                    )
-                }
             }
         }
     }

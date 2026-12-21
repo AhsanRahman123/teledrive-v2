@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.presentation.common
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
+import com.drdisagree.teledrive.presentation.platform.FileShareResult
 import java.io.File
 
 /**
@@ -14,8 +15,9 @@ fun shareLocalFiles(
     paths: List<String>,
     mimeType: String,
     chooserTitle: String
-) {
-    if (paths.isEmpty()) return
+): FileShareResult {
+    if (paths.isEmpty()) return FileShareResult.Empty
+    return runCatching {
     val uris = ArrayList(
         paths.map { path ->
             FileProvider.getUriForFile(
@@ -40,4 +42,6 @@ fun shareLocalFiles(
     context.startActivity(
         Intent.createChooser(intent, chooserTitle)
     )
+        FileShareResult.Copied(uris.size)
+    }.getOrDefault(FileShareResult.Failed)
 }

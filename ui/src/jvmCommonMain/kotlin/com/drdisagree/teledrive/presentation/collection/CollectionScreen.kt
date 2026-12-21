@@ -184,11 +184,14 @@ fun CollectionScreen(
     val shareChooserTitle = stringResource(Res.string.preview_share_chooser_title)
     LaunchedEffect(Unit) {
         viewModel.shareRequests.collect { request ->
-            if (request.text != null) {
+            val result = if (request.text != null) {
                 clipboardManager.setText(AnnotatedString(request.text))
+                com.drdisagree.teledrive.presentation.platform
+                    .FileShareResult.Copied(1)
             } else {
                 fileSharer.share(request.paths, request.mimeType, shareChooserTitle)
             }
+            request.onResult?.invoke(result)
         }
     }
     // Window-level Ctrl+A (see WindowSelectAllRegistry); this surface

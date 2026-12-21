@@ -136,7 +136,9 @@ class RailShellRenderTest {
                             override val supportsDynamicColor = false
                         },
                         LocalDeleteConsentLauncher provides DeleteConsentLauncher { _, _ -> },
-                        LocalFileSharer provides FileSharer { _, _, _ -> },
+                        LocalFileSharer provides FileSharer { _, _, _ ->
+                        com.drdisagree.teledrive.presentation.platform.FileShareResult.Copied(0)
+                    },
                         LocalFolderPicker provides FolderPicker { },
                         LocalMultiFilePicker provides MultiFilePicker { }
                     ) {
