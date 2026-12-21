@@ -1246,6 +1246,14 @@ private fun MainScaffold(
                     settingsRepository.update { it.copy(transferWidgetPosition = encoded) }
                 }
             },
+            showTabPosition = appPreferences.transferShowTabPosition,
+            onShowTabPositionChange = { encoded ->
+                paletteScope.launch {
+                    settingsRepository.update {
+                        it.copy(transferShowTabPosition = encoded)
+                    }
+                }
+            },
             onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
             modifier = Modifier.fillMaxSize()
         )

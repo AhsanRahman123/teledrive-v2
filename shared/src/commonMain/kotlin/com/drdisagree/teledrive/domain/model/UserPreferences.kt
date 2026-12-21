@@ -90,6 +90,8 @@ data class UserPreferences(
      * never clobber each other.
      */
     val transferStripXFraction: Float = 1f,
+    /** Show-tab position as "xFraction,yFraction"; empty = right edge centre. */
+    val transferShowTabPosition: String = "",
 
     /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,

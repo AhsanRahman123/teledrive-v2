@@ -56,6 +56,7 @@ object SettingsResets {
                     defaults.transferWidgetCustomColorArgb,
                 transferWidgetPosition = defaults.transferWidgetPosition,
                 transferStripXFraction = defaults.transferStripXFraction,
+                transferShowTabPosition = defaults.transferShowTabPosition,
                 showHiddenFiles = defaults.showHiddenFiles,
                 showArchivedFiles = defaults.showArchivedFiles,
                 showRecentFiles = defaults.showRecentFiles,

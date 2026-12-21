@@ -222,6 +222,9 @@ class SettingsRepositoryImpl(
                 this[PreferenceKeys.TRANSFER_STRIP_X_FRACTION]
                     ?: defaults.transferStripXFraction
                 ).coerceIn(0f, 1f),
+            transferShowTabPosition =
+                this[PreferenceKeys.TRANSFER_SHOW_TAB_POSITION]
+                    ?: defaults.transferShowTabPosition,
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
             // Migration: installs from before the split have only the
@@ -365,6 +368,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.TRANSFER_WIDGET_POSITION] = prefs.transferWidgetPosition
         this[PreferenceKeys.TRANSFER_STRIP_X_FRACTION] =
             prefs.transferStripXFraction.coerceIn(0f, 1f)
+        this[PreferenceKeys.TRANSFER_SHOW_TAB_POSITION] =
+            prefs.transferShowTabPosition
         // Keep the legacy key in step (the larger direction) so an older
         // build reading this store still gets a sane combined limit.
         this[PreferenceKeys.TRANSFER_CONCURRENCY] =
