@@ -246,6 +246,53 @@ internal fun pickerEntryColor(file: File): androidx.compose.ui.graphics.Color =
         )
     }
 
+/**
+ * What the picker list shows for one folder. A type chip
+ * (Images/Videos/...) puts matching FILES first and keeps folders
+ * below for navigation — folders-first sorting buried the matching
+ * files under every subfolder, so the chips looked like they only
+ * showed folders (field test problem 10).
+ */
+internal fun pickerVisibleEntries(
+    entries: List<File>,
+    search: String,
+    filter: DesktopPickerFilter,
+    sort: DesktopPickerSort,
+    sortAscending: Boolean
+): List<File> {
+    val base = entries.filter { file ->
+        (search.isBlank() || file.name.contains(search, ignoreCase = true)) &&
+            when (filter) {
+                DesktopPickerFilter.ALL -> true
+                DesktopPickerFilter.FILES -> file.isFile
+                DesktopPickerFilter.FOLDERS -> file.isDirectory
+                else -> file.isDirectory || pickerFilterOf(file) == filter
+            }
+    }
+    val comparator = when (sort) {
+        DesktopPickerSort.NAME -> compareBy<File> { it.name.lowercase() }
+        DesktopPickerSort.SIZE -> compareBy<File> { if (it.isDirectory) -1L else it.length() }
+        DesktopPickerSort.MODIFIED -> compareBy<File> { it.lastModified() }
+        DesktopPickerSort.TYPE -> compareBy<File> {
+            if (it.isDirectory) "" else it.extension.lowercase()
+        }.thenBy { it.name.lowercase() }
+    }
+    val ordered = if (sortAscending) comparator else comparator.reversed()
+    val typeChipActive = filter !in setOf(
+        DesktopPickerFilter.ALL,
+        DesktopPickerFilter.FILES,
+        DesktopPickerFilter.FOLDERS
+    )
+    return base.sortedWith(
+        if (typeChipActive) {
+            // Matching files first, folders after for navigation.
+            compareBy<File> { it.isDirectory }.then(ordered)
+        } else {
+            compareByDescending<File> { it.isDirectory }.then(ordered)
+        }
+    )
+}
+
 /** Honest per-chip counts for the open folder (files of that kind). */
 internal fun pickerFilterCounts(entries: List<File>): Map<DesktopPickerFilter, Int> {
     val counts = mutableMapOf<DesktopPickerFilter, Int>()

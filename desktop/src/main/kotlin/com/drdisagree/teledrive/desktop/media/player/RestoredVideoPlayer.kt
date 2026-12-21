@@ -1245,7 +1245,6 @@ internal fun RestoredVideoPlayer(
     }
 
     val latestTimeMs = rememberUpdatedState(timeMs)
-    val latestDurationMs = rememberUpdatedState(durationMs)
     val latestResumeSettled = rememberUpdatedState(resumeSettled)
     DisposableEffect(mediaId) {
         onDispose {

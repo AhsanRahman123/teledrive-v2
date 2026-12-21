@@ -206,7 +206,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     // (Arke error retry) never answers.
     fun replaceNoticePick(next: Pair<PickerNotice, PendingPick>?) {
         val old = noticePick
-        if (pickerPendingDisplaced(old?.second, next?.second)) {
+        if (old != null && pickerPendingDisplaced(old.second, next?.second)) {
             old.second.onResult(emptyList())
         }
         noticePick = next
@@ -214,7 +214,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
 
     fun replaceArkeConfirm(next: ArkeConfirm?) {
         val old = arkeConfirm
-        if (pickerPendingDisplaced(old?.pending, next?.pending)) {
+        if (old != null && pickerPendingDisplaced(old.pending, next?.pending)) {
             old.pending.onResult(emptyList())
         }
         arkeConfirm = next
@@ -646,10 +646,9 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
                                 val validation = withContext(Dispatchers.IO) {
                                     val state = ArkeApiClient.state(
                                         confirm.exePath
-                                    ) ?: return@withContext
-                                        ArkeValidation.Rejected(
-                                            ArkeRejectReason.ARKE_UNAVAILABLE
-                                        )
+                                    ) ?: return@withContext ArkeValidation.Rejected(
+                                        ArkeRejectReason.ARKE_UNAVAILABLE
+                                    )
                                     validateArkeSelection(
                                         state = state,
                                         request = confirm.pending.request,
