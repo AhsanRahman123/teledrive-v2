@@ -78,10 +78,13 @@ class TransferExecutor(
     private val partUploader: PartUploader,
     private val partDownloader: PartDownloader,
     private val apkIconUploader: ApkIconUploader,
-    private val localCopyDeleter: LocalCopyDeleter,
-    private val diskWaitMs: Long = DiskSpaceGuard.WAIT_MS,
-    private val diskPollMs: Long = DiskSpaceGuard.POLL_MS
+    private val localCopyDeleter: LocalCopyDeleter
 ) : TransferRunner {
+
+    // Test seam only; not constructor params (Koin singleOf would try
+    // to resolve Long from the graph and fail instantiation).
+    internal var diskWaitMs: Long = DiskSpaceGuard.WAIT_MS
+    internal var diskPollMs: Long = DiskSpaceGuard.POLL_MS
 
     /**
      * A dead connection stops emitting without an error, which would leave the row RUNNING forever.

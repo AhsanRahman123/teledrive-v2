@@ -294,9 +294,7 @@ class LargeDownloadTest {
                 telegram, database.filePartDao(), StreamCrypto(), unused(), dispatchers
             ),
             apkIconUploader = ApkIconUploader(unused(), unused(), StreamCrypto(), unused(), unused()),
-            localCopyDeleter = unused(),
-            diskWaitMs = 30,
-            diskPollMs = 10
-        )
+            localCopyDeleter = unused()
+        ).also { it.diskWaitMs = 30; it.diskPollMs = 10 }
     }
 }
