@@ -83,6 +83,13 @@ data class UserPreferences(
     val transferWidgetCustomColorArgb: Int = 0,
     /** Bubble position as "xFraction,yFraction" of the window; empty = default corner. */
     val transferWidgetPosition: String = "",
+    /**
+     * Strip position along the bottom as a fraction of its travel
+     * range (0 = left, 1 = right/default, anywhere between, no
+     * snap). Separate from the bubble position so the two faces
+     * never clobber each other.
+     */
+    val transferStripXFraction: Float = 1f,
 
     /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,

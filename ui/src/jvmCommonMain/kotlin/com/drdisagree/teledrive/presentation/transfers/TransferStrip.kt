@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
@@ -411,6 +413,110 @@ fun bubbleSnapTargetX(offset: Float, margin: Float, max: Float): Float =
     if (offset < (margin + max) / 2f) margin else max.coerceAtLeast(margin)
 
 /**
+ * Bubble text plan (2.1.9): the lines that may paint inside the
+ * circle, decided pure so worst cases are testable. Content is
+ * constrained to the inscribed square (size/√2 — ~62 dp at 88 dp,
+ * ~40 dp at 56 dp); the old unconstrained column painted stage
+ * words, large counts and speeds outside the circle. Full bubble:
+ * at most 3 text lines under the icon. Compact: exactly one line,
+ * failed count first (it is the one that needs him).
+ */
+data class BubbleTextPlan(
+    val headline: String,
+    val lines: List<String> = emptyList()
+) {
+    val allLines: List<String> get() = listOf(headline) + lines
+}
+
+fun bubbleInscribedSquareDp(sizeDp: Float): Float =
+    sizeDp / kotlin.math.sqrt(2f)
+
+fun bubbleTextPlan(
+    summary: TransferStripSummary,
+    compact: Boolean,
+    overallLabel: String,
+    speedLabel: String?
+): BubbleTextPlan {
+    if (!summary.visible) {
+        // Idle: counts are the headline when there are any (the
+        // word "Idle" plus three count lines never fit), failed
+        // first; the panel carries anything dropped here.
+        val counts = buildList {
+            if (summary.failedCount > 0) {
+                add("${summary.failedCount} failed")
+            }
+            if (summary.pausedCount > 0) {
+                add("${summary.pausedCount} paused")
+            }
+            if (summary.completedCount > 0) {
+                add("${summary.completedCount} done")
+            }
+        }
+        return when {
+            counts.isEmpty() -> BubbleTextPlan("Idle")
+            compact -> BubbleTextPlan(counts.first())
+            else -> BubbleTextPlan(
+                headline = counts.first(),
+                lines = counts.drop(1).take(2)
+            )
+        }
+    }
+    val headline = when {
+        summary.stageLabel != null && summary.speedBytesPerSecond <= 0 &&
+            summary.percent == 0 -> summary.stageLabel
+        summary.totalBytes > 0 -> "${summary.percent}%"
+        else -> "${summary.activeCount + summary.pausedCount} active"
+    }
+    if (compact) return BubbleTextPlan(headline)
+    val lines = buildList {
+        if (summary.totalBytes > 0) add(overallLabel)
+        when {
+            speedLabel != null -> add(speedLabel)
+            summary.queuedCount > 0 -> add("${summary.queuedCount} waiting")
+        }
+    }
+    return BubbleTextPlan(headline, lines.take(2))
+}
+
+/**
+ * Strip position along the bottom (2.1.9): a persisted fraction
+ * of the travel range, anywhere along the bottom, NO snap to a
+ * side (the bubble keeps its side snap; the strip does not).
+ * Fraction 0 = left margin, 1 = right margin (the old default
+ * dock), 0.5 = centre. Offsets clamp fully inside the window.
+ */
+fun stripOffsetForFraction(
+    fraction: Float,
+    marginPx: Float,
+    maxOffsetPx: Float
+): Float {
+    val max = maxOffsetPx.coerceAtLeast(marginPx)
+    return marginPx + (max - marginPx) * fraction.coerceIn(0f, 1f)
+}
+
+fun stripFractionForOffset(
+    offsetPx: Float,
+    marginPx: Float,
+    maxOffsetPx: Float
+): Float {
+    val max = maxOffsetPx.coerceAtLeast(marginPx)
+    if (max <= marginPx) return 1f
+    return ((offsetPx.coerceIn(marginPx, max) - marginPx) /
+        (max - marginPx)).coerceIn(0f, 1f)
+}
+
+fun clampStripOffset(
+    offsetPx: Float,
+    marginPx: Float,
+    containerWidthPx: Float,
+    stripWidthPx: Float
+): Float {
+    val max = (containerWidthPx - stripWidthPx - marginPx)
+        .coerceAtLeast(marginPx)
+    return offsetPx.coerceIn(marginPx, max)
+}
+
+/**
  * Idle form (slice 9, D29 decision): the widget is always visible
  * on shell routes, small and out of the way while nothing moves —
  * compact bubble / compact strip — and full-size while work runs
@@ -554,6 +660,8 @@ fun TransferWidget(
     position: String,
     customColorArgb: Int = 0,
     onPositionChange: (String) -> Unit,
+    stripXFraction: Float = 1f,
+    onStripXFractionChange: (Float) -> Unit = {},
     onOpenTransfers: () -> Unit,
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
@@ -587,10 +695,22 @@ fun TransferWidget(
     // prefs emission after a persist never resets the drag.
     val bubbleXPx = remember { mutableFloatStateOf(-1f) }
     val bubbleYPx = remember { mutableFloatStateOf(-1f) }
+    // Strip position hoisted beside the bubble's (2.1.9): seeded
+    // once from the persisted fraction, so hide/show, panel
+    // switches and prefs emissions never reset it — one tap on
+    // Show returns the exact face at the exact spot he hid. The
+    // old dock boolean lived inside the strip branch and reset a
+    // left-docked strip to the right on every hide/show.
+    var stripFraction by remember {
+        mutableFloatStateOf(stripXFraction.coerceIn(0f, 1f))
+    }
+    // Live drag offset in px; null = resting at stripFraction.
+    var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
+    var stripColumnWidthPx by remember { mutableFloatStateOf(0f) }
 
     val compactIdle = widgetIdleCompact(summary, panelOpen)
 
-    Box(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier) {
         when (widgetFace(style, hidden, panelOpen)) {
             WidgetFace.EDGE_TAB -> {
                 EdgeTab(
@@ -624,7 +744,8 @@ fun TransferWidget(
                     customColorArgb = customColorArgb,
                     onClose = { panelOpen = false },
                     onHide = {
-                        panelOpen = false
+                        // Panel state stands: Show restores the
+                        // exact face he hid, in one tap.
                         if (widgetHideAllowed(summary.activeCount)) {
                             hidden = true
                         }
@@ -641,22 +762,36 @@ fun TransferWidget(
             }
 
             WidgetFace.STRIP, WidgetFace.STRIP_WITH_PANEL -> {
-                var dockEnd by remember { mutableStateOf(true) }
+                // Anywhere along the bottom (2.1.9): the column
+                // (panel above strip, one measured width) sits at
+                // the persisted fraction of its travel range,
+                // clamped fully inside the window with margin, no
+                // snap to a side. Dragging updates the live offset
+                // 1:1; release persists the fraction exactly once.
+                val density = LocalDensity.current
+                val marginPx = with(density) { 16.dp.toPx() }
+                val containerWidthPx = constraints.maxWidth.toFloat()
+                val maxOffsetPx = (containerWidthPx -
+                    stripColumnWidthPx - marginPx)
+                    .coerceAtLeast(marginPx)
+                val restingOffsetPx = stripOffsetForFraction(
+                    stripFraction, marginPx, maxOffsetPx
+                )
+                val liveOffsetPx = stripDragOffsetPx?.let {
+                    clampStripOffset(
+                        it, marginPx, containerWidthPx,
+                        stripColumnWidthPx
+                    )
+                } ?: restingOffsetPx
                 Column(
                     modifier = Modifier
-                        .align(
-                            if (dockEnd) {
-                                Alignment.BottomEnd
-                            } else {
-                                Alignment.BottomStart
-                            }
-                        )
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    horizontalAlignment = if (dockEnd) {
-                        Alignment.End
-                    } else {
-                        Alignment.Start
-                    },
+                        .align(Alignment.BottomStart)
+                        .padding(bottom = 16.dp)
+                        .onSizeChanged {
+                            stripColumnWidthPx = it.width.toFloat()
+                        }
+                        .graphicsLayer { translationX = liveOffsetPx },
+                    horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (panelOpen) {
@@ -666,8 +801,10 @@ fun TransferWidget(
                             customColorArgb = customColorArgb,
                             onClose = { panelOpen = false },
                             onHide = {
-                                panelOpen = false
-                                if (widgetHideAllowed(summary.activeCount)) {
+                                if (widgetHideAllowed(
+                                        summary.activeCount
+                                    )
+                                ) {
                                     hidden = true
                                 }
                             },
@@ -685,12 +822,25 @@ fun TransferWidget(
                         customColorArgb = customColorArgb,
                         onTap = { panelOpen = !panelOpen },
                         onHide = {
-                            panelOpen = false
                             if (widgetHideAllowed(summary.activeCount)) {
                                 hidden = true
                             }
                         },
-                        onDock = { end -> dockEnd = end },
+                        currentOffsetPx = liveOffsetPx,
+                        marginPx = marginPx,
+                        maxOffsetPx = maxOffsetPx,
+                        onDragOffset = { offset ->
+                            stripDragOffsetPx = offset
+                        },
+                        onDragEnd = { offset ->
+                            val fraction = stripFractionForOffset(
+                                offset, marginPx, maxOffsetPx
+                            )
+                            stripFraction = fraction
+                            stripDragOffsetPx = null
+                            onStripXFractionChange(fraction)
+                        },
+                        onDragCancel = { stripDragOffsetPx = null },
                         onPauseAll = {
                             scope.launch { transferRepository.pauseAll() }
                         },
@@ -1061,16 +1211,25 @@ private fun TransferStrip(
     customColorArgb: Int,
     onTap: () -> Unit,
     onHide: () -> Unit,
-    onDock: (Boolean) -> Unit,
+    currentOffsetPx: Float,
+    marginPx: Float,
+    maxOffsetPx: Float,
+    onDragOffset: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    onDragCancel: () -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onCancelAll: () -> Unit
 ) {
     val content = transferWidgetContentColor(colorIndex)
     val muted = content.copy(alpha = 0.82f)
-    val dragXPx = remember { mutableFloatStateOf(0f) }
     val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnDock by rememberUpdatedState(onDock)
+    val currentOffset by rememberUpdatedState(currentOffsetPx)
+    val currentMargin by rememberUpdatedState(marginPx)
+    val currentMaxOffset by rememberUpdatedState(maxOffsetPx)
+    val currentOnDragOffset by rememberUpdatedState(onDragOffset)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentOnDragCancel by rememberUpdatedState(onDragCancel)
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -1085,81 +1244,87 @@ private fun TransferStrip(
                 min = if (compactIdle) 208.dp else 300.dp,
                 max = if (compactIdle) 320.dp else 440.dp
             )
-            .graphicsLayer { translationX = dragXPx.floatValue }
+            // Drag from the WHOLE strip body (2.1.9), observed in
+            // the Initial pass so the buttons inside stay buttons:
+            // a press that never passes slop is left for the
+            // tap/click handling; a real drag consumes and moves
+            // the strip 1:1, clamped, with no snap on release.
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val downEvent = awaitPointerEvent(
+                            PointerEventPass.Initial
+                        )
+                        if (downEvent.type != PointerEventType.Press ||
+                            !downEvent.buttons.isPrimaryPressed
+                        ) {
+                            continue
+                        }
+                        val down = downEvent.changes.firstOrNull()
+                            ?: continue
+                        val tracker = WidgetDragTracker(
+                            down.position.x, down.position.y
+                        )
+                        val startOffset = currentOffset
+                        var liveOffset = startOffset
+                        var released = false
+                        while (!released) {
+                            val event = awaitPointerEvent(
+                                PointerEventPass.Initial
+                            )
+                            val change = event.changes
+                                .firstOrNull { it.id == down.id }
+                                ?: break
+                            if (!change.pressed) {
+                                released = true
+                                break
+                            }
+                            if (tracker.move(
+                                    change.position.x,
+                                    change.position.y
+                                )
+                            ) {
+                                change.consume()
+                                liveOffset = dragOffsetFromLocal(
+                                    start = startOffset,
+                                    grabLocal = down.position.x,
+                                    currentLocal = change.position.x,
+                                    currentTranslation = liveOffset,
+                                    min = currentMargin,
+                                    max = currentMaxOffset
+                                )
+                                currentOnDragOffset(liveOffset)
+                            }
+                        }
+                        when (tracker.finish(cancelled = !released)) {
+                            WidgetDragOutcome.PERSIST ->
+                                currentOnDragEnd(liveOffset)
+                            WidgetDragOutcome.RESTORE ->
+                                currentOnDragCancel()
+                            else -> Unit
+                        }
+                    }
+                }
+            }
     ) {
         Column(
-            modifier = Modifier.padding(
-                start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp
-            )
+            modifier = Modifier
+                .clickable(
+                    interactionSource = remember {
+                        MutableInteractionSource()
+                    },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { currentOnTap() }
+                )
+                .padding(
+                    start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp
+                )
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val downEvent = awaitPointerEvent(
-                                        PointerEventPass.Initial
-                                    )
-                                    if (downEvent.type !=
-                                        PointerEventType.Press ||
-                                        !downEvent.buttons.isPrimaryPressed
-                                    ) {
-                                        continue
-                                    }
-                                    val down = downEvent.changes
-                                        .firstOrNull() ?: continue
-                                    val tracker = WidgetDragTracker(
-                                        down.position.x, down.position.y
-                                    )
-                                    var released = false
-                                    while (!released) {
-                                        val event = awaitPointerEvent(
-                                            PointerEventPass.Initial
-                                        )
-                                        val change = event.changes
-                                            .firstOrNull { it.id == down.id }
-                                            ?: break
-                                        if (!change.pressed) {
-                                            released = true
-                                            break
-                                        }
-                                        if (tracker.move(
-                                                change.position.x,
-                                                change.position.y
-                                            )
-                                        ) {
-                                            change.consume()
-                                            // 1:1: rebuild the screen
-                                            // position from local +
-                                            // translation (slice 9).
-                                            dragXPx.floatValue =
-                                                dragOffsetFromLocal(
-                                                    start = 0f,
-                                                    grabLocal = down.position.x,
-                                                    currentLocal =
-                                                        change.position.x,
-                                                    currentTranslation =
-                                                        dragXPx.floatValue,
-                                                    min = -10000f,
-                                                    max = 10000f
-                                                )
-                                        }
-                                    }
-                                    when (tracker.finish(cancelled = !released)) {
-                                        WidgetDragOutcome.TAP ->
-                                            currentOnTap()
-
-                                        WidgetDragOutcome.PERSIST ->
-                                            currentOnDock(dragXPx.floatValue >= 0f)
-
-                                        else -> Unit
-                                    }
-                                    dragXPx.floatValue = 0f
-                                }
-                            }
-                        }
                         .padding(vertical = 2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1589,7 +1754,7 @@ private fun TransferBubble(
         ) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(if (compactIdle) 4.dp else 8.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
                 if (summary.totalBytes > 0 && !compactIdle) {
                     CircularProgressIndicator(
@@ -1600,7 +1765,29 @@ private fun TransferBubble(
                             .copy(alpha = 0.3f)
                     )
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Inscribed-square content (2.1.9): one shared
+                // max width/height (size/√2), ellipsis on EVERY
+                // line, line count decided by bubbleTextPlan — no
+                // text can paint outside the circle at any count,
+                // stage word, speed or font scale.
+                val plan = bubbleTextPlan(
+                    summary = summary,
+                    compact = compactIdle,
+                    overallLabel = stringResource(Res.string.bubble_overall),
+                    speedLabel = if (summary.speedBytesPerSecond > 0) {
+                        Formatters.speed(summary.speedBytesPerSecond)
+                    } else {
+                        null
+                    }
+                )
+                val inscribed = bubbleInscribedSquareDp(
+                    if (compactIdle) 56f else 88f
+                ).dp
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.size(inscribed)
+                ) {
                     Icon(
                         when {
                             idle -> Icons.Filled.SwapVert
@@ -1616,88 +1803,31 @@ private fun TransferBubble(
                         },
                         contentDescription =
                             stringResource(Res.string.bubble_show_transfers),
-                        modifier = Modifier.size(if (compactIdle) 18.dp else 20.dp)
-                    )
-                    if (idle) {
-                        Text(
-                            text = "Idle",
-                            style = if (compactIdle) {
-                                MaterialTheme.typography.labelSmall
-                            } else {
-                                MaterialTheme.typography.labelMedium
-                            },
-                            maxLines = 1
+                        modifier = Modifier.size(
+                            if (compactIdle) 16.dp else 18.dp
                         )
-                        // Compact circle carries one count line —
-                        // failed first, it is the one that needs
-                        // him; the panel has the rest.
-                        val lines = idleCountLines(summary)
-                        val shown = if (compactIdle) {
-                            listOfNotNull(
-                                lines.firstOrNull { it.endsWith("failed") }
-                                    ?: lines.firstOrNull()
-                            )
+                    )
+                    Text(
+                        text = plan.headline,
+                        style = if (compactIdle) {
+                            MaterialTheme.typography.labelSmall
                         } else {
-                            lines
-                        }
-                        shown.forEach { line ->
-                            Text(
-                                text = line,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.widthIn(
-                                    max = if (compactIdle) 48.dp else 68.dp
-                                )
-                            )
-                        }
-                    } else {
+                            MaterialTheme.typography.labelMedium
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    plan.lines.forEach { line ->
                         Text(
-                            text = when {
-                                summary.stageLabel != null &&
-                                    summary.speedBytesPerSecond <= 0 &&
-                                    summary.percent == 0 ->
-                                    summary.stageLabel
-                                summary.totalBytes > 0 ->
-                                    "${summary.percent}%"
-                                else ->
-                                    (summary.activeCount +
-                                        summary.pausedCount).toString() +
-                                        " active"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
+                            text = line,
+                            style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.widthIn(max = 64.dp)
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        if (summary.totalBytes > 0) {
-                            Text(
-                                text = stringResource(
-                                    Res.string.bubble_overall
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        }
-                        if (summary.speedBytesPerSecond > 0) {
-                            Text(
-                                text = Formatters.speed(
-                                    summary.speedBytesPerSecond
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 68.dp)
-                            )
-                        } else if (summary.queuedCount > 0) {
-                            Text(
-                                text = "${summary.queuedCount} waiting",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }

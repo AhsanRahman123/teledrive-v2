@@ -216,6 +216,10 @@ class SettingsRepositoryImpl(
                     ?: defaults.transferWidgetCustomColorArgb,
             transferWidgetPosition = this[PreferenceKeys.TRANSFER_WIDGET_POSITION]
                 ?: defaults.transferWidgetPosition,
+            transferStripXFraction = (
+                this[PreferenceKeys.TRANSFER_STRIP_X_FRACTION]
+                    ?: defaults.transferStripXFraction
+                ).coerceIn(0f, 1f),
             transferConcurrency = this[PreferenceKeys.TRANSFER_CONCURRENCY]
                 ?: defaults.transferConcurrency,
             // Migration: installs from before the split have only the
@@ -353,6 +357,8 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.TRANSFER_WIDGET_CUSTOM_COLOR] =
             prefs.transferWidgetCustomColorArgb
         this[PreferenceKeys.TRANSFER_WIDGET_POSITION] = prefs.transferWidgetPosition
+        this[PreferenceKeys.TRANSFER_STRIP_X_FRACTION] =
+            prefs.transferStripXFraction.coerceIn(0f, 1f)
         // Keep the legacy key in step (the larger direction) so an older
         // build reading this store still gets a sane combined limit.
         this[PreferenceKeys.TRANSFER_CONCURRENCY] =

@@ -218,4 +218,109 @@ class TransferWidgetGateTest {
         tap.move(101f, 100f)
         assertEquals(WidgetDragOutcome.TAP, tap.finish(cancelled = false))
     }
+
+    // -- 2.1.9: bubble text plan, strip anywhere, hide/show. --
+
+    @Test
+    fun `bubble plan caps lines and puts failed first`() {
+        val idle = transferStripSummary(
+            emptyList(), activeCount = 0, pausedCount = 5,
+            completedCount = 1234, failedCount = 67
+        )
+        val full = bubbleTextPlan(idle, compact = false, "overall", null)
+        assertEquals(
+            listOf("67 failed", "5 paused", "1234 done"), full.allLines
+        )
+        val compact = bubbleTextPlan(idle, compact = true, "overall", null)
+        assertEquals(listOf("67 failed"), compact.allLines)
+        val quiet = bubbleTextPlan(
+            transferStripSummary(emptyList(), 0, 0),
+            compact = true, overallLabel = "overall", speedLabel = null
+        )
+        assertEquals(listOf("Idle"), quiet.allLines)
+    }
+
+    @Test
+    fun `bubble plan active stage percent speed within three lines`() {
+        val active = transferStripSummary(
+            listOf(task("a", TransferType.UPLOAD, TransferState.RUNNING, 50, 100)),
+            activeCount = 1, pausedCount = 0
+        ).copy(speedBytesPerSecond = 5_000)
+        val plan = bubbleTextPlan(active, false, "overall", "5 KB/s")
+        assertEquals(listOf("50%", "overall", "5 KB/s"), plan.allLines)
+        assertEquals(
+            listOf("50%"),
+            bubbleTextPlan(active, true, "overall", "5 KB/s").allLines
+        )
+        val staged = active.copy(
+            transferredBytes = 0, speedBytesPerSecond = 0,
+            stageLabel = "Waiting for Telegram…"
+        )
+        val stagedPlan = bubbleTextPlan(staged, false, "overall", null)
+        assertEquals("Waiting for Telegram…", stagedPlan.headline)
+        assertTrue(stagedPlan.allLines.size <= 3)
+    }
+
+    @Test
+    fun `inscribed square is size over root two`() {
+        assertEquals(62.225f, bubbleInscribedSquareDp(88f), 0.01f)
+        assertEquals(39.598f, bubbleInscribedSquareDp(56f), 0.01f)
+    }
+
+    @Test
+    fun `strip fraction anywhere along bottom round trips no snap`() {
+        val margin = 16f
+        val max = 1000f
+        for (fraction in listOf(0f, 0.25f, 0.5f, 0.73f, 1f)) {
+            val offset = stripOffsetForFraction(fraction, margin, max)
+            assertEquals(
+                fraction,
+                stripFractionForOffset(offset, margin, max), 0.001f
+            )
+        }
+        // Centre stays centre: no snap to a side.
+        assertEquals(
+            (margin + max) / 2f,
+            stripOffsetForFraction(0.5f, margin, max), 0.001f
+        )
+        // Out-of-range fractions clamp, never leave the window.
+        assertEquals(margin, stripOffsetForFraction(-2f, margin, max), 0.001f)
+        assertEquals(max, stripOffsetForFraction(3f, margin, max), 0.001f)
+    }
+
+    @Test
+    fun `strip offset clamps fully inside on resize`() {
+        // 1200 wide window, 440 strip, 16 margin: max offset 744.
+        assertEquals(
+            744f, clampStripOffset(900f, 16f, 1200f, 440f), 0.001f
+        )
+        assertEquals(
+            16f, clampStripOffset(-50f, 16f, 1200f, 440f), 0.001f
+        )
+        assertEquals(
+            400f, clampStripOffset(400f, 16f, 1200f, 440f), 0.001f
+        )
+        // Window narrower than the strip: margin wins, no negative.
+        assertEquals(
+            16f, clampStripOffset(400f, 16f, 300f, 440f), 0.001f
+        )
+    }
+
+    @Test
+    fun `hide then show restores exact face including open panel`() {
+        for (style in TransferWidgetStyle.entries) {
+            for (panelOpen in listOf(false, true)) {
+                val before = widgetFace(style, hidden = false, panelOpen)
+                assertEquals(
+                    WidgetFace.EDGE_TAB,
+                    widgetFace(style, hidden = true, panelOpen)
+                )
+                // Panel state is not force-closed on hide, so the
+                // one Show tap returns this exact face.
+                assertEquals(
+                    before, widgetFace(style, hidden = false, panelOpen)
+                )
+            }
+        }
+    }
 }

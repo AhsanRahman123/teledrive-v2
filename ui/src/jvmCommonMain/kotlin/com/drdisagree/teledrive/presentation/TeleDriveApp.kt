@@ -1233,6 +1233,14 @@ private fun MainScaffold(
             colorIndex = appPreferences.transferWidgetColor,
             customColorArgb = appPreferences.transferWidgetCustomColorArgb,
             position = appPreferences.transferWidgetPosition,
+            stripXFraction = appPreferences.transferStripXFraction,
+            onStripXFractionChange = { fraction ->
+                paletteScope.launch {
+                    settingsRepository.update {
+                        it.copy(transferStripXFraction = fraction)
+                    }
+                }
+            },
             onPositionChange = { encoded ->
                 paletteScope.launch {
                     settingsRepository.update { it.copy(transferWidgetPosition = encoded) }
