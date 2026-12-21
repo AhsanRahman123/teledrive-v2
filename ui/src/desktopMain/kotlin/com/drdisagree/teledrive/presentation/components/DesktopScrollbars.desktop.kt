@@ -5,6 +5,7 @@ import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.ScrollbarAdapter
 import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.ScrollableState
@@ -30,7 +31,8 @@ actual fun DesktopVerticalScrollbar(
             thickness = 12.dp,
             minimalHeight = 48.dp,
             hoverColor = thumb.copy(alpha = 0.9f),
-            unhoverColor = thumb.copy(alpha = 0.55f)
+            unhoverColor = thumb.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(6.dp)
         )
     )
 }
@@ -50,7 +52,8 @@ actual fun DesktopHorizontalScrollbar(
             thickness = 12.dp,
             minimalHeight = 48.dp,
             hoverColor = thumb.copy(alpha = 0.9f),
-            unhoverColor = thumb.copy(alpha = 0.55f)
+            unhoverColor = thumb.copy(alpha = 0.55f),
+            shape = RoundedCornerShape(6.dp)
         )
     )
 }
