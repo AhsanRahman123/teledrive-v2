@@ -75,7 +75,9 @@ internal fun PlayerAutoHideSlider(
     /** Neutral panel foreground for label/readout text. */
     textColor: Color = Color.White,
     /** Chosen tint for slider fill/thumb; never fixed primary. */
-    accent: Color = Color.White
+    accent: Color = Color.White,
+    /** Contrasting edge for a same-pole accent (F3). */
+    accentEdge: Color = Color.Black
 ) {
     val groupInteraction = remember { MutableInteractionSource() }
     val isHovered by groupInteraction.collectIsHoveredAsState()
@@ -197,40 +199,19 @@ internal fun PlayerAutoHideSlider(
                     // is exact: 0% = empty, 100% = full, thumb centred
                     // on the fill edge.
                     thumb = {
-                        androidx.compose.foundation.layout.Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .background(
-                                    accent,
-                                    androidx.compose.foundation.shape.CircleShape
-                                )
-                        )
+                        ChromeSliderThumb(accent, accentEdge)
                     },
                     track = { sliderState ->
-                        val fraction = sliderFillFraction(
-                            sliderState.value,
-                            sliderState.valueRange.start,
-                            sliderState.valueRange.endInclusive
+                        ChromeSliderTrack(
+                            fraction = sliderFillFraction(
+                                sliderState.value,
+                                sliderState.valueRange.start,
+                                sliderState.valueRange.endInclusive
+                            ),
+                            accent = accent,
+                            edge = accentEdge,
+                            trackColor = textColor.copy(alpha = 0.35f)
                         )
-                        androidx.compose.foundation.layout.Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .background(
-                                    textColor.copy(alpha = 0.35f),
-                                    androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
-                                )
-                        ) {
-                            androidx.compose.foundation.layout.Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(fraction)
-                                    .height(4.dp)
-                                    .background(
-                                        accent,
-                                        androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
-                                    )
-                            )
-                        }
                     }
                 )
                 Text(

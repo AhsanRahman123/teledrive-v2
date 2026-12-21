@@ -38,3 +38,48 @@ internal fun filterPlaylistNames(
     names: List<String>,
     query: String
 ): List<String> = names.filter { queueSearchMatches(it, query) }
+
+/**
+ * Where Clear-search must scroll AFTER the unfiltered list is
+ * back (guardian F4): the position of the current item's
+ * ORIGINAL index inside the now-visible indices, or null when
+ * it is not visible. Scrolling before the filter clears
+ * coerces against the filtered list and lands wrong.
+ */
+internal fun queueRestorePosition(
+    visibleIndices: List<Int>,
+    currentOriginalIndex: Int
+): Int? = visibleIndices.indexOf(currentOriginalIndex)
+    .takeIf { it >= 0 }
+
+/**
+ * First visible position on queue open: current item with
+ * [contextRows] rows of context above it, never pinned to
+ * the very top (guardian F4), clamped to the list start.
+ */
+internal fun queueInitialPosition(
+    visibleIndices: List<Int>,
+    currentOriginalIndex: Int,
+    contextRows: Int = 2
+): Int {
+    val position = queueRestorePosition(
+        visibleIndices, currentOriginalIndex
+    ) ?: return 0
+    return (position - contextRows).coerceAtLeast(0)
+}
+
+/** Keyboard paging target (PgUp/PgDn), clamped to the list. */
+internal fun queuePageTarget(
+    firstVisible: Int,
+    pageSize: Int,
+    lastIndex: Int,
+    down: Boolean
+): Int {
+    if (lastIndex < 0) return 0
+    val page = pageSize.coerceAtLeast(1)
+    return if (down) {
+        (firstVisible + page).coerceAtMost(lastIndex)
+    } else {
+        (firstVisible - page).coerceAtLeast(0)
+    }
+}

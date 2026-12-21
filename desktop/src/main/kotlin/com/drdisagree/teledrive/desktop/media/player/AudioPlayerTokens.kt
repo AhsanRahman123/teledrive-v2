@@ -34,6 +34,8 @@ internal data class AudioPlayerTokens(
     val muted: Color,
     val accent: Color,
     val onAccent: Color,
+    /** Contrasting edge around accent fills (F3 same-pole). */
+    val accentEdge: Color,
     val accentText: Color,
     val activeSurface: Color,
     val seekTrack: Color,
@@ -89,6 +91,8 @@ internal data class AudioPlayerTokens(
                 },
                 accent = accent,
                 onAccent = chrome?.let { Color(it.onAccentArgb) }
+                    ?: guarded(scheme.onPrimary, accent),
+                accentEdge = chrome?.let { Color(it.accentEdgeArgb) }
                     ?: guarded(scheme.onPrimary, accent),
                 accentText = guarded(accent, sheet),
                 activeSurface = accent.copy(alpha = 0.92f),

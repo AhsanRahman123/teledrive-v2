@@ -221,12 +221,15 @@ fun playerChromeTintArgb(
  *
  * - Theme decides the panel pole only: Dark = black panel,
  *   Light = white panel, Auto = app-theme panel, Transparent =
- *   near-no fill (alpha 0.12/0.25 of the app pole) over a soft
- *   scrim gradient behind the controls. The pole NEVER flips
- *   because of the icon colour.
+ *   one soft fill of the app pole at effective alpha
+ *   0.45 Soft / 0.65 Strong behind the controls (guardian F3:
+ *   a single layer — the old backing-over-scrim double layer
+ *   composited to 0.82-0.93, a panel, not transparent). The
+ *   pole NEVER flips because of the icon colour.
  * - Backing decides alpha only, fixed: Dark/Light/Auto panel
- *   0.72 Soft / 0.92 Strong, Transparent 0.12 / 0.25, scrim
- *   0.45 / 0.65, halo 0.45 / 0.65. Never auto-deepened.
+ *   0.72 Soft / 0.92 Strong, Transparent effective
+ *   0.45 / 0.65 (single layer, scrim alpha 0), glyph halo
+ *   0.90 / 0.95. Never auto-deepened.
  * - Icon colour is exact, always: Theme (= panel foreground),
  *   Black, White, or the custom swatch verbatim. Readability
  *   on bright and dark scenes comes from a contrasting halo
@@ -236,7 +239,11 @@ fun playerChromeTintArgb(
  * - Text is neutral panel foreground, never tinted.
  * - Accent (seek fill/thumb, selected chip, active toggles)
  *   is the chosen tint, or panel foreground for Theme, with
- *   readable on-accent text. No fixed app primary anywhere.
+ *   readable on-accent text, a contrasting edge (accentEdge)
+ *   so a same-pole accent (white on Light, black on Dark)
+ *   still reads, and accentText for accent-coloured words
+ *   (Now playing) that falls back to neutral text when the
+ *   accent cannot read on the panel. No fixed app primary.
  * - Unselected chips are neutral foreground at 12% alpha.
  *
  * Stored preferences are unchanged; existing selections simply
@@ -254,6 +261,10 @@ data class PlayerChromeTokens(
     val accentArgb: Long,
     /** Readable text/glyph on [accentArgb]. */
     val onAccentArgb: Long,
+    /** Contrasting edge around accent fills (F3 same-pole). */
+    val accentEdgeArgb: Long = ARGB_BLACK,
+    /** Accent for words, or neutral text when unreadable. */
+    val accentTextArgb: Long = ARGB_BLACK,
     /** Contrasting halo pole drawn around glyphs. */
     val haloArgb: Long,
     val haloAlpha: Float,
@@ -284,8 +295,9 @@ fun playerChromeTokens(
     val textArgb = if (darkPanel) ARGB_WHITE else ARGB_BLACK
     val strong = backing == PlayerBackingStrength.STRONG
     val backingAlpha = when (theme) {
-        PlayerTheme.TRANSPARENT -> if (strong) 0.25f else 0.12f
-        else -> if (strong) 0.92f else 0.85f
+        // Single layer at the documented effective alpha.
+        PlayerTheme.TRANSPARENT -> if (strong) 0.65f else 0.45f
+        else -> if (strong) 0.92f else 0.72f
     }
     val tintArgb = customIconArgb ?: when (iconColor) {
         PlayerIconColor.BLACK -> ARGB_BLACK
@@ -302,15 +314,21 @@ fun playerChromeTokens(
         textArgb = textArgb,
         accentArgb = accentArgb,
         onAccentArgb = readableGlyphArgb(accentArgb),
+        accentEdgeArgb = readableGlyphArgb(accentArgb),
+        accentTextArgb = if (
+            argbContrastRatio(accentArgb, backingArgb) >= 3.0
+        ) {
+            accentArgb
+        } else {
+            textArgb
+        },
         // Halo pole contrasts the tint itself: black halo for
         // light tints, white halo for dark tints.
         haloArgb = readableGlyphArgb(tintArgb),
         haloAlpha = if (strong) 0.95f else 0.9f,
         scrimArgb = backingArgb,
-        scrimAlpha = if (theme == PlayerTheme.TRANSPARENT) {
-            if (strong) 0.9f else 0.8f
-        } else {
-            0f
-        }
+        // No second layer (F3): Transparent's backingAlpha IS
+        // the effective alpha; a scrim under it double-counted.
+        scrimAlpha = 0f
     )
 }

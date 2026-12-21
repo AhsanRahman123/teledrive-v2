@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -64,6 +66,10 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.Button
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -139,6 +145,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchDecision
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchPolicy
 import com.drdisagree.teledrive.desktop.media.player.audio.filterPlaylistNames
 import com.drdisagree.teledrive.desktop.media.player.audio.filterQueueIndices
+import com.drdisagree.teledrive.desktop.media.player.audio.queuePageTarget
 import com.drdisagree.teledrive.desktop.window.SwitchKeySuspender
 import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
@@ -829,6 +836,10 @@ internal fun MpvAudioPlayer(
         MaterialTheme.colorScheme, chromeTokens
     )
 
+    // F3: every glyph on this face draws its halo.
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalChromeHalo provides tokens.halo
+    ) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -942,7 +953,7 @@ internal fun MpvAudioPlayer(
                             text = "Lyrics are off. Turn them on in " +
                                 "Settings \u2192 Playback \u2192 Lyrics.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = tokens.content,
                             modifier = Modifier.padding(12.dp)
                         )
                     } else LyricsPanel(
@@ -975,6 +986,7 @@ internal fun MpvAudioPlayer(
                         onOpenRematch = { showRematch = true },
                         onOpenEditor = { showEditor = true },
                         accent = tokens.accentText,
+                        tokens = tokens,
                         showRomanisation =
                             maxCacheMb?.lyricsRomanizationLanguages
                                 ?.isNotEmpty() != false,
@@ -986,6 +998,7 @@ internal fun MpvAudioPlayer(
                         service = service,
                         playlistStore = playlistStore,
                         accent = tokens.accentText,
+                        tokens = tokens,
                         modifier = Modifier.fillMaxSize()
                     )
                 },
@@ -995,6 +1008,7 @@ internal fun MpvAudioPlayer(
                         presetStore = presetStore,
                         vocalService = vocalService,
                         accent = tokens.accent,
+                        tokens = tokens,
                         // Live local path: the session item is a
                         // snapshot from when the queue started, so
                         // a download landing mid-song would leave
@@ -1077,7 +1091,7 @@ internal fun MpvAudioPlayer(
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.MusicNote,
                                     contentDescription = null,
                                     modifier = Modifier.size(
@@ -1195,7 +1209,7 @@ internal fun MpvAudioPlayer(
                             tooltip = stringResource(Res.string.player_off),
                             onClick = { service.setSleepTimer(SleepTimer.Off) }
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 Icons.Filled.Close,
                                 contentDescription = stringResource(
                                     Res.string.player_off
@@ -1238,7 +1252,7 @@ internal fun MpvAudioPlayer(
                         tooltip = stringResource(Res.string.player_restart),
                         onClick = { service.dismissResumeNotice() }
                     ) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.Close,
                             contentDescription = null,
                             tint = tokens.iconMuted
@@ -1287,7 +1301,7 @@ internal fun MpvAudioPlayer(
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.Audiotrack,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
@@ -1353,7 +1367,7 @@ internal fun MpvAudioPlayer(
                                     )
                                 }
                             ) {
-                                Icon(
+                                ChromeIcon(
                                     if (inFullscreen) {
                                         Icons.Filled.FullscreenExit
                                     } else {
@@ -1373,7 +1387,7 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_more_controls),
                                 onClick = { showOverflow = true }
                             ) {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = null,
                                     tint = tokens.iconMuted
@@ -1430,7 +1444,7 @@ internal fun MpvAudioPlayer(
                                     active = session.shuffle,
                                     activeColor = tokens.accent
                                 ) {
-                                    Icon(
+                                    ChromeIcon(
                                         Icons.Filled.Shuffle,
                                         contentDescription = stringResource(Res.string.player_shuffle),
                                         tint = if (session.shuffle) {
@@ -1463,6 +1477,7 @@ internal fun MpvAudioPlayer(
                                         engineState.pausedForCache),
                                 accent = tokens.accent,
                                 onAccent = tokens.onAccent,
+                                accentEdge = tokens.accentEdge,
                                 tooltip = stringResource(Res.string.player_play_pause),
                                 onClick = togglePlay
                             )
@@ -1485,7 +1500,7 @@ internal fun MpvAudioPlayer(
                                     active = session.repeatMode != RepeatMode.OFF,
                                     activeColor = tokens.accent
                                 ) {
-                                    Icon(
+                                    ChromeIcon(
                                         imageVector = if (session.repeatMode == RepeatMode.ONE) {
                                             Icons.Filled.RepeatOne
                                         } else {
@@ -1540,11 +1555,23 @@ internal fun MpvAudioPlayer(
                                 },
                                 valueRange = 0f..displayDurationMs
                                     .coerceAtLeast(1).toFloat(),
-colors = SliderDefaults.colors(
-                                    thumbColor = tokens.seekThumb,
-                                    activeTrackColor = tokens.accent,
-                                    inactiveTrackColor = tokens.seekTrack
-                                ),
+thumb = {
+                                    ChromeSliderThumb(
+                                        tokens.accent, tokens.accentEdge
+                                    )
+                                },
+                                track = { sliderState ->
+                                    ChromeSliderTrack(
+                                        fraction = sliderFillFraction(
+                                            sliderState.value,
+                                            sliderState.valueRange.start,
+                                            sliderState.valueRange.endInclusive
+                                        ),
+                                        accent = tokens.accent,
+                                        edge = tokens.accentEdge,
+                                        trackColor = tokens.seekTrack
+                                    )
+                                },
                                 modifier = Modifier.weight(1f).height(24.dp)
                                     .padding(horizontal = 8.dp)
                                     .onPreviewKeyEvent { event ->
@@ -1581,7 +1608,7 @@ colors = SliderDefaults.colors(
                             tooltip = stringResource(Res.string.player_volume),
                             onClick = { service.setMuted(!engineState.muted) }
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 imageVector = if (engineState.muted || volumeUi == 0) {
                                     Icons.AutoMirrored.Filled.VolumeOff
                                 } else {
@@ -1601,11 +1628,23 @@ colors = SliderDefaults.colors(
                                 },
                                 onValueChangeFinished = { volumeDragging = false },
                                 valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = tokens.seekThumb,
-                                    activeTrackColor = tokens.accent,
-                                    inactiveTrackColor = tokens.seekTrack
-                                ),
+                                thumb = {
+                                    ChromeSliderThumb(
+                                        tokens.accent, tokens.accentEdge
+                                    )
+                                },
+                                track = { sliderState ->
+                                    ChromeSliderTrack(
+                                        fraction = sliderFillFraction(
+                                            sliderState.value,
+                                            sliderState.valueRange.start,
+                                            sliderState.valueRange.endInclusive
+                                        ),
+                                        accent = tokens.accent,
+                                        edge = tokens.accentEdge,
+                                        trackColor = tokens.seekTrack
+                                    )
+                                },
                                 modifier = Modifier.width(
                                     AudioBarLayout.VOLUME_SLIDER_DP.dp
                                 ).height(24.dp)
@@ -1628,7 +1667,7 @@ colors = SliderDefaults.colors(
                                 tooltip = stringResource(Res.string.player_effects_karaoke),
                                 onClick = { openPanel(AudioPanel.EFFECTS) }
                             ) {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.Tune, contentDescription = null,
                                     tint = if (
                                         effectivePanel == AudioPanel.EFFECTS
@@ -1644,7 +1683,7 @@ colors = SliderDefaults.colors(
                             tooltip = stringResource(Res.string.player_lyrics),
                             onClick = { openPanel(AudioPanel.LYRICS) }
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 Icons.Filled.Lyrics,
                                     contentDescription = stringResource(Res.string.player_lyrics),
                                 tint = if (
@@ -1660,7 +1699,7 @@ colors = SliderDefaults.colors(
                             tooltip = stringResource(Res.string.player_queue),
                             onClick = { openPanel(AudioPanel.QUEUE) }
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 Icons.AutoMirrored.Filled.QueueMusic,
                                 contentDescription = stringResource(Res.string.player_queue),
                                 tint = if (
@@ -1683,7 +1722,7 @@ colors = SliderDefaults.colors(
                                 }
                             }
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 imageVector = if (effectivePanel == AudioPanel.NONE) {
                                     Icons.Filled.KeyboardArrowLeft
                                 } else {
@@ -1857,6 +1896,8 @@ colors = SliderDefaults.colors(
             onDismiss = { showEditor = false }
         )
     }
+    }
+
 }
 
 /** 18 dp glyph in a 32 dp target — the player bar's only button shape. */
@@ -1913,13 +1954,22 @@ internal fun PlayCircleButton(
     tooltip: String,
     onClick: () -> Unit,
     onAccent: Color? = null,
-    loading: Boolean = false
+    loading: Boolean = false,
+    accentEdge: Color? = null
 ) {
     TooltipAnchor(tooltip = tooltip) {
         Box(
             modifier = Modifier.size(AudioBarLayout.PLAY_BUTTON_DP.dp)
                 .clip(CircleShape)
                 .background(accent)
+                // Same-pole disc reads by its edge (F3):
+                // white disc on Light, black disc on Dark.
+                .border(
+                    2.dp,
+                    accentEdge ?: onAccent
+                        ?: MaterialTheme.colorScheme.onPrimary,
+                    CircleShape
+                )
                 .clickable(role = Role.Button, onClick = onClick)
                 // The disc keeps its name while the loading
                 // spinner stands in for the glyph (slice 5):
@@ -1979,6 +2029,12 @@ private fun AudioSideColumn(
             Modifier.width(1.dp).fillMaxHeight()
                 .background(tokens.divider)
         )
+        // Default text/glyph colour inside the sheet is the
+        // panel foreground (F3), never the app theme's.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides
+                tokens.content
+        ) {
         Column(
             modifier = Modifier.weight(1f).fillMaxHeight()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -1987,9 +2043,7 @@ private fun AudioSideColumn(
                 // Queue | Lyrics pill: one panel at a time.
                 Row(
                     modifier = Modifier.clip(RoundedCornerShape(50))
-                        .background(
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
+                        .background(tokens.content.copy(alpha = 0.12f))
                         .padding(3.dp)
                 ) {
                     listOf(
@@ -2006,6 +2060,16 @@ private fun AudioSideColumn(
                                         tokens.accent
                                     } else {
                                         Color.Transparent
+                                    }
+                                )
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(
+                                            2.dp, tokens.accentEdge,
+                                            RoundedCornerShape(50)
+                                        )
+                                    } else {
+                                        Modifier
                                     }
                                 )
                                 .clickable(role = Role.Button) {
@@ -2037,7 +2101,7 @@ private fun AudioSideColumn(
                     ),
                     onClick = { onPanel(AudioPanel.EFFECTS) }
                 ) {
-                    Icon(
+                    ChromeIcon(
                         Icons.Filled.Tune, contentDescription = null,
                         tint = if (panel == AudioPanel.EFFECTS) {
                             tokens.accentText
@@ -2050,7 +2114,7 @@ private fun AudioSideColumn(
                     tooltip = stringResource(Res.string.player_close_player),
                     onClick = onClose
                 ) {
-                    Icon(
+                    ChromeIcon(
                         Icons.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = tokens.iconMuted
@@ -2068,6 +2132,8 @@ private fun AudioSideColumn(
             }
         }
     }
+        }
+
 }
 
 /**
@@ -2350,6 +2416,7 @@ private fun LyricsPanel(
     onOpenRematch: () -> Unit,
     onOpenEditor: () -> Unit,
     accent: Color,
+    tokens: AudioPlayerTokens,
     searchingSource: String? = null,
     onRetrySearch: () -> Unit = {},
     showRomanisation: Boolean = true,
@@ -2368,7 +2435,7 @@ private fun LyricsPanel(
                 rawDocument?.instrumental == true -> Text(
                     text = stringResource(Res.string.player_track_instrumental),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = tokens.content,
                     modifier = Modifier.padding(8.dp)
                 )
                 searching -> Row(
@@ -2390,7 +2457,7 @@ private fun LyricsPanel(
                             stringResource(Res.string.player_looking_lyrics)
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.muted
                     )
                 }
                 !hasLyrics -> Column(
@@ -2401,9 +2468,13 @@ private fun LyricsPanel(
                             Res.string.player_no_lyrics_yet
                         ),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.muted
                     )
-                    TextButton(onClick = onRetrySearch) {
+                    TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = onRetrySearch) {
                         Text(
                             stringResource(Res.string.player_search_again),
                             color = accent
@@ -2482,6 +2553,7 @@ private fun LyricsPanel(
                             LyricsLineRow(
                                 line = line,
                                 accent = accent,
+                                tokens = tokens,
                                 showRomanisation = showRomanisation,
                                 isActive = index == activeIndex,
                                 activeWordIndex = if (index == activeIndex) {
@@ -2506,7 +2578,11 @@ private fun LyricsPanel(
         // Footer: source (click = per-song picker), timing nudge,
         // wrong-song re-match, editor. Small, always reachable.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onOpenSourcePicker, modifier = Modifier.weight(1f)) {
+            TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = onOpenSourcePicker, modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
                         rawDocument != null && hasLyrics -> stringResource(
@@ -2528,7 +2604,7 @@ private fun LyricsPanel(
                     color = if (rawDocument != null && hasLyrics) {
                         accent
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        tokens.muted
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2538,10 +2614,10 @@ private fun LyricsPanel(
                 tooltip = stringResource(Res.string.player_lyrics_improve),
                 onClick = onOpenEditor
             ) {
-                Icon(
+                ChromeIcon(
                     Icons.Filled.Edit,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = tokens.muted
                 )
             }
         }
@@ -2549,7 +2625,7 @@ private fun LyricsPanel(
             Text(
                 text = stringResource(Res.string.player_lyrics_nudge),
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.muted,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -2558,13 +2634,17 @@ private fun LyricsPanel(
                 tooltip = stringResource(Res.string.player_earlier),
                 onClick = { onNudge(-250) }
             ) {
-                Icon(
+                ChromeIcon(
                     Icons.Filled.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = tokens.muted
                 )
             }
-            TextButton(onClick = onResetNudge) {
+            TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = onResetNudge) {
                 Text(
                     "%+.2f s".format(nudgeMs / 1000.0),
                     fontSize = 12.sp,
@@ -2575,14 +2655,18 @@ private fun LyricsPanel(
                 tooltip = stringResource(Res.string.player_later),
                 onClick = { onNudge(250) }
             ) {
-                Icon(
+                ChromeIcon(
                     Icons.Filled.KeyboardArrowUp,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = tokens.muted
                 )
             }
         }
-        TextButton(onClick = onOpenRematch) {
+        TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = onOpenRematch) {
             Text(
                 stringResource(Res.string.player_wrong_song),
                 fontSize = 12.sp,
@@ -2596,6 +2680,7 @@ private fun LyricsPanel(
 private fun LyricsLineRow(
     line: LyricLine,
     accent: Color,
+    tokens: AudioPlayerTokens,
     isActive: Boolean,
     activeWordIndex: Int,
     onClick: () -> Unit,
@@ -2606,7 +2691,7 @@ private fun LyricsLineRow(
     // at 0.45 alpha on the opaque panel, sung words accent,
     // current word accent SemiBold — no background box on the
     // current word (that grey box was a PC invention).
-    val base = MaterialTheme.colorScheme.onSurface
+    val base = tokens.content
     val dim = base.copy(alpha = 0.45f)
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -2618,7 +2703,7 @@ private fun LyricsLineRow(
             Text(
                 text = singer,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = tokens.muted
             )
         }
         val words = line.words
@@ -2673,14 +2758,14 @@ private fun LyricsLineRow(
             Text(
                 text = translation,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = tokens.muted
             )
         }
         if (showRomanisation) line.romanisation?.let { romanisation ->
             Text(
                 text = romanisation,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = tokens.muted
             )
         }
     }
@@ -2693,9 +2778,22 @@ private fun QueuePanel(
     service: com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService,
     playlistStore: AudioPlaylistStore,
     accent: Color,
+    tokens: AudioPlayerTokens,
     modifier: Modifier = Modifier
 ) {
     val session by service.session.collectAsState()
+    // F3 panel colours for fields/buttons on the themed sheet.
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = tokens.content,
+        unfocusedTextColor = tokens.content,
+        focusedBorderColor = tokens.accentText,
+        unfocusedBorderColor = tokens.muted,
+        focusedLabelColor = tokens.accentText,
+        unfocusedLabelColor = tokens.muted,
+        focusedPlaceholderColor = tokens.muted,
+        unfocusedPlaceholderColor = tokens.muted,
+        cursorColor = tokens.accentText
+    )
     var playlistName by remember { mutableStateOf("") }
     var playlistNames by remember { mutableStateOf(playlistStore.names()) }
     // Plain confirmation of what just happened, in place — the
@@ -2707,13 +2805,17 @@ private fun QueuePanel(
     }
     val queueListState = rememberLazyListState()
     val queueScope = rememberCoroutineScope()
+    // Keyboard paging focus (guardian F4): list takes focus
+    // on open and after Clear/header jumps, so PgUp/PgDn/
+    // Home/End work without hunting for the container.
+    val queueFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { queueFocusRequester.requestFocus() }
     // Search + following (2.1.9): filtering carries ORIGINAL queue
     // indices (rows jump/move/remove by index); auto-scroll only
     // follows the playing song while `following` holds — a manual
     // scroll, go-top/bottom or a search clears it, the now-playing
     // button (or reopening the panel) restores it. Lyrics are a
     // sibling panel and are untouched by any of this.
-    var searchOpen by remember { mutableStateOf(true) }
     // Save-as-playlist + saved playlists are secondary: one
     // compact collapsed row at the bottom, expanded on demand,
     // so the queue list owns the panel height (2.1.11: the
@@ -2787,7 +2889,6 @@ private fun QueuePanel(
                     onClick = {
                         following = true
                         searchQuery = ""
-                        searchOpen = false
                         if (session.currentIndex > 0) {
                             queueScope.launch {
                                 programmaticScroll = true
@@ -2802,7 +2903,7 @@ private fun QueuePanel(
                         }
                     }
                 ) {
-                    Icon(
+                    ChromeIcon(
                         Icons.Filled.MusicNote,
                         contentDescription = "Go to playing song",
                         tint = accent
@@ -2815,12 +2916,13 @@ private fun QueuePanel(
                 onClick = {
                     following = false
                     scrollQueueTo(0)
+                    queueFocusRequester.requestFocus()
                 }
             ) {
-                Icon(
+                ChromeIcon(
                     Icons.Filled.VerticalAlignTop,
                     contentDescription = "Go to top",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = tokens.muted
                 )
             }
             SlimIconButton(
@@ -2829,12 +2931,13 @@ private fun QueuePanel(
                 onClick = {
                     following = false
                     scrollQueueTo(visibleIndices.lastIndex)
+                    queueFocusRequester.requestFocus()
                 }
             ) {
-                Icon(
+                ChromeIcon(
                     Icons.Filled.VerticalAlignBottom,
                     contentDescription = "Go to bottom",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = tokens.muted
                 )
             }
         }
@@ -2853,6 +2956,7 @@ private fun QueuePanel(
                     },
                     placeholder = "Search queue",
                     label = "Search queue",
+                    colors = fieldColors,
                     // Typing W/E/Space here must never switch songs.
                     modifier = Modifier.weight(1f).reportTextInputFocus()
                 )
@@ -2862,9 +2966,10 @@ private fun QueuePanel(
                         onClick = {
                             searchQuery = ""
                             following = true
+                            queueFocusRequester.requestFocus()
                         }
                     ) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.Close,
                             contentDescription = "Clear search",
                             tint = MaterialTheme.colorScheme
@@ -2877,7 +2982,7 @@ private fun QueuePanel(
                 Text(
                     text = "No songs match \"$searchQuery\"",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.muted,
                     modifier = Modifier.padding(
                         horizontal = 8.dp, vertical = 4.dp
                     )
@@ -2887,6 +2992,7 @@ private fun QueuePanel(
         DesktopVerticalScrollContainer(
             state = queueListState,
             modifier = Modifier.fillMaxWidth().weight(1f)
+                .focusRequester(queueFocusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) {
@@ -2899,11 +3005,23 @@ private fun QueuePanel(
                         when (event.key) {
                             Key.PageDown -> {
                                 following = false
-                                scrollQueueTo(first + page); true
+                                scrollQueueTo(
+                                    queuePageTarget(
+                                        first, page,
+                                        visibleIndices.lastIndex,
+                                        down = true
+                                    )
+                                ); true
                             }
                             Key.PageUp -> {
                                 following = false
-                                scrollQueueTo(first - page); true
+                                scrollQueueTo(
+                                    queuePageTarget(
+                                        first, page,
+                                        visibleIndices.lastIndex,
+                                        down = false
+                                    )
+                                ); true
                             }
                             Key.MoveHome -> {
                                 following = false
@@ -2953,8 +3071,7 @@ private fun QueuePanel(
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (rowHovered) {
-                                MaterialTheme.colorScheme
-                                    .surfaceContainerHigh
+                                tokens.content.copy(alpha = 0.12f)
                             } else {
                                 Color.Transparent
                             }
@@ -2994,7 +3111,7 @@ private fun QueuePanel(
                             color = if (isCurrent) {
                                 accent
                             } else {
-                                MaterialTheme.colorScheme.onSurface
+                                tokens.content
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3032,7 +3149,7 @@ private fun QueuePanel(
                         tooltip = stringResource(Res.string.player_move_up),
                         enabled = index > 0,
                         onClick = { service.moveItem(index, index - 1) }) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.KeyboardArrowUp,
                             contentDescription = stringResource(
                                 Res.string.player_move_up
@@ -3045,7 +3162,7 @@ private fun QueuePanel(
                         tooltip = stringResource(Res.string.player_move_down),
                         enabled = index < session.queue.lastIndex,
                         onClick = { service.moveItem(index, index + 1) }) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.KeyboardArrowDown,
                             contentDescription = stringResource(
                                 Res.string.player_move_down
@@ -3057,12 +3174,12 @@ private fun QueuePanel(
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_remove_from_queue),
                         onClick = { service.removeItem(index) }) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.Close,
                             contentDescription = stringResource(
                                 Res.string.player_remove_from_queue
                             ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = tokens.muted
                         )
                     }
                 }
@@ -3096,7 +3213,7 @@ private fun QueuePanel(
                 style = MaterialTheme.typography.labelLarge,
                 color = accent
             )
-            Icon(
+            ChromeIcon(
                 imageVector = if (saveSectionOpen) {
                     Icons.Filled.KeyboardArrowUp
                 } else {
@@ -3117,12 +3234,13 @@ private fun QueuePanel(
                 session.queue.size
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = tokens.muted,
             modifier = Modifier.padding(horizontal = 8.dp)
         )
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
+                colors = fieldColors,
                 value = playlistName,
                 onValueChange = {
                     playlistName = it
@@ -3134,6 +3252,11 @@ private fun QueuePanel(
             )
             Spacer(Modifier.width(8.dp))
             Button(
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.accent,
+                    contentColor = tokens.onAccent
+                ),
+                border = BorderStroke(1.dp, tokens.accentEdge),
                 enabled = playlistName.isNotBlank() &&
                     session.queue.isNotEmpty(),
                 onClick = {
@@ -3163,7 +3286,7 @@ private fun QueuePanel(
                         Res.string.player_playlist_exists, trimmedName
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tokens.muted,
                     modifier = Modifier.padding(
                         horizontal = 8.dp, vertical = 4.dp
                     )
@@ -3171,7 +3294,7 @@ private fun QueuePanel(
             trimmedName.isEmpty() -> Text(
                 text = stringResource(Res.string.player_playlist_name_hint),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.muted,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
@@ -3193,7 +3316,11 @@ private fun QueuePanel(
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = {
+                TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = {
                     playlistStore.save(name, items)
                     playlistNames = playlistStore.names()
                     deletedPlaylist = null
@@ -3204,7 +3331,7 @@ private fun QueuePanel(
             Text(
                 text = stringResource(Res.string.player_no_playlists),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = tokens.muted,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
@@ -3244,7 +3371,11 @@ private fun QueuePanel(
                                 .onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = {
+                    TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = {
                         val items = playlistStore.load(name)
                         if (items.isNotEmpty()) {
                             service.playQueue(items, 0)
@@ -3252,7 +3383,11 @@ private fun QueuePanel(
                     }) {
                         Text(stringResource(Res.string.player_playlist_play))
                     }
-                    TextButton(onClick = {
+                    TextButton(
+            colors = ButtonDefaults.textButtonColors(
+                contentColor = tokens.accentText
+            ),
+            onClick = {
                         deletedPlaylist = name to playlistStore.load(name)
                         playlistStore.delete(name)
                         playlistNames = playlistStore.names()
@@ -3287,11 +3422,35 @@ private fun EffectsPanel(
     presetStore: AudioPresetStore,
     vocalService: VocalRemovalService,
     accent: Color,
+    tokens: AudioPlayerTokens,
     currentItem: AudioQueueItem? = null,
     modifier: Modifier = Modifier
 ) {
     val session by service.session.collectAsState()
     val jobs by vocalService.jobs.collectAsState()
+    // F3: chips/switch/buttons/fields in player tokens.
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = tokens.accent,
+        selectedLabelColor = tokens.onAccent,
+        selectedLeadingIconColor = tokens.onAccent,
+        containerColor = tokens.content.copy(alpha = 0.08f),
+        labelColor = tokens.content,
+        leadingIconColor = tokens.muted
+    )
+    val chipBorder = BorderStroke(
+        1.dp, tokens.accentEdge.copy(alpha = 0.7f)
+    )
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = tokens.content,
+        unfocusedTextColor = tokens.content,
+        focusedBorderColor = tokens.accentText,
+        unfocusedBorderColor = tokens.muted,
+        focusedLabelColor = tokens.accentText,
+        unfocusedLabelColor = tokens.muted,
+        focusedPlaceholderColor = tokens.muted,
+        unfocusedPlaceholderColor = tokens.muted,
+        cursorColor = tokens.accentText
+    )
     val transferRepository = koinInject<TransferRepository>()
     val effectsScope = rememberCoroutineScope()
     var downloadMessage by remember(currentItem?.fileId) {
@@ -3334,6 +3493,8 @@ private fun EffectsPanel(
         ) {
             AudioEffectPreset.entries.forEach { preset ->
                 FilterChip(
+                    colors = chipColors,
+                    border = chipBorder,
                     selected = session.savedPresetName == null && session.effectPreset == preset,
                     onClick = {
                         service.updateEffects {
@@ -3347,6 +3508,8 @@ private fun EffectsPanel(
         savedPresets.forEach { (name, chain) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
+                    colors = chipColors,
+                    border = chipBorder,
                     selected = session.savedPresetName == name,
                     onClick = {
                         service.updateEffects { it.copy(savedPresetName = name) }
@@ -3361,12 +3524,13 @@ private fun EffectsPanel(
                     presetStore.delete(name)
                     savedPresets = presetStore.all()
                 }) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_delete_preset, name))
+                    ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_delete_preset, name), tint = tokens.muted)
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
+                colors = fieldColors,
                 value = newPresetName,
                 onValueChange = { newPresetName = it },
                 label = { Text(stringResource(Res.string.player_save_sound_as)) },
@@ -3374,7 +3538,13 @@ private fun EffectsPanel(
                 modifier = Modifier.weight(1f).reportTextInputFocus()
             )
             Spacer(Modifier.width(8.dp))
-            Button(onClick = {
+            Button(
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.accent,
+                    contentColor = tokens.onAccent
+                ),
+                border = BorderStroke(1.dp, tokens.accentEdge),
+                onClick = {
                 val chain = com.drdisagree.teledrive.desktop.media.player.audio.AudioFilterChain.build(
                     preset = session.effectPreset,
                     pitchPercent = session.pitchPercent
@@ -3395,12 +3565,21 @@ private fun EffectsPanel(
                 service.updateEffects { it.copy(pitchPercent = pitchUi) }
             },
             valueRange = 50f..150f,
-            colors = SliderDefaults.colors(
-                thumbColor = accent,
-                activeTrackColor = accent,
-                inactiveTrackColor = MaterialTheme.colorScheme.onSurface
-                    .copy(alpha = 0.55f)
-            )
+            thumb = {
+                ChromeSliderThumb(accent, tokens.accentEdge)
+            },
+            track = { sliderState ->
+                ChromeSliderTrack(
+                    fraction = sliderFillFraction(
+                        sliderState.value,
+                        sliderState.valueRange.start,
+                        sliderState.valueRange.endInclusive
+                    ),
+                    accent = accent,
+                    edge = tokens.accentEdge,
+                    trackColor = tokens.content.copy(alpha = 0.35f)
+                )
+            }
         )
 
         Spacer(Modifier.height(16.dp))
@@ -3411,10 +3590,15 @@ private fun EffectsPanel(
                     "High-quality karaoke needs the downloaded file; " +
                     "quick karaoke below works while it streams.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = tokens.content
             )
             Spacer(Modifier.height(8.dp))
             Button(
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tokens.accent,
+                    contentColor = tokens.onAccent
+                ),
+                border = BorderStroke(1.dp, tokens.accentEdge),
                 enabled = currentItem != null,
                 onClick = {
                     val item = currentItem ?: return@Button
@@ -3444,10 +3628,18 @@ private fun EffectsPanel(
             Spacer(Modifier.height(8.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Mic, contentDescription = null)
+            ChromeIcon(Icons.Filled.Mic, contentDescription = null, tint = tokens.muted)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(Res.string.player_quick_karaoke), modifier = Modifier.weight(1f))
             Switch(
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = tokens.onAccent,
+                    checkedTrackColor = tokens.accent,
+                    checkedBorderColor = tokens.accentEdge,
+                    uncheckedThumbColor = tokens.muted,
+                    uncheckedTrackColor = tokens.content.copy(alpha = 0.12f),
+                    uncheckedBorderColor = tokens.muted
+                ),
                 checked = session.karaokeQuick,
                 onCheckedChange = { on ->
                     service.updateEffects { it.copy(karaokeQuick = on) }
@@ -3457,7 +3649,7 @@ private fun EffectsPanel(
         Text(
             text = stringResource(Res.string.player_uvr_explainer),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = tokens.muted
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3465,6 +3657,8 @@ private fun EffectsPanel(
         ) {
             VocalTier.entries.forEach { candidate ->
                 FilterChip(
+                    colors = chipColors,
+                    border = chipBorder,
                     selected = tier == candidate,
                     enabled = songDownloaded,
                     onClick = { tier = candidate },
@@ -3505,7 +3699,7 @@ private fun EffectsPanel(
                 color = if (failed) {
                     MaterialTheme.colorScheme.error
                 } else {
-                    MaterialTheme.colorScheme.onSurface
+                    tokens.content
                 },
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
             )
@@ -3513,7 +3707,7 @@ private fun EffectsPanel(
         Text(
             text = stringResource(Res.string.player_karaoke_cache, Formatters.bytes(vocalService.cacheBytes())),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = tokens.muted
         )
     }
     DesktopVerticalScrollbar(

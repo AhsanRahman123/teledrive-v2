@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -261,7 +262,20 @@ fun MiniVideoPlayer(modifier: Modifier = Modifier) {
                         BackgroundPlayback.seekTo(it)
                     }
                 },
-                valueRange = 0f..parked.durationMs.toFloat()
+                valueRange = 0f..parked.durationMs.toFloat(),
+                modifier = Modifier.onPreviewKeyEvent { event ->
+                    if (event.type ==
+                        androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                        event.key ==
+                        androidx.compose.ui.input.key.Key.Escape &&
+                        seekDrag.dragging
+                    ) {
+                        seekDrag.onCancel()
+                        true
+                    } else {
+                        false
+                    }
+                }
             )
         }
     }

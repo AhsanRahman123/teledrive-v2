@@ -187,6 +187,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 Text(
                     text = current.title,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.content,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -264,6 +265,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         engineState.pausedForCache),
                 accent = tokens.accent,
                 onAccent = tokens.onAccent,
+                accentEdge = tokens.accentEdge,
                 tooltip = stringResource(Res.string.player_play_pause),
                 onClick = { service.togglePlay() }
             )
@@ -281,16 +283,27 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 },
                 onValueChangeFinished = { volumeDragging = false },
                 valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
-                colors = androidx.compose.material3.SliderDefaults.colors(
-                    thumbColor = tokens.seekThumb,
-                    activeTrackColor = tokens.accent,
-                    inactiveTrackColor = tokens.seekTrack
-                ),
+                thumb = {
+                    ChromeSliderThumb(tokens.accent, tokens.accentEdge)
+                },
+                track = { sliderState ->
+                    ChromeSliderTrack(
+                        fraction = sliderFillFraction(
+                            sliderState.value,
+                            sliderState.valueRange.start,
+                            sliderState.valueRange.endInclusive
+                        ),
+                        accent = tokens.accent,
+                        edge = tokens.accentEdge,
+                        trackColor = tokens.seekTrack
+                    )
+                },
                 modifier = Modifier.width(120.dp).height(24.dp)
             )
             Text(
                 text = "$volumeUi%",
                 style = MaterialTheme.typography.labelMedium,
+                color = tokens.content,
                 modifier = Modifier.width(48.dp),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
             )

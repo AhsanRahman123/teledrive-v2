@@ -52,10 +52,12 @@ class PlayerChromeTokensTest {
     private fun expectedAlpha(
         theme: PlayerTheme, backing: PlayerBackingStrength
     ): Float = when (theme) {
+        // Guardian F3: Transparent effective alpha is the
+        // documented 0.45/0.65, single layer; Soft panel 0.72.
         PlayerTheme.TRANSPARENT ->
-            if (backing == PlayerBackingStrength.STRONG) 0.25f else 0.12f
+            if (backing == PlayerBackingStrength.STRONG) 0.65f else 0.45f
         else ->
-            if (backing == PlayerBackingStrength.STRONG) 0.92f else 0.85f
+            if (backing == PlayerBackingStrength.STRONG) 0.92f else 0.72f
     }
 
     @Test
@@ -121,13 +123,31 @@ class PlayerChromeTokensTest {
                             },
                             tokens.haloAlpha, 0.0001f
                         )
-                        // Scrim only for Transparent.
-                        if (theme == PlayerTheme.TRANSPARENT) {
-                            assertEquals(where, panel, tokens.scrimArgb)
-                            assertTrue(where, tokens.scrimAlpha > 0f)
-                        } else {
-                            assertEquals(where, 0f, tokens.scrimAlpha, 0f)
-                        }
+                        // No double scrim (F3): effective alpha
+                        // behind controls is backing alone and
+                        // matches the documented spec exactly.
+                        assertEquals(where, 0f, tokens.scrimAlpha, 0f)
+                        val effective = 1f - (1f - tokens.backingAlpha) *
+                            (1f - tokens.scrimAlpha)
+                        assertEquals(
+                            where,
+                            expectedAlpha(theme, backing),
+                            effective, 0.0001f
+                        )
+                        // Same-pole accent still has an edge,
+                        // and accent words read on the panel.
+                        assertTrue(
+                            "$where accentEdge",
+                            argbContrastRatio(
+                                tokens.accentEdgeArgb, tokens.accentArgb
+                            ) >= 3.0
+                        )
+                        assertTrue(
+                            "$where accentText",
+                            argbContrastRatio(
+                                tokens.accentTextArgb, panel
+                            ) >= 3.0
+                        )
                         cells++
                     }
                 }
@@ -188,13 +208,9 @@ class PlayerChromeTokensTest {
                         )
                         val where = "$theme/$icon/$custom/$backing/$appDark"
                         for (scene in listOf(ARGB_WHITE, ARGB_BLACK)) {
-                            // Panel (+ scrim) composited on scene.
-                            val panelSurface =
-                                ((tokens.backingAlpha * 255).toLong()
-                                    shl 24) or
-                                    (tokens.backingArgb and 0xFFFFFFL)
-                            var behind =
-                                compositeArgbOver(panelSurface, scene)
+                            // Real composite order (F3): scene,
+                            // then scrim, then backing panel.
+                            var behind = scene
                             if (tokens.scrimAlpha > 0f) {
                                 val scrimSurface =
                                     ((tokens.scrimAlpha * 255).toLong()
@@ -203,6 +219,12 @@ class PlayerChromeTokensTest {
                                 behind =
                                     compositeArgbOver(scrimSurface, behind)
                             }
+                            val panelSurface =
+                                ((tokens.backingAlpha * 255).toLong()
+                                    shl 24) or
+                                    (tokens.backingArgb and 0xFFFFFFL)
+                            behind =
+                                compositeArgbOver(panelSurface, behind)
                             // Neutral text reads on the panel.
                             val textRatio = argbContrastRatio(
                                 tokens.textArgb, behind
@@ -226,6 +248,28 @@ class PlayerChromeTokensTest {
                                 "$where glyph scene=$scene ratio=$glyphRatio",
                                 glyphRatio >= 3.0
                             )
+                            // Accent fill reads via itself or its
+                            // edge; accent words read outright.
+                            val accentEdge = compositeArgbOver(
+                                ((tokens.haloAlpha * 255).toLong()
+                                    shl 24) or
+                                    (tokens.accentEdgeArgb and 0xFFFFFFL),
+                                behind
+                            )
+                            val accentRatio = maxOf(
+                                argbContrastRatio(tokens.accentArgb, behind),
+                                argbContrastRatio(accentEdge, behind)
+                            )
+                            assertTrue(
+                                "$where accent scene=$scene ratio=$accentRatio",
+                                accentRatio >= 3.0
+                            )
+                            assertTrue(
+                                "$where accentText scene=$scene",
+                                argbContrastRatio(
+                                    tokens.accentTextArgb, behind
+                                ) >= 3.0
+                            )
                         }
                     }
                 }
@@ -243,6 +287,10 @@ class PlayerChromeTokensTest {
         assertEquals(ARGB_WHITE, lightWhite.tintArgb)
         assertEquals(ARGB_BLACK, lightWhite.textArgb)
         assertEquals(ARGB_BLACK, lightWhite.haloArgb)
+        // Same-pole accent: white fill, black edge + words.
+        assertEquals(ARGB_WHITE, lightWhite.accentArgb)
+        assertEquals(ARGB_BLACK, lightWhite.accentEdgeArgb)
+        assertEquals(ARGB_BLACK, lightWhite.accentTextArgb)
 
         val darkBlack = playerChromeTokens(
             PlayerTheme.DARK, PlayerIconColor.BLACK, null,
@@ -252,15 +300,19 @@ class PlayerChromeTokensTest {
         assertEquals(ARGB_BLACK, darkBlack.tintArgb)
         assertEquals(ARGB_WHITE, darkBlack.textArgb)
         assertEquals(ARGB_WHITE, darkBlack.haloArgb)
+        assertEquals(ARGB_BLACK, darkBlack.accentArgb)
+        assertEquals(ARGB_WHITE, darkBlack.accentEdgeArgb)
+        assertEquals(ARGB_WHITE, darkBlack.accentTextArgb)
 
         val transparentAmber = playerChromeTokens(
             PlayerTheme.TRANSPARENT, PlayerIconColor.THEME_DEFAULT,
             0xFFFFC107L, PlayerBackingStrength.SOFT, appDark = false
         )
-        // Transparent stays transparent: white pole at 0.12,
-        // amber icons exact, black neutral text.
+        // Transparent effective alpha = documented 0.45 Soft,
+        // single layer; amber icons exact, black neutral text.
         assertEquals(ARGB_WHITE, transparentAmber.backingArgb)
-        assertEquals(0.12f, transparentAmber.backingAlpha, 0.0001f)
+        assertEquals(0.45f, transparentAmber.backingAlpha, 0.0001f)
+        assertEquals(0f, transparentAmber.scrimAlpha, 0f)
         assertEquals(0xFFFFC107L, transparentAmber.tintArgb)
         assertEquals(0xFFFFC107L, transparentAmber.accentArgb)
         assertEquals(ARGB_BLACK, transparentAmber.textArgb)

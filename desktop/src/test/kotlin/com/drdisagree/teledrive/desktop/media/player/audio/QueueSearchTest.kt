@@ -71,4 +71,41 @@ class QueueSearchTest {
             filterPlaylistNames(listOf("Café mix", "Rock"), "")
         )
     }
+
+    @Test
+    fun `clear restore position computed after unfilter`() {
+        // Guardian F4: current original index 1200, filtered
+        // to 3 matches. Scrolling in the Clear click coerced
+        // 1200 against 3 rows -> position 2 (wrong). After the
+        // full list restores, the position is 1200.
+        val filtered = listOf(17, 1200, 2294)
+        assertEquals(1, queueRestorePosition(filtered, 1200))
+        val restored = (0 until 2295).toList()
+        assertEquals(1200, queueRestorePosition(restored, 1200))
+        assertEquals(null, queueRestorePosition(filtered, 500))
+        assertEquals(null, queueRestorePosition(emptyList(), 0))
+    }
+
+    @Test
+    fun `initial position keeps context above current`() {
+        val all = (0 until 2295).toList()
+        assertEquals(1198, queueInitialPosition(all, 1200))
+        assertEquals(0, queueInitialPosition(all, 0))
+        assertEquals(0, queueInitialPosition(all, 1))
+        assertEquals(0, queueInitialPosition(all, -1))
+        assertEquals(
+            0, queueInitialPosition(listOf(17, 1200), 1200)
+        )
+    }
+
+    @Test
+    fun `keyboard paging targets clamp at both ends`() {
+        // 420dp video queue at 44dp rows shows ~9 rows.
+        assertEquals(9, queuePageTarget(0, 9, 2294, down = true))
+        assertEquals(2294, queuePageTarget(2290, 9, 2294, down = true))
+        assertEquals(0, queuePageTarget(5, 9, 2294, down = false))
+        assertEquals(100, queuePageTarget(109, 9, 2294, down = false))
+        assertEquals(0, queuePageTarget(0, 9, -1, down = true))
+        assertEquals(1, queuePageTarget(0, 0, 10, down = true))
+    }
 }

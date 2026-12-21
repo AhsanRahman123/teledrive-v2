@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -487,10 +488,11 @@ fun PlaybackParitySection(
                 val tint = Color(tokens.tintArgb)
                 val text = Color(tokens.textArgb)
                 val accent = Color(tokens.accentArgb)
+                val accentEdge = Color(tokens.accentEdgeArgb)
+                val halo = Color(tokens.haloArgb)
+                    .copy(alpha = tokens.haloAlpha)
                 val backing = Color(tokens.backingArgb)
                     .copy(alpha = tokens.backingAlpha)
-                val scrim = Color(tokens.scrimArgb)
-                    .copy(alpha = tokens.scrimAlpha)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(Color.White to "Bright scene", Color.Black to "Dark scene")
                         .forEach { (scene, label) ->
@@ -508,7 +510,9 @@ fun PlaybackParitySection(
                                     Column(
                                         modifier = Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(scrim)
+                                            // Single layer (F3):
+                                            // backing alpha is the
+                                            // effective alpha.
                                             .background(backing)
                                             .padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -526,8 +530,35 @@ fun PlaybackParitySection(
                                                 Box(
                                                     modifier = Modifier.fillMaxWidth(0.35f)
                                                         .height(4.dp)
-                                                        .background(accent)
-                                                )
+                                                        .background(
+                                                            accent,
+                                                            RoundedCornerShape(2.dp)
+                                                        )
+                                                        .border(
+                                                            1.dp, accentEdge,
+                                                            RoundedCornerShape(2.dp)
+                                                        ),
+                                                    contentAlignment =
+                                                        Alignment.CenterEnd
+                                                ) {
+                                                    // Thumb with edge
+                                                    // at the fill end,
+                                                    // same-pole safe.
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .offset(x = 6.dp)
+                                                            .size(12.dp)
+                                                            .background(
+                                                                accent,
+                                                                CircleShape
+                                                            )
+                                                            .border(
+                                                                2.dp,
+                                                                accentEdge,
+                                                                CircleShape
+                                                            )
+                                                    )
+                                                }
                                             }
                                             Text("-1:58", color = text, style = MaterialTheme.typography.labelSmall)
                                         }
@@ -537,7 +568,27 @@ fun PlaybackParitySection(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text("⏮  ▶  ⏭", color = tint)
+                                            // Glyphs with halo (F3):
+                                            // exact tint on top,
+                                            // contrasting copies
+                                            // behind, as in player.
+                                            Box {
+                                                for ((dx, dy) in listOf(
+                                                    -1 to 0, 1 to 0,
+                                                    0 to -1, 0 to 1
+                                                )) {
+                                                    Text(
+                                                        "⏮  ▶  ⏭",
+                                                        color = halo,
+                                                        modifier = Modifier
+                                                            .offset(
+                                                                x = dx.dp,
+                                                                y = dy.dp
+                                                            )
+                                                    )
+                                                }
+                                                Text("⏮  ▶  ⏭", color = tint)
+                                            }
                                             Text("Volume 80%", color = text, style = MaterialTheme.typography.labelSmall)
                                             Text("Brightness 100%", color = text, style = MaterialTheme.typography.labelSmall)
                                             Text("1.5x  ⟳", color = text, style = MaterialTheme.typography.labelSmall)

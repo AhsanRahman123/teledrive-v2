@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.presentation.components
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -47,7 +49,11 @@ fun AppSearchField(
     isError: Boolean = false,
     supportingText: (@Composable () -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    // Player queue search sits on the themed player panel,
+    // not the app surface: callers there pass panel colours
+    // (guardian F3) so text never matches its background.
+    colors: TextFieldColors? = null
 ) {
     val textStyle = MaterialTheme.typography.bodyMedium.copy(
         lineHeight = SEARCH_FIELD_LINE_HEIGHT_SP.sp
@@ -55,6 +61,7 @@ fun AppSearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        colors = colors ?: OutlinedTextFieldDefaults.colors(),
         placeholder = {
             Text(
                 placeholder,

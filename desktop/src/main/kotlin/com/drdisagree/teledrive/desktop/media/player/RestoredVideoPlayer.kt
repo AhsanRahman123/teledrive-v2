@@ -2,6 +2,9 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
 import com.drdisagree.teledrive.desktop.media.player.audio.filterQueueIndices
+import com.drdisagree.teledrive.desktop.media.player.audio.queueInitialPosition
+import com.drdisagree.teledrive.desktop.media.player.audio.queuePageTarget
+import com.drdisagree.teledrive.desktop.media.player.audio.queueRestorePosition
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -358,6 +361,9 @@ internal fun RestoredVideoPlayer(
     val chromeText = Color(chromeTokens.textArgb)
     val chromeAccent = Color(chromeTokens.accentArgb)
     val chromeOnAccent = Color(chromeTokens.onAccentArgb)
+    // F3 same-pole edge + readable accent words.
+    val chromeAccentEdge = Color(chromeTokens.accentEdgeArgb)
+    val chromeAccentText = Color(chromeTokens.accentTextArgb)
     val chromeHalo = Color(chromeTokens.haloArgb)
         .copy(alpha = chromeTokens.haloAlpha)
     val chromeScrim = Color(chromeTokens.scrimArgb)
@@ -2564,13 +2570,31 @@ internal fun RestoredVideoPlayer(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { togglePlayback() }) {
+                    Button(
+                        onClick = { togglePlayback() },
+                        colors = androidx.compose.material3
+                            .ButtonDefaults.buttonColors(
+                                containerColor = chromeAccent,
+                                contentColor = chromeOnAccent
+                            ),
+                        border = androidx.compose.foundation
+                            .BorderStroke(1.dp, chromeAccentEdge)
+                    ) {
                         Icon(Icons.Filled.Replay, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
                         Text("Replay")
                     }
                     if (hasNext) {
-                        Button(onClick = { onNext() }) {
+                        Button(
+                            onClick = { onNext() },
+                            colors = androidx.compose.material3
+                                .ButtonDefaults.buttonColors(
+                                    containerColor = chromeAccent,
+                                    contentColor = chromeOnAccent
+                                ),
+                            border = androidx.compose.foundation
+                                .BorderStroke(1.dp, chromeAccentEdge)
+                        ) {
                             Icon(Icons.Filled.SkipNext, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("Next video")
@@ -2734,6 +2758,8 @@ internal fun RestoredVideoPlayer(
                 chromeText = chromeText,
                 chromeAccent = chromeAccent,
                 chromeOnAccent = chromeOnAccent,
+                chromeAccentEdge = chromeAccentEdge,
+                chromeAccentText = chromeAccentText,
                 chromeScrim = chromeScrim,
                 chromeBacking = chromeBacking,
                 playerTheme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO,
@@ -2875,6 +2901,8 @@ private fun PlayerControlsBar(
     chromeText: Color = Color.White,
     chromeAccent: Color = Color.White,
     chromeOnAccent: Color = Color.Black,
+    chromeAccentEdge: Color = Color.Black,
+    chromeAccentText: Color = Color.White,
     chromeScrim: Color = Color.Transparent,
     chromeBacking: Color = Color.Black.copy(alpha = 0.72f),
     // Player look, changeable inside the player (2.1.7): he made
@@ -3070,18 +3098,10 @@ private fun PlayerControlsBar(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            // Transparent theme: soft scrim gradient behind the
-            // controls only; the panel fill itself stays near
-            // clear (alpha 0.12/0.25). Other themes: scrim alpha
-            // is 0 and this layer is invisible.
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        chromeScrim.copy(alpha = chromeScrim.alpha * 0.35f),
-                        chromeScrim
-                    )
-                )
-            )
+            // One fill layer only (guardian F3): Transparent's
+            // backing alpha IS the effective alpha (0.45/0.65);
+            // the old scrim gradient under it double-counted
+            // to a near-opaque panel.
             .background(chromeBacking)
             .padding(horizontal = 10.dp, vertical = 2.dp)
     ) {
@@ -3102,13 +3122,24 @@ private fun PlayerControlsBar(
             val currentIndex = queueItems.indexOfFirst {
                 it.id == currentQueueItemId
             }
+            // Current with context above, not pinned to the
+            // very top (F4).
             val queueScroll = androidx.compose.foundation.lazy
                 .rememberLazyListState(
                     initialFirstVisibleItemIndex =
-                        visibleQueueIndices.indexOf(currentIndex)
-                            .coerceAtLeast(0)
+                        queueInitialPosition(
+                            visibleQueueIndices, currentIndex
+                        )
                 )
             val queueScope = rememberCoroutineScope()
+            // Keyboard paging focus (F4): the list container
+            // takes focus on open and after Clear, so
+            // PgUp/PgDn/Home/End work without a prior click
+            // landing exactly on the container.
+            val queueFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                queueFocusRequester.requestFocus()
+            }
             fun scrollQueueTo(position: Int) {
                 if (visibleQueueIndices.isEmpty()) return
                 queueScope.launch {
@@ -3117,6 +3148,27 @@ private fun PlayerControlsBar(
                             0, visibleQueueIndices.lastIndex
                         )
                     )
+                }
+            }
+            // Clear re-scrolls AFTER the unfiltered indices
+            // restore (F4): scrolling in the Clear click itself
+            // coerced against the still-filtered list.
+            var restoreCurrentPending by remember {
+                mutableStateOf(false)
+            }
+            LaunchedEffect(
+                visibleQueueIndices, restoreCurrentPending
+            ) {
+                if (restoreCurrentPending &&
+                    queueSearch.isEmpty()
+                ) {
+                    restoreCurrentPending = false
+                    queueRestorePosition(
+                        visibleQueueIndices, currentIndex
+                    )?.let { position ->
+                        // Two rows of context above current.
+                        queueScroll.scrollToItem(position, -88)
+                    }
                 }
             }
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -3146,13 +3198,30 @@ private fun PlayerControlsBar(
                         onValueChange = { queueSearch = it },
                         placeholder = "Search queue",
                         label = "Search queue",
+                        colors = androidx.compose.material3
+                            .OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = chromeText,
+                                unfocusedTextColor = chromeText,
+                                focusedBorderColor = chromeAccentText,
+                                unfocusedBorderColor =
+                                    chromeText.copy(alpha = 0.65f),
+                                focusedLabelColor = chromeAccentText,
+                                unfocusedLabelColor =
+                                    chromeText.copy(alpha = 0.65f),
+                                focusedPlaceholderColor =
+                                    chromeText.copy(alpha = 0.65f),
+                                unfocusedPlaceholderColor =
+                                    chromeText.copy(alpha = 0.65f),
+                                cursorColor = chromeAccentText
+                            ),
                         modifier = Modifier.weight(1f)
                             .reportTextInputFocus()
                     )
                     if (queueSearch.isNotEmpty()) {
                         TextButton(onClick = {
                             queueSearch = ""
-                            scrollQueueTo(currentIndex)
+                            restoreCurrentPending = true
+                            queueFocusRequester.requestFocus()
                         }) {
                             Text("Clear", color = chromeText)
                         }
@@ -3173,6 +3242,7 @@ private fun PlayerControlsBar(
                     state = queueScroll,
                     modifier = Modifier.fillMaxWidth()
                         .heightIn(max = 420.dp)
+                        .focusRequester(queueFocusRequester)
                         .focusable()
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) {
@@ -3185,11 +3255,25 @@ private fun PlayerControlsBar(
                                     .firstVisibleItemIndex
                                 when (event.key) {
                                     Key.PageDown -> {
-                                        scrollQueueTo(first + page)
+                                        scrollQueueTo(
+                                            queuePageTarget(
+                                                first, page,
+                                                visibleQueueIndices
+                                                    .lastIndex,
+                                                down = true
+                                            )
+                                        )
                                         true
                                     }
                                     Key.PageUp -> {
-                                        scrollQueueTo(first - page)
+                                        scrollQueueTo(
+                                            queuePageTarget(
+                                                first, page,
+                                                visibleQueueIndices
+                                                    .lastIndex,
+                                                down = false
+                                            )
+                                        )
                                         true
                                     }
                                     Key.MoveHome -> {
@@ -3232,6 +3316,18 @@ private fun PlayerControlsBar(
                                         Color.Transparent
                                     }
                                 )
+                                .then(
+                                    if (isCurrent) {
+                                        Modifier.border(
+                                            1.dp,
+                                            chromeAccentEdge
+                                                .copy(alpha = 0.85f),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .clickable {
                                     showQueueMenu = false
                                     onSelectQueueItem(item.id)
@@ -3261,7 +3357,7 @@ private fun PlayerControlsBar(
                                 Text(
                                     text = "Now playing",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = chromeAccent,
+                                    color = chromeAccentText,
                                     maxLines = 1
                                 )
                             }
@@ -3347,6 +3443,7 @@ private fun PlayerControlsBar(
                 chromeText = chromeText,
                 chromeAccent = chromeAccent,
                 chromeOnAccent = chromeOnAccent,
+                chromeAccentEdge = chromeAccentEdge,
                 playerTheme = playerTheme,
                 playerIconColor = playerIconColor,
                 playerBacking = playerBacking,
@@ -3385,43 +3482,20 @@ private fun PlayerControlsBar(
             },
             valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
             thumb = {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .background(
-                            color = chromeAccent,
-                            shape = CircleShape
-                        )
-                )
+                ChromeSliderThumb(chromeAccent, chromeAccentEdge)
             },
             track = { sliderState ->
-                // Exact fill (2.1.7): the expressive default track
-                // showed ~12% filled at 0:00 and ~90% at the end with
-                // the thumb detached from the fill edge.
-                val fraction = sliderFillFraction(
-                    sliderState.value,
-                    sliderState.valueRange.start,
-                    sliderState.valueRange.endInclusive
+                // Exact fill (2.1.7) with same-pole edge (F3).
+                ChromeSliderTrack(
+                    fraction = sliderFillFraction(
+                        sliderState.value,
+                        sliderState.valueRange.start,
+                        sliderState.valueRange.endInclusive
+                    ),
+                    accent = chromeAccent,
+                    edge = chromeAccentEdge,
+                    trackColor = chromeText.copy(alpha = 0.35f)
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .background(
-                            chromeText.copy(alpha = 0.35f),
-                            RoundedCornerShape(2.dp)
-                        )
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .height(4.dp)
-                            .background(
-                                chromeAccent,
-                                RoundedCornerShape(2.dp)
-                            )
-                    )
-                }
             },
             modifier = Modifier.weight(1f).height(30.dp)
                 .onPreviewKeyEvent { event ->
@@ -3600,7 +3674,8 @@ private fun PlayerControlsBar(
                 },
                 tint = chromeTint,
                 textColor = chromeText,
-                accent = chromeAccent
+                accent = chromeAccent,
+                accentEdge = chromeAccentEdge
             )
 
             if (!isAudio && brightnessAvailable) {
@@ -3624,7 +3699,10 @@ private fun PlayerControlsBar(
                     onActiveChange = { brightnessSliderActive = it },
                     expandOnClick = true,
                     valueLabel = "Brightness",
-                    tint = chromeTint
+                    tint = chromeTint,
+                    textColor = chromeText,
+                    accent = chromeAccent,
+                    accentEdge = chromeAccentEdge
                 )
             }
 
@@ -4499,6 +4577,7 @@ private fun PlayerLookPanel(
     chromeText: Color,
     chromeAccent: Color,
     chromeOnAccent: Color,
+    chromeAccentEdge: Color = Color.Black,
     playerTheme: PlayerTheme,
     playerIconColor: PlayerIconColor,
     playerBacking: PlayerBackingStrength,
@@ -4540,6 +4619,16 @@ private fun PlayerLookPanel(
                     if (selected) chromeAccent
                     else chromeText.copy(alpha = 0.12f)
                 )
+                // Same-pole selected chip reads by its edge (F3).
+                .border(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) {
+                        chromeAccentEdge
+                    } else {
+                        chromeText.copy(alpha = 0.35f)
+                    },
+                    shape = RoundedCornerShape(50)
+                )
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -4549,7 +4638,9 @@ private fun PlayerLookPanel(
                 color = if (selected) {
                     chromeOnAccent
                 } else {
-                    chromeTint
+                    // Neutral text, never the tint: white tint
+                    // on a Light panel was invisible here.
+                    chromeText
                 }
             )
         }
@@ -4604,7 +4695,7 @@ private fun PlayerLookPanel(
                         .border(
                             width = if (customIconArgb == argb) 3.dp else 1.dp,
                             color = if (customIconArgb == argb) {
-                                chromeAccent
+                                chromeAccentEdge
                             } else {
                                 chromeText.copy(alpha = 0.5f)
                             },
