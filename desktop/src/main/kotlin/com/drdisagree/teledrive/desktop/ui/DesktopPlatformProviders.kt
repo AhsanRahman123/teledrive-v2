@@ -150,9 +150,16 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         mutableStateOf<Pair<RustyFilesState, ArkeState>?>(null)
     }
     LaunchedEffect(pickerChoice) {
-        detection = withContext(Dispatchers.IO) {
-            DesktopPickerDetection.rustyFilesState() to
-                DesktopPickerDetection.arkeState()
+        // Re-detect while composed (G4): installing Arke /
+        // RustyFiles with Settings open must update the status
+        // label without a choice change. Registry/file checks
+        // only, every 30 s; routePick still detects live.
+        while (true) {
+            detection = withContext(Dispatchers.IO) {
+                DesktopPickerDetection.rustyFilesState() to
+                    DesktopPickerDetection.arkeState()
+            }
+            kotlinx.coroutines.delay(30_000L)
         }
     }
     val pickerStatus: Map<FilePickerChoice, String> =

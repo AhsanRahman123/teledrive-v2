@@ -212,6 +212,20 @@ class DesktopPickerChoiceTest {
             RustyFilesState.NOT_INSTALLED,
             rustyFilesState(emptyList(), dllExists = { true }, installed = false)
         )
+        // Partial override (Open on, Save missing) is BROKEN,
+        // never claimed ON (G4).
+        assertEquals(
+            RustyFilesState.REPLACEMENT_BROKEN,
+            rustyFilesState(
+                listOf(dll, null), dllExists = { true }, installed = true
+            )
+        )
+        assertEquals(
+            RustyFilesState.REPLACEMENT_ON,
+            rustyFilesState(
+                listOf(dll, dll), dllExists = { true }, installed = true
+            )
+        )
         // Another app's override is not RustyFiles replacement.
         assertEquals(
             RustyFilesState.REPLACEMENT_OFF,

@@ -160,7 +160,14 @@ internal fun rustyFilesState(
     val dlls = overrideDllPaths.filterNotNull()
         .filter { it.contains("rusty", ignoreCase = true) }
     return when {
-        dlls.any(dllExists) -> RustyFilesState.REPLACEMENT_ON
+        // ON only when EVERY dialog class (Open and Save) is
+        // overridden by an existing RustyFiles DLL (G4): one
+        // working override + one broken/missing is partial,
+        // named BROKEN, never claimed "on" while save picks
+        // break underneath.
+        dlls.isNotEmpty() &&
+            dlls.size == overrideDllPaths.size &&
+            dlls.all(dllExists) -> RustyFilesState.REPLACEMENT_ON
         dlls.isNotEmpty() -> RustyFilesState.REPLACEMENT_BROKEN
         installed -> RustyFilesState.REPLACEMENT_OFF
         else -> RustyFilesState.NOT_INSTALLED

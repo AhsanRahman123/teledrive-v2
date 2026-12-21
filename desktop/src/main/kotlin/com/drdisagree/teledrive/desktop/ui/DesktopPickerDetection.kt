@@ -191,6 +191,25 @@ internal object ArkeApiClient {
             val process = ProcessBuilder(exePath, "--api", "-")
                 .redirectErrorStream(false)
                 .start()
+            // Drain stdout AND stderr concurrently (G4): a
+            // large state reply filled the pipe while we waited
+            // in waitFor, Arke blocked writing, and a healthy
+            // Arke timed out as "unavailable".
+            val stdout = StringBuilder()
+            val drainOut = Thread {
+                runCatching {
+                    process.inputStream.bufferedReader(Charsets.UTF_8)
+                        .forEachLine { synchronized(stdout) {
+                            stdout.appendLine(it)
+                        } }
+                }
+            }.apply { isDaemon = true; start() }
+            val drainErr = Thread {
+                runCatching {
+                    process.errorStream.bufferedReader(Charsets.UTF_8)
+                        .forEachLine { }
+                }
+            }.apply { isDaemon = true; start() }
             process.outputStream.bufferedWriter(Charsets.UTF_8).use {
                 it.write(request.toString())
             }
@@ -199,8 +218,9 @@ internal object ArkeApiClient {
                 process.destroyForcibly()
                 return@runCatching null
             }
-            process.inputStream.bufferedReader(Charsets.UTF_8)
-                .readText()
+            drainOut.join(2_000)
+            drainErr.join(500)
+            synchronized(stdout) { stdout.toString() }
                 .trim()
                 .takeIf { it.isNotEmpty() }
         }.getOrNull()
