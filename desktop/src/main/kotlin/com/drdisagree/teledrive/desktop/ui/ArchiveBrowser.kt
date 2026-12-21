@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.AlertDialog
@@ -869,7 +870,8 @@ private fun ArchiveFolderRow(
     summary: ArchiveFolderSummary? = null
 ) {
     Row(
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().height(56.dp)
+            .clipToBounds()
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -983,7 +985,7 @@ private fun ArchiveEntryRow(
     modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().height(68.dp).clipToBounds()
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -1007,7 +1009,7 @@ private fun ArchiveEntryRow(
                 bitmap = thumbnail,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(slotDp.dp)
+                modifier = Modifier.size(44.dp)
             )
         } else {
             Box(
@@ -1359,7 +1361,7 @@ private fun ArchiveRowsBody(
                             )
 
                             is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
-                                LaunchedEffect(row.info.path) {
+                                LaunchedEffect(row.info.path, state.thumbnailEpoch) {
                                     while (state.thumbnailFor(
                                             row.info
                                         ) == null
@@ -1382,7 +1384,7 @@ private fun ArchiveRowsBody(
                                     showModified = showModified
                                 )
                             } else {
-                                LaunchedEffect(row.info.path) {
+                                LaunchedEffect(row.info.path, state.thumbnailEpoch) {
                                     while (state.thumbnailFor(
                                             row.info
                                         ) == null
@@ -1447,7 +1449,7 @@ private fun ArchiveGridCell(
         // (2.1.9), re-asked after the failure-retry pause.
         val entryInfo = (row as? ArchiveRow.Entry)?.info
         if (entryInfo != null) {
-            LaunchedEffect(entryInfo.path) {
+            LaunchedEffect(entryInfo.path, state.thumbnailEpoch) {
                 while (state.thumbnailFor(entryInfo) == null) {
                     state.requestThumbnail(entryInfo)
                     delay(31_000)
@@ -1559,7 +1561,7 @@ private fun ArchiveDetailsRow(
     showModified: Boolean = true
 ) {
     Row(
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().height(52.dp).clipToBounds()
             .background(
                 if (selected) {
                     MaterialTheme.colorScheme.primaryContainer

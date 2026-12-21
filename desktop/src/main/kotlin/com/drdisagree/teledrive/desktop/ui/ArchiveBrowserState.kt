@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.drdisagree.teledrive.desktop.archive.ArchiveEngine
@@ -1111,6 +1112,7 @@ class ArchiveBrowserState(
             prefetchImageNeighbours(entry)
             return
         }
+        preemptBackgroundForOpen()
         openingEntry = entry.path
         openError = null
         // The guard deadline is the honest bound: readers check it
@@ -1130,36 +1132,12 @@ class ArchiveBrowserState(
             totalBytes = entry.sizeBytes
         )
         openJob = scope.launch {
-            // A neighbour prefetch may already be extracting exactly
-            // this entry: wait for it (bounded) and take the cache
-            // hit instead of queueing a duplicate extraction. Its
-            // byte progress reports into this open's progress line.
-            var prefetchWaitMs = 0L
-            while (entry.path in prefetchInFlight &&
-                generation == openGeneration && prefetchWaitMs < 120_000L
-            ) {
-                // Once true bytes are flowing, keep the extracting
-                // line instead of flickering back to queued.
-                if ((openProgress?.writtenBytes ?: 0L) == 0L) {
-                    openProgress = openProgress?.copy(
-                        stage = ArchiveOpenStage.QUEUED,
-                        ahead = 1,
-                        holderWork = ArchiveReaderWork.PREFETCH,
-                        holderLabel = entry.path
-                    )
-                }
-                delay(50)
-                prefetchWaitMs += 50
-                cachedEntryFile(entry)?.let { cached ->
-                    if (generation != openGeneration) return@launch
-                    openingEntry = null
-                    openProgress = null
-                    openedEntryPath = entry.path
-                    onReady(cached)
-                    prefetchImageNeighbours(entry)
-                    return@launch
-                }
-            }
+            // No prefetch wait (viewer overhaul): waiting here
+            // meant the USER_OPEN never reached the gate, so a
+            // thumbnail holding the reader was never aborted.
+            // Background work was preempted above; the gate
+            // grants this open next, and a landed prefetch is
+            // taken as a cache hit inside the gate.
             if (generation != openGeneration) return@launch
             // Wait for the reader behind a cached listing (bounded:
             // a reader that never arrives names the failure).
@@ -1185,7 +1163,12 @@ class ArchiveBrowserState(
                 openError = "This archive is still opening — try the entry again"
                 return@launch
             }
-            val result = kotlinx.coroutines.withTimeoutOrNull(OPEN_TIMEOUT_MS) {
+            // No withTimeoutOrNull around blocking IO: it cannot
+            // interrupt the extract, so the timed-out open kept
+            // holding the reader as a zombie behind the next
+            // entry. The guard deadline (checked on every write)
+            // is the bound that actually stops the work.
+            val result = run {
                 withContext(Dispatchers.IO) {
                     runCatching {
                         readerGate.withReader(
@@ -1236,12 +1219,6 @@ class ArchiveBrowserState(
             openProgress = null
             openWaiterToken = null
             if (activeOpenGuard === guard) activeOpenGuard = null
-            if (result == null) {
-                guard.cancelled = true
-                openError = "Opening ${entry.path.substringAfterLast('/')} " +
-                    "took too long — try again"
-                return@launch
-            }
             result.fold(
                 onSuccess = { file ->
                     openedEntryPath = entry.path
@@ -1464,6 +1441,38 @@ class ArchiveBrowserState(
     // Off-screen queued jobs are cancelled to make room for
     // visible ones instead of FIFO-blocking them.
     private var visibleThumbnailPaths: List<String> = emptyList()
+
+    /** Bumped when background work is preempted by an open, so
+     * visible cells re-ask for thumbnails afterwards instead of
+     * staying blank until the next scroll. */
+    var thumbnailEpoch by mutableIntStateOf(0)
+        private set
+
+    /**
+     * An entry open preempts ALL background reader work
+     * (viewer overhaul): queued thumbnails/prefetch are dropped
+     * at the gate and their jobs/guards cancelled, so the open
+     * waits for at most the holder's next guard check — never
+     * behind a queue launched before the click, and fast
+     * switching never accumulates stale opens/background.
+     * Thumbnails re-ask via [thumbnailEpoch] once visible.
+     */
+    private fun preemptBackgroundForOpen() {
+        readerGate.cancelQueuedBackground()
+        synchronized(backgroundGuards) {
+            backgroundGuards.forEach { it.cancelled = true }
+        }
+        synchronized(backgroundJobs) {
+            backgroundJobs.forEach { it.cancel() }
+        }
+        thumbnailJobs.clear()
+        thumbnailsInFlight.clear()
+        thumbnailsInFlightCount = 0
+        prefetchInFlight.clear()
+        generateThumbnailsJob?.cancel()
+        generateThumbnailsJob = null
+        thumbnailEpoch++
+    }
     private val thumbnailJobs =
         mutableMapOf<String, Pair<Job, ArchiveGuard>>()
     private var generateThumbnailsJob: Job? = null
@@ -1913,7 +1922,7 @@ private const val OPEN_TIMEOUT_MS = 180_000L
 
 /** Background work bounds: a stuck prefetch/thumbnail frees the reader. */
 private const val PREFETCH_TIMEOUT_MS = 120_000L
-private const val THUMBNAIL_TIMEOUT_MS = 120_000L
+private const val THUMBNAIL_TIMEOUT_MS = 25_000L
 
 /**
  * Extracted entries live under a short ASCII cache name, never

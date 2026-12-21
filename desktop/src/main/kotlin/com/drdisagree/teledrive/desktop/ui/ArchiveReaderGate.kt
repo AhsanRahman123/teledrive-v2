@@ -240,6 +240,45 @@ class ArchiveReaderGate {
         publish()
     }
 
+    /**
+     * Drop every queued thumbnail/prefetch waiter (viewer
+     * overhaul): a user open must never queue behind background
+     * work launched before the click, and fast entry switching
+     * must not accumulate stale background jobs that each new
+     * open then waits behind. Waiters resume with
+     * [ArchiveAbortedException]; their owners treat that as
+     * "yielded, re-ask when visible", never as a failure.
+     * Returns how many were dropped. The holder is untouched
+     * here — a USER waiter arriving aborts a background holder
+     * through its guard in [acquire].
+     */
+    fun cancelQueuedBackground(): Int {
+        val dropped: List<Waiter>
+        synchronized(lock) {
+            dropped = waiting.filter {
+                it.info.work == ArchiveReaderWork.THUMBNAIL ||
+                    it.info.work == ArchiveReaderWork.PREFETCH
+            }
+            dropped.forEach { it.cancelledByRetire = true }
+            waiting.removeAll(dropped.toSet())
+        }
+        dropped.forEach { waiter ->
+            waiter.guard?.cancelled = true
+            waiter.continuation?.resumeWith(
+                Result.failure(
+                    ArchiveAbortedException(
+                        "Background archive work yielded to an open"
+                    )
+                )
+            )
+        }
+        if (dropped.isNotEmpty()) {
+            drainIdleCallbacks()
+            publish()
+        }
+        return dropped.size
+    }
+
     /** Called (outside the lock) whenever holder/queue changes. */
     @Volatile
     var onSnapshot: ((ArchiveReaderSnapshot) -> Unit)? = null
@@ -301,9 +340,15 @@ class ArchiveReaderGate {
                     (waiter.info.work == ArchiveReaderWork.USER_OPEN ||
                         waiter.info.work == ArchiveReaderWork.USER_EXTRACT) &&
                     (current.info.work == ArchiveReaderWork.PREFETCH ||
-                        current.info.work == ArchiveReaderWork.THUMBNAIL) &&
-                    current.info.label != waiter.info.label
+                        current.info.work == ArchiveReaderWork.THUMBNAIL)
                 ) {
+                    // No same-label exception (viewer overhaul):
+                    // an open that waits for a same-entry prefetch
+                    // never reaches this gate, so the thumbnail
+                    // holding the reader is never aborted and the
+                    // open stalls behind the whole queue. The
+                    // open preempts; if the prefetch already
+                    // landed, the cache hit is taken inside.
                     abortHolder = current.guard
                 }
                 false

@@ -992,10 +992,27 @@ fun DesktopPreviewScreen(
                 )
             )
         }
+        // Header reserve (viewer overhaul): the top bar overlays
+        // this Box; media pages want that (chrome over picture),
+        // document/archive/text pages do not — their own
+        // toolbars sat under the header (overlap in every
+        // viewer). Reserve the bar's height for non-media.
+        val headerReserve = if (
+            isAudioPage || isVideoPage ||
+            (file != null && MimeTypes.isImage(file.mimeType)) ||
+            entryNavigation?.entryIsImage == true ||
+            entryNavigation?.entryIsVideo == true ||
+            entryNavigation?.entryIsAudio == true
+        ) {
+            0.dp
+        } else {
+            64.dp
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .padding(top = headerReserve)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
