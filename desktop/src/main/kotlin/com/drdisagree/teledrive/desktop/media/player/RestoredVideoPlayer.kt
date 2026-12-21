@@ -440,13 +440,19 @@ internal fun RestoredVideoPlayer(
                         // VLC can report the media length before the first playing event. Read
                         // the status here as a fallback so the remaining-time label and seekbar
                         // are initialized even when lengthChanged arrived during opening.
-                        val reportedLength = runCatching { mediaPlayer.status().length() }
-                            .getOrNull()
+                        val reportedLength = PlayerNativeGates
+                            .tryRead(mediaPlayer) {
+                                runCatching { mediaPlayer.status().length() }
+                                    .getOrNull()
+                            }
                         if (reportedLength != null && reportedLength > 0L) {
                             durationMs = reportedLength
                         }
-                        val reportedTime = runCatching { mediaPlayer.status().time() }
-                            .getOrNull()
+                        val reportedTime = PlayerNativeGates
+                            .tryRead(mediaPlayer) {
+                                runCatching { mediaPlayer.status().time() }
+                                    .getOrNull()
+                            }
                         if (reportedTime != null && reportedTime >= 0L) {
                             timeMs = reportedTime
                         }
@@ -488,13 +494,19 @@ internal fun RestoredVideoPlayer(
                         // Mirror the playing() fallbacks so a start-paused
                         // load still gets its duration (the seek bar and the
                         // resume seek both key off it) and position.
-                        val reportedLength = runCatching { mediaPlayer.status().length() }
-                            .getOrNull()
+                        val reportedLength = PlayerNativeGates
+                            .tryRead(mediaPlayer) {
+                                runCatching { mediaPlayer.status().length() }
+                                    .getOrNull()
+                            }
                         if (reportedLength != null && reportedLength > 0L) {
                             durationMs = reportedLength
                         }
-                        val reportedTime = runCatching { mediaPlayer.status().time() }
-                            .getOrNull()
+                        val reportedTime = PlayerNativeGates
+                            .tryRead(mediaPlayer) {
+                                runCatching { mediaPlayer.status().time() }
+                                    .getOrNull()
+                            }
                         if (reportedTime != null && reportedTime >= 0L) {
                             timeMs = reportedTime
                         }
@@ -619,6 +631,15 @@ internal fun RestoredVideoPlayer(
                         }
                     }
                 }
+            },
+            // Teardown detaches listener + surface inside the
+            // player's gate, before release (2.1.9 C1).
+            detachPlayer = { nativePlayer ->
+                runCatching {
+                    nativePlayer.events()
+                        .removeMediaPlayerEventListener(playerEventListener)
+                }
+                runCatching { nativePlayer.videoSurface().set(null) }
             }
         ).also { session -> sessionRef.set(session) }
     }
@@ -757,7 +778,7 @@ internal fun RestoredVideoPlayer(
                 player.audio().isMute = rememberedMuted
             }
         }
-        player.submit {
+        player.submitStart {
             // A newer selection can arrive while this command is waiting in the session's
             // serial executor. Never start an obsolete MRL after a newer generation was
             // requested. The native player is snapshotted at execution time: an appearance
@@ -767,7 +788,9 @@ internal fun RestoredVideoPlayer(
                 val nativePlayer = player.currentPlayerOrNull()
                 if (nativePlayer != null) {
                     // Stop the outgoing source before attaching another item.
-                    runCatching { nativePlayer.controls().stop() }
+                    player.withNativeCurrent {
+                        runCatching { nativePlayer.controls().stop() }
+                    }
                 }
                 if (eventGate.generation() == mediaGeneration && nativePlayer != null) {
                     eventGate.expectGeneration(mediaGeneration)
@@ -790,7 +813,9 @@ internal fun RestoredVideoPlayer(
                             eventGate.closeEvents()
                             eventGate.setAcceptsFrames(false)
                             eventGate.clearExpected(mediaGeneration)
-                            runCatching { nativePlayer.controls().stop() }
+                            player.withNativeCurrent {
+                                runCatching { nativePlayer.controls().stop() }
+                            }
                         }
                     } else if (outcome == MediaStartOutcome.FAILED) {
                         eventGate.closeEvents()
@@ -937,6 +962,7 @@ internal fun RestoredVideoPlayer(
             resumeSettled = true
         } else {
             resumeTarget = target
+            SafeLog.d("RestoredVideoPlayer", "resume seek submitted targetMs=$target")
             player.submit { runCatching { player.controls().setTime(target) } }
         }
     }
@@ -958,6 +984,7 @@ internal fun RestoredVideoPlayer(
                 )
             ) {
                 ResumeDecision.CONFIRMED -> {
+                    SafeLog.d("RestoredVideoPlayer", "resume seek landed")
                     resumeTarget = null
                     resumeSettled = true
                 }
@@ -3738,7 +3765,9 @@ private fun AudioStage(
     LaunchedEffect(player, mediaId) {
         // Metadata lands shortly after playback starts; poll briefly for it.
         repeat(12) {
-            val meta = runCatching { player.media().meta() }.getOrNull()
+            val meta = player.withNativeCurrent {
+                runCatching { player.media().meta() }.getOrNull()
+            }
             if (meta != null) {
                 metaTitle = runCatching { meta.get(uk.co.caprica.vlcj.media.Meta.TITLE) }
                     .getOrNull().orEmpty()

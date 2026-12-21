@@ -96,14 +96,18 @@ internal object BackgroundPlayback {
             while (isActive) {
                 val current = synchronized(this@BackgroundPlayback) { parkedPlayer }
                     ?: break
-                val snapshot = runCatching {
-                    BackgroundVideoState(
-                        title = title,
-                        playing = current.status().isPlaying,
-                        positionMs = current.status().time().coerceAtLeast(0L),
-                        durationMs = current.status().length().coerceAtLeast(0L)
-                    )
-                }.getOrNull()
+                // Bounded gated read (2.1.9): never race a
+                // teardown release on the parked player.
+                val snapshot = PlayerNativeGates.tryRead(current) {
+                    runCatching {
+                        BackgroundVideoState(
+                            title = title,
+                            playing = current.status().isPlaying,
+                            positionMs = current.status().time().coerceAtLeast(0L),
+                            durationMs = current.status().length().coerceAtLeast(0L)
+                        )
+                    }.getOrNull()
+                }
                 if (snapshot != null) {
                     _state.value = snapshot
                     if (snapshot.positionMs > 0L) {
@@ -130,11 +134,13 @@ internal object BackgroundPlayback {
         val player = synchronized(this) { parkedPlayer } ?: return
         runCatching {
             player.submit {
-                runCatching {
-                    if (player.status().isPlaying) {
-                        player.controls().pause()
-                    } else {
-                        player.controls().play()
+                PlayerNativeGates.gateFor(player).withNative {
+                    runCatching {
+                        if (player.status().isPlaying) {
+                            player.controls().pause()
+                        } else {
+                            player.controls().play()
+                        }
                     }
                 }
             }
@@ -144,7 +150,11 @@ internal object BackgroundPlayback {
     fun seekTo(positionMs: Long) {
         val player = synchronized(this) { parkedPlayer } ?: return
         runCatching {
-            player.submit { runCatching { player.controls().setTime(positionMs) } }
+            player.submit {
+                PlayerNativeGates.gateFor(player).withNative {
+                    runCatching { player.controls().setTime(positionMs) }
+                }
+            }
         }
     }
 
@@ -179,22 +189,10 @@ internal object BackgroundPlayback {
         if (last != null && last.positionMs > 0L && mediaId.isNotBlank()) {
             VideoResumeStore.savePosition(mediaId, last.positionMs, last.durationMs, force = true)
         }
-        // Same serialized teardown the preview itself uses. The parked
-        // player's factory goes through VlcFactoryLifecycle like any
-        // other: released once this teardown has released the player,
-        // never on a timer.
-        runCatching {
-            player.submit {
-                runCatching { player.controls().stop() }
-                runCatching { player.release() }
-                if (factory != null) {
-                    VlcFactoryLifecycle.onPlayerReleased(factory, player)
-                }
-            }
-        }
-        if (factory != null) {
-            VlcFactoryLifecycle.retire(factory)
-        }
+        // Same tracked gated teardown the preview itself uses
+        // (2.1.9): detach, stop, release inside the player's
+        // gate; a new session waits bounded for it.
+        PlayerTeardown.retire(player, factory)
     }
 }
 

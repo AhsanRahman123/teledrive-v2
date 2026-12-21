@@ -49,7 +49,14 @@ import uk.co.caprica.vlcj.player.embedded.EmbeddedMediaPlayer
 internal class PlayerSession(
     private val eventGate: PlayerEventGate<MediaPlayer>,
     private val configurePlayer: (EmbeddedMediaPlayer) -> Unit,
-    private val onSwapSettled: () -> Unit
+    private val onSwapSettled: () -> Unit,
+    /**
+     * Removes the viewer's event listener + video surface from
+     * a player being torn down, inside its native gate and
+     * before release (2.1.9 C1: they were never detached, so a
+     * native callback could enter a released player).
+     */
+    private val detachPlayer: (EmbeddedMediaPlayer) -> Unit = {}
 ) {
 
     /** What an Apply captured from the viewer at the moment it was pressed. */
@@ -123,6 +130,18 @@ internal class PlayerSession(
         // A new preview replaces any background-playback session parked by
         // a previous preview (see BackgroundPlayback).
         BackgroundPlayback.stopParked()
+        // Tracked teardown (2.1.9 C1): never start a new player
+        // while the previous one's release is still unwinding.
+        // Bounded — past it the old player leaks-not-frees and
+        // this session proceeds.
+        val priorDone = PlayerTeardownTracker.awaitPrior(
+            PRIOR_TEARDOWN_WAIT_MS
+        )
+        SafeLog.d(
+            TAG,
+            "start priorTeardownDone=$priorDone " +
+                "pending=${PlayerTeardownTracker.pendingCount()}"
+        )
         val targetArgs = initialAppearance.toVlcFactoryArguments()
         var dedicated: MediaPlayerFactory? = null
         var settledArgs = emptyList<String>()
@@ -144,16 +163,63 @@ internal class PlayerSession(
 
     // -- Facade surface: everything the viewer calls on "the player". --
 
+    /**
+     * Runs [task] inside the current player's native gate
+     * (2.1.9): released is checked inside the gate, and the
+     * player identity is re-checked there too — if an
+     * appearance swap flipped the facade while the task queued,
+     * it re-dispatches against the new current player's gate
+     * instead of acting on it under the old player's gate.
+     */
+    private fun runGated(task: Runnable) {
+        if (released) return
+        var attempts = 0
+        while (attempts < 3) {
+            attempts++
+            val player = current ?: return
+            var ran = false
+            PlayerNativeGates.gateFor(player).withNative {
+                if (current === player && !released) {
+                    runCatching { task.run() }
+                    ran = true
+                }
+            }
+            if (ran) return
+            if (current === player) return // released inside gate
+        }
+    }
+
     /** Serializes [task] with this session's other commands. */
     fun submit(task: Runnable) {
         if (released) return
         runCatching {
+            commands.execute { runGated(task) }
+        }
+    }
+
+    /**
+     * The media-start command: it blocks on the bounded-start
+     * latch, so it must NOT hold the native gate while waiting
+     * (transport/audio would stall behind it — the exact
+     * responsiveness regression the separate queues exist to
+     * prevent). Its native calls gate individually through
+     * [withNativeCurrent] and the bounded-start helper.
+     */
+    fun submitStart(task: Runnable) {
+        if (released) return
+        runCatching {
             commands.execute {
-                // A command that fails must not kill the executor
-                // thread; the call sites treat native failures as
-                // best-effort.
-                runCatching { task.run() }
+                if (!released) runCatching { task.run() }
             }
+        }
+    }
+
+    /** One native call on the current player, inside its gate. */
+    fun <T> withNativeCurrent(block: (MediaPlayer) -> T): T? {
+        if (released) return null
+        val player = current ?: return null
+        return PlayerNativeGates.gateFor(player).withNative {
+            if (current === player && !released) block(player) else null
         }
     }
 
@@ -161,7 +227,7 @@ internal class PlayerSession(
     fun submitTransport(task: Runnable) {
         if (released) return
         runCatching {
-            transportExecutor.execute { runCatching { task.run() } }
+            transportExecutor.execute { runGated(task) }
         }
     }
 
@@ -169,7 +235,7 @@ internal class PlayerSession(
     fun submitAudio(task: Runnable) {
         if (released) return
         runCatching {
-            audioExecutor.execute { runCatching { task.run() } }
+            audioExecutor.execute { runGated(task) }
         }
     }
 
@@ -231,10 +297,16 @@ internal class PlayerSession(
         // Snapshot the live player's state (native reads on this swap
         // thread, never on the UI thread). The old player keeps playing
         // untouched until the flip.
-        val positionMs = runCatching { old.status().time() }.getOrNull()
-            ?.takeIf { it >= 0L } ?: capture.positionMs
-        val spuTrack = runCatching { old.subpictures().track() }.getOrNull()
-        val audioTrack = runCatching { old.audio().track() }.getOrNull()
+        val oldGate = PlayerNativeGates.gateFor(old)
+        val positionMs = oldGate.withNative {
+            runCatching { old.status().time() }.getOrNull()
+        }?.takeIf { it >= 0L } ?: capture.positionMs
+        val spuTrack = oldGate.withNative {
+            runCatching { old.subpictures().track() }.getOrNull()
+        }
+        val audioTrack = oldGate.withNative {
+            runCatching { old.audio().track() }.getOrNull()
+        }
 
         // Build the candidate instance. Nothing about the live player has
         // been touched yet, so a failure here is a free rollback.
@@ -264,8 +336,11 @@ internal class PlayerSession(
         candidateDedicatedFactory = dedicated
 
         // The candidate stays silent until it owns the session.
-        runCatching { candidatePlayer.audio().setVolume(0) }
-        runCatching { candidatePlayer.audio().isMute = true }
+        val candidateGate = PlayerNativeGates.gateFor(candidatePlayer)
+        candidateGate.withNative {
+            runCatching { candidatePlayer.audio().setVolume(0) }
+            runCatching { candidatePlayer.audio().isMute = true }
+        }
 
         val ready = if (capture.wasFinished) {
             // Nothing to restart: the new instance simply owns the next
@@ -274,13 +349,27 @@ internal class PlayerSession(
             true
         } else {
             val latch = StartLatch()
-            candidatePlayer.events().addMediaPlayerEventListener(latch)
             val options = swapStartOptions(positionMs, capture.wasPlaying)
-            val playCalled = runCatching {
-                candidatePlayer.media().play(capture.mrl, *options.toTypedArray())
-            }.getOrDefault(false)
+            // Native calls inside the candidate's gate; the
+            // latch wait outside it, so transport/audio on the
+            // live player never stall behind a swap proof.
+            val playCalled = candidateGate.withNative {
+                runCatching {
+                    candidatePlayer.events()
+                        .addMediaPlayerEventListener(latch)
+                }
+                runCatching {
+                    candidatePlayer.media()
+                        .play(capture.mrl, *options.toTypedArray())
+                }.getOrDefault(false)
+            } ?: false
             val proven = playCalled && latch.await(CANDIDATE_START_TIMEOUT_MS)
-            candidatePlayer.events().removeMediaPlayerEventListener(latch)
+            candidateGate.withNative {
+                runCatching {
+                    candidatePlayer.events()
+                        .removeMediaPlayerEventListener(latch)
+                }
+            }
             proven
         }
 
@@ -313,23 +402,32 @@ internal class PlayerSession(
         spuTrack: Int?,
         audioTrack: Int?
     ) {
+        val candidateGate = PlayerNativeGates.gateFor(candidatePlayer)
         if (!capture.wasFinished) {
-            runCatching { candidatePlayer.controls().setRate(capture.rate) }
-            runCatching { candidatePlayer.controls().repeat = capture.repeatOne }
+            candidateGate.withNative {
+                runCatching { candidatePlayer.controls().setRate(capture.rate) }
+                runCatching { candidatePlayer.controls().repeat = capture.repeatOne }
+            }
             // Restore the exact track selections captured from the old
             // player (including "subtitles off", id -1) — the candidate
             // would otherwise auto-select. The viewer's preferred-language
             // re-apply remains as a backstop for ids that do not carry
             // over.
             if (spuTrack != null) {
-                runCatching { candidatePlayer.subpictures().setTrack(spuTrack) }
+                candidateGate.withNative {
+                    runCatching { candidatePlayer.subpictures().setTrack(spuTrack) }
+                }
             }
             if (audioTrack != null) {
-                runCatching { candidatePlayer.audio().setTrack(audioTrack) }
+                candidateGate.withNative {
+                    runCatching { candidatePlayer.audio().setTrack(audioTrack) }
+                }
             }
         }
-        runCatching { candidatePlayer.audio().setVolume(capture.volume) }
-        runCatching { candidatePlayer.audio().isMute = capture.muted }
+        candidateGate.withNative {
+            runCatching { candidatePlayer.audio().setVolume(capture.volume) }
+            runCatching { candidatePlayer.audio().isMute = capture.muted }
+        }
 
         val oldPlayer = current
         val oldDedicatedFactory = currentDedicatedFactory
@@ -421,29 +519,18 @@ internal class PlayerSession(
         if (dedicatedFactory != null) {
             VlcFactoryLifecycle.register(dedicatedFactory, player)
         }
+        PlayerNativeGates.register(player, detachPlayer)
         configurePlayer(player)
         return player
     }
 
     /**
-     * Serialized native teardown on the player's own vlcj executor — the
-     * same pattern the viewer and [BackgroundPlayback] already use — with
-     * the factory's release reported from inside the task, after the
-     * player's release has returned.
+     * Tracked gated teardown (2.1.9): detach listener+surface,
+     * stop, release inside the player's gate; completion
+     * tracked so the next session waits bounded for it.
      */
     private fun retirePlayer(player: MediaPlayer, dedicatedFactory: MediaPlayerFactory?) {
-        runCatching {
-            player.submit {
-                runCatching { player.controls().stop() }
-                runCatching { player.release() }
-                if (dedicatedFactory != null) {
-                    VlcFactoryLifecycle.onPlayerReleased(dedicatedFactory, player)
-                }
-            }
-        }
-        if (dedicatedFactory != null) {
-            VlcFactoryLifecycle.retire(dedicatedFactory)
-        }
+        PlayerTeardown.retire(player, dedicatedFactory)
     }
 
     /**
@@ -488,6 +575,9 @@ internal class PlayerSession(
          * so the user simply keeps watching with the old appearance.
          */
         const val CANDIDATE_START_TIMEOUT_MS = 6_000L
+
+        /** Bounded wait for the previous player's teardown. */
+        const val PRIOR_TEARDOWN_WAIT_MS = 3_000L
         const val TAG = "PlayerSession"
     }
 }
