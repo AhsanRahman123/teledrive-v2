@@ -3005,18 +3005,13 @@ private fun PreviewPane(
                         effectiveFile.name.endsWith(".html", ignoreCase = true) ||
                         effectiveFile.name.endsWith(".htm", ignoreCase = true)
                 when {
-                    MimeTypes.isMarkdown(effectiveFile.mimeType) -> SelectionContainer {
-                        Column(
+                    MimeTypes.isMarkdown(effectiveFile.mimeType) ->
+                        com.drdisagree.teledrive.desktop.documents.MarkdownViewer(
+                            text = current.text,
+                            onOpenUrl = { url -> urlOpener.open(url) },
+                            fileKey = effectiveFile.id,
                             modifier = Modifier.fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                .padding(24.dp)
-                        ) {
-                            MarkdownText(
-                                text = current.text,
-                                onOpenUrl = { url -> urlOpener.open(url) }
-                            )
-                        }
-                    }
+                        )
                     // HTML is a page for the browser engine on every
                     // surface, never unstyled text as the main path
                     // (2.1.1 field test: study HTML rendered plain).

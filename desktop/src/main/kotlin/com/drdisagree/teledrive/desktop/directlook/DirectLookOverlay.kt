@@ -1242,6 +1242,13 @@ private fun DirectLookPane(
                             }
                         }
                     )
+                } else if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
+                    com.drdisagree.teledrive.desktop.documents.MarkdownViewer(
+                        text = current.text,
+                        onOpenUrl = { url -> urlOpener.open(url) },
+                        fileKey = effectiveFile.id,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 } else SelectionContainer {
                 Column(
                     modifier = Modifier
@@ -1259,12 +1266,7 @@ private fun DirectLookPane(
                             modifier = Modifier.padding(bottom = 16.dp)
                         )
                     }
-                    if (MimeTypes.isMarkdown(effectiveFile.mimeType)) {
-                        MarkdownText(
-                            text = current.text,
-                            onOpenUrl = { url -> urlOpener.open(url) }
-                        )
-                    } else {
+                    run {
                         LinkedText(
                             text = current.text,
                             style = MaterialTheme.typography.bodyMedium.copy(
