@@ -805,3 +805,154 @@ if(window.CSS&&CSS.highlights){
 })()
 """.trimIndent()
 
+
+/**
+ * 2.1.9 crash/error round: the watchdog must prove failure
+ * before it errors over a page. DOM-ready only arrives through
+ * the injected bridge; when that injection is lost in the
+ * attach gap the page can be visibly rendered while no bridge
+ * message ever lands — the error-on-open / Reload-renders-then-
+ * error loop. Before retrying or failing, the holder probes
+ * `document.readyState|location.href` and this decides.
+ */
+internal enum class HtmlProbeOutcome {
+    /** Page is rendered at the expected address: accept it. */
+    PAINTED,
+
+    /** Blank, still loading, or a different address. */
+    NOT_PAINTED,
+
+    /** Probe itself produced nothing usable. */
+    UNKNOWN
+}
+
+internal fun htmlProbeOutcome(
+    probeResult: String?,
+    expectedUri: String?
+): HtmlProbeOutcome {
+    val text = probeResult?.trim().orEmpty()
+    if (text.isEmpty()) return HtmlProbeOutcome.UNKNOWN
+    val separator = text.indexOf('|')
+    if (separator <= 0) return HtmlProbeOutcome.UNKNOWN
+    val readyState = text.substring(0, separator).trim().lowercase()
+    val href = text.substring(separator + 1).trim()
+    if (href.isEmpty() || href == "about:blank") {
+        return HtmlProbeOutcome.NOT_PAINTED
+    }
+    if (readyState != "interactive" && readyState != "complete") {
+        return HtmlProbeOutcome.NOT_PAINTED
+    }
+    return if (htmlBridgeHrefMatches(href, expectedUri)) {
+        HtmlProbeOutcome.PAINTED
+    } else {
+        HtmlProbeOutcome.NOT_PAINTED
+    }
+}
+
+/** What a watchdog timeout does after probing the page. */
+internal enum class HtmlWatchdogDecision {
+    /** Rendered page: clear the watchdog, never error over it. */
+    ACCEPT_PAINTED,
+
+    /** Blank page, first timeout: navigate once more. */
+    RETRY_NAVIGATION,
+
+    /** Blank page after the retry: the named error state. */
+    FAIL,
+
+    /**
+     * Probe inconclusive: give the page one more window instead
+     * of failing a page that may be rendered (bounded by the
+     * caller's extension count).
+     */
+    EXTEND,
+
+    /** Detached/disposed/stale generation: do nothing at all. */
+    NO_OP
+}
+
+internal fun htmlWatchdogDecision(
+    isAttached: Boolean,
+    disposed: Boolean,
+    generationCurrent: Boolean,
+    probe: HtmlProbeOutcome,
+    retriesUsed: Int,
+    extensionsUsed: Int
+): HtmlWatchdogDecision = when {
+    !isAttached || disposed || !generationCurrent ->
+        HtmlWatchdogDecision.NO_OP
+    probe == HtmlProbeOutcome.PAINTED ->
+        HtmlWatchdogDecision.ACCEPT_PAINTED
+    probe == HtmlProbeOutcome.UNKNOWN && extensionsUsed < 2 ->
+        HtmlWatchdogDecision.EXTEND
+    retriesUsed == 0 -> HtmlWatchdogDecision.RETRY_NAVIGATION
+    else -> HtmlWatchdogDecision.FAIL
+}
+
+/**
+ * Bridge liveness: a rendered page that never sent any bridge
+ * message has no W/E keys, no find, no zoom keys — the bridge
+ * script is re-injected into the live page (it is idempotent)
+ * instead of leaving the keys stuck until Try again.
+ */
+internal fun htmlShouldReinjectBridge(
+    probe: HtmlProbeOutcome,
+    bridgeMessageSeen: Boolean
+): Boolean = probe == HtmlProbeOutcome.PAINTED && !bridgeMessageSeen
+
+/** How an engine-cache acquire is served under the hard cap. */
+internal enum class HtmlCacheAcquire {
+    HIT,
+    REUSE_DETACHED,
+    CREATE_CACHED,
+
+    /**
+     * Cache full and every holder attached (switch burst): a
+     * transient holder outside the cache, disposed on release.
+     * The cache itself never exceeds the cap, and an attached
+     * holder is never stolen (that blanked the switch target).
+     */
+    CREATE_TRANSIENT
+}
+
+internal fun htmlCacheAcquireDecision(
+    hit: Boolean,
+    cachedCount: Int,
+    maxCached: Int,
+    hasDetached: Boolean
+): HtmlCacheAcquire = when {
+    hit -> HtmlCacheAcquire.HIT
+    cachedCount < maxCached -> HtmlCacheAcquire.CREATE_CACHED
+    hasDetached -> HtmlCacheAcquire.REUSE_DETACHED
+    else -> HtmlCacheAcquire.CREATE_TRANSIENT
+}
+
+/**
+ * Bounded graveyard for quiescing web components (2.1.9): a
+ * component being disposed is parked here while it settles
+ * (about:blank issued, removed from its panel) and only freed
+ * after the settle, or when the bound pushes the longest-settled
+ * one out. Leak-don't-free: one leaked renderer beats freeing a
+ * component under an in-flight native callback.
+ */
+internal class HtmlGraveyard<T>(private val capacity: Int = 4) {
+    private val parked = ArrayDeque<T>()
+
+    /** Parks [item]; returns the evicted eldest to free, if any. */
+    @Synchronized
+    fun park(item: T): T? {
+        parked.remove(item)
+        parked.addLast(item)
+        return if (parked.size > capacity.coerceAtLeast(1)) {
+            parked.removeFirst()
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun remove(item: T): Boolean = parked.remove(item)
+
+    @Synchronized
+    fun size(): Int = parked.size
+}

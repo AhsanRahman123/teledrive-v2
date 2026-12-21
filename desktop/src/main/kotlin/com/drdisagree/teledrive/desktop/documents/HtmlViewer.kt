@@ -802,30 +802,61 @@ internal object HtmlEngineCache {
 
     @Synchronized
     fun acquire(path: String): HtmlEngineHolder {
-        holders[path]?.let { return it }
-        if (holders.size >= MAX_CACHED) {
-            // Reuse, never dispose-then-create: the eldest detached
-            // holder keeps its controller and navigates on attach.
-            // An attached holder is never taken (mid-switch both
-            // panes live briefly; stealing the outgoing page
-            // blanked the file being switched TO, 2.1.6).
-            val eldest = holders.entries.firstOrNull {
-                !it.value.isAttached
-            }
-            if (eldest != null) {
+        val eldestDetached = holders.entries.firstOrNull {
+            !it.value.isAttached
+        }
+        return when (htmlCacheAcquireDecision(
+            hit = holders.containsKey(path),
+            cachedCount = holders.size,
+            maxCached = MAX_CACHED,
+            hasDetached = eldestDetached != null
+        )) {
+            HtmlCacheAcquire.HIT -> holders.getValue(path)
+            HtmlCacheAcquire.REUSE_DETACHED -> {
+                // Reuse, never dispose-then-create: the eldest
+                // detached holder keeps its controller and
+                // navigates on attach. An attached holder is
+                // never taken (mid-switch both panes live
+                // briefly; stealing the outgoing page blanked
+                // the file being switched TO, 2.1.6).
+                val eldest = checkNotNull(eldestDetached)
                 holders.remove(eldest.key)
                 holders[path] = eldest.value
-                return eldest.value
+                eldest.value
+            }
+            HtmlCacheAcquire.CREATE_CACHED -> {
+                val holder = HtmlEngineHolder()
+                holders[path] = holder
+                holder
+            }
+            HtmlCacheAcquire.CREATE_TRANSIENT -> {
+                // Hard cap (2.1.9): all cached holders attached
+                // in a switch burst. The cache never grows past
+                // MAX_CACHED; this holder lives outside it and
+                // is disposed on release instead of becoming a
+                // 5th+ native surface to tear down under
+                // pressure.
+                SafeLog.w(
+                    "HtmlViewer",
+                    "engine cache full, transient holder"
+                )
+                HtmlEngineHolder()
             }
         }
-        val holder = HtmlEngineHolder()
-        holders[path] = holder
-        return holder
     }
 
     @Synchronized
     fun release(path: String, holder: HtmlEngineHolder) {
-        if (holders[path] !== holder) return
+        if (holders[path] !== holder) {
+            // Transient holder (never cached): its pane is gone,
+            // so dispose it through the quiesce path. A holder
+            // reused under another path is live, never disposed
+            // by a stale release.
+            if (holders.values.none { it === holder }) {
+                holder.dispose()
+            }
+            return
+        }
         while (holders.size > MAX_CACHED) {
             val eldest = holders.entries.firstOrNull {
                 it.key != path && !it.value.isAttached
@@ -849,7 +880,21 @@ internal object HtmlEngineCache {
  */
 internal class HtmlEngineHolder {
     private var component: WebViewComponent? = null
+    // Written by native navigation callbacks, read on the EDT.
+    @Volatile
     private var fileUri: String? = null
+    @Volatile
+    private var currentFile: File? = null
+    /** Any bridge message this navigation: keys/find liveness. */
+    @Volatile
+    private var bridgeMessageSeen = false
+    private var watchdogExtensions = 0
+    /** Zoom eval waiting for the peer to show (reparent gap). */
+    @Volatile
+    private var pendingZoomEval = false
+    /** Stand-up probe: page may need re-navigation after re-add. */
+    @Volatile
+    private var pendingStandUpProbe = false
     @Volatile
     private var disposed = false
     @Volatile
@@ -932,6 +977,9 @@ internal class HtmlEngineHolder {
         onFullscreenToggleCb = onFullscreenToggle
         onErrorCb = onError
         val uri = file.toURI().toString()
+        currentFile = file
+        bridgeMessageSeen = false
+        watchdogExtensions = 0
         currentZoom = zoom.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
         currentFileSizeBytes = file.length()
         currentFileName = file.name
@@ -958,7 +1006,10 @@ internal class HtmlEngineHolder {
             //    until the new one paints, and no controller is
             //    created or destroyed on the switch.
             existing.parent?.remove(existing)
-            surfaceVisible = true
+            // Respect the current overlay state (2.1.9): attach
+            // used to force surfaceVisible=true, so opening the
+            // info card during/just after a switch re-raised the
+            // page over the dialog.
             addToPanel(panel, existing, file)
             SafeLog.d(
                 "HtmlViewer",
@@ -990,7 +1041,10 @@ internal class HtmlEngineHolder {
             applyStageVisibility()
             panel.revalidate()
             panel.repaint()
-            existing.requestFocusInWindow()
+            // No focus steal while an overlay stands the surface
+            // down: raising the main window over the dialog was
+            // part of the info-card-behind-HTML fault.
+            if (surfaceVisible) existing.requestFocusInWindow()
             return
         }
         // First engine, or Try again after a failed start: the old
@@ -1092,9 +1146,22 @@ internal class HtmlEngineHolder {
                 ) {
                     if (disposed || failed) {
                         pendingNavigation.clear()
+                        pendingZoomEval = false
+                        pendingStandUpProbe = false
                     } else {
+                        // Everything that must not eval/navigate
+                        // into a reparenting peer lands here, the
+                        // moment the peer shows (2.1.9).
                         pendingNavigation.onShowing()?.let { queued ->
                             issueNavigation(queued)
+                        }
+                        if (pendingZoomEval) {
+                            pendingZoomEval = false
+                            applyZoomScript()
+                        }
+                        if (pendingStandUpProbe) {
+                            pendingStandUpProbe = false
+                            probeAfterStandUp()
                         }
                     }
                 }
@@ -1110,7 +1177,7 @@ internal class HtmlEngineHolder {
             applyStageVisibility()
             panel.revalidate()
             panel.repaint()
-            view.requestFocusInWindow()
+            if (surfaceVisible) view.requestFocusInWindow()
         } catch (failure: Throwable) {
             // No WebView2 runtime (stripped Windows), no WebKitGTK,
             // native load failure: the named fallback state with
@@ -1172,6 +1239,15 @@ internal class HtmlEngineHolder {
             // Dimmed NAMED stage under the dialog/menu (slice 4):
             // intentional-looking, never blank white and never
             // the live page fighting the overlay for z-order.
+            // The component leaves the panel entirely (2.1.9):
+            // isVisible=false on the wrapper did not hide the
+            // native WebView2 child window, so the info card
+            // painted behind the page. The controller stays
+            // alive in the holder; stand-up re-adds it.
+            if (view != null && view.parent != null) {
+                runCatching { view.parent.remove(view) }
+                pendingStandUpProbe = true
+            }
             view?.isVisible = false
             panel?.background = java.awt.Color(0x8A, 0x8A, 0x8A)
             stageLabel?.let { label ->
@@ -1181,6 +1257,14 @@ internal class HtmlEngineHolder {
                 label.isVisible = true
             }
         } else {
+            // Stand-up: put the component back if stand-down
+            // removed it. The hierarchy listener probes once it
+            // shows and re-navigates only if the page is gone.
+            if (view != null && view.parent == null &&
+                panel != null && isAttached
+            ) {
+                currentFile?.let { file -> addToPanel(panel, view, file) }
+            }
             panel?.background = java.awt.Color.WHITE
             stageLabel?.let { label ->
                 label.text = openingLabelText
@@ -1236,6 +1320,7 @@ internal class HtmlEngineHolder {
     }
 
     private fun issueNavigation(uri: String) {
+        if (disposed) return
         val view = component ?: return
         runCatching { view.setUrl(uri) }.onFailure { failure ->
             SafeLog.w(
@@ -1248,8 +1333,14 @@ internal class HtmlEngineHolder {
 
     private fun handleBridge(arg: String) {
         val message = parseHtmlBridgeMessage(arg) ?: return
+        bridgeMessageSeen = true
+        val gen = generation
         onEdt {
-            if (disposed) return@onEdt
+            // Generation-checked at execution (2.1.9): a late
+            // message from the previous page/holder life must
+            // not switch files or clear this navigation's
+            // watchdog.
+            if (disposed || generation != gen) return@onEdt
             when (message.kind) {
                 HtmlBridgeKind.SWITCH -> onSwitchFileCb(message.value)
                 HtmlBridgeKind.ESCAPE -> onEscapeCb()
@@ -1269,7 +1360,8 @@ internal class HtmlEngineHolder {
                     if (!htmlBridgeHrefMatches(message.href, fileUri)) {
                         SafeLog.w(
                             "HtmlViewer",
-                            "stale dom ignored file=$currentFileName"
+                            "stale dom ignored file=$currentFileName " +
+                                "href=${message.href} uri=$fileUri"
                         )
                         return@onEdt
                     }
@@ -1306,7 +1398,11 @@ internal class HtmlEngineHolder {
 
     /** EDT only. Every stage change re-arms or stops the timeout. */
     private fun onLoadEvent(event: HtmlLoadEvent) {
-        if (event == HtmlLoadEvent.START) loadRetries = 0
+        if (event == HtmlLoadEvent.START) {
+            loadRetries = 0
+            watchdogExtensions = 0
+            bridgeMessageSeen = false
+        }
         loadStage = htmlLoadStageAfter(loadStage, event)
         onLoadStageChangeCb(loadStage)
         loadTimer?.stop()
@@ -1328,31 +1424,104 @@ internal class HtmlEngineHolder {
      * of "Still loading page…" forever.
      */
     private fun onLoadTimeout() {
+        // The watchdog belongs to the attachment (2.1.9): a
+        // timer that outlived detach used to re-navigate a
+        // detached/reused holder or error into a dead
+        // composition.
+        if (!isAttached || disposed) return
         if (pendingNavigation.pendingUri() != null) {
             // Navigation is queued until the peer shows (overlay
             // stand-down, panel not placed yet): it has not had
             // its chance, so re-arm instead of retrying into the
             // gap or failing a page that never got to load.
-            val timer = Timer(
-                htmlLoadTimeoutMs(currentFileSizeBytes)
-            ) { onLoadTimeout() }
-            timer.isRepeats = false
-            loadTimer = timer
-            timer.start()
+            armLoadTimer()
             return
         }
-        when (htmlLoadTimeoutAction(loadStage, loadRetries)) {
-            HtmlLoadTimeoutAction.RETRY_NAVIGATION -> {
+        // Probe before failing (2.1.9): the page may be rendered
+        // with only its bridge lost. A rendered page is accepted,
+        // never errored over; a blank page retries once, then
+        // fails honestly; an inconclusive probe extends the
+        // window a bounded number of times.
+        val gen = generation
+        var probeAnswered = false
+        val probeTimeout = Timer(PROBE_TIMEOUT_MS) {
+            if (!probeAnswered) {
+                probeAnswered = true
+                onWatchdogProbe(gen, HtmlProbeOutcome.UNKNOWN)
+            }
+        }
+        probeTimeout.isRepeats = false
+        probeTimeout.start()
+        evalText(
+            "return document.readyState+'|'+location.href;"
+        ) { result ->
+            if (!probeAnswered) {
+                probeAnswered = true
+                probeTimeout.stop()
+                onWatchdogProbe(
+                    gen, htmlProbeOutcome(result, fileUri)
+                )
+            }
+        }
+    }
+
+    private fun armLoadTimer() {
+        loadTimer?.stop()
+        val timer = Timer(htmlLoadTimeoutMs(currentFileSizeBytes)) {
+            onLoadTimeout()
+        }
+        timer.isRepeats = false
+        loadTimer = timer
+        timer.start()
+    }
+
+    /** EDT only; [gen] is the generation the timeout belonged to. */
+    private fun onWatchdogProbe(gen: Long, probe: HtmlProbeOutcome) {
+        when (htmlWatchdogDecision(
+            isAttached = isAttached,
+            disposed = disposed,
+            generationCurrent = generation == gen,
+            probe = probe,
+            retriesUsed = loadRetries,
+            extensionsUsed = watchdogExtensions
+        )) {
+            HtmlWatchdogDecision.NO_OP -> Unit
+            HtmlWatchdogDecision.ACCEPT_PAINTED -> {
+                SafeLog.d(
+                    "HtmlViewer",
+                    "watchdog probe painted file=$currentFileName " +
+                        "bridgeSeen=$bridgeMessageSeen"
+                )
+                pagePainted = true
+                previousPageVisible = false
+                // First accept acts as DOM-ready; a later probe
+                // (stage already shown-still-loading) ends the
+                // label instead of re-arming the watchdog over a
+                // painted page forever.
+                if (loadStage == HtmlLoadStage.SHOWN_STILL_LOADING) {
+                    onLoadEvent(HtmlLoadEvent.TIMEOUT)
+                } else {
+                    onLoadEvent(HtmlLoadEvent.DOM_READY)
+                }
+                applyStageVisibility()
+                applyZoomScript()
+                if (htmlShouldReinjectBridge(probe, bridgeMessageSeen)) {
+                    // Rendered but key-dead: put the bridge back
+                    // into the live page (idempotent script).
+                    nativeOnEdt { view ->
+                        runCatching { view.eval(htmlBridgeScript()) }
+                    }
+                }
+            }
+            HtmlWatchdogDecision.EXTEND -> {
+                watchdogExtensions++
+                armLoadTimer()
+            }
+            HtmlWatchdogDecision.RETRY_NAVIGATION -> {
                 loadRetries++
                 loadStage = HtmlLoadStage.STILL_LOADING
                 onLoadStageChangeCb(loadStage)
-                loadTimer?.stop()
-                val timer = Timer(
-                    htmlLoadTimeoutMs(currentFileSizeBytes)
-                ) { onLoadTimeout() }
-                timer.isRepeats = false
-                loadTimer = timer
-                timer.start()
+                armLoadTimer()
                 SafeLog.w(
                     "HtmlViewer",
                     "watchdog retry file=$currentFileName " +
@@ -1361,11 +1530,11 @@ internal class HtmlEngineHolder {
                 )
                 fileUri?.let { navigate(it) }
             }
-            HtmlLoadTimeoutAction.FAIL -> {
-                // Render-or-fail (2.1.7 addendum): two attempts, no
-                // DOM. The viewer shows its named error state with
-                // Try again / Open in browser instead of a blank
-                // page. The controller stays alive for the retry.
+            HtmlWatchdogDecision.FAIL -> {
+                // Render-or-fail, now probe-proven blank: the
+                // named error state with Try again / Open in
+                // browser instead of a blank page. The
+                // controller stays alive for the retry.
                 loadTimer?.stop()
                 loadTimer = null
                 loadStage = HtmlLoadStage.DONE
@@ -1384,7 +1553,38 @@ internal class HtmlEngineHolder {
                     )
                 )
             }
-            else -> onLoadEvent(HtmlLoadEvent.TIMEOUT)
+        }
+    }
+
+    /**
+     * After stand-down removal and re-add, the native peer may
+     * have been recreated blank. Probe once showing; only a
+     * proven-blank page re-navigates, so a surviving controller
+     * keeps its scroll/selection exactly.
+     */
+    private fun probeAfterStandUp() {
+        if (disposed || !isAttached || !pagePainted) return
+        val gen = generation
+        evalText(
+            "return document.readyState+'|'+location.href;"
+        ) { result ->
+            if (disposed || generation != gen || !isAttached) {
+                return@evalText
+            }
+            if (htmlProbeOutcome(result, fileUri) ==
+                HtmlProbeOutcome.NOT_PAINTED
+            ) {
+                SafeLog.w(
+                    "HtmlViewer",
+                    "stand-up page gone, re-navigating " +
+                        "file=$currentFileName"
+                )
+                previousPageVisible = false
+                pagePainted = false
+                onLoadEvent(HtmlLoadEvent.START)
+                fileUri?.let { navigate(it) }
+                applyStageVisibility()
+            }
         }
     }
 
@@ -1405,11 +1605,17 @@ internal class HtmlEngineHolder {
             return
         }
         isAttached = false
+        // The watchdog stops with the attachment (2.1.9): it
+        // must never act on a detached or reused holder.
+        loadTimer?.stop()
+        loadTimer = null
         onEdt {
             if (panel != null && panelRef !== panel) {
                 return@onEdt
             }
             pendingNavigation.clear()
+            pendingZoomEval = false
+            pendingStandUpProbe = false
             runCatching { component?.parent?.remove(component) }
             runCatching { stageLabel?.parent?.remove(stageLabel) }
             panelRef = null
@@ -1454,8 +1660,42 @@ internal class HtmlEngineHolder {
         scheduleZoomScript()
     }
 
+    /**
+     * Every native call goes through here (2.1.9): EDT only,
+     * component re-read at execution time, generation checked
+     * at execution time — never a view captured before queueing
+     * that may since have been disposed or reused. [onDropped]
+     * runs (on the EDT) when the call is gated out, so result
+     * callbacks still answer.
+     */
+    private fun nativeOnEdt(
+        onDropped: () -> Unit = {},
+        block: (WebViewComponent) -> Unit
+    ) {
+        val gen = generation
+        onEdt {
+            val view = component
+            if (disposed || generation != gen || view == null) {
+                onDropped()
+            } else {
+                block(view)
+            }
+        }
+    }
+
     private fun applyZoomScript() {
-        runCatching { component?.eval(htmlZoomScript(currentZoom)) }
+        val view = component ?: return
+        if (!view.isShowing) {
+            // No eval into a reparenting peer (2.1.9): the
+            // cache-hit zoom eval used to fire into the gap
+            // while remove/re-add destroyed the native peer.
+            // Deferred until showing, like navigation.
+            pendingZoomEval = true
+            return
+        }
+        nativeOnEdt { current ->
+            runCatching { current.eval(htmlZoomScript(currentZoom)) }
+        }
     }
 
     private fun scheduleZoomScript() {
@@ -1474,8 +1714,11 @@ internal class HtmlEngineHolder {
     }
 
     fun reload() {
-        val view = component ?: return
+        if (component == null) return
+        val gen = generation
         onEdt {
+            if (disposed || generation != gen) return@onEdt
+            val view = component ?: return@onEdt
             val wasPainted = pagePainted
             previousPageVisible = wasPainted
             pagePainted = false
@@ -1503,13 +1746,13 @@ internal class HtmlEngineHolder {
      * JSON.stringify'd value, hence the unquoting.
      */
     internal fun evalText(script: String, onResult: (String?) -> Unit) {
-        val view = component
-        if (view == null) {
-            onResult(null)
-            return
-        }
-        view.evalAsync(script).whenComplete { json, _ ->
-            onEdt { onResult(parseJsonStringOrNull(json)) }
+        // EDT + generation-checked at execution (2.1.9): this
+        // used to evalAsync directly on the caller's thread,
+        // racing EDT setUrl/dispose.
+        nativeOnEdt(onDropped = { onResult(null) }) { view ->
+            view.evalAsync(script).whenComplete { json, _ ->
+                onEdt { onResult(parseJsonStringOrNull(json)) }
+            }
         }
     }
 
@@ -1518,10 +1761,9 @@ internal class HtmlEngineHolder {
     }
 
     fun selectAll() {
-        val view = component ?: return
-        onEdt {
+        nativeOnEdt { view ->
             runCatching { view.eval("document.execCommand('selectAll')") }
-            view.requestFocusInWindow()
+            if (surfaceVisible) view.requestFocusInWindow()
         }
     }
 
@@ -1534,23 +1776,19 @@ internal class HtmlEngineHolder {
             onResult(0)
             return
         }
-        val view = component
-        if (view == null) {
-            onResult(0)
-            return
-        }
-        view.evalAsync(htmlFindScript(query, backwards))
-            .whenComplete { json, _ ->
-                onEdt {
-                    onResult(json?.trim()?.toIntOrNull() ?: 0)
+        nativeOnEdt(onDropped = { onResult(0) }) { view ->
+            view.evalAsync(htmlFindScript(query, backwards))
+                .whenComplete { json, _ ->
+                    onEdt {
+                        onResult(json?.trim()?.toIntOrNull() ?: 0)
+                    }
                 }
-            }
+        }
     }
 
     /** Remove find highlights (find closed / query changed). */
     fun clearFind() {
-        val view = component ?: return
-        onEdt {
+        nativeOnEdt { view ->
             runCatching { view.eval(htmlFindClearScript()) }
         }
     }
@@ -1565,8 +1803,21 @@ internal class HtmlEngineHolder {
         }
     }
 
+    /**
+     * Quiesce-before-dispose, leak-don't-free (2.1.9, crashes
+     * C2/C3): dispose used to free the component on the EDT
+     * while native callbacks/navigation/evalAsync could still
+     * be in flight inside webview.dll. Now: stop the watchdog,
+     * navigate to about:blank while still showing, remove from
+     * the panel, park in the bounded graveyard, and only free
+     * after a settle. If freeing throws, the component stays
+     * parked (leaked) rather than being freed under live calls.
+     * EDT only.
+     */
     private fun disposeComponent() {
         pendingNavigation.clear()
+        pendingZoomEval = false
+        pendingStandUpProbe = false
         pagePainted = false
         previousPageVisible = false
         loadTimer?.stop()
@@ -1574,11 +1825,32 @@ internal class HtmlEngineHolder {
         loadStage = HtmlLoadStage.DONE
         val view = component ?: return
         component = null
-        // Release the page whole: a 16.7 MB bookmarks page must not
-        // stay resident after the viewer closes (the cheap phone
-        // handles this; the PC must too, memory included).
+        if (view.isShowing) {
+            runCatching { view.setUrl("about:blank") }
+        }
         runCatching { view.parent?.remove(view) }
-        runCatching { view.dispose() }
+        SafeLog.d(
+            "HtmlViewer",
+            "dispose quiesce file=$currentFileName"
+        )
+        graveyard.park(view)?.let { evicted ->
+            // Longest-settled: free it to keep the bound.
+            runCatching { evicted.dispose() }
+        }
+        val settle = Timer(DISPOSE_SETTLE_MS) {
+            if (graveyard.remove(view)) {
+                runCatching { view.dispose() }.onFailure { failure ->
+                    SafeLog.w(
+                        "HtmlViewer",
+                        "dispose failed, leaking component",
+                        failure
+                    )
+                    graveyard.park(view)
+                }
+            }
+        }
+        settle.isRepeats = false
+        settle.start()
     }
 
     private fun onEdt(block: () -> Unit) {
@@ -1590,6 +1862,12 @@ internal class HtmlEngineHolder {
     }
 
     companion object {
+        private const val PROBE_TIMEOUT_MS = 1_500
+        private const val DISPOSE_SETTLE_MS = 350
+
+        /** Quiescing components, bounded; see disposeComponent. */
+        private val graveyard = HtmlGraveyard<WebViewComponent>(4)
+
         @Volatile
         private var userDataFolderSet = false
 
