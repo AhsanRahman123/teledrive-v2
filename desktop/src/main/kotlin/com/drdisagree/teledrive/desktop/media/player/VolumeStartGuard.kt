@@ -174,6 +174,33 @@ internal class VolumeStartGuard {
     /** True once the viewer is disposing; runners abort. */
     fun isDisposing(): Boolean = disposing
 
+    /** Record a gain actually applied to the engine. */
+    fun noteEngine(volume: Int) {
+        synchronized(lock) {
+            engineVolume = volume.coerceIn(0, MAX_PLAYER_VOLUME)
+        }
+    }
+
+    /** Seamless 100% start is audible at the chosen gain. */
+    fun noteSeamlessAudible() {
+        synchronized(lock) {
+            seamlessAudible = true
+            engineVolume = 100
+        }
+    }
+
+    /**
+     * Viewer disposing: set the flag first so every runner
+     * aborts between steps, and cancel any live ramp.
+     */
+    fun invalidate() {
+        disposing = true
+        synchronized(lock) {
+            mode = Mode.NONE
+            cancelRampLocked(direct = false)
+        }
+    }
+
     fun isCurrent(generation: Long): Boolean = synchronized(lock) {
         this.generation == generation && mode != Mode.NONE
     }

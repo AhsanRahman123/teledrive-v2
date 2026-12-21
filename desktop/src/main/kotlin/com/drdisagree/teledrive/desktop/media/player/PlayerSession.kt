@@ -660,7 +660,8 @@ internal class PlayerSession(
         // BEFORE detach/stop/release, never shutdownNow from
         // here while a volume runner may be mid-native-call,
         // and retire is never queued ahead of a live ramp.
-        val quiesceAudio = { quiesceAudioExecutor(audioExecutor) }
+        val quiesceAudio: () -> Unit =
+            { quiesceAudioExecutor(audioExecutor) }
         if (player != null) {
             eventGate.detach(player)
             PlayerTeardown.retire(player, dedicated, quiesceAudio)

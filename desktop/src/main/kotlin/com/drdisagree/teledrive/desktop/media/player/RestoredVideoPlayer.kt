@@ -4069,7 +4069,8 @@ private fun PlayerControlsBar(
                                 leadingIcon = {
                                     ChromeIcon(
                                         imageVector = Icons.Filled.Settings,
-                                        contentDescription = null
+                                        contentDescription = null,
+                                        tint = chromeTint
                                     )
                                 },
                                 onClick = {
@@ -4224,7 +4225,8 @@ private fun PlayerControlsBar(
                                         } else {
                                             Icons.Filled.Repeat
                                         },
-                                        contentDescription = null
+                                        contentDescription = null,
+                                        tint = chromeTint
                                     )
                                 },
                                 onClick = {

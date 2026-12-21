@@ -170,7 +170,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         contentScale = ContentScale.Crop
                     )
                 } else {
-                    Icon(
+                    ChromeIcon(
                         Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = tokens.iconMuted, halo = tokens.halo
