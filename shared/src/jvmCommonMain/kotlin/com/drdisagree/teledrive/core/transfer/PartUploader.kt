@@ -67,6 +67,19 @@ class PartUploader(
             val scratch = File(scratchDir(), "${entity.id}.${index}.part")
 
             try {
+                // vc254 disk guard: scratch growth waits bounded for
+                // space instead of filling a nearly-full disk mid-part.
+                val scratchNeeded = if (encrypt) {
+                    streamCrypto.storedSize(plainSize)
+                } else {
+                    plainSize
+                }
+                val hasRoom = DiskSpaceGuard.awaitRoom(
+                    directory = scratchDir(),
+                    neededBytes = scratchNeeded,
+                    onWaiting = { emit(PartUploadEvent.WaitingDisk) }
+                )
+                if (!hasRoom) throw DiskSpaceException(scratchNeeded)
                 if (encrypt) emit(PartUploadEvent.Sealing(index))
                 val partHasher = HashAccumulator()
                 withContext(dispatchers.io) {

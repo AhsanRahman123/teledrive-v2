@@ -270,6 +270,8 @@ fun transferStageLabel(
             "Making thumbnail…"
         com.drdisagree.teledrive.domain.model.TransferStage.WAITING_TELEGRAM ->
             "Waiting for Telegram…"
+        com.drdisagree.teledrive.domain.model.TransferStage.WAITING_DISK ->
+            "Waiting for disk space…"
         com.drdisagree.teledrive.domain.model.TransferStage.SEALING ->
             "Sealing…"
         com.drdisagree.teledrive.domain.model.TransferStage.JOINING ->

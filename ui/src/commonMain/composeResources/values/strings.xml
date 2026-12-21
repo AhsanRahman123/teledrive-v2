@@ -1544,6 +1544,7 @@
     <string name="transfer_stage_checking">Checking file</string>
     <string name="transfer_stage_thumbnail">Making thumbnail</string>
     <string name="transfer_stage_waiting_telegram">Waiting for Telegram</string>
+    <string name="transfer_stage_waiting_disk">Waiting for disk space</string>
     <string name="transfer_stage_retrying">Waiting to retry</string>
     <string name="shell_close_split">Close split pane</string>
     <string name="shell_split_pane">Split pane</string>

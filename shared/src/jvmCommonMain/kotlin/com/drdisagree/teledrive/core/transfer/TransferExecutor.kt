@@ -274,6 +274,31 @@ class TransferExecutor(
             )
         }
 
+        if (encrypt) {
+            // vc254 disk guard: the sealed staging copy is growth on a
+            // nearly-full disk; wait bounded, then fail with retry so
+            // the queue row survives instead of dying mid-seal.
+            val sealNeeded = streamCrypto.storedSize(uploadSize)
+            val hasRoom = DiskSpaceGuard.awaitRoom(
+                directory = stagingDir(),
+                neededBytes = sealNeeded,
+                onWaiting = {
+                    transferDao.setStage(
+                        transfer.id,
+                        TransferStage.WAITING_DISK,
+                        System.currentTimeMillis()
+                    )
+                },
+                checkControl = { checkControl(transfer.id) }
+            )
+            if (!hasRoom) {
+                fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.QUEUED)
+                return TransferOutcome.Failed(
+                    messages.cacheFull(sealNeeded),
+                    retryAfterSeconds = DiskSpaceGuard.RETRY_AFTER_SECONDS
+                )
+            }
+        }
         var stagingFile: File? = null
         val (uploadPath, uploadName) = if (encrypt) {
             // Name the stage truthfully while the sealed copy is
@@ -473,6 +498,15 @@ class TransferExecutor(
                             }
                         }
 
+                        is PartUploadEvent.WaitingDisk -> {
+                            transferDao.setStage(
+                                transfer.id,
+                                TransferStage.WAITING_DISK,
+                                System.currentTimeMillis()
+                            )
+                            checkControl(transfer.id)
+                        }
+
                         is PartUploadEvent.Sealing -> {
                             transferDao.setStage(
                                 transfer.id,
@@ -578,6 +612,12 @@ class TransferExecutor(
                     }
                 }
             outcome
+        } catch (e: DiskSpaceException) {
+            fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.QUEUED)
+            TransferOutcome.Failed(
+                messages.cacheFull(e.neededBytes),
+                retryAfterSeconds = DiskSpaceGuard.RETRY_AFTER_SECONDS
+            )
         } catch (e: PartSourceChangedException) {
             fileDao.setBackupStateIfLocalOnly(entity.id, BackupState.FAILED)
             TransferOutcome.Failed(messages.verifyFailed)
@@ -666,14 +706,48 @@ class TransferExecutor(
         ) ?: return TransferOutcome.Failed(messages.saveFailed)
         transferDao.setLocalPath(transfer.id, target.token)
 
+        // vc254 disk guard: bounded wait for destination/cache space,
+        // then fail with retry — never a silent hard-fail losing the
+        // queue, never filling the disk mid-download.
         val needed = entity.sizeBytes - target.length()
-        val free = downloadWriter.freeBytes(folderPath)
-        if (free != null && free < needed + SPACE_MARGIN_BYTES) {
-            return TransferOutcome.Failed(messages.destinationFull(needed))
+        val destinationRoom = DiskSpaceGuard.awaitRoom(
+            directory = storagePaths.filesDir,
+            neededBytes = needed,
+            marginBytes = SPACE_MARGIN_BYTES,
+            freeBytes = { downloadWriter.freeBytes(folderPath) ?: 0L },
+            onWaiting = {
+                transferDao.setStage(
+                    transfer.id,
+                    TransferStage.WAITING_DISK,
+                    System.currentTimeMillis()
+                )
+            },
+            checkControl = { checkControl(transfer.id) }
+        )
+        if (!destinationRoom) {
+            return TransferOutcome.Failed(
+                messages.destinationFull(needed),
+                retryAfterSeconds = DiskSpaceGuard.RETRY_AFTER_SECONDS
+            )
         }
-        val cacheNeeded = FileParts.PART_SIZE + SPACE_MARGIN_BYTES
-        if (storagePaths.filesDir.usableSpace in 1 until cacheNeeded) {
-            return TransferOutcome.Failed(messages.cacheFull(cacheNeeded))
+        val cacheRoom = DiskSpaceGuard.awaitRoom(
+            directory = storagePaths.filesDir,
+            neededBytes = FileParts.PART_SIZE,
+            marginBytes = SPACE_MARGIN_BYTES,
+            onWaiting = {
+                transferDao.setStage(
+                    transfer.id,
+                    TransferStage.WAITING_DISK,
+                    System.currentTimeMillis()
+                )
+            },
+            checkControl = { checkControl(transfer.id) }
+        )
+        if (!cacheRoom) {
+            return TransferOutcome.Failed(
+                messages.cacheFull(FileParts.PART_SIZE + SPACE_MARGIN_BYTES),
+                retryAfterSeconds = DiskSpaceGuard.RETRY_AFTER_SECONDS
+            )
         }
 
         val ticker = ProgressTicker().apply { start(0, System.currentTimeMillis()) }

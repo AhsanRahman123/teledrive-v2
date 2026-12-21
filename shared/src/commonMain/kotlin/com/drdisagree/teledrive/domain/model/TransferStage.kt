@@ -22,6 +22,9 @@ enum class TransferStage {
      * sitting under "Preparing · 0 B".
      */
     WAITING_TELEGRAM,
+
+    /** Nearly-full disk: bounded wait for space before scratch/seal growth. */
+    WAITING_DISK,
     SEALING,
     JOINING,
     VERIFYING,

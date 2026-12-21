@@ -119,6 +119,7 @@ import com.drdisagree.teledrive.resources.transfer_stage_preparing
 import com.drdisagree.teledrive.resources.transfer_stage_checking
 import com.drdisagree.teledrive.resources.transfer_stage_thumbnail
 import com.drdisagree.teledrive.resources.transfer_stage_waiting_telegram
+import com.drdisagree.teledrive.resources.transfer_stage_waiting_disk
 import com.drdisagree.teledrive.resources.transfer_stage_sealing
 import com.drdisagree.teledrive.resources.transfer_stage_verifying
 import com.drdisagree.teledrive.resources.transfer_type_backup
@@ -677,6 +678,8 @@ fun TransfersScreen(
                                     TransferStage.THUMBNAIL -> "making thumbnail"
                                     TransferStage.WAITING_TELEGRAM ->
                                         "waiting for Telegram"
+                                    TransferStage.WAITING_DISK ->
+                                        "waiting for disk space"
                                     TransferStage.SEALING -> "sealing"
                                     TransferStage.JOINING -> "joining parts"
                                     TransferStage.VERIFYING -> "verifying"
@@ -1285,6 +1288,7 @@ private fun stageLabel(stage: TransferStage): String = stringResource(
         TransferStage.CHECKING -> Res.string.transfer_stage_checking
         TransferStage.THUMBNAIL -> Res.string.transfer_stage_thumbnail
         TransferStage.WAITING_TELEGRAM -> Res.string.transfer_stage_waiting_telegram
+        TransferStage.WAITING_DISK -> Res.string.transfer_stage_waiting_disk
         TransferStage.RETRYING -> Res.string.transfer_stage_retrying
         TransferStage.SEALING -> Res.string.transfer_stage_sealing
         TransferStage.JOINING -> Res.string.transfer_stage_joining
@@ -1322,6 +1326,9 @@ private fun transferStateLabel(transfer: TransferTask, speedClock: Long): String
             transfer.state == TransferState.RUNNING &&
                     transfer.stage == TransferStage.WAITING_TELEGRAM ->
                 Res.string.transfer_stage_waiting_telegram
+            transfer.state == TransferState.RUNNING &&
+                    transfer.stage == TransferStage.WAITING_DISK ->
+                Res.string.transfer_stage_waiting_disk
             transfer.state == TransferState.RUNNING &&
                     transfer.stage == null &&
                     speedClock - transfer.updatedAt > SPEED_STALE_AFTER_MS ->
