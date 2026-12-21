@@ -51,6 +51,18 @@ internal class PlayerSession(
     private val configurePlayer: (EmbeddedMediaPlayer) -> Unit,
     private val onSwapSettled: () -> Unit,
     /**
+     * The viewer's volume guard (2.1.10): an appearance flip is
+     * a media start on a new native player, so it follows the
+     * same gain discipline — :volume option on the candidate
+     * play, readback verified before unmute, hold+ramp fallback
+     * through the guard runner when verification fails.
+     */
+    private val volumeGuard: VolumeStartGuard = VolumeStartGuard(),
+    private val volumeOps: VolumeNativeOps? = null,
+    /** Latest chosen volume/mute; a change during a swap wins
+     *  over the Apply-time capture. */
+    private val latestAudioState: (() -> Pair<Int, Boolean>)? = null,
+    /**
      * Removes the viewer's event listener + video surface from
      * a player being torn down, inside its native gate and
      * before release (2.1.9 C1: they were never detached, so a
@@ -239,6 +251,23 @@ internal class PlayerSession(
         }
     }
 
+    /**
+     * Volume-guard tasks (2.1.10): verify/ramp runners sleep
+     * between steps, so they must NOT hold the native gate for
+     * the whole task — transport would stall behind a ramp.
+     * Each native call inside gates individually through
+     * [VolumeNativeOps]; this only serializes on the audio
+     * executor, exactly like [submitStart] for media starts.
+     */
+    fun submitAudioTask(task: Runnable) {
+        if (released) return
+        runCatching {
+            audioExecutor.execute {
+                if (!released) runCatching { task.run() }
+            }
+        }
+    }
+
     fun controls() = live().controls()
 
     fun audio() = live().audio()
@@ -338,8 +367,8 @@ internal class PlayerSession(
         // The candidate stays silent until it owns the session.
         val candidateGate = PlayerNativeGates.gateFor(candidatePlayer)
         candidateGate.withNative {
-            runCatching { candidatePlayer.audio().setVolume(0) }
             runCatching { candidatePlayer.audio().isMute = true }
+            runCatching { candidatePlayer.audio().setVolume(0) }
         }
 
         val ready = if (capture.wasFinished) {
@@ -349,7 +378,14 @@ internal class PlayerSession(
             true
         } else {
             val latch = StartLatch()
-            val options = swapStartOptions(positionMs, capture.wasPlaying)
+            // The per-media :volume option rides along (2.1.10)
+            // so the candidate's audio output is born at the
+            // chosen gain; the flip verifies the readback before
+            // unmuting either way.
+            val optionVolume = latestAudioState?.invoke()?.first
+                ?: capture.volume
+            val options = swapStartOptions(positionMs, capture.wasPlaying) +
+                volumeMediaOption(optionVolume)
             // Native calls inside the candidate's gate; the
             // latch wait outside it, so transport/audio on the
             // live player never stall behind a swap proof.
@@ -424,9 +460,69 @@ internal class PlayerSession(
                 }
             }
         }
-        candidateGate.withNative {
-            runCatching { candidatePlayer.audio().setVolume(capture.volume) }
-            runCatching { candidatePlayer.audio().isMute = capture.muted }
+        // Gain verification before unmute (2.1.10): the candidate
+        // is still muted and the old player still audible, so
+        // bounded retries here cost no silence. Each native call
+        // gates individually; the sleep between attempts holds
+        // no gate. The latest chosen state wins over the
+        // Apply-time capture. First readback is logged as the
+        // :volume-option proof, same as a normal start.
+        fun latestTarget(): Pair<Int, Boolean> =
+            latestAudioState?.invoke()
+                ?: (capture.volume to capture.muted)
+        var gainVerified = capture.wasFinished
+        if (!capture.wasFinished) {
+            var logged = false
+            for (attempt in 0 until FLIP_VERIFY_ATTEMPTS) {
+                val (targetVolume, _) = latestTarget()
+                val readback = candidateGate.withNative {
+                    runCatching {
+                        candidatePlayer.audio().volume()
+                    }.getOrNull()
+                }
+                if (!logged) {
+                    logged = true
+                    volumeOps?.logStartReadback(
+                        -1L,
+                        targetVolume,
+                        readback,
+                        VolumeStartGuard.Mode.HOLD
+                    )
+                }
+                if (volumeReadbackMatches(readback, targetVolume)) {
+                    gainVerified = true
+                    break
+                }
+                candidateGate.withNative {
+                    runCatching {
+                        candidatePlayer.audio().isMute = true
+                        candidatePlayer.audio().setVolume(targetVolume)
+                    }
+                }
+                if (attempt < FLIP_VERIFY_ATTEMPTS - 1) {
+                    runCatching {
+                        Thread.sleep(FLIP_VERIFY_INTERVAL_MS)
+                    }
+                }
+            }
+        }
+        val (flipVolume, flipMuted) = latestTarget()
+        if (gainVerified) {
+            candidateGate.withNative {
+                runCatching {
+                    candidatePlayer.audio().setVolume(flipVolume)
+                    candidatePlayer.audio().isMute = flipMuted
+                }
+            }
+        } else {
+            // Unverified: flip still muted at zero; the guard
+            // hold runner below verifies or ramps from low.
+            candidateGate.withNative {
+                runCatching {
+                    candidatePlayer.audio().isMute = true
+                    candidatePlayer.audio().setVolume(0)
+                }
+            }
         }
 
         val oldPlayer = current
@@ -445,6 +541,33 @@ internal class PlayerSession(
         eventGate.expectGeneration(mediaGeneration)
         eventGate.setAcceptsFrames(true)
         eventGate.openEvents()
+
+        // The guard generation moves with the flip: any runner
+        // for the old player aborts as stale, and the candidate
+        // either starts settled at the verified gain or enters
+        // a forced hold the runner completes on the audio
+        // executor (dispatcher/re-apply submits during the hold
+        // only refresh the target, they cannot unmute).
+        if (gainVerified) {
+            volumeGuard.begin(mediaGeneration, flipVolume, flipMuted)
+            volumeGuard.finishStart(mediaGeneration)
+            volumeGuard.noteEngine(flipVolume)
+            volumeOps?.onApplied(flipVolume)
+        } else {
+            volumeGuard.beginHold(
+                mediaGeneration, flipVolume, flipMuted
+            )
+            val ops = volumeOps
+            if (ops != null) {
+                submitAudioTask {
+                    runVolumeStart(
+                        volumeGuard,
+                        mediaGeneration,
+                        ops
+                    ) { Thread.sleep(it) }
+                }
+            }
+        }
 
         if (oldPlayer != null && oldPlayer !== candidatePlayer) {
             // detach() clears the gates only if the old player is still
@@ -472,6 +595,21 @@ internal class PlayerSession(
      */
     fun parkCurrent(title: String = "", mediaId: String = "") {
         val player = current ?: return
+        // A start hold/ramp may still own the gain when the
+        // viewer leaves for background playback: restore the
+        // chosen volume/mute before parking so the parked
+        // player is never left held muted, and invalidate the
+        // guard so no runner applies to it afterwards.
+        val snapshot = volumeGuard.snapshot()
+        if (snapshot.mode != VolumeStartGuard.Mode.NONE) {
+            PlayerNativeGates.gateFor(player).withNative {
+                runCatching {
+                    player.audio().setVolume(snapshot.target.volume)
+                    player.audio().isMute = snapshot.target.muted
+                }
+            }
+        }
+        volumeGuard.invalidate()
         val dedicated = currentDedicatedFactory
         current = null
         currentDedicatedFactory = null
@@ -487,6 +625,7 @@ internal class PlayerSession(
      */
     fun disposeViewer() {
         released = true
+        volumeGuard.invalidate()
         releaseCandidate()
         parkedPlayer?.let { parked ->
             // BackgroundPlayback owns the parked player's release; just
@@ -575,6 +714,15 @@ internal class PlayerSession(
          * so the user simply keeps watching with the old appearance.
          */
         const val CANDIDATE_START_TIMEOUT_MS = 6_000L
+
+        /**
+         * Bounded gain verification before a flip unmutes:
+         * the old player is still audible during it, so the
+         * bound costs no silence; past it the guard hold
+         * runner owns verification/ramp after the flip.
+         */
+        const val FLIP_VERIFY_ATTEMPTS = 10
+        const val FLIP_VERIFY_INTERVAL_MS = 50L
 
         /** Bounded wait for the previous player's teardown. */
         const val PRIOR_TEARDOWN_WAIT_MS = 3_000L

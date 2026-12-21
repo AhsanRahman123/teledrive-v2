@@ -98,7 +98,8 @@ internal class VolumeStartGuard {
         /** Last gain applied to the engine; -1 when unknown. */
         val engineVolume: Int,
         val seamlessAudible: Boolean,
-        val earlyVerified: Boolean
+        val earlyVerified: Boolean,
+        val startProven: Boolean = false
     )
 
     private val lock = Any()
@@ -108,6 +109,7 @@ internal class VolumeStartGuard {
     private var engineVolume: Int = -1
     private var seamlessAudible: Boolean = false
     private var earlyVerified: Boolean = false
+    private var startProven: Boolean = false
     private var pendingReapply: Boolean = false
     private var rampToken: Long = 0L
     private var activeRampToken: Long = -1L
@@ -131,10 +133,24 @@ internal class VolumeStartGuard {
             engineVolume = -1
             seamlessAudible = false
             earlyVerified = false
+            startProven = false
             pendingReapply = false
             cancelRampLocked(direct = false)
             mode
         }
+
+    /**
+     * Begins a forced HOLD regardless of volume: an appearance
+     * flip whose candidate gain could not be verified before
+     * the flip stays muted until the runner verifies or ramps,
+     * even above 100% — the candidate was already muted, so
+     * there is no seamless path left to protect.
+     */
+    fun beginHold(generation: Long, volume: Int, muted: Boolean): Mode {
+        begin(generation, volume, muted)
+        synchronized(lock) { mode = Mode.HOLD }
+        return Mode.HOLD
+    }
 
     /** True when the start sequence must mute before play. */
     fun needsPreMute(generation: Long): Boolean = synchronized(lock) {
@@ -161,7 +177,8 @@ internal class VolumeStartGuard {
         target = target,
         engineVolume = engineVolume,
         seamlessAudible = seamlessAudible,
-        earlyVerified = earlyVerified
+        earlyVerified = earlyVerified,
+        startProven = startProven
     )
 
     /**
@@ -254,6 +271,18 @@ internal class VolumeStartGuard {
             if (this.generation == generation && mode == Mode.SEAMLESS) {
                 seamlessAudible = true
                 engineVolume = 100
+            }
+        }
+    }
+
+    /**
+     * The bounded start reported STARTED: the early probe yields
+     * the audio executor to the post-start runner.
+     */
+    fun noteStartProven(generation: Long) {
+        synchronized(lock) {
+            if (this.generation == generation && mode != Mode.NONE) {
+                startProven = true
             }
         }
     }
@@ -686,7 +715,7 @@ internal fun runEarlyVolumeProbe(
     repeat(VolumeStartGuard.EARLY_PROBE_ATTEMPTS) {
         val snapshot = guard.snapshot(generation) ?: return false
         if (snapshot.mode != VolumeStartGuard.Mode.HOLD ||
-            snapshot.target.muted
+            snapshot.target.muted || snapshot.startProven
         ) {
             return false
         }

@@ -61,17 +61,28 @@ internal fun startMediaBounded(
 internal fun startMediaBoundedOutcome(
     player: MediaPlayer,
     mrl: String,
-    timeoutMs: Long = MEDIA_START_TIMEOUT_MS
+    timeoutMs: Long = MEDIA_START_TIMEOUT_MS,
+    mediaOptions: List<String> = emptyList(),
+    onPlayIssued: (() -> Unit)? = null
 ): MediaStartOutcome {
     // Native calls inside the player's gate (2.1.9); the latch
     // wait outside it, so transport/audio contend only for the
     // play call itself, never for the whole start proof.
+    // mediaOptions ride on this item only (2.1.10: the
+    // per-media :volume gain, so the new audio output is born
+    // at the chosen volume like a VLC playlist switch).
+    // onPlayIssued fires after play() returns, outside the
+    // gate, so the caller can probe the gain readback while
+    // the start proof is still waiting.
     val gate = PlayerNativeGates.gateFor(player)
     val latch = MediaStartLatch()
     val playCalled = gate.withNative {
         runCatching { player.events().addMediaPlayerEventListener(latch) }
-        runCatching { player.media().play(mrl) }.getOrDefault(false)
+        runCatching {
+            player.media().play(mrl, *mediaOptions.toTypedArray())
+        }.getOrDefault(false)
     } ?: false
+    if (playCalled) runCatching { onPlayIssued?.invoke() }
     return try {
         if (!playCalled) MediaStartOutcome.FAILED else latch.awaitOutcome(timeoutMs)
     } finally {

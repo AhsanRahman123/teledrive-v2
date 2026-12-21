@@ -378,6 +378,13 @@ internal fun RestoredVideoPlayer(
     // a media switch, so frames are tagged with the gate's generation.
     val eventGate = remember(isAudio) { PlayerEventGate<MediaPlayer>() }
 
+    // Volume discipline (2.1.10): chosen gain present from the
+    // first audible frame on open/switch/resume/restart, live
+    // increases above 100% ramped gradually with no sudden jump.
+    // See VolumeStartGuard for the mode rules and the VLC-parity
+    // per-media :volume option.
+    val volumeGuard = remember(isAudio) { VolumeStartGuard() }
+
     // VLC calls its render callback from a native thread. Conflate pending frames before
     // publishing them to Compose so a slow UI frame cannot build an unbounded render backlog.
     // Each ImageBitmap already owns an independent pixel buffer (see ComposeVideoSurface).
@@ -594,6 +601,124 @@ internal fun RestoredVideoPlayer(
     val sessionRef = remember {
         java.util.concurrent.atomic.AtomicReference<PlayerSession?>(null)
     }
+    // Native operations for the volume guard runners. Every call
+    // is gated on the current native player and re-checks the
+    // guard generation/token INSIDE the gate: a stale runner
+    // either applies before the new start's gated mute/play
+    // (harmless, on the outgoing media) or sees the new
+    // generation inside the gate and aborts — it can never
+    // unmute or raise the new media. Sleeps live in the runners,
+    // outside the gate. No native call runs on the UI thread.
+    val volumeOps = remember {
+        object : VolumeNativeOps {
+            private fun gatedApply(
+                volume: Int,
+                muted: Boolean,
+                stillValid: () -> Boolean
+            ): Boolean {
+                val session = sessionRef.get() ?: return false
+                val nativePlayer = session.currentPlayerOrNull()
+                    ?: return false
+                return PlayerNativeGates.gateFor(nativePlayer)
+                    .withNative {
+                        if (session.currentPlayerOrNull() !== nativePlayer ||
+                            !stillValid()
+                        ) {
+                            false
+                        } else {
+                            runCatching {
+                                if (muted) {
+                                    nativePlayer.audio().isMute = true
+                                    nativePlayer.audio()
+                                        .setVolume(volume)
+                                } else {
+                                    nativePlayer.audio()
+                                        .setVolume(volume)
+                                    nativePlayer.audio().isMute = false
+                                }
+                            }
+                            true
+                        }
+                    } ?: false
+            }
+
+            private fun gatedReadback(
+                stillValid: () -> Boolean
+            ): Int? {
+                val session = sessionRef.get() ?: return null
+                val nativePlayer = session.currentPlayerOrNull()
+                    ?: return null
+                return PlayerNativeGates.gateFor(nativePlayer)
+                    .withNative {
+                        if (session.currentPlayerOrNull() !== nativePlayer ||
+                            !stillValid()
+                        ) {
+                            null
+                        } else {
+                            runCatching {
+                                nativePlayer.audio().volume()
+                            }.getOrNull()
+                        }
+                    }
+            }
+
+            override fun applyStart(
+                generation: Long,
+                volume: Int,
+                muted: Boolean
+            ): Boolean = gatedApply(volume, muted) {
+                volumeGuard.isCurrent(generation)
+            }
+
+            override fun readbackStart(generation: Long): Int? =
+                gatedReadback { volumeGuard.isCurrent(generation) }
+
+            override fun applyLive(
+                volume: Int,
+                muted: Boolean
+            ): Boolean = gatedApply(volume, muted) {
+                val snapshot = volumeGuard.snapshot()
+                snapshot.mode == VolumeStartGuard.Mode.NONE &&
+                    snapshot.target.muted == muted &&
+                    (muted || snapshot.target.volume == volume)
+            }
+
+            override fun applyRamp(
+                token: Long,
+                volume: Int,
+                muted: Boolean
+            ): Boolean = gatedApply(volume, muted) {
+                volumeGuard.isRampCurrent(token)
+            }
+
+            override fun readbackLive(): Int? = gatedReadback { true }
+
+            override fun onApplied(volume: Int) {
+                playerScope.launch { appliedVolume = volume }
+            }
+
+            override fun logStartReadback(
+                generation: Long,
+                chosenVolume: Int,
+                readbackVolume: Int?,
+                mode: VolumeStartGuard.Mode
+            ) {
+                // Warn level on purpose: this one line per start
+                // is the his-PC proof of whether the per-media
+                // :volume option was honoured, and it must
+                // survive non-verbose logging.
+                SafeLog.w(
+                    "VolumeStartGuard",
+                    "start gen=$generation mode=$mode " +
+                        "chosen=$chosenVolume " +
+                        "option=${volumeMediaOption(chosenVolume)} " +
+                        "firstReadback=$readbackVolume"
+                )
+            }
+        }
+    }
+    val volumeSleep: (Long) -> Unit = { Thread.sleep(it) }
+
     val player = remember(isAudio) {
         PlayerSession(
             eventGate = eventGate,
@@ -632,6 +757,12 @@ internal fun RestoredVideoPlayer(
                     }
                 }
             },
+            volumeGuard = volumeGuard,
+            volumeOps = volumeOps,
+            latestAudioState = {
+                latestVolume.value.coerceIn(0, MAX_VOLUME) to
+                    latestMuted.value
+            },
             // Teardown detaches listener + surface inside the
             // player's gate, before release (2.1.9 C1).
             detachPlayer = { nativePlayer ->
@@ -648,6 +779,7 @@ internal fun RestoredVideoPlayer(
         withContext(Dispatchers.IO) { player.start(subtitleAppearance) }
         sessionStarted = true
     }
+
 
     // Render the physical brightness control immediately for video. A successful DDC/CI
     // read will synchronize its value, but an initial transient read failure must not hide it.
@@ -722,19 +854,19 @@ internal fun RestoredVideoPlayer(
         // instance configuration, already built into the current player's
         // instance (see PlayerSession).
         //
-        // Start with no media options (the old app's address and
-        // options, unchanged), with v1's bounded start proof
-        // restored (2026-12-19 slice 1): 2.1.6 made play()
-        // non-blocking and dropped BoundedMediaStart, so a source
-        // that errored or wedged before Playing had no timeout and
-        // its error/finished was dropped by the event gate —
-        // black Preparing forever. startMediaBoundedOutcome plays
-        // identically and caps the proof wait at 10 s; failure
-        // lands in the branch below and surfaces honestly.
-        // Volume and play/pause keep their own threads (the minor
-        // v1 fixes), so they never queue behind this wait; seek and
-        // rate queue at most the bound, exactly as in v1.
-        // No :network-caching/:http-reconnect options ride along.
+        // Start with v1's bounded start proof restored
+        // (2026-12-19 slice 1): 2.1.6 made play() non-blocking
+        // and dropped BoundedMediaStart, so a source that errored
+        // or wedged before Playing had no timeout and its
+        // error/finished was dropped by the event gate — black
+        // Preparing forever. startMediaBoundedOutcome caps the
+        // proof wait at 10 s; failure lands in the branch below
+        // and surfaces honestly. Volume and play/pause keep their
+        // own threads (the minor v1 fixes), so they never queue
+        // behind this wait; seek and rate queue at most the
+        // bound, exactly as in v1. The only media option is the
+        // per-media :volume gain (2.1.10, see VolumeStartGuard);
+        // no :network-caching/:http-reconnect options ride along.
         val isRestart = restartTick > 0
         playbackIntent.reset()
         intendedPlaying = null
@@ -768,16 +900,21 @@ internal fun RestoredVideoPlayer(
             lastObservedTimeMs = 0L
         }
         trackTick++
-        // Engine volume is per-media in libVLC; re-apply his
-        // remembered value at every start so items cannot drift.
+        // Engine volume is per-media in libVLC. The old code
+        // submitted the remembered volume on the audio thread
+        // BEFORE this start stopped the outgoing media, so it
+        // landed on the outgoing output and the new media opened
+        // at the ~100% default, snapping to the chosen gain
+        // seconds later (2.1.10). Now the guard begins here, the
+        // play below carries the per-media :volume option so the
+        // new output is born at the chosen gain (VLC switch
+        // persistence), and the guard runner verifies the first
+        // readback on the audio executor after STARTED — mute
+        // only as the below-100%/muted hold, ramp only on
+        // mismatch. Exactly 100% stays seamless.
         val rememberedVolume = RememberedPlayerVolume.currentVolume()
         val rememberedMuted = muted
-        player.submitAudio {
-            runCatching {
-                player.audio().setVolume(rememberedVolume)
-                player.audio().isMute = rememberedMuted
-            }
-        }
+        volumeGuard.begin(mediaGeneration, rememberedVolume, rememberedMuted)
         player.submitStart {
             // A newer selection can arrive while this command is waiting in the session's
             // serial executor. Never start an obsolete MRL after a newer generation was
@@ -797,13 +934,79 @@ internal fun RestoredVideoPlayer(
                     // stop() has completed the outgoing native transition; only now allow
                     // this source's render callbacks into the generation-tagged frame channel.
                     eventGate.setAcceptsFrames(true)
+                    // Below-100%/muted chosen: hold muted before
+                    // play so the new media can never open louder
+                    // than chosen. Above 100% and exactly 100% are
+                    // NOT pre-muted — the :volume option is the
+                    // persistence mechanism and the runner only
+                    // ramps on a readback mismatch (no mute gap
+                    // when the option is honoured).
+                    if (volumeGuard.needsPreMute(mediaGeneration)) {
+                        player.withNativeCurrent {
+                            runCatching {
+                                nativePlayer.audio().isMute = true
+                                nativePlayer.audio().setVolume(0)
+                            }
+                        }
+                    }
+                    // The option carries the guard's LATEST target
+                    // (a user change while this command queued
+                    // wins), falling back to the remembered value.
+                    val optionVolume = volumeGuard
+                        .snapshot(mediaGeneration)?.target?.volume
+                        ?: rememberedVolume
                     // Bounded start (v1 1.6.26 P4, restored): caps
                     // the proof wait so one wedged source cannot
                     // block every later switch/control, and an
                     // error/timeout surfaces within 10 s instead of
                     // black forever.
-                    val outcome = startMediaBoundedOutcome(nativePlayer, mrl)
+                    val outcome = startMediaBoundedOutcome(
+                        nativePlayer,
+                        mrl,
+                        mediaOptions = listOf(
+                            volumeMediaOption(optionVolume)
+                        ),
+                        onPlayIssued = {
+                            // HOLD starts probe the readback on
+                            // the audio executor while the proof
+                            // waits: an honoured option unmutes
+                            // before the media is audible.
+                            if (volumeGuard.needsPreMute(
+                                    mediaGeneration
+                                )
+                            ) {
+                                player.submitAudioTask {
+                                    runEarlyVolumeProbe(
+                                        volumeGuard,
+                                        mediaGeneration,
+                                        volumeOps,
+                                        volumeSleep
+                                    )
+                                }
+                            }
+                        }
+                    )
                     val stillCurrent = eventGate.generation() == mediaGeneration
+                    // FAILED/FINISHED/stale: the media is inaudible,
+                    // so restoring the chosen volume/mute cannot
+                    // snap. finishStart returns null when a newer
+                    // start already owns the guard — then nothing
+                    // here may touch the audio state.
+                    fun restoreVolumeAfterStart() {
+                        val target = volumeGuard
+                            .finishStart(mediaGeneration) ?: return
+                        if (eventGate.isCurrent(nativePlayer)) {
+                            player.withNativeCurrent {
+                                runCatching {
+                                    nativePlayer.audio()
+                                        .setVolume(target.volume)
+                                    nativePlayer.audio().isMute =
+                                        target.muted
+                                }
+                            }
+                        }
+                        volumeGuard.noteEngine(target.volume)
+                    }
                     if (!stillCurrent) {
                         // The generation moved on while the start was
                         // waiting. Clean up ONLY when this task's
@@ -817,7 +1020,9 @@ internal fun RestoredVideoPlayer(
                                 runCatching { nativePlayer.controls().stop() }
                             }
                         }
+                        restoreVolumeAfterStart()
                     } else if (outcome == MediaStartOutcome.FAILED) {
+                        restoreVolumeAfterStart()
                         eventGate.closeEvents()
                         // Keep this generation associated with the selected MRL so the
                         // user can retry playback with the normal Play control. Its render
@@ -840,6 +1045,7 @@ internal fun RestoredVideoPlayer(
                         // gate first, the event handler owns it and
                         // this does not run twice.
                         eventGate.closeEvents()
+                        restoreVolumeAfterStart()
                         playerScope.launch {
                             playing = false
                             finished = true
@@ -849,6 +1055,22 @@ internal fun RestoredVideoPlayer(
                             ) {
                                 latestOnPlaybackFinished.value()
                             }
+                        }
+                    } else {
+                        // STARTED (or finished after playing opened
+                        // the gate): verify/ramp the gain on the
+                        // audio executor. The commands FIFO is free
+                        // immediately; transport keeps its own
+                        // thread; a user volume change during the
+                        // runner updates the guard target and wins.
+                        volumeGuard.noteStartProven(mediaGeneration)
+                        player.submitAudioTask {
+                            runVolumeStart(
+                                volumeGuard,
+                                mediaGeneration,
+                                volumeOps,
+                                volumeSleep
+                            )
                         }
                     }
                 }
@@ -1175,35 +1397,50 @@ internal fun RestoredVideoPlayer(
             // volume never queues behind start/stop/seek on the
             // transport FIFO. Latest-wins means a drag applies only
             // its newest value instead of queueing every tick.
-            enqueue = { task -> player.submitAudio { task() } },
-            apply = { requestedVolume, requestedMuted ->
-                runCatching {
-                    player.audio().setVolume(requestedVolume)
-                    player.audio().isMute = requestedMuted
-                }
-            },
-            onApplied = { applied, _, _ ->
-                // Measured submit→applied, on the command thread;
-                // publish for the readout/reconciliation.
-                playerScope.launch { appliedVolume = applied }
+            // The apply itself is guard-aware (2.1.10): it decides
+            // from the guard's latest target at execution time —
+            // direct for lowering/mute/at-or-below-100/small steps,
+            // a gradual readback-paced ramp for a large live
+            // increase above 100% (no sudden jump), muted apply
+            // during a start hold, defer during an option start.
+            // The submitted values only wake the drain; the guard
+            // target, updated synchronously at submit time, is
+            // the truth a queued task applies.
+            enqueue = { task -> player.submitAudioTask { task() } },
+            apply = { _, _ ->
+                runAudioApply(volumeGuard, volumeOps, volumeSleep)
             }
         )
     }
     fun submitAudioState(requestedVolume: Int, requestedMuted: Boolean) {
+        // Synchronous target update: a start/ramp runner already
+        // occupying the audio thread reads the new target on its
+        // next step, so the user's change wins without waiting
+        // for this drain to run.
+        volumeGuard.submitTarget(requestedVolume, requestedMuted)
         audioDispatcher.submit(requestedVolume, requestedMuted)
     }
-    // Volume/mute restoration is submitted to vlcj's serialized player executor.
+    // Volume/mute restoration is submitted to the audio executor.
     // Never call AudioApi directly from an event callback or the Compose UI thread: audio
     // device hot-plug on Windows can temporarily hold native LibVLC audio locks.
+    // Re-apply submissions flag a readback check (2.1.10): an
+    // audio-device change can reset the output to the default
+    // while the tracked gain still says 200, and re-applying in
+    // one step would snap — with the readback it ramps instead.
+    // During a start hold/option these submissions only refresh
+    // the guard target; the runner owns verification.
     LaunchedEffect(player, mrl, playing, trackTick) {
         if (playing) {
             repeat(AUDIO_OUTPUT_REAPPLY_ATTEMPTS) {
                 delay(AUDIO_OUTPUT_REAPPLY_INTERVAL_MS)
                 if (!playing) return@LaunchedEffect
-                audioDispatcher.submit(
-                    latestVolume.value.coerceIn(0, MAX_VOLUME),
+                val reapplyVolume =
+                    latestVolume.value.coerceIn(0, MAX_VOLUME)
+                volumeGuard.submitReapply(
+                    reapplyVolume,
                     latestMuted.value
                 )
+                audioDispatcher.submit(reapplyVolume, latestMuted.value)
             }
         }
     }
@@ -3123,9 +3360,18 @@ private fun PlayerControlsBar(
                     onVolumeChange(value.roundToInt())
                 },
                 onActiveChange = { volumeSliderActive = it },
-                // Readout names the applied volume, measured at the
-                // native call, not only the requested one.
-                valueLabel = "Volume",
+                // Readout is honest while a ramp/hold is still
+                // climbing (2.1.10): the thumb shows the chosen
+                // target, the label names the gain actually
+                // applied so far ("Vol 130% of 200%"). Settled,
+                // it is the plain label again.
+                valueLabel = if (appliedVolume in 0..MAX_VOLUME &&
+                    appliedVolume != volume
+                ) {
+                    "Vol $appliedVolume% of"
+                } else {
+                    "Volume"
+                },
                 tint = chromeTint
             )
 
