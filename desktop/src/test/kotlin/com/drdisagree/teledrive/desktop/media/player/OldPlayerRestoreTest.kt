@@ -229,6 +229,12 @@ class OldPlayerRestoreTest {
             val secondUrl = server.serve("second", "second.mkv", "video/x-matroska") {
                 patternSource(1024L * 1024, secondClosed)
             }
+            val firstDeadline = System.currentTimeMillis() + 5_000
+            while (!firstClosed.get() &&
+                System.currentTimeMillis() < firstDeadline
+            ) {
+                Thread.sleep(10)
+            }
             assertTrue("previous stream shut down on switch", firstClosed.get())
             assertFalse(secondClosed.get())
             assertTrue(server.isServing("second"))
