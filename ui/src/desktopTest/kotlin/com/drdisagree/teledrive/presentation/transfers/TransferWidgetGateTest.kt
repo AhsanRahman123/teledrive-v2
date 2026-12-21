@@ -289,6 +289,52 @@ class TransferWidgetGateTest {
     }
 
     @Test
+    fun `strip cold start adopts saved fraction after default emission`() {
+        // Guardian F1: preferences start at the default 1f, the
+        // saved fraction lands after. Unseeded (-1f) adopts the
+        // default, then the saved value replaces it — the strip
+        // cold-starts where he left it, not at the right margin.
+        var current = -1f
+        var previous: Float? = null
+        fun emission(incoming: Float) {
+            current = stripFractionOnPersistedEmission(
+                current, previous, incoming
+            )
+            previous = incoming.coerceIn(0f, 1f)
+        }
+        emission(1f)
+        assertEquals(1f, current, 0.001f)
+        emission(0.3f)
+        assertEquals(0.3f, current, 0.001f)
+        // Resting where the last emission put it: a settings reset
+        // emission moves the idle strip.
+        emission(1f)
+        assertEquals(1f, current, 0.001f)
+        // A drag moves current away; the drag's own persist echo
+        // and any late emission never fight the hand.
+        current = 0.62f
+        emission(0.62f)
+        assertEquals(0.62f, current, 0.001f)
+        current = 0.2f
+        emission(0.62f)
+        assertEquals(0.2f, current, 0.001f)
+        // Dragged before the saved value ever landed: user wins.
+        current = -1f
+        previous = null
+        emission(1f)
+        current = 0.15f
+        emission(0.8f)
+        assertEquals(0.15f, current, 0.001f)
+        // Out-of-range persisted values clamp on adoption.
+        assertEquals(
+            1f, stripFractionOnPersistedEmission(-1f, null, 3f), 0.001f
+        )
+        assertEquals(
+            0f, stripFractionOnPersistedEmission(1f, 1f, -2f), 0.001f
+        )
+    }
+
+    @Test
     fun `strip offset clamps fully inside on resize`() {
         // 1200 wide window, 440 strip, 16 margin: max offset 744.
         assertEquals(

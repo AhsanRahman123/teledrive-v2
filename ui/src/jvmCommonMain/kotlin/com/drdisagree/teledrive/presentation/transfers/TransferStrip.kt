@@ -521,6 +521,35 @@ fun clampStripOffset(
 }
 
 /**
+ * Cold-start seeding for the strip fraction (guardian F1). The
+ * caller collects preferences with a default initial value
+ * (fraction 1f) and the widget is visible under defaults, so the
+ * first composition always sees 1f before DataStore emits the
+ * saved fraction; seeding once from that first value pinned the
+ * strip to the right margin on every cold start. Like the bubble's
+ * -1f sentinel beside it, the strip starts unseeded (-1f) and
+ * adopts each persisted emission while it is still resting where
+ * the last emission put it ([current] == [previousPersisted]) —
+ * the default 1f is replaced by the saved fraction when it lands,
+ * and a settings reset moves an idle strip. Once a drag moves
+ * [current] away from the last persisted value, emissions (the
+ * saved value arriving late, the drag's own persist echo) never
+ * fight the user's hand.
+ */
+fun stripFractionOnPersistedEmission(
+    current: Float,
+    previousPersisted: Float?,
+    incoming: Float
+): Float =
+    if (current < 0f || previousPersisted == null ||
+        current == previousPersisted
+    ) {
+        incoming.coerceIn(0f, 1f)
+    } else {
+        current
+    }
+
+/**
  * Idle form (slice 9, D29 decision): the widget is always visible
  * on shell routes, small and out of the way while nothing moves —
  * compact bubble / compact strip — and full-size while work runs
@@ -699,14 +728,24 @@ fun TransferWidget(
     // prefs emission after a persist never resets the drag.
     val bubbleXPx = remember { mutableFloatStateOf(-1f) }
     val bubbleYPx = remember { mutableFloatStateOf(-1f) }
-    // Strip position hoisted beside the bubble's (2.1.9): seeded
-    // once from the persisted fraction, so hide/show, panel
-    // switches and prefs emissions never reset it — one tap on
-    // Show returns the exact face at the exact spot he hid. The
-    // old dock boolean lived inside the strip branch and reset a
-    // left-docked strip to the right on every hide/show.
-    var stripFraction by remember {
-        mutableFloatStateOf(stripXFraction.coerceIn(0f, 1f))
+    // Strip position hoisted beside the bubble's (2.1.9), with the
+    // bubble's -1f sentinel (guardian F1): unseeded until the
+    // persisted fraction lands, because the caller's preferences
+    // flow starts at the default 1f and the saved value arrives a
+    // frame later — seeding from that first value pinned the strip
+    // to the right margin on every cold start. Emissions are
+    // adopted while the strip rests where the last one put it;
+    // a drag moves it away and later emissions never reset it, so
+    // hide/show and panel switches still return the exact spot.
+    var stripFraction by remember { mutableFloatStateOf(-1f) }
+    var lastPersistedStripFraction by remember {
+        mutableStateOf<Float?>(null)
+    }
+    LaunchedEffect(stripXFraction) {
+        stripFraction = stripFractionOnPersistedEmission(
+            stripFraction, lastPersistedStripFraction, stripXFraction
+        )
+        lastPersistedStripFraction = stripXFraction.coerceIn(0f, 1f)
     }
     // Live drag offset in px; null = resting at stripFraction.
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
@@ -778,8 +817,16 @@ fun TransferWidget(
                 val maxOffsetPx = (containerWidthPx -
                     stripColumnWidthPx - marginPx)
                     .coerceAtLeast(marginPx)
+                // Unseeded (-1f) only until the first emission
+                // lands: rest at the incoming fraction meanwhile,
+                // never flash the left margin.
                 val restingOffsetPx = stripOffsetForFraction(
-                    stripFraction, marginPx, maxOffsetPx
+                    if (stripFraction < 0f) {
+                        stripXFraction
+                    } else {
+                        stripFraction
+                    },
+                    marginPx, maxOffsetPx
                 )
                 val liveOffsetPx = stripDragOffsetPx?.let {
                     clampStripOffset(
