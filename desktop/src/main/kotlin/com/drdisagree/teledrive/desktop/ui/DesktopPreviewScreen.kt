@@ -2889,7 +2889,7 @@ private fun PreviewPane(
                     },
                     onUploadCopy = { copy ->
                         paneScope.launch {
-                            val imported = fileRepository.importLocalFile(
+                            val imported = fileRepository.importLocalFileAsNew(
                                 copy.absolutePath, file.folderId, copy.name
                             )
                             val message = when (imported) {

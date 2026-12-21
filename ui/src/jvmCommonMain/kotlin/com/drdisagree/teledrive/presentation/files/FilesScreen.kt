@@ -262,16 +262,10 @@ import com.drdisagree.teledrive.resources.files_copy_here
 import com.drdisagree.teledrive.resources.files_copy_to
 import com.drdisagree.teledrive.resources.files_delete_local
 import com.drdisagree.teledrive.resources.files_delete_local_copies
-import com.drdisagree.teledrive.resources.files_folder_exists_message
-import com.drdisagree.teledrive.resources.files_folder_exists_title
-import com.drdisagree.teledrive.resources.files_folder_keep_both
 import com.drdisagree.teledrive.resources.files_find_duplicates
 import com.drdisagree.teledrive.resources.files_find_duplicates_all
 import com.drdisagree.teledrive.resources.files_find_empty_items
-import com.drdisagree.teledrive.resources.files_folder_merge
 import com.drdisagree.teledrive.resources.files_storage_locations
-import com.drdisagree.teledrive.resources.files_folders_exist_message
-import com.drdisagree.teledrive.resources.files_folders_exist_title
 import com.drdisagree.teledrive.resources.files_hide
 import com.drdisagree.teledrive.resources.files_move
 import com.drdisagree.teledrive.resources.files_move_here
@@ -1436,61 +1430,6 @@ fun FilesScreen(
                 actions = selectionMenuActions
             )
         }
-    }
-
-    val duplicateUpload by viewModel.duplicateUpload.collectAsStateWithLifecycle()
-    duplicateUpload?.let { pending ->
-        DuplicateUploadDialog(
-            pending = pending,
-            onChoice = viewModel::resolveDuplicateUpload
-        )
-    }
-
-    val folderConflict by viewModel.folderConflict.collectAsStateWithLifecycle()
-    folderConflict?.let { conflict ->
-        val single = conflict.names.singleOrNull()
-        AlertDialog(
-            onDismissRequest = viewModel::cancelFolderImport,
-            title = {
-                Text(
-                    if (single != null) {
-                        stringResource(Res.string.files_folder_exists_title, single)
-                    } else {
-                        stringResource(Res.string.files_folders_exist_title)
-                    }
-                )
-            },
-            text = {
-                Text(
-                    if (single != null) {
-                        stringResource(
-                            Res.string.files_folder_exists_message,
-                            conflict.renamed.getValue(single)
-                        )
-                    } else {
-                        stringResource(Res.string.files_folders_exist_message)
-                    }
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = viewModel::mergeIntoExistingFolders,
-                    shapes = ButtonDefaults.shapes()
-                ) { Text(stringResource(Res.string.files_folder_merge)) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = viewModel::cancelFolderImport,
-                        shapes = ButtonDefaults.shapes()
-                    ) { Text(stringResource(Res.string.common_cancel)) }
-                    TextButton(
-                        onClick = viewModel::keepBothFolders,
-                        shapes = ButtonDefaults.shapes()
-                    ) { Text(stringResource(Res.string.files_folder_keep_both)) }
-                }
-            }
-        )
     }
 
     if (showMovePicker || showCopyPicker) {

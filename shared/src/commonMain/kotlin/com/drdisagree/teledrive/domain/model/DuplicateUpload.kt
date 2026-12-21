@@ -1,20 +1,12 @@
 package com.drdisagree.teledrive.domain.model
 
 /**
- * vc255: an upload source whose exact content (size + SHA-256) already
- * exists in the target drive. [locationPath] names where the existing
- * copy lives ("Drive root", "Alpha / Inner", "Trash / Alpha") so the
- * choice sheet can show it instead of silently refusing the upload.
+ * Exact-content match lookup for the in-app duplicate scan.
+ * Uploads never consult this to block or skip (2026-12-21 rule):
+ * files upload as-is, duplicates are reviewed later in-app.
  */
 data class DuplicateMatch(
     val existing: DriveFile,
     val locationPath: String,
     val trashed: Boolean
 )
-
-/** The user's one choice for every duplicate in a batch. */
-enum class DuplicateChoice {
-    UPLOAD_ANYWAY,
-    SKIP_DUPLICATES,
-    CANCEL
-}

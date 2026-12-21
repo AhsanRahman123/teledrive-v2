@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.files.FileNameUtils
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -14,8 +15,8 @@ import com.drdisagree.teledrive.resources.files_import_uploading_failed
  * Drag-and-drop upload for destinations that are not a folder (Home,
  * Gallery): dropped files import into [targetFolderId] (the drive root
  * by default) and queue for upload, exactly as a drop in Files does,
- * minus Files' folder-name conflict prompt — a name clash here merges
- * into the existing folder. Returns the summary to show, or null when
+ * Folder clashes merge as-is; duplicates upload anyway, never a
+ * prompt (2026-12-21 rule). Returns the summary to show, or null when
  * nothing was dropped.
  */
 class DropImporter(
@@ -38,21 +39,20 @@ class DropImporter(
                 failed++
                 continue
             }
-            val existing = fileRepository.findDuplicate(file.path)
-            if (existing != null) {
-                if (existing.folderId == destination ||
-                    fileRepository.copyFiles(listOf(existing.id), destination)
-                        is AppResult.Success
-                ) {
-                    imported++
-                } else {
-                    failed++
+            // Never block or dedupe on duplicates (2026-12-21):
+            // always upload a brand-new copy; name clash keeps both.
+            val taken = fileRepository.fileNamesIn(destination)
+                .mapTo(mutableSetOf()) { it.lowercase() }
+            var displayName = file.name
+            if (displayName.lowercase() in taken) {
+                displayName = FileNameUtils.uniqueName(displayName) {
+                    it.lowercase() in taken
                 }
-                fileImporter.discard(file)
-                continue
             }
             when (
-                val result = fileRepository.importLocalFile(file.path, destination, file.name)
+                val result = fileRepository.importLocalFileAsNew(
+                    file.path, destination, displayName
+                )
             ) {
                 is AppResult.Success -> {
                     val drive = result.value
