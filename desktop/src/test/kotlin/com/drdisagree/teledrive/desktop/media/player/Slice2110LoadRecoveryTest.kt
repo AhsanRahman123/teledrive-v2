@@ -276,4 +276,14 @@ class Slice2110LoadRecoveryTest {
         assertNotNull(service.session.value.loadError)
         assertTrue(service.retryFailedTrack())
     }
+
+    @Test
+    fun `stall after sustained progress resets attempts`() {
+        // Played 3 minutes, then stalled: fresh bounded attempts,
+        // not the original load attempt toward the error card.
+        assertEquals(1, audioStallAttempt(3, 180_000L))
+        assertEquals(1, audioStallAttempt(2, 30_000L))
+        assertEquals(3, audioStallAttempt(3, 29_999L))
+        assertEquals(2, audioStallAttempt(2, 0L))
+    }
 }

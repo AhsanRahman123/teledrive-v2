@@ -152,6 +152,17 @@ internal fun audioLoadRecoveryDecision(
         }
 }
 
+/**
+ * Stall attempt after sustained progress (G5): a song that
+ * played 30 s+ is plainly playable, so a later stall restarts
+ * the bounded attempts instead of inheriting the original
+ * load's attempt count toward the error card.
+ */
+internal fun audioStallAttempt(
+    attempt: Int,
+    progressSinceConfirmMs: Long
+): Int = if (progressSinceConfirmMs >= 30_000L) 1 else attempt
+
 /** The plain error the face shows instead of Loading forever. */
 internal data class AudioLoadError(
     val fileId: String,
@@ -1220,22 +1231,12 @@ internal class AudioPlaybackService internal constructor(
             state.repeatMode == RepeatMode.ONE &&
                 state.sleepTimer != SleepTimer.EndOfTrack
         )
-        val nextIndex = synchronized(identityLock) {
-            if (!isCurrent(token)) return
-            computeNext(index)
-        }
-        // The preload is a nicety, never a gate: a slow or
-        // hanging next-track resolve must not hold this song's
-        // load hostage (it did — it was awaited before load).
-        val nextMrl = nextIndex?.let { next ->
-            state.queue.getOrNull(next)?.let {
-                runCatching {
-                    withTimeoutOrNull(AUDIO_PRELOAD_RESOLVE_TIMEOUT_MS) {
-                        resolver(it.fileId, true, false)
-                    }
-                }.getOrNull()
-            }
-        }
+        // Current load first, preload after (G5): awaiting the
+        // next-track resolve before issuing this load kept the
+        // old song audible up to the preload timeout and ate
+        // the watchdog's resolve deadline. The preload resolves
+        // in parallel after the load is issued and appends via
+        // refreshNext (token-guarded, bounded).
         var loadThrew = false
         synchronized(identityLock) {
             if (!isCurrent(token)) return
@@ -1245,8 +1246,8 @@ internal class AudioPlaybackService internal constructor(
                 ?.let { item.fileId to it }
             currentMrl = mrl
             currentMrlFileId = item.fileId
-            pendingNextMrl = nextMrl
-            pendingNextIndex = if (nextMrl != null) nextIndex else null
+            pendingNextMrl = null
+            pendingNextIndex = null
             _session.value = _session.value.copy(
                 engineFileId = item.fileId,
                 engineSnapshot = engineSnapshotNow(),
@@ -1271,14 +1272,7 @@ internal class AudioPlaybackService internal constructor(
             loadIssuedAtMs = System.currentTimeMillis()
             loadIssuedToken = token
             loadThrew = runCatching {
-                if (nextMrl != null) {
-                    engine.loadPlaylist(
-                        listOf(mrl, nextMrl), startPos = 0,
-                        autoplay = autoplay
-                    )
-                } else {
-                    engine.load(mrl, autoplay = autoplay)
-                }
+                engine.load(mrl, autoplay = autoplay)
             }.isFailure
         }
         if (loadThrew) {
@@ -1289,6 +1283,8 @@ internal class AudioPlaybackService internal constructor(
             return
         }
         applyEffects()
+        // Preload the next entry behind the issued load.
+        scope.launch { refreshNext(token) }
     }
 
     /**
@@ -1415,7 +1411,9 @@ internal class AudioPlaybackService internal constructor(
         val resolver = mrlResolver ?: return
         val nextItem = _session.value.queue.getOrNull(nextIndex) ?: return
         val nextMrl = runCatching {
-            resolver(nextItem.fileId, true, false)
+            withTimeoutOrNull(AUDIO_PRELOAD_RESOLVE_TIMEOUT_MS) {
+                resolver(nextItem.fileId, true, false)
+            }
         }.getOrNull() ?: return
         synchronized(identityLock) {
             if (!isCurrent(token) || pendingNextIndex != null) return
@@ -1461,6 +1459,7 @@ internal class AudioPlaybackService internal constructor(
         val startedAt = System.currentTimeMillis()
         loadWatchdogJob = scope.launch {
             var confirmed = false
+            var confirmPositionMs = -1L
             var lastPositionMs = -1L
             var lastProgressAt = System.currentTimeMillis()
             while (true) {
@@ -1515,6 +1514,7 @@ internal class AudioPlaybackService internal constructor(
                             AudioLoadWatchdogAction.WAIT -> null
                             AudioLoadWatchdogAction.CONFIRMED -> {
                                 confirmed = true
+                                confirmPositionMs = state.positionMs
                                 lastPositionMs = state.positionMs
                                 lastProgressAt = now
                                 null
@@ -1543,7 +1543,20 @@ internal class AudioPlaybackService internal constructor(
                     }
                 }
                 if (failure != null) {
-                    onLoadFailed(index, token, item, failure, attempt)
+                    val effectiveAttempt = if (
+                        failure == AudioLoadFailureKind.STALLED
+                    ) {
+                        audioStallAttempt(
+                            attempt,
+                            (lastPositionMs - confirmPositionMs)
+                                .coerceAtLeast(0L)
+                        )
+                    } else {
+                        attempt
+                    }
+                    onLoadFailed(
+                        index, token, item, failure, effectiveAttempt
+                    )
                     return@launch
                 }
             }
