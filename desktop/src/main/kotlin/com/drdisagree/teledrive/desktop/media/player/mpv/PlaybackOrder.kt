@@ -31,6 +31,10 @@ internal class PlaybackOrder(
             field = value
             shuffleQueue.clear()
             shuffleAnchor = -1
+            // History belongs to the old mode/cycle (G8): W
+            // after a shuffle re-toggle must not return to a
+            // track from before the toggle.
+            history.clear()
         }
 
     /** Upcoming shuffled indices, in the order they will play. */
@@ -206,6 +210,10 @@ internal class PlaybackOrder(
         // target first, or the queue would hold only the track
         // being returned to and lose the rest of the cycle.
         if (shuffleAnchor == -1) ensureShuffleQueue(targetIndex)
+        // The target is current now: at a repeat-cycle boundary
+        // it can still sit in the new cycle's queue and would
+        // play twice in one cycle (G8).
+        shuffleQueue.remove(targetIndex)
         shuffleQueue.remove(currentIndex)
         shuffleQueue.addFirst(currentIndex)
     }
@@ -214,6 +222,10 @@ internal class PlaybackOrder(
      *  upcoming permutation so it cannot play twice in one cycle. */
     fun onManualJump(index: Int) {
         shuffleQueue.remove(index)
+        // A jump starts a new context (G8): W after a queue
+        // jump falls back to the sequential neighbour, never
+        // to a track from before the jump.
+        history.clear()
     }
 
     fun resetShuffleHistory() {

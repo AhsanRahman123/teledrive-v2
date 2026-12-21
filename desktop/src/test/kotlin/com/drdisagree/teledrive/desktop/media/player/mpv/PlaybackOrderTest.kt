@@ -273,4 +273,40 @@ class PlaybackOrderTest {
         assertNull(order.onNext(2))
         assertEquals(1, order.onPrevious(2))
     }
+
+    @Test
+    fun `manual jump clears history so previous falls back`() {
+        val order = PlaybackOrder(size = 6, random = Random(11))
+        order.shuffle = true
+        val next = order.onNext(0)!!
+        assertEquals(0, order.onPrevious(next))
+        order.onManualJump(4)
+        // Not the pre-jump track: sequential neighbour of 4.
+        assertEquals(3, order.onPrevious(4))
+    }
+
+    @Test
+    fun `shuffle re-toggle clears history`() {
+        val order = PlaybackOrder(size = 6, random = Random(12))
+        order.shuffle = true
+        val next = order.onNext(0)!!
+        assertEquals(0, order.onPrevious(next))
+        order.shuffle = false
+        order.shuffle = true
+        assertEquals(next - 1, order.onPrevious(next))
+    }
+
+    @Test
+    fun `previous at cycle boundary does not duplicate upcoming`() {
+        val order = PlaybackOrder(size = 3, random = Random(13))
+        order.shuffle = true
+        order.repeatMode = RepeatMode.ALL
+        var current = 0
+        repeat(3) { current = order.onEnded(current)!! }
+        val previous = order.onPrevious(current)!!
+        order.commitPrevious(current, previous)
+        val upcoming = order.upcomingOrder(previous)
+        assertEquals(upcoming.size, upcoming.toSet().size)
+        assertEquals(current, order.onNextPeek(previous))
+    }
 }
