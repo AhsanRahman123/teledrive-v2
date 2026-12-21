@@ -193,6 +193,26 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
     var arkeConfirm by remember { mutableStateOf<ArkeConfirm?>(null) }
 
+    // Slot displacement answers the displaced caller (G3): a
+    // second pick overwriting noticePick/arkeConfirm used to
+    // hang the first caller forever. Same-pending reassign
+    // (Arke error retry) never answers.
+    fun replaceNoticePick(next: Pair<PickerNotice, PendingPick>?) {
+        val old = noticePick
+        if (old != null && old.second !== next?.second) {
+            old.second.onResult(emptyList())
+        }
+        noticePick = next
+    }
+
+    fun replaceArkeConfirm(next: ArkeConfirm?) {
+        val old = arkeConfirm
+        if (old != null && old.pending !== next?.pending) {
+            old.pending.onResult(emptyList())
+        }
+        arkeConfirm = next
+    }
+
     // A new pick request while one is open answers the old caller
     // with Canceled instead of silently replacing its callback
     // (that caller waited forever and its surface looked dead).
@@ -256,13 +276,24 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     }
 
     fun openWindowsDialog(pending: PendingPick) {
-        showNativeDialogOnce {
-            val result = windowsDialogPick(pending.request)
+        showNativeDialogOnce(
+            onBusy = {
+                // A native dialog is already open: answer this
+                // caller (cancelled) instead of dropping it
+                // into a hang (G3).
+                pending.onResult(emptyList())
+            }
+        ) {
+            val result = runCatching {
+                windowsDialogPick(pending.request)
+            }.getOrNull()
             if (result == null) {
-                // The Windows dialog could not run at all:
-                // our picker, with a notice, never silent.
-                noticePick =
+                // The Windows dialog could not run at all
+                // (including a throwing AWT dialog, G3): our
+                // picker, with a notice, never silent/hung.
+                replaceNoticePick(
                     PickerNotice.WINDOWS_DIALOG_UNAVAILABLE to pending
+                )
             } else {
                 pending.onResult(result)
             }
@@ -276,12 +307,12 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
                 PickerMemory.lastDirectory() ?: pickerStartDirectory()
             )
         }
-        arkeConfirm = ArkeConfirm(exePath, pending)
+        replaceArkeConfirm(ArkeConfirm(exePath, pending))
     }
 
     fun actOnRoute(route: PickerRoute, pending: PendingPick) {
         if (route.notice != PickerNotice.NONE) {
-            noticePick = route.notice to pending
+            replaceNoticePick(route.notice to pending)
             return
         }
         when (route.kind) {
@@ -783,8 +814,14 @@ private val nativeDialogOpen = java.util.concurrent.atomic.AtomicBoolean(false)
  * A second request while one is open is dropped instead of
  * stacking another dialog behind the first.
  */
-private fun showNativeDialogOnce(block: () -> Unit) {
-    if (!nativeDialogOpen.compareAndSet(false, true)) return
+private fun showNativeDialogOnce(
+    onBusy: () -> Unit = {},
+    block: () -> Unit
+) {
+    if (!nativeDialogOpen.compareAndSet(false, true)) {
+        onBusy()
+        return
+    }
     javax.swing.SwingUtilities.invokeLater {
         try {
             block()

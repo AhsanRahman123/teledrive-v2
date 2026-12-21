@@ -409,4 +409,21 @@ class DesktopPickerChoiceTest {
             (result as ArkeValidation.Rejected).reason
         )
     }
+
+    @Test
+    fun `displaced picker caller is answered, same pending is not`() {
+        val answers = mutableListOf<List<String>>()
+        val slot = PickerPendingSlot<List<String>>(emptyList()) {
+            answers += it
+        }
+        val first = Any()
+        val second = Any()
+        slot.replace(first)
+        slot.replace(first) // error retry, same pending
+        assertEquals(0, answers.size)
+        slot.replace(second) // displaced: answered cancelled
+        assertEquals(listOf(emptyList<String>()), answers)
+        slot.replace(null)
+        assertEquals(2, answers.size)
+    }
 }

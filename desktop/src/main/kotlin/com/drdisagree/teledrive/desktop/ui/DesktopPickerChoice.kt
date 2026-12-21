@@ -328,3 +328,23 @@ internal fun validateArkeSelection(
     }
     return ArkeValidation.Accepted(selected)
 }
+
+/**
+ * One pending-pick slot (G3): replacing the occupant answers
+ * the displaced caller with the cancel value instead of
+ * dropping its callback into a hang. Reassigning the same
+ * pending pick (error retry) never answers it.
+ */
+internal class PickerPendingSlot<T>(
+    private val cancelValue: T,
+    private val answer: (T) -> Unit
+) {
+    var current: Any? = null
+        private set
+
+    fun replace(next: Any?) {
+        val old = current
+        if (old != null && old !== next) answer(cancelValue)
+        current = next
+    }
+}
