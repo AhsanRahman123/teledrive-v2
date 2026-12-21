@@ -39,7 +39,7 @@ class DiskSpaceGuardTest {
             var free = 100L
             var waitingNamed = false
             val freed = DiskSpaceGuard.awaitRoom(
-                directory = File("/tmp"),
+                directory = File(System.getProperty("java.io.tmpdir")),
                 neededBytes = 500,
                 marginBytes = 100,
                 waitMs = 1_000,
@@ -52,7 +52,7 @@ class DiskSpaceGuardTest {
 
             var polls = 0
             val expired = DiskSpaceGuard.awaitRoom(
-                directory = File("/tmp"),
+                directory = File(System.getProperty("java.io.tmpdir")),
                 neededBytes = 500,
                 marginBytes = 100,
                 waitMs = 30,
@@ -67,7 +67,7 @@ class DiskSpaceGuardTest {
             // 0 free waits and expires; it never waves through.
             var zeroWaitingNamed = false
             val zeroExpired = DiskSpaceGuard.awaitRoom(
-                directory = File("/tmp"),
+                directory = File(System.getProperty("java.io.tmpdir")),
                 neededBytes = 500,
                 marginBytes = 100,
                 waitMs = 30,
@@ -81,7 +81,7 @@ class DiskSpaceGuardTest {
             // A directory that does not exist cannot be probed:
             // 0 there stays "unknown" and never blocks.
             val unknownDir = DiskSpaceGuard.awaitRoom(
-                directory = File("/tmp/teledrive-no-such-dir-219"),
+                directory = File(System.getProperty("java.io.tmpdir"), "teledrive-no-such-dir-219"),
                 neededBytes = 500,
                 marginBytes = 100,
                 waitMs = 30,

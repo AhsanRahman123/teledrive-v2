@@ -60,7 +60,7 @@ class LargeDownloadTest {
 
         val outcome = executor().execute(transfer())
 
-        assertEquals(TransferOutcome.Failed("destinationFull"), outcome)
+        assertEquals(TransferOutcome.Failed("destinationFull", retryAfterSeconds = 120), outcome)
         assertTrue(downloaded.isEmpty())
     }
 
@@ -294,7 +294,9 @@ class LargeDownloadTest {
                 telegram, database.filePartDao(), StreamCrypto(), unused(), dispatchers
             ),
             apkIconUploader = ApkIconUploader(unused(), unused(), StreamCrypto(), unused(), unused()),
-            localCopyDeleter = unused()
+            localCopyDeleter = unused(),
+            diskWaitMs = 30,
+            diskPollMs = 10
         )
     }
 }

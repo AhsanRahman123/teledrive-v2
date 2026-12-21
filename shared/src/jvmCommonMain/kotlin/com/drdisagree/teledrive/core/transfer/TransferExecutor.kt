@@ -78,7 +78,9 @@ class TransferExecutor(
     private val partUploader: PartUploader,
     private val partDownloader: PartDownloader,
     private val apkIconUploader: ApkIconUploader,
-    private val localCopyDeleter: LocalCopyDeleter
+    private val localCopyDeleter: LocalCopyDeleter,
+    private val diskWaitMs: Long = DiskSpaceGuard.WAIT_MS,
+    private val diskPollMs: Long = DiskSpaceGuard.POLL_MS
 ) : TransferRunner {
 
     /**
@@ -282,6 +284,8 @@ class TransferExecutor(
             val hasRoom = DiskSpaceGuard.awaitRoom(
                 directory = stagingDir(),
                 neededBytes = sealNeeded,
+                waitMs = diskWaitMs,
+                pollMs = diskPollMs,
                 onWaiting = {
                     transferDao.setStage(
                         transfer.id,
@@ -714,7 +718,9 @@ class TransferExecutor(
             directory = storagePaths.filesDir,
             neededBytes = needed,
             marginBytes = SPACE_MARGIN_BYTES,
-            freeBytes = { downloadWriter.freeBytes(folderPath) ?: 0L },
+            freeBytes = { downloadWriter.freeBytes(folderPath) ?: -1L },
+            waitMs = diskWaitMs,
+            pollMs = diskPollMs,
             onWaiting = {
                 transferDao.setStage(
                     transfer.id,
@@ -734,6 +740,8 @@ class TransferExecutor(
             directory = storagePaths.filesDir,
             neededBytes = FileParts.PART_SIZE,
             marginBytes = SPACE_MARGIN_BYTES,
+            waitMs = diskWaitMs,
+            pollMs = diskPollMs,
             onWaiting = {
                 transferDao.setStage(
                     transfer.id,
