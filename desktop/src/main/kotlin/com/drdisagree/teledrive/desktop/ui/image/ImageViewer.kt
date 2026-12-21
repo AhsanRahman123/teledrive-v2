@@ -406,7 +406,15 @@ fun ImageViewer(
         )
     }
     LaunchedEffect(wantedBound) {
-        if (wantedBound > decodeBound) decodeBound = wantedBound
+        if (wantedBound > decodeBound) {
+            // First decode lands immediately at the wanted bound;
+            // later bound rises (zoom steps) settle first, so a
+            // zoom gesture does not restart a full Coil decode
+            // per step and stall sharpening forever (viewer
+            // overhaul). The shown bitmap stays up meanwhile.
+            if (shownBitmap != null) delay(DECODE_BOUND_SETTLE_MS)
+            if (wantedBound > decodeBound) decodeBound = wantedBound
+        }
     }
     // Memory trim (2.1.2 memory verdict: growth with use only partly
     // fell back): the bound only ever rose, so one deep zoom held a
@@ -1559,6 +1567,7 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 private const val BASE_DECODE_BOUND = 2048
 
 private const val DECODE_SHRINK_DELAY_MS = 4_000L
+private const val DECODE_BOUND_SETTLE_MS = 180L
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
 private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(
