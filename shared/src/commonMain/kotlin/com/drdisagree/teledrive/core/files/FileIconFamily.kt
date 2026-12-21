@@ -161,7 +161,7 @@ fun fileTypeLabelWidthDp(label: String, fontSizeSp: Float): Float =
 
 /**
  * Display name for stored names carrying percent-encoding
- * (live F11: "%%24bijoy" / "%24bijoy" for "$24bijoy" from
+ * (live F11: "%%24bijoy" / "%24bijoy" for "$bijoy" from
  * Telegram metadata double-encoding). Decodes %%XX and %XX
  * hex escapes to their character; a % not followed by two
  * hex digits stays literal, so "100% done" is untouched.

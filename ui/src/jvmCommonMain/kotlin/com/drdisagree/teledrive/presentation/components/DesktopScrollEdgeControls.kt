@@ -215,7 +215,6 @@ private fun ScrollEdgeButtons(
                 )
             }
         }
-    }
 }
 
 private const val MAX_LOAD_ROUNDS = 200

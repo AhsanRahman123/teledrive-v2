@@ -8,9 +8,9 @@ class DecodePercentEncodedNameTest {
 
     @Test
     fun doubleAndSingleEncodedDecode() {
-        assertEquals("$24bijoy", decodePercentEncodedName("%%24bijoy"))
-        assertEquals("$24bijoy", decodePercentEncodedName("%24bijoy"))
-        assertEquals("$24Bijoy$", decodePercentEncodedName("%%24Bijoy%%24"))
+        assertEquals("$bijoy", decodePercentEncodedName("%%24bijoy"))
+        assertEquals("$bijoy", decodePercentEncodedName("%24bijoy"))
+        assertEquals("$Bijoy$", decodePercentEncodedName("%%24Bijoy%%24"))
         assertEquals("a b", decodePercentEncodedName("a%20b"))
     }
 
