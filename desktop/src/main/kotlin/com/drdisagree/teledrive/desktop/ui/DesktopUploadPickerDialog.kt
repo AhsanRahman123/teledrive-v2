@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +81,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -160,6 +160,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
+import com.drdisagree.teledrive.presentation.components.selectionClick
+import androidx.compose.ui.input.pointer.isCtrlPressed as pointerCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed as pointerMetaPressed
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed as pointerShiftPressed
 import com.drdisagree.teledrive.presentation.components.middleMouseAutoscroll
 
 /** What the built-in desktop picker is choosing (parity item 30). */
@@ -305,8 +311,12 @@ internal fun pickerNewFolderName(raw: String): String? {
  * open folder, filter by kind, sort, toggle hidden files and grid/list,
  * tick files (or take the open folder), and confirm. It remembers the
  * last folder across sessions, answers the keyboard (arrows move,
- * Enter opens/ticks, Backspace goes up, typing jumps by name), and a
- * mouse drag paints a multi-selection. It feeds the same pick
+ * Enter opens/ticks, Backspace goes up, typing jumps by name,
+ * Ctrl+A selects all in view, Shift+arrow extends, Esc clears a
+ * selection before closing), and selection matches the other
+ * surfaces in both pickers: Ctrl+click toggles, Shift+click ranges
+ * from the anchor, and a mouse drag paints select or deselect by
+ * its first cell. It feeds the same pick
  * callbacks as the Windows native picker, so every upload entry point
  * works unchanged.
  */
@@ -416,22 +426,83 @@ internal fun DesktopUploadPickerDialog(
         pickerVisibleEntries(entries.orEmpty(), search, filter, sort, sortAscending)
     }
     val filterCounts = remember(entries) { pickerFilterCounts(entries.orEmpty()) }
-    val visibleFiles = visible.filter { it.isFile }
-    val allVisibleSelected = visibleFiles.isNotEmpty() &&
-        visibleFiles.all { it.absolutePath in selected }
+    val visibleSelectable = visible.filter {
+        pickerSelectable(
+            it.isDirectory,
+            mode == DesktopPickerMode.FOLDER,
+            multiSelect
+        )
+    }
+    val allVisibleSelected = visibleSelectable.isNotEmpty() &&
+        visibleSelectable.all { it.absolutePath in selected }
     val visibleFolders = visible.filter { it.isDirectory }
     val allVisibleFoldersSelected = visibleFolders.isNotEmpty() &&
         visibleFolders.all { it.absolutePath in selected }
 
+    // Selection parity (2.1.10): Ctrl+click toggles, Shift+click
+    // ranges from the anchor, drag paints select/deselect by
+    // first cell — the behaviours Files/Gallery/Search/
+    // Collections/Trash/archive already have, in BOTH the
+    // folder picker and the file picker. Pure rules live in
+    // DesktopPickerSelection.kt.
+    val selectionAnchor = rememberSelectionAnchor()
+    var shiftAnchorIndex by remember { mutableStateOf<Int?>(null) }
+
+    fun selectable(file: File): Boolean = pickerSelectable(
+        isDirectory = file.isDirectory,
+        folderMode = mode == DesktopPickerMode.FOLDER,
+        multiSelect = multiSelect
+    )
+
     fun toggle(file: File) {
-        selected = if (file.absolutePath in selected) {
-            selected - file.absolutePath
-        } else if (multiSelect) {
-            selected + file.absolutePath
-        } else {
-            setOf(file.absolutePath)
+        selected = pickerToggleSelection(
+            selected, file.absolutePath, multiSelect
+        )
+    }
+
+    fun toggleAt(index: Int) {
+        visible.getOrNull(index)
+            ?.takeIf { selectable(it) }
+            ?.let { toggle(it) }
+    }
+
+    fun rangeAt(index: Int) {
+        if (!multiSelect) {
+            toggleAt(index)
+            return
+        }
+        selectionAnchor.range(index, ::toggleAt) { range ->
+            selected = pickerRangeSelection(
+                selected,
+                visible.map { file ->
+                    file.absolutePath.takeIf { selectable(file) }
+                },
+                anchorIndex = range.first,
+                currentIndex = range.last
+            )
         }
     }
+
+    // Ctrl+click toggles without opening, Shift+click ranges
+    // from the anchor — attached to every selectable row/cell.
+    // Unselectable entries keep their plain click (navigate /
+    // orientation) untouched.
+    @Composable
+    fun Modifier.pickerSelectionClick(index: Int, file: File): Modifier =
+        if (!selectable(file)) {
+            this
+        } else {
+            selectionClick(
+                onToggle = {
+                    focusedIndex = index
+                    selectionAnchor.toggle(index, ::toggleAt)
+                },
+                onRange = {
+                    focusedIndex = index
+                    rangeAt(index)
+                }
+            )
+        }
 
     fun openDir(dir: File) {
         currentDir = dir
@@ -486,6 +557,15 @@ internal fun DesktopUploadPickerDialog(
                 // focus sits inside the picker (field test 7/10:
                 // Ctrl+N was dead, no visible escape).
                 when {
+                    // Esc clears a selection first, closes when
+                    // there is none — the other surfaces' order.
+                    event.type == KeyEventType.KeyDown &&
+                        event.key == Key.Escape && !namingNewFolder &&
+                        selected.isNotEmpty() -> {
+                        selected = emptySet()
+                        true
+                    }
+
                     event.type == KeyEventType.KeyDown &&
                         event.key == Key.Escape && !namingNewFolder -> {
                         onCancel()
@@ -587,9 +667,9 @@ internal fun DesktopUploadPickerDialog(
                             tooltip = stringResource( if (allVisibleSelected) { Res.string.picker_deselect_all } else { Res.string.picker_select_all } ),
                             onClick = {
                                 selected = if (allVisibleSelected) {
-                                    selected - visibleFiles.map { it.absolutePath }.toSet()
+                                    selected - visibleSelectable.map { it.absolutePath }.toSet()
                                 } else {
-                                    selected + visibleFiles.map { it.absolutePath }
+                                    selected + visibleSelectable.map { it.absolutePath }
                                 }
                             }
                         ) {
@@ -605,6 +685,17 @@ internal fun DesktopUploadPickerDialog(
                                     } else {
                                         Res.string.picker_select_all
                                     }
+                                )
+                            )
+                        }
+                    }
+                    if (mode == DesktopPickerMode.FILES &&
+                        multiSelect && selected.isNotEmpty()
+                    ) {
+                        TextButton(onClick = { selected = emptySet() }) {
+                            Text(
+                                stringResource(
+                                    Res.string.picker_clear_selection
                                 )
                             )
                         }
@@ -858,9 +949,70 @@ internal fun DesktopUploadPickerDialog(
                             } else {
                                 1
                             }
-                            when (event.key) {
-                                Key.DirectionDown -> { moveFocus(columns); true }
-                                Key.DirectionUp -> { moveFocus(-columns); true }
+                            when {
+                                // Ctrl+A selects every selectable
+                                // entry in view; again deselects
+                                // them (two-way, like Select all).
+                                (event.isCtrlPressed ||
+                                    event.isMetaPressed) &&
+                                    event.key == Key.A && multiSelect -> {
+                                    val selectablePaths = visible
+                                        .filter { selectable(it) }
+                                        .map { it.absolutePath }
+                                        .toSet()
+                                    selected = if (
+                                        selectablePaths.isNotEmpty() &&
+                                        selected.containsAll(selectablePaths)
+                                    ) {
+                                        selected - selectablePaths
+                                    } else {
+                                        selected + selectablePaths
+                                    }
+                                    true
+                                }
+
+                                // Shift+arrow extends the selection
+                                // from the anchor focus, like the
+                                // other surfaces.
+                                event.isShiftPressed &&
+                                    (event.key == Key.DirectionDown ||
+                                        event.key == Key.DirectionUp) &&
+                                    multiSelect -> {
+                                    if (shiftAnchorIndex == null) {
+                                        shiftAnchorIndex = focusedIndex
+                                    }
+                                    moveFocus(
+                                        if (event.key ==
+                                            Key.DirectionDown
+                                        ) {
+                                            columns
+                                        } else {
+                                            -columns
+                                        }
+                                    )
+                                    selected = pickerRangeSelection(
+                                        selected,
+                                        visible.map { file ->
+                                            file.absolutePath.takeIf {
+                                                selectable(file)
+                                            }
+                                        },
+                                        anchorIndex = shiftAnchorIndex
+                                            ?: focusedIndex,
+                                        currentIndex = focusedIndex
+                                    )
+                                    true
+                                }
+
+                                else -> when (event.key) {
+                                Key.DirectionDown -> {
+                                    shiftAnchorIndex = null
+                                    moveFocus(columns); true
+                                }
+                                Key.DirectionUp -> {
+                                    shiftAnchorIndex = null
+                                    moveFocus(-columns); true
+                                }
                                 Key.DirectionRight -> { moveFocus(1); true }
                                 Key.DirectionLeft -> { moveFocus(-1); true }
                                 Key.PageDown -> { moveFocus(columns * PAGE_ROWS); true }
@@ -896,12 +1048,21 @@ internal fun DesktopUploadPickerDialog(
                                         false
                                     }
                                 }
+                                }
                             }
                         }
                         .pointerInput(visible, gridView, multiSelect, mode) {
-                            if (!multiSelect || mode != DesktopPickerMode.FILES) {
-                                return@pointerInput
-                            }
+                            // Drag paint in BOTH multi pickers
+                            // (2.1.10; folder mode had none, file
+                            // mode only ever painted selection).
+                            // Paint mode is decided by the first
+                            // cell: plain drag from unselected
+                            // selects, from selected deselects —
+                            // the same action both ways. Ctrl+drag
+                            // toggles against the press snapshot,
+                            // Shift+drag adds, retreating restores
+                            // the press selection exactly.
+                            if (!multiSelect) return@pointerInput
                             fun indexAt(position: Offset): Int? =
                                 if (gridView) {
                                     gridState.layoutInfo.visibleItemsInfo
@@ -919,31 +1080,91 @@ internal fun DesktopUploadPickerDialog(
                                         }?.index
                                 }
                             awaitEachGesture {
-                                val down = awaitFirstDown(
-                                    requireUnconsumed = false,
-                                    pass = PointerEventPass.Initial
-                                )
-                                val anchor = indexAt(down.position)
+                                // Capture the press with its
+                                // modifiers, like DragSelect.
+                                var down: androidx.compose.ui.input.pointer
+                                    .PointerInputChange? = null
+                                var ctrl = false
+                                var shift = false
+                                var primary = false
+                                while (down == null) {
+                                    val event = awaitPointerEvent(
+                                        PointerEventPass.Initial
+                                    )
+                                    if (event.type !=
+                                        PointerEventType.Press
+                                    ) {
+                                        continue
+                                    }
+                                    val change = event.changes
+                                        .firstOrNull { it.pressed }
+                                        ?: continue
+                                    down = change
+                                    ctrl = event.keyboardModifiers
+                                        .pointerCtrlPressed ||
+                                        event.keyboardModifiers
+                                            .pointerMetaPressed
+                                    shift = event.keyboardModifiers
+                                        .pointerShiftPressed
+                                    primary = event.buttons
+                                        .isPrimaryPressed
+                                }
+                                val press = down
                                     ?: return@awaitEachGesture
-                                // A plain click must stay a click: only a
-                                // real drag past the touch slop paints.
+                                if (!primary) return@awaitEachGesture
+                                val anchor = indexAt(press.position)
+                                    ?: return@awaitEachGesture
+                                val anchorFile = visible
+                                    .getOrNull(anchor)
+                                    ?: return@awaitEachGesture
+                                if (!selectable(anchorFile)) {
+                                    return@awaitEachGesture
+                                }
+                                val base = selected
+                                val paintMode = pickerDragMode(
+                                    ctrl = ctrl,
+                                    shift = shift,
+                                    firstSelected =
+                                        anchorFile.absolutePath in base
+                                )
+                                // A plain click must stay a click:
+                                // only a real drag past the touch
+                                // slop paints (modified presses are
+                                // deliberate selection, shorter slop
+                                // like the other surfaces).
+                                val slop = if (ctrl || shift) {
+                                    viewConfiguration.touchSlop / 3f
+                                } else {
+                                    viewConfiguration.touchSlop
+                                }
                                 var dragging = false
                                 var total = Offset.Zero
                                 while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val event = awaitPointerEvent(
+                                        PointerEventPass.Initial
+                                    )
                                     val change = event.changes
-                                        .firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
+                                        .firstOrNull { it.id == press.id }
+                                        ?: break
+                                    if (!change.pressed) {
+                                        // A paint drag must not end
+                                        // as a row/checkbox click
+                                        // toggling the start cell.
+                                        if (dragging) change.consume()
+                                        break
+                                    }
                                     total += change.positionChange()
                                     if (!dragging &&
-                                        (abs(total.x) > viewConfiguration.touchSlop ||
-                                            abs(total.y) > viewConfiguration.touchSlop)
+                                        (abs(total.x) > slop ||
+                                            abs(total.y) > slop)
                                     ) {
                                         dragging = true
                                     }
                                     if (dragging) {
                                         change.consume()
-                                        val current = indexAt(change.position) ?: anchor
+                                        val current = indexAt(
+                                            change.position
+                                        ) ?: anchor
                                         focusedIndex = current
                                         val range = if (anchor <= current) {
                                             anchor..current
@@ -952,8 +1173,14 @@ internal fun DesktopUploadPickerDialog(
                                         }
                                         val painted = range.mapNotNull {
                                             visible.getOrNull(it)
-                                        }.map { it.absolutePath }
-                                        selected = selected + painted
+                                                ?.takeIf { file ->
+                                                    selectable(file)
+                                                }
+                                                ?.absolutePath
+                                        }.toSet()
+                                        selected = pickerDragSelection(
+                                            base, painted, paintMode
+                                        )
                                     }
                                 }
                             }
@@ -992,11 +1219,21 @@ internal fun DesktopUploadPickerDialog(
                                                     .copy(alpha = 0f)
                                             }
                                         )
+                                        .pickerSelectionClick(index, file)
                                         .clickable {
                                             focusedIndex = index
                                             when {
-                                                file.isDirectory -> openDir(file)
-                                                mode == DesktopPickerMode.FILES -> toggle(file)
+                                                // Plain click navigates
+                                                // folders in every mode;
+                                                // ticking is checkbox /
+                                                // Ctrl+click / Shift+click
+                                                // / drag, like Files.
+                                                file.isDirectory ->
+                                                    openDir(file)
+                                                selectable(file) ->
+                                                    selectionAnchor.toggle(
+                                                        index, ::toggleAt
+                                                    )
                                                 else -> Unit
                                             }
                                         }
@@ -1040,7 +1277,12 @@ internal fun DesktopUploadPickerDialog(
                                     ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
-                                            onCheckedChange = { toggle(file) }
+                                            onCheckedChange = {
+                                                focusedIndex = index
+                                                selectionAnchor.toggle(
+                                                    index, ::toggleAt
+                                                )
+                                            }
                                         )
                                     }
                                 }
@@ -1067,13 +1309,24 @@ internal fun DesktopUploadPickerDialog(
                                                     .copy(alpha = 0f)
                                             }
                                         )
+                                        .pickerSelectionClick(index, file)
                                         .clickable {
                                             focusedIndex = index
                                             when {
-                                                file.isDirectory -> openDir(file)
-                                                mode == DesktopPickerMode.FILES -> toggle(file)
-                                                // Folder mode: files are shown
-                                                // for orientation, not pickable.
+                                                // Plain click navigates
+                                                // folders in every mode;
+                                                // ticking is checkbox /
+                                                // Ctrl+click / Shift+click
+                                                // / drag, like Files.
+                                                file.isDirectory ->
+                                                    openDir(file)
+                                                selectable(file) ->
+                                                    selectionAnchor.toggle(
+                                                        index, ::toggleAt
+                                                    )
+                                                // Folder mode: files are
+                                                // shown for orientation,
+                                                // not pickable.
                                                 else -> Unit
                                             }
                                         }
@@ -1086,7 +1339,12 @@ internal fun DesktopUploadPickerDialog(
                                     ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
-                                            onCheckedChange = { toggle(file) }
+                                            onCheckedChange = {
+                                                focusedIndex = index
+                                                selectionAnchor.toggle(
+                                                    index, ::toggleAt
+                                                )
+                                            }
                                         )
                                     }
                                     Column(
