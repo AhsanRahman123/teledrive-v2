@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.ui
 
+import com.drdisagree.teledrive.desktop.archive.ArchiveAbortedException
 import com.drdisagree.teledrive.desktop.archive.ArchiveGuard
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
@@ -149,13 +150,86 @@ class ArchiveReaderGate {
         val info: ArchiveReaderWaiter,
         val guard: ArchiveGuard?,
         var continuation: CancellableContinuation<Unit>? = null,
-        var resumed: Boolean = false
+        var resumed: Boolean = false,
+        var cancelledByRetire: Boolean = false
     )
 
     private val lock = Any()
     private val tokens = AtomicLong(0)
     private var holder: Waiter? = null
     private val waiting = mutableListOf<Waiter>()
+
+    /**
+     * Reader ownership (2.1.9): the gate travels WITH the
+     * reader (parked in the index cache, adopted on reopen),
+     * so work queued by a disposed browser and work from the
+     * reopened one still serialize on one gate. Retiring is
+     * the close path: no new work, queued work cancelled,
+     * holder aborted through its guard, and the native close
+     * runs only once the gate is idle — never concurrently
+     * with an in-flight extract.
+     */
+    private var retired = false
+    private val idleCallbacks = mutableListOf<() -> Unit>()
+
+    fun isIdle(): Boolean = synchronized(lock) {
+        holder == null && waiting.isEmpty()
+    }
+
+    fun isRetired(): Boolean = synchronized(lock) { retired }
+
+    /**
+     * Runs [block] once no holder/waiter remains (immediately
+     * when already idle, on the releasing thread otherwise).
+     * For load-replace closes, where the gate itself lives on
+     * for the next reader.
+     */
+    fun runWhenIdle(block: () -> Unit) {
+        val runNow = synchronized(lock) {
+            if (holder == null && waiting.isEmpty()) {
+                true
+            } else {
+                idleCallbacks += block
+                false
+            }
+        }
+        if (runNow) runCatching { block() }
+    }
+
+    /**
+     * Retires the gate and runs [close] when idle. Queued
+     * waiters are cancelled with [ArchiveAbortedException];
+     * the holder's guard is tripped so its next write aborts.
+     * Idempotent: only the first retire closes.
+     */
+    fun retireAndCloseWhenIdle(close: () -> Unit) {
+        var abortHolder: ArchiveGuard? = null
+        var cancelledWaiters: List<Waiter> = emptyList()
+        var runNow = false
+        synchronized(lock) {
+            if (retired) return
+            retired = true
+            abortHolder = holder?.guard
+            cancelledWaiters = waiting.toList()
+            cancelledWaiters.forEach { it.cancelledByRetire = true }
+            waiting.clear()
+            if (holder == null) {
+                runNow = true
+            } else {
+                idleCallbacks += close
+            }
+        }
+        abortHolder?.let { it.cancelled = true }
+        cancelledWaiters.forEach { waiter ->
+            waiter.continuation?.resumeWith(
+                Result.failure(
+                    ArchiveAbortedException("Archive reader closed")
+                )
+            )
+        }
+        if (runNow) runCatching { close() }
+        publish()
+    }
 
     /** Called (outside the lock) whenever holder/queue changes. */
     @Volatile
@@ -179,6 +253,9 @@ class ArchiveReaderGate {
         onQueued: ((token: Long) -> Unit)? = null,
         block: () -> T
     ): T {
+        if (isRetired()) {
+            throw ArchiveAbortedException("Archive reader closed")
+        }
         val waiter = Waiter(
             ArchiveReaderWaiter(tokens.incrementAndGet(), work, label),
             guard
@@ -199,6 +276,9 @@ class ArchiveReaderGate {
     ) {
         var abortHolder: ArchiveGuard? = null
         val grantedNow = synchronized(lock) {
+            if (retired) {
+                throw ArchiveAbortedException("Archive reader closed")
+            }
             if (holder == null && waiting.isEmpty()) {
                 holder = waiter
                 waiter.resumed = true
@@ -228,8 +308,11 @@ class ArchiveReaderGate {
         try {
             suspendCancellableCoroutine<Unit> { continuation ->
                 var resumeNow = false
+                var retireNow = false
                 synchronized(lock) {
-                    if (holder === waiter) {
+                    if (waiter.cancelledByRetire) {
+                        retireNow = true
+                    } else if (holder === waiter) {
                         // Granted between enqueue and suspension.
                         waiter.resumed = true
                         resumeNow = true
@@ -237,7 +320,15 @@ class ArchiveReaderGate {
                         waiter.continuation = continuation
                     }
                 }
-                if (resumeNow) {
+                if (retireNow) {
+                    continuation.resumeWith(
+                        Result.failure(
+                            ArchiveAbortedException(
+                                "Archive reader closed"
+                            )
+                        )
+                    )
+                } else if (resumeNow) {
                     continuation.resume(Unit)
                 } else {
                     continuation.invokeOnCancellation {
@@ -254,6 +345,7 @@ class ArchiveReaderGate {
                             }
                         }
                         next?.continuation?.resume(Unit)
+                        drainIdleCallbacks()
                         publish()
                     }
                 }
@@ -272,6 +364,7 @@ class ArchiveReaderGate {
                 }
             }
             next?.continuation?.resume(Unit)
+            drainIdleCallbacks()
             publish()
             throw cancelled
         }
@@ -291,12 +384,35 @@ class ArchiveReaderGate {
         return next
     }
 
+    /** Runs queued idle callbacks when the gate just went idle. */
+    private fun drainIdleCallbacks() {
+        val idle = synchronized(lock) {
+            if (holder == null && waiting.isEmpty() &&
+                idleCallbacks.isNotEmpty()
+            ) {
+                val callbacks = idleCallbacks.toList()
+                idleCallbacks.clear()
+                callbacks
+            } else {
+                emptyList()
+            }
+        }
+        idle.forEach { runCatching { it() } }
+    }
+
     private fun release(waiter: Waiter) {
         var next: Waiter? = null
+        var idle: List<() -> Unit> = emptyList()
         synchronized(lock) {
             if (holder === waiter) {
                 holder = null
                 next = grantNextLocked()
+            }
+            if (holder == null && waiting.isEmpty() &&
+                idleCallbacks.isNotEmpty()
+            ) {
+                idle = idleCallbacks.toList()
+                idleCallbacks.clear()
             }
         }
         val granted = next
@@ -304,6 +420,9 @@ class ArchiveReaderGate {
             synchronized(lock) { granted.resumed = true }
             granted.continuation?.resume(Unit)
         }
+        // Close-when-idle callbacks run outside the lock, on
+        // the thread that finished the last reader work.
+        idle.forEach { runCatching { it() } }
         publish()
     }
 }

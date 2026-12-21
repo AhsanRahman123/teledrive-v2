@@ -408,7 +408,35 @@ class ArchiveBrowserState(
      * through its guard instead of making the open wait out a
      * whole remote fetch behind a bare "Loading".
      */
-    private val readerGate = ArchiveReaderGate()
+    // The gate belongs to the reader, not this browser state
+    // (2.1.9): it parks with the reader in the index cache and
+    // is adopted back on reopen, so a disposed browser's
+    // in-flight thumbnail/prefetch and the reopened browser's
+    // work serialize on ONE gate instead of racing native
+    // extract calls on the same SevenZip archive.
+    private var readerGate = ArchiveReaderGate()
+
+    /** Thumbnail/prefetch jobs + guards, cancelled on dispose. */
+    private val backgroundJobs =
+        java.util.Collections.synchronizedSet(mutableSetOf<Job>())
+    private val backgroundGuards =
+        java.util.Collections.synchronizedSet(mutableSetOf<ArchiveGuard>())
+
+    private fun trackBackground(job: Job, guard: ArchiveGuard) {
+        backgroundJobs += job
+        backgroundGuards += guard
+        job.invokeOnCompletion {
+            backgroundJobs -= job
+            backgroundGuards -= guard
+        }
+    }
+
+    private fun adoptGate(gate: ArchiveReaderGate) {
+        if (readerGate === gate) return
+        readerGate.onSnapshot = null
+        readerGate = gate
+        bindGateSnapshot()
+    }
 
     /** Named queue/bytes progress of the in-flight entry open. */
     var openProgress by mutableStateOf<ArchiveOpenProgress?>(null)
@@ -422,6 +450,10 @@ class ArchiveBrowserState(
     private var lastProgressBytesAtMs = 0L
 
     init {
+        bindGateSnapshot()
+    }
+
+    private fun bindGateSnapshot() {
         readerGate.onSnapshot = { snapshot ->
             val token = openWaiterToken
             val current = openProgress
@@ -510,8 +542,11 @@ class ArchiveBrowserState(
         }
         if (password == null && cacheKey != null) {
             parkedLocalReaders.take(cacheKey)?.let { parked ->
-                reader = parked
-                loadState = ArchiveLoadState.Ready(parked.format, parked.entries)
+                reader = parked.reader
+                adoptGate(parked.gate)
+                loadState = ArchiveLoadState.Ready(
+                    parked.reader.format, parked.reader.entries
+                )
                 after?.invoke()
                 return
             }
@@ -533,7 +568,14 @@ class ArchiveBrowserState(
                 runCatching {
                     val previous = reader
                     reader = null
-                    runCatching { previous?.close() }
+                    // Close only once the gate is idle (2.1.9):
+                    // never concurrently with an in-flight
+                    // extract on the previous reader.
+                    if (previous != null) {
+                        readerGate.runWhenIdle {
+                            runCatching { previous.close() }
+                        }
+                    }
                     ArchiveEngine.open(File(archivePath), pw, ArchiveGuard.withDefaultDeadline())
                 }
             }
@@ -583,8 +625,11 @@ class ArchiveBrowserState(
         val pw = password
         if (pw == null && cacheKey != null) {
             parkedRemoteReaders.take(cacheKey)?.let { parked ->
-                remoteReader = parked
-                loadState = ArchiveLoadState.Ready(parked.format, parked.entries)
+                remoteReader = parked.reader
+                adoptGate(parked.gate)
+                loadState = ArchiveLoadState.Ready(
+                    parked.reader.format, parked.reader.entries
+                )
                 after?.invoke()
                 return
             }
@@ -612,7 +657,11 @@ class ArchiveBrowserState(
                 runCatching {
                     val previous = remoteReader
                     remoteReader = null
-                    runCatching { previous?.close() }
+                    if (previous != null) {
+                        readerGate.runWhenIdle {
+                            runCatching { previous.close() }
+                        }
+                    }
                     val source = factory()
                     activeRemoteSource = source
                     RemoteArchiveReader.open(
@@ -1277,7 +1326,8 @@ class ArchiveBrowserState(
         ).filter { isArchiveImageEntry(it) && cachedEntryFile(it) == null }
         for (neighbour in neighbours) {
             if (!prefetchInFlight.add(neighbour.path)) continue
-            scope.launch {
+            val prefetchGuard = ArchiveGuard(PREFETCH_TIMEOUT_MS)
+            val job = scope.launch {
                 try {
                     val activeReader = reader
                     val activeRemote = remoteReader
@@ -1292,8 +1342,6 @@ class ArchiveBrowserState(
                             // it through the guard — unless the open
                             // is for this very neighbour, which then
                             // waits and takes the cache hit.
-                            val prefetchGuard =
-                                ArchiveGuard(PREFETCH_TIMEOUT_MS)
                             readerGate.withReader(
                                 ArchiveReaderWork.PREFETCH,
                                 neighbour.path,
@@ -1331,6 +1379,7 @@ class ArchiveBrowserState(
                     prefetchInFlight.remove(neighbour.path)
                 }
             }
+            trackBackground(job, prefetchGuard)
         }
     }
 
@@ -1419,9 +1468,9 @@ class ArchiveBrowserState(
         }
         if (!thumbnailsInFlight.add(entry.path)) return null
         thumbnailsInFlightCount = thumbnailsInFlight.size
-        scope.launch {
+        val guard = ArchiveGuard(THUMBNAIL_TIMEOUT_MS)
+        val job = scope.launch {
             try {
-                val guard = ArchiveGuard(THUMBNAIL_TIMEOUT_MS)
                 val outcome = withContext(Dispatchers.IO) {
                     runCatching {
                         // Only the extract holds the reader; the
@@ -1464,6 +1513,7 @@ class ArchiveBrowserState(
                 thumbnailsInFlightCount = thumbnailsInFlight.size
             }
         }
+        trackBackground(job, guard)
         return null
     }
 
@@ -1559,6 +1609,15 @@ class ArchiveBrowserState(
         openProgress = null
         openingEntry = null
         prefetchInFlight.clear()
+        // Dispose cancels thumbnail/prefetch explicitly (2.1.9):
+        // their jobs used to outlive the browser and extract on
+        // a parked reader under a new browser's gate.
+        synchronized(backgroundGuards) {
+            backgroundGuards.forEach { it.cancelled = true }
+        }
+        synchronized(backgroundJobs) {
+            backgroundJobs.forEach { it.cancel() }
+        }
         // Leaving stops the fetch: cancel the listing job and close
         // its byte source so no data keeps flowing in the
         // background. A parked (fully opened) reader is untouched.
@@ -1581,8 +1640,13 @@ class ArchiveBrowserState(
             password == null && loadState is ArchiveLoadState.Ready
         }
         if (parkKey != null) {
-            held?.let { parkedLocalReaders.put(parkKey, it) }
-            heldRemote?.let { parkedRemoteReaders.put(parkKey, it) }
+            // The gate parks with the reader (2.1.9 ownership).
+            held?.let {
+                parkedLocalReaders.put(parkKey, ParkedReader(it, readerGate))
+            }
+            heldRemote?.let {
+                parkedRemoteReaders.put(parkKey, ParkedReader(it, readerGate))
+            }
         }
         // Re-entry must reload: a disposed browser that keeps its
         // Ready listing with a closed reader is the stuck-archive
@@ -1592,21 +1656,48 @@ class ArchiveBrowserState(
             loadState = ArchiveLoadState.Loading
         }
         thumbnailCache.clear()
-        if (parkKey == null) {
-            scope.launch(Dispatchers.IO) {
-                runCatching { held?.close() }
-                runCatching { heldRemote?.close() }
+        if (parkKey == null && (held != null || heldRemote != null)) {
+            // Retire + close only when the gate is idle (2.1.9):
+            // queued work cancelled, holder aborted, native
+            // close never concurrent with an in-flight extract.
+            readerGate.retireAndCloseWhenIdle {
+                scope.launch(Dispatchers.IO) {
+                    runCatching { held?.close() }
+                    runCatching { heldRemote?.close() }
+                }
             }
         }
     }
 
+    /** A parked reader with the gate that owns its native calls. */
+    private data class ParkedReader<T>(
+        val reader: T,
+        val gate: ArchiveReaderGate
+    )
+
     companion object {
         /** Details rows carry fixed columns; beyond this they clip. */
         const val DETAILS_ZOOM_MAX = 1.6f
+
+        // Eviction close waits for gate idle (2.1.9), on a
+        // daemon thread so the cache caller's thread (possibly
+        // composition) never blocks on a native close.
+        private fun <T> evictParked(parked: ParkedReader<T>, close: (T) -> Unit) {
+            parked.gate.retireAndCloseWhenIdle {
+                Thread {
+                    runCatching { close(parked.reader) }
+                }.apply { isDaemon = true }.start()
+            }
+        }
+
         private val parkedLocalReaders =
-            ArchiveIndexCache<ArchiveReader> { it.close() }
+            ArchiveIndexCache<ParkedReader<ArchiveReader>> { parked ->
+                evictParked(parked) { it.close() }
+            }
         private val parkedRemoteReaders =
-            ArchiveIndexCache<RemoteArchiveReader> { it.close() }
+            ArchiveIndexCache<ParkedReader<RemoteArchiveReader>> { parked ->
+                evictParked(parked) { it.close() }
+            }
     }
 }
 
