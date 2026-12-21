@@ -1159,16 +1159,34 @@ class FilesViewModel(
     internal val nameConflicts: StateFlow<PendingNameConflicts?> = _nameConflicts.asStateFlow()
     private var pendingTransfer: (suspend (Map<String, ConflictChoice>) -> Unit)? = null
 
+    // Guardian F3: the parked batch's gate release, invoked only on
+    // cancel — on resolve the pending lambda itself releases after
+    // it runs. [pendingTransferIsImport] names an import cancel so
+    // no batch is dropped without a message.
+    private var pendingTransferRelease: (() -> Unit)? = null
+    private var pendingTransferIsImport = false
+
     fun resolveNameConflicts(choices: Map<String, ConflictChoice>) {
         val pending = pendingTransfer ?: return
         pendingTransfer = null
+        pendingTransferRelease = null
+        pendingTransferIsImport = false
         _nameConflicts.value = null
         viewModelScope.launch { pending(choices) }
     }
 
     fun cancelNameConflicts() {
+        val wasImport = pendingTransferIsImport
         pendingTransfer = null
+        pendingTransferRelease?.invoke()
+        pendingTransferRelease = null
+        pendingTransferIsImport = false
         _nameConflicts.value = null
+        if (wasImport) {
+            _messages.tryEmit(
+                UiText.Plain("Upload cancelled — nothing was uploaded")
+            )
+        }
     }
 
     private fun beginTransfer(
@@ -1179,25 +1197,51 @@ class FilesViewModel(
         execute: suspend (Map<String, ConflictChoice>) -> Unit
     ) {
         viewModelScope.launch {
-            val files = if (fileIds.isEmpty()) {
-                emptyList()
-            } else {
-                fileRepository.getFiles(fileIds)
-            }.filter { !moving || it.folderId != targetFolderId }
-            val folders = folderIds.mapNotNull { fileRepository.getFolder(it) }
-                .filter { !moving || it.parentId != targetFolderId }
-            val conflicts = NameConflicts.find(
-                files.map { Triple(it.id, it.name, false) },
-                fileRepository.fileNamesIn(targetFolderId)
-            ) + NameConflicts.find(
-                folders.map { Triple(it.id, it.name, true) },
-                fileRepository.folderNamesIn(targetFolderId)
-            )
-            if (conflicts.isEmpty()) {
-                execute(emptyMap())
-            } else {
-                pendingTransfer = execute
-                _nameConflicts.value = PendingNameConflicts(conflicts)
+            // Guardian F3: copy/move shares the name-conflict sheet
+            // with imports, so it queues behind a parked import
+            // batch instead of overwriting its pending sheet (and
+            // the reverse). Queued is named, never silent.
+            val permit = importGate.acquire {
+                _messages.tryEmit(
+                    UiText.Plain(
+                        "Waiting for the current upload decision — " +
+                            "this will run after it"
+                    )
+                )
+            }
+            var parked = false
+            try {
+                val files = if (fileIds.isEmpty()) {
+                    emptyList()
+                } else {
+                    fileRepository.getFiles(fileIds)
+                }.filter { !moving || it.folderId != targetFolderId }
+                val folders = folderIds.mapNotNull { fileRepository.getFolder(it) }
+                    .filter { !moving || it.parentId != targetFolderId }
+                val conflicts = NameConflicts.find(
+                    files.map { Triple(it.id, it.name, false) },
+                    fileRepository.fileNamesIn(targetFolderId)
+                ) + NameConflicts.find(
+                    folders.map { Triple(it.id, it.name, true) },
+                    fileRepository.folderNamesIn(targetFolderId)
+                )
+                if (conflicts.isEmpty()) {
+                    execute(emptyMap())
+                } else {
+                    pendingTransfer = { choices ->
+                        try {
+                            execute(choices)
+                        } finally {
+                            importGate.release(permit)
+                        }
+                    }
+                    pendingTransferRelease = { importGate.release(permit) }
+                    pendingTransferIsImport = false
+                    _nameConflicts.value = PendingNameConflicts(conflicts)
+                    parked = true
+                }
+            } finally {
+                if (!parked) importGate.release(permit)
             }
         }
     }
@@ -1614,6 +1658,17 @@ class FilesViewModel(
      */
     private val importScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Guardian F3: one import/transfer batch at a time, permit held
+     * across duplicate / folder-conflict / name-conflict sheet
+     * waits, so a second batch queues (named) instead of silently
+     * overwriting the pending sheet and losing the first batch.
+     */
+    private val importGate = SerialBatchGate()
+
+    /** Permit of the batch parked on the duplicate/folder sheet. */
+    private var parkedImportPermit: SerialBatchGate.Permit? = null
+
     private val _folderConflict = MutableStateFlow<FolderConflict?>(null)
     val folderConflict: StateFlow<FolderConflict?> = _folderConflict.asStateFlow()
 
@@ -1624,86 +1679,153 @@ class FilesViewModel(
     /** vc255: one choice for every duplicate in the batch. */
     fun resolveDuplicateUpload(choice: DuplicateChoice) {
         val pending = _duplicateUpload.getAndUpdate { null } ?: return
+        val permit = parkedImportPermit
+        parkedImportPermit = null
         when (choice) {
-            DuplicateChoice.CANCEL -> _messages.tryEmit(
-                UiText.Resource(Res.string.files_duplicate_cancelled)
-            )
-            DuplicateChoice.UPLOAD_ANYWAY -> importScope.launch {
-                beginImportAfterDuplicates(
-                    pending.sources, pending.target,
-                    duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
-                    uploadAnyway = true
+            DuplicateChoice.CANCEL -> {
+                importGate.release(permit)
+                _messages.tryEmit(
+                    UiText.Resource(Res.string.files_duplicate_cancelled)
                 )
+            }
+            DuplicateChoice.UPLOAD_ANYWAY -> importScope.launch {
+                continueImport(permit) {
+                    beginImportAfterDuplicates(
+                        pending.sources, pending.target,
+                        duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
+                        uploadAnyway = true,
+                        permit = permit
+                    )
+                }
             }
             DuplicateChoice.SKIP_DUPLICATES -> importScope.launch {
-                beginImportAfterDuplicates(
-                    pending.sources, pending.target,
-                    duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
-                    uploadAnyway = false
-                )
+                continueImport(permit) {
+                        beginImportAfterDuplicates(
+                            pending.sources, pending.target,
+                            duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
+                            uploadAnyway = false,
+                            permit = permit
+                        )
+                    }
+                }
             }
         }
-    }
 
-    fun importAndUpload(uris: List<String>, target: String? = folderId) {
-        if (uris.isEmpty()) return
-        importScope.launch {
-            // vc254: parent + child ticked together uploads once
-            // (minimal roots); same-named batch folders are planned
-            // apart (Alpha, Alpha (2)) before any clash check.
-            val directoryUris = uris.filter { File(it).isDirectory }
-            val minimal = minimalFolderRoots(directoryUris).toSet()
-            val effectiveUris = uris.filter { uri ->
-                !File(uri).isDirectory || uri in minimal
+        /**
+         * Run one gated import stage: [stage] returns true when the
+         * batch parks on a sheet (permit stays held for its
+         * continuation), false at a terminal state. Failure is named
+         * and always releases — a batch is never lost silently and the
+         * gate never wedges (guardian F3).
+         */
+        private suspend fun continueImport(
+            permit: SerialBatchGate.Permit?,
+            stage: suspend () -> Boolean
+        ) {
+            var parked = false
+            try {
+                parked = stage()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                importGate.release(permit)
+                throw e
+            } catch (e: Exception) {
+                _messages.tryEmit(UiText.Resource(Res.string.files_import_failed))
+            } finally {
+                if (!parked) importGate.release(permit)
             }
-            val sources = planImportSources(
-                effectiveUris.flatMap { uri -> fileImporter.expand(uri) }
-            )
-            val existing = fileRepository.folderNamesIn(target)
-            val clashes = sources
-                .mapNotNull { it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty) }
-                .distinct()
-                .filter { name -> existing.any { it.equals(name, ignoreCase = true) } }
-            if (clashes.isEmpty()) {
-                beginImport(sources, target)
-                return@launch
-            }
-            // Keep-both seeding includes this batch's own planned top
-            // names, so Alpha + Alpha (2) in one batch with an existing
-            // Alpha renames to Alpha (3), never merging into Alpha (2).
-            val batchTops = sources
-                .mapNotNull {
-                    it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty)
+        }
+
+        fun importAndUpload(uris: List<String>, target: String? = folderId) {
+            if (uris.isEmpty()) return
+            importScope.launch {
+                // Guardian F3: serialize batches. A second pick/drop
+                // while the first is pre-scanning or parked on its
+                // sheet queues here, named, instead of overwriting the
+                // pending sheet and silently losing the first batch.
+                val permit = importGate.acquire {
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Another upload is being prepared first — " +
+                                "this batch is queued and will start after it"
+                        )
+                    )
                 }
-            val taken = (existing + batchTops)
-                .mapTo(mutableSetOf()) { it.lowercase() }
-            val renamed = clashes.associateWith { name ->
-                generateSequence(2) { it + 1 }
-                    .map { "$name ($it)" }
-                    .first { it.lowercase() !in taken }
-                    .also { taken += it.lowercase() }
+                continueImport(permit) {
+                // vc254: parent + child ticked together uploads once
+                // (minimal roots); same-named batch folders are planned
+                // apart (Alpha, Alpha (2)) before any clash check.
+                val directoryUris = uris.filter { File(it).isDirectory }
+                val minimal = minimalFolderRoots(directoryUris).toSet()
+                val effectiveUris = uris.filter { uri ->
+                    !File(uri).isDirectory || uri in minimal
+                }
+                val sources = planImportSources(
+                    effectiveUris.flatMap { uri -> fileImporter.expand(uri) }
+                )
+                val existing = fileRepository.folderNamesIn(target)
+                val clashes = sources
+                    .mapNotNull { it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty) }
+                    .distinct()
+                    .filter { name -> existing.any { it.equals(name, ignoreCase = true) } }
+                if (clashes.isEmpty()) {
+                    return@continueImport beginImport(sources, target, permit)
+                }
+                // Keep-both seeding includes this batch's own planned top
+                // names, so Alpha + Alpha (2) in one batch with an existing
+                // Alpha renames to Alpha (3), never merging into Alpha (2).
+                val batchTops = sources
+                    .mapNotNull {
+                        it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty)
+                    }
+                val taken = (existing + batchTops)
+                    .mapTo(mutableSetOf()) { it.lowercase() }
+                val renamed = clashes.associateWith { name ->
+                    generateSequence(2) { it + 1 }
+                        .map { "$name ($it)" }
+                        .first { it.lowercase() !in taken }
+                        .also { taken += it.lowercase() }
+                }
+                parkedImportPermit = permit
+                _folderConflict.value = FolderConflict(clashes, renamed, sources, target)
+                true
             }
-            _folderConflict.value = FolderConflict(clashes, renamed, sources, target)
         }
     }
 
     fun mergeIntoExistingFolders() {
         val conflict = _folderConflict.getAndUpdate { null } ?: return
-        importScope.launch { beginImport(conflict.sources, conflict.target) }
+        val permit = parkedImportPermit
+        parkedImportPermit = null
+        importScope.launch {
+            continueImport(permit) {
+                beginImport(conflict.sources, conflict.target, permit)
+            }
+        }
     }
 
     fun keepBothFolders() {
         val conflict = _folderConflict.getAndUpdate { null } ?: return
+        val permit = parkedImportPermit
+        parkedImportPermit = null
         val sources = conflict.sources.map { source ->
             val top = source.relativeFolder.substringBefore('/')
             val replacement = conflict.renamed[top] ?: return@map source
             source.copy(relativeFolder = replacement + source.relativeFolder.removePrefix(top))
         }
-        importScope.launch { beginImport(sources, conflict.target) }
+        importScope.launch {
+            continueImport(permit) {
+                beginImport(sources, conflict.target, permit)
+            }
+        }
     }
 
     fun cancelFolderImport() {
-        _folderConflict.value = null
+        if (_folderConflict.getAndUpdate { null } == null) return
+        importGate.release(parkedImportPermit)
+        parkedImportPermit = null
+        _messages.tryEmit(
+            UiText.Plain("Folder upload cancelled — nothing was uploaded")
+        )
     }
 
     /**
@@ -1720,7 +1842,12 @@ class FilesViewModel(
      * Uploads never silently refuse a file already somewhere in the
      * drive — securing data by uploading must always be possible.
      */
-    private suspend fun beginImport(sources: List<ImportSource>, target: String?) {
+    /** True when the batch parks on the duplicate sheet (gate held). */
+    private suspend fun beginImport(
+        sources: List<ImportSource>,
+        target: String?,
+        permit: SerialBatchGate.Permit?
+    ): Boolean {
         _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
         val duplicates = mutableListOf<DuplicateUploadItem>()
         // Batch repeats: hash only when sizes collide inside the batch.
@@ -1767,19 +1894,26 @@ class FilesViewModel(
                 )
             }
         }
-        if (duplicates.isEmpty()) {
-            beginImportAfterDuplicates(sources, target, emptySet(), uploadAnyway = false)
+        return if (duplicates.isEmpty()) {
+            beginImportAfterDuplicates(
+                sources, target, emptySet(),
+                uploadAnyway = false, permit = permit
+            )
         } else {
+            parkedImportPermit = permit
             _duplicateUpload.value = PendingDuplicateUpload(duplicates, sources, target)
+            true
         }
     }
 
+    /** True when the batch parks on the name-conflict sheet (gate held). */
     private suspend fun beginImportAfterDuplicates(
         sources: List<ImportSource>,
         target: String?,
         duplicateIndices: Set<Int>,
-        uploadAnyway: Boolean
-    ) {
+        uploadAnyway: Boolean,
+        permit: SerialBatchGate.Permit?
+    ): Boolean {
         val conflicts = mutableListOf<ConflictingItem>()
         val namesByDestination = mutableMapOf<String?, List<String>>()
         sources.forEachIndexed { index, source ->
@@ -1795,15 +1929,32 @@ class FilesViewModel(
                 conflicts += ConflictingItem(importConflictId(index), name, isFolder = false)
             }
         }
-        if (conflicts.isEmpty()) {
+        return if (conflicts.isEmpty()) {
             runImport(sources, target, emptyMap(), duplicateIndices, uploadAnyway)
+            false
         } else {
             pendingTransfer = { choices ->
                 importScope.launch {
-                    runImport(sources, target, choices, duplicateIndices, uploadAnyway)
+                    try {
+                        runImport(
+                            sources, target, choices,
+                            duplicateIndices, uploadAnyway
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _messages.tryEmit(
+                            UiText.Resource(Res.string.files_import_failed)
+                        )
+                    } finally {
+                        importGate.release(permit)
+                    }
                 }
             }
+            pendingTransferRelease = { importGate.release(permit) }
+            pendingTransferIsImport = true
             _nameConflicts.value = PendingNameConflicts(conflicts)
+            true
         }
     }
 
