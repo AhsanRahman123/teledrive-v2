@@ -485,8 +485,12 @@ fun PlaybackParitySection(
                 // transport row and labelled sliders in the exact
                 // player tokens — not a pill that resembles nothing.
                 val tint = Color(tokens.tintArgb)
+                val text = Color(tokens.textArgb)
+                val accent = Color(tokens.accentArgb)
                 val backing = Color(tokens.backingArgb)
                     .copy(alpha = tokens.backingAlpha)
+                val scrim = Color(tokens.scrimArgb)
+                    .copy(alpha = tokens.scrimAlpha)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(Color.White to "Bright scene", Color.Black to "Dark scene")
                         .forEach { (scene, label) ->
@@ -504,6 +508,7 @@ fun PlaybackParitySection(
                                     Column(
                                         modifier = Modifier.fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
+                                            .background(scrim)
                                             .background(backing)
                                             .padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -512,21 +517,19 @@ fun PlaybackParitySection(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("0:42", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Text("0:42", color = text, style = MaterialTheme.typography.labelSmall)
                                             Box(
                                                 modifier = Modifier.weight(1f).height(4.dp)
                                                     .clip(RoundedCornerShape(2.dp))
-                                                    .background(tint.copy(alpha = 0.35f))
+                                                    .background(text.copy(alpha = 0.35f))
                                             ) {
                                                 Box(
                                                     modifier = Modifier.fillMaxWidth(0.35f)
                                                         .height(4.dp)
-                                                        .background(
-                                                            MaterialTheme.colorScheme.primary
-                                                        )
+                                                        .background(accent)
                                                 )
                                             }
-                                            Text("-1:58", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Text("-1:58", color = text, style = MaterialTheme.typography.labelSmall)
                                         }
                                         // FlowRow: at narrow settings width
                                         // this tray row clipped (bug hunt).
@@ -535,9 +538,9 @@ fun PlaybackParitySection(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Text("⏮  ▶  ⏭", color = tint)
-                                            Text("Volume 80%", color = tint, style = MaterialTheme.typography.labelSmall)
-                                            Text("Brightness 100%", color = tint, style = MaterialTheme.typography.labelSmall)
-                                            Text("1.5x  ⟳", color = tint, style = MaterialTheme.typography.labelSmall)
+                                            Text("Volume 80%", color = text, style = MaterialTheme.typography.labelSmall)
+                                            Text("Brightness 100%", color = text, style = MaterialTheme.typography.labelSmall)
+                                            Text("1.5x  ⟳", color = text, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -551,14 +554,9 @@ fun PlaybackParitySection(
                         }
                 }
                 Text(
-                    if (tokens.backingAdjusted) {
-                        "Your exact icon colour is kept; the backing " +
-                            "deepens just enough for it to read on " +
-                            "bright and dark scenes — exactly as shown " +
-                            "here and in the player."
-                    } else {
-                        "This is exactly how the player controls will look."
-                    },
+                    "Theme sets the panel, backing sets how solid " +
+                        "it is, and the icon colour is exact — " +
+                        "exactly as shown here and in the player.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp)

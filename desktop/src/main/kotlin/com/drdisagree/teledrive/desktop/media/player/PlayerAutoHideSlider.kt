@@ -70,8 +70,12 @@ internal fun PlayerAutoHideSlider(
     onActiveChange: (Boolean) -> Unit = {},
     expandOnClick: Boolean = false,
     valueLabel: String = "",
-    /** Chrome tint from player customisation; never hard-coded white. */
-    tint: Color = Color.White
+    /** Exact chosen icon colour (2.1.11 independent controls). */
+    tint: Color = Color.White,
+    /** Neutral panel foreground for label/readout text. */
+    textColor: Color = Color.White,
+    /** Chosen tint for slider fill/thumb; never fixed primary. */
+    accent: Color = Color.White
 ) {
     val groupInteraction = remember { MutableInteractionSource() }
     val isHovered by groupInteraction.collectIsHoveredAsState()
@@ -125,7 +129,7 @@ internal fun PlayerAutoHideSlider(
                 .size(38.dp)
                 .onFocusChanged { hasFocus = it.isFocused }
         ) {
-            Icon(
+            ChromeIcon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint
@@ -144,7 +148,7 @@ internal fun PlayerAutoHideSlider(
                 if (valueLabel.isNotBlank()) {
                     Text(
                         text = valueLabel,
-                        color = tint,
+                        color = textColor,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -197,7 +201,7 @@ internal fun PlayerAutoHideSlider(
                             modifier = Modifier
                                 .size(14.dp)
                                 .background(
-                                    MaterialTheme.colorScheme.primary,
+                                    accent,
                                     androidx.compose.foundation.shape.CircleShape
                                 )
                         )
@@ -213,7 +217,7 @@ internal fun PlayerAutoHideSlider(
                                 .fillMaxWidth()
                                 .height(4.dp)
                                 .background(
-                                    tint.copy(alpha = 0.35f),
+                                    textColor.copy(alpha = 0.35f),
                                     androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
                                 )
                         ) {
@@ -222,7 +226,7 @@ internal fun PlayerAutoHideSlider(
                                     .fillMaxWidth(fraction)
                                     .height(4.dp)
                                     .background(
-                                        MaterialTheme.colorScheme.primary,
+                                        accent,
                                         androidx.compose.foundation.shape.RoundedCornerShape(2.dp)
                                     )
                             )
@@ -231,7 +235,7 @@ internal fun PlayerAutoHideSlider(
                 )
                 Text(
                     text = readout,
-                    color = tint,
+                    color = textColor,
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.width(44.dp)
                 )

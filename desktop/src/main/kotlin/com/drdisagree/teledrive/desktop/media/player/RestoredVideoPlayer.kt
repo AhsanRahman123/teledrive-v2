@@ -349,7 +349,18 @@ internal fun RestoredVideoPlayer(
         backing = playerPrefs?.playerBackingStrength ?: PlayerBackingStrength.SOFT,
         appDark = appDark
     )
+    // Independent controls (2.1.11): tint = exact icon colour,
+    // text = neutral panel foreground, accent = tint (or panel
+    // foreground for Theme) for seek/chips/active toggles,
+    // halo = contrasting glyph edge. No fixed app primary.
     val chromeTint = Color(chromeTokens.tintArgb)
+    val chromeText = Color(chromeTokens.textArgb)
+    val chromeAccent = Color(chromeTokens.accentArgb)
+    val chromeOnAccent = Color(chromeTokens.onAccentArgb)
+    val chromeHalo = Color(chromeTokens.haloArgb)
+        .copy(alpha = chromeTokens.haloAlpha)
+    val chromeScrim = Color(chromeTokens.scrimArgb)
+        .copy(alpha = chromeTokens.scrimAlpha)
     val chromeBacking = Color(chromeTokens.backingArgb)
         .copy(alpha = chromeTokens.backingAlpha)
     var speedToast by remember { mutableStateOf<String?>(null) }
@@ -2303,7 +2314,7 @@ internal fun RestoredVideoPlayer(
             AudioStage(
                 player = player,
                 mediaId = mediaId,
-                chromeTint = chromeTint,
+                chromeText = chromeText,
                 fallbackTitle = mediaTitle.ifBlank {
                     queueItems.firstOrNull { it.id == currentQueueItemId }?.name
                         ?: queueItems.firstOrNull()?.name
@@ -2509,13 +2520,13 @@ internal fun RestoredVideoPlayer(
             ) {
                 Text(
                     text = "Finished",
-                    color = chromeTint,
+                    color = chromeText,
                     style = MaterialTheme.typography.titleMedium
                 )
                 if (upNext != null) {
                     Text(
                         text = "Up next: ${upNext.name}",
-                        color = chromeTint.copy(alpha = 0.8f),
+                        color = chromeText.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2571,6 +2582,9 @@ internal fun RestoredVideoPlayer(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalChromeHalo provides chromeHalo
+            ) {
             PlayerControlsBar(
                 player = player,
                 isAudio = isAudio,
@@ -2686,6 +2700,10 @@ internal fun RestoredVideoPlayer(
                 scalePreset = scalePreset,
                 onScalePresetChange = { scalePreset = it },
                 chromeTint = chromeTint,
+                chromeText = chromeText,
+                chromeAccent = chromeAccent,
+                chromeOnAccent = chromeOnAccent,
+                chromeScrim = chromeScrim,
                 chromeBacking = chromeBacking,
                 playerTheme = playerPrefs?.playerTheme ?: PlayerTheme.AUTO,
                 playerIconColor = playerPrefs?.playerIconColor
@@ -2733,6 +2751,7 @@ internal fun RestoredVideoPlayer(
                     }
                 }
             )
+            }
         }
 
         speedToast?.let { toast ->
@@ -2747,7 +2766,7 @@ internal fun RestoredVideoPlayer(
                     .background(chromeBacking, RoundedCornerShape(10.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text(toast, color = chromeTint)
+                Text(toast, color = chromeText)
             }
         }
 
@@ -2822,6 +2841,10 @@ private fun PlayerControlsBar(
     scalePreset: VideoScalePreset,
     onScalePresetChange: (VideoScalePreset) -> Unit,
     chromeTint: Color = Color.White,
+    chromeText: Color = Color.White,
+    chromeAccent: Color = Color.White,
+    chromeOnAccent: Color = Color.Black,
+    chromeScrim: Color = Color.Transparent,
     chromeBacking: Color = Color.Black.copy(alpha = 0.72f),
     // Player look, changeable inside the player (2.1.7): he made
     // ~5 Settings round trips to compare looks; the same choices
@@ -2835,6 +2858,8 @@ private fun PlayerControlsBar(
     onPlayerBackingChange: (PlayerBackingStrength) -> Unit = {},
     onCustomIconColorChange: (Long?) -> Unit = {}
 ) {
+    // Halo for every glyph in this bar: LocalChromeHalo is
+    // provided at the call site (2.1.11).
     var showRateMenu by remember { mutableStateOf(false) }
     var showAudioMenu by remember { mutableStateOf(false) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
@@ -2849,7 +2874,7 @@ private fun PlayerControlsBar(
     var customSeekError by remember { mutableStateOf(false) }
     var customSleepHours by remember { mutableStateOf("0") }
     var customSleepMinutes by remember { mutableStateOf("30") }
-    var scrubTarget by remember { mutableStateOf<Float?>(null) }
+    val seekDrag = remember { SeekDragController() }
     val fullscreen = LocalFullscreenController.current
     // Escape ladder layer: an open menu/dialog closes before
     // fullscreen exits (the AWT dispatcher asks the holder first).
@@ -3013,7 +3038,20 @@ private fun PlayerControlsBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(chromeBacking, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            // Transparent theme: soft scrim gradient behind the
+            // controls only; the panel fill itself stays near
+            // clear (alpha 0.12/0.25). Other themes: scrim alpha
+            // is 0 and this layer is invisible.
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        chromeScrim.copy(alpha = chromeScrim.alpha * 0.35f),
+                        chromeScrim
+                    )
+                )
+            )
+            .background(chromeBacking)
             .padding(horizontal = 10.dp, vertical = 2.dp)
     ) {
         // Queue panel INSIDE the tray (2.1.7): the old dropdown
@@ -3038,11 +3076,11 @@ private fun PlayerControlsBar(
                     Text(
                         text = "Queue (${queueItems.size})",
                         style = MaterialTheme.typography.titleSmall,
-                        color = chromeTint,
+                        color = chromeText,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = { showQueueMenu = false }) {
-                        Text("Close", color = chromeTint)
+                        Text("Close", color = chromeText)
                     }
                 }
                 // Visible draggable scrollbar (2.1.10), rows
@@ -3068,7 +3106,7 @@ private fun PlayerControlsBar(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
                                     if (isCurrent) {
-                                        MaterialTheme.colorScheme.primary
+                                        chromeAccent
                                             .copy(alpha = 0.28f)
                                     } else {
                                         Color.Transparent
@@ -3086,12 +3124,12 @@ private fun PlayerControlsBar(
                             Text(
                                 text = "${index + 1}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = chromeTint.copy(alpha = 0.7f)
+                                color = chromeText.copy(alpha = 0.7f)
                             )
                             Text(
                                 text = item.name,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = chromeTint,
+                                color = chromeText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -3100,7 +3138,7 @@ private fun PlayerControlsBar(
                                 Text(
                                     text = "Now playing",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = chromeAccent
                                 )
                             }
                         }
@@ -3109,7 +3147,7 @@ private fun PlayerControlsBar(
                 }
             }
         }
-        val displayedTimeMs = (scrubTarget?.toLong() ?: timeMs)
+        val displayedTimeMs = (seekDrag.targetMs ?: timeMs)
             .coerceAtLeast(0L)
             .let { position -> if (durationMs > 0L) position.coerceAtMost(durationMs) else position }
         var hoverFraction by remember { mutableStateOf<Float?>(null) }
@@ -3172,7 +3210,7 @@ private fun PlayerControlsBar(
                     }
                     Text(
                         text = Formatters.duration(targetMs),
-                        color = chromeTint,
+                        color = chromeText,
                         style = MaterialTheme.typography.labelMedium
                     )
                 }
@@ -3181,6 +3219,9 @@ private fun PlayerControlsBar(
         if (showLookPanel) {
             PlayerLookPanel(
                 chromeTint = chromeTint,
+                chromeText = chromeText,
+                chromeAccent = chromeAccent,
+                chromeOnAccent = chromeOnAccent,
                 playerTheme = playerTheme,
                 playerIconColor = playerIconColor,
                 playerBacking = playerBacking,
@@ -3200,21 +3241,22 @@ private fun PlayerControlsBar(
             Text(
                 text = Formatters.duration(displayedTimeMs),
                 style = MaterialTheme.typography.labelMedium,
-                color = chromeTint
+                color = chromeText
             )
         Slider(
-            value = scrubTarget ?: if (durationMs > 0) timeMs.toFloat() else 0f,
+            value = seekDrag.targetMs?.toFloat()
+                ?: if (durationMs > 0) timeMs.toFloat() else 0f,
             onValueChange = { value ->
-                // Old behaviour: dragging only moves the thumb and
-                // readout; the engine seek commits once, on release
-                // or click (onValueChangeFinished below). Hover
-                // never touches the value — it shows the chip only.
+                // Dragging only moves the thumb and readout; the
+                // video keeps playing, no scrub seeks. The engine
+                // seek commits once, on release or click
+                // (onValueChangeFinished below). Hover never
+                // touches the value — it shows the chip only.
                 onInteraction()
-                scrubTarget = value
+                seekDrag.onDrag(value.toLong())
             },
             onValueChangeFinished = {
-                scrubTarget?.let { target -> onSeekTo(target.toLong()) }
-                scrubTarget = null
+                seekDrag.onRelease()?.let { target -> onSeekTo(target) }
             },
             valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
             thumb = {
@@ -3222,7 +3264,7 @@ private fun PlayerControlsBar(
                     modifier = Modifier
                         .size(14.dp)
                         .background(
-                            color = MaterialTheme.colorScheme.primary,
+                            color = chromeAccent,
                             shape = CircleShape
                         )
                 )
@@ -3241,7 +3283,7 @@ private fun PlayerControlsBar(
                         .fillMaxWidth()
                         .height(4.dp)
                         .background(
-                            chromeTint.copy(alpha = 0.35f),
+                            chromeText.copy(alpha = 0.35f),
                             RoundedCornerShape(2.dp)
                         )
                 ) {
@@ -3250,13 +3292,23 @@ private fun PlayerControlsBar(
                             .fillMaxWidth(fraction)
                             .height(4.dp)
                             .background(
-                                MaterialTheme.colorScheme.primary,
+                                chromeAccent,
                                 RoundedCornerShape(2.dp)
                             )
                     )
                 }
             },
             modifier = Modifier.weight(1f).height(30.dp)
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown &&
+                        event.key == Key.Escape && seekDrag.dragging
+                    ) {
+                        seekDrag.onCancel()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .pointerInput(durationMs, seekPreviewFile) {
                     if (durationMs <= 0L) return@pointerInput
                     awaitPointerEventScope {
@@ -3309,7 +3361,7 @@ private fun PlayerControlsBar(
                     "--:--"
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = chromeTint
+                color = chromeText
             )
         }
 
@@ -3421,7 +3473,9 @@ private fun PlayerControlsBar(
                 } else {
                     "Volume"
                 },
-                tint = chromeTint
+                tint = chromeTint,
+                textColor = chromeText,
+                accent = chromeAccent
             )
 
             if (!isAudio && brightnessAvailable) {
@@ -3458,7 +3512,7 @@ private fun PlayerControlsBar(
                     },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Settings,
                         contentDescription = "Player slider settings",
                         tint = chromeTint
@@ -3657,10 +3711,10 @@ private fun PlayerControlsBar(
                     enabled = hasPrevious,
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = stringResource(Res.string.preview_previous),
-                        tint = if (hasPrevious) chromeTint else chromeTint.copy(alpha = 0.35f)
+                        tint = if (hasPrevious) chromeTint else chromeText.copy(alpha = 0.35f)
                     )
                 }
                 TooltipIconButton(
@@ -3674,7 +3728,7 @@ private fun PlayerControlsBar(
                     },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Replay10,
                         contentDescription = stringResource(Res.string.player_skip_back),
                         tint = chromeTint
@@ -3696,7 +3750,7 @@ private fun PlayerControlsBar(
                         CircularWavyProgressIndicator(
                             modifier = Modifier.size(26.dp)
                         )
-                    } else Icon(
+                    } else ChromeIcon(
                         imageVector = when {
                             finished -> Icons.Filled.Replay
                             playing -> Icons.Filled.Pause
@@ -3724,7 +3778,7 @@ private fun PlayerControlsBar(
                     },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Forward10,
                         contentDescription = stringResource(Res.string.player_skip_forward),
                         tint = chromeTint
@@ -3736,10 +3790,10 @@ private fun PlayerControlsBar(
                     enabled = hasNext,
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = stringResource(Res.string.preview_next),
-                        tint = if (hasNext) chromeTint else chromeTint.copy(alpha = 0.35f)
+                        tint = if (hasNext) chromeTint else chromeText.copy(alpha = 0.35f)
                     )
                 }
             }
@@ -3765,7 +3819,7 @@ private fun PlayerControlsBar(
                         onInteraction()
                         showRateMenu = true
                     }) {
-                        Text(text = "${formatPlaybackRate(rate)}x", color = chromeTint)
+                        Text(text = "${formatPlaybackRate(rate)}x", color = chromeText)
                     }
                     DropdownMenu(
                         expanded = showRateMenu,
@@ -3795,7 +3849,7 @@ private fun PlayerControlsBar(
                     onClick = { onInteraction(); onCycleLoop() },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = if (loopMode == LoopMode.ONE) {
                             Icons.Filled.RepeatOne
                         } else {
@@ -3809,7 +3863,7 @@ private fun PlayerControlsBar(
                         tint = if (loopMode == LoopMode.OFF) {
                             chromeTint.copy(alpha = 0.55f)
                         } else {
-                            MaterialTheme.colorScheme.primary
+                            chromeAccent
                         }
                     )
                 }
@@ -3818,10 +3872,10 @@ private fun PlayerControlsBar(
                     onClick = { onInteraction(); onToggleShuffle() },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Shuffle,
                         contentDescription = "Shuffle queue",
-                        tint = if (shuffle) MaterialTheme.colorScheme.primary else chromeTint
+                        tint = if (shuffle) chromeAccent else chromeTint
                     )
                 }
                 TooltipIconButton(
@@ -3829,11 +3883,11 @@ private fun PlayerControlsBar(
                     onClick = { onInteraction(); showLookPanel = !showLookPanel },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Palette,
                         contentDescription = "Player look",
                         tint = if (showLookPanel) {
-                            MaterialTheme.colorScheme.primary
+                            chromeAccent
                         } else {
                             chromeTint
                         }
@@ -3845,12 +3899,12 @@ private fun PlayerControlsBar(
                     enabled = queueItems.isNotEmpty(),
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.QueueMusic,
                         contentDescription = "Open playback queue (${queueItems.size} items)",
                         tint = when {
                             queueItems.isEmpty() -> chromeTint.copy(alpha = 0.4f)
-                            showQueueMenu -> MaterialTheme.colorScheme.primary
+                            showQueueMenu -> chromeAccent
                             else -> chromeTint
                         }
                     )
@@ -3859,11 +3913,11 @@ private fun PlayerControlsBar(
                     TextButton(
                         onClick = { onInteraction(); showSleepMenu = true }
                     ) {
-                        Icon(Icons.Filled.Timer, contentDescription = null, tint = chromeTint)
+                        ChromeIcon(Icons.Filled.Timer, contentDescription = null, tint = chromeTint)
                         Text(
                             sleepTimerLabel,
                             color = if (sleepTimerLabel == "Sleep timer") chromeTint
-                            else MaterialTheme.colorScheme.primary
+                            else chromeAccent
                         )
                     }
                     DropdownMenu(
@@ -3881,7 +3935,7 @@ private fun PlayerControlsBar(
                             enabled = textTracks.isNotEmpty(),
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 imageVector = if (subtitlesOn) Icons.Filled.Subtitles else Icons.Filled.SubtitlesOff,
                                 contentDescription = stringResource(
                                     if (subtitlesOn) Res.string.player_hide_subtitles
@@ -3918,7 +3972,7 @@ private fun PlayerControlsBar(
                                     Text(stringResource(Res.string.player_subtitle_appearance))
                                 },
                                 leadingIcon = {
-                                    Icon(
+                                    ChromeIcon(
                                         imageVector = Icons.Filled.Settings,
                                         contentDescription = null
                                     )
@@ -3938,7 +3992,7 @@ private fun PlayerControlsBar(
                         enabled = audioTracks.isNotEmpty(),
                         modifier = Modifier.size(38.dp)
                     ) {
-                        Icon(
+                        ChromeIcon(
                             imageVector = Icons.Filled.Audiotrack,
                             contentDescription = stringResource(Res.string.player_audio_track),
                             tint = if (audioTracks.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
@@ -3967,7 +4021,7 @@ private fun PlayerControlsBar(
                             onClick = { onInteraction(); showScaleMenu = true },
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 imageVector = when (scaling) {
                                     VideoScaling.FIT -> Icons.Filled.FitScreen
                                     VideoScaling.ZOOM -> Icons.Filled.ZoomOutMap
@@ -4040,7 +4094,7 @@ private fun PlayerControlsBar(
                             onClick = { onInteraction(); showMoreMenu = true },
                             modifier = Modifier.size(38.dp)
                         ) {
-                            Icon(
+                            ChromeIcon(
                                 imageVector = Icons.Filled.MoreHoriz,
                                 contentDescription = stringResource(
                                     Res.string.player_more_actions
@@ -4069,7 +4123,7 @@ private fun PlayerControlsBar(
                                     }
                                 },
                                 leadingIcon = {
-                                    Icon(
+                                    ChromeIcon(
                                         imageVector = if (repeatOne) {
                                             Icons.Filled.RepeatOne
                                         } else {
@@ -4131,7 +4185,7 @@ private fun PlayerControlsBar(
                     onClick = { onToggleControlsVisibility() },
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.VisibilityOff,
                         contentDescription = "Hide player controls",
                         tint = chromeTint
@@ -4143,7 +4197,7 @@ private fun PlayerControlsBar(
                         onClick = { onInteraction(); controller.toggle(FullscreenSource.BUTTON) },
                         modifier = Modifier.size(38.dp)
                     ) {
-                        Icon(
+                        ChromeIcon(
                             imageVector = if (controller.isFullscreen()) {
                                 Icons.Filled.FullscreenExit
                             } else {
@@ -4222,7 +4276,7 @@ private fun AudioStage(
     player: PlayerSession,
     mediaId: String,
     fallbackTitle: String,
-    chromeTint: Color = Color.White
+    chromeText: Color = Color.White
 ) {
     var metaTitle by remember(mediaId) { mutableStateOf("") }
     var artist by remember(mediaId) { mutableStateOf("") }
@@ -4267,7 +4321,7 @@ private fun AudioStage(
                 )
             } else {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
+                    ChromeIcon(
                         imageVector = Icons.Filled.Audiotrack,
                         contentDescription = null,
                         modifier = Modifier.size(96.dp),
@@ -4279,7 +4333,7 @@ private fun AudioStage(
         Text(
             text = metaTitle.ifBlank { fallbackTitle },
             style = MaterialTheme.typography.titleLarge,
-            color = chromeTint,
+            color = chromeText,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
@@ -4288,7 +4342,7 @@ private fun AudioStage(
             Text(
                 text = artist,
                 style = MaterialTheme.typography.bodyLarge,
-                color = chromeTint.copy(alpha = 0.75f),
+                color = chromeText.copy(alpha = 0.75f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -4298,7 +4352,7 @@ private fun AudioStage(
             Text(
                 text = album,
                 style = MaterialTheme.typography.bodyMedium,
-                color = chromeTint.copy(alpha = 0.6f),
+                color = chromeText.copy(alpha = 0.6f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -4315,6 +4369,9 @@ private fun AudioStage(
 @Composable
 private fun PlayerLookPanel(
     chromeTint: Color,
+    chromeText: Color,
+    chromeAccent: Color,
+    chromeOnAccent: Color,
     playerTheme: PlayerTheme,
     playerIconColor: PlayerIconColor,
     playerBacking: PlayerBackingStrength,
@@ -4338,7 +4395,7 @@ private fun PlayerLookPanel(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = chromeTint.copy(alpha = 0.8f),
+                color = chromeText.copy(alpha = 0.8f),
                 modifier = Modifier.width(64.dp)
             )
             content()
@@ -4346,12 +4403,15 @@ private fun PlayerLookPanel(
     }
     @Composable
     fun LookChip(label: String, selected: Boolean, onClick: () -> Unit) {
-        val primary = MaterialTheme.colorScheme.primary
+        // Selected chip = chosen tint (accent), readable text on
+        // it; unselected = neutral foreground wash. Never the
+        // fixed app green (2.1.11).
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(
-                    if (selected) primary else chromeTint.copy(alpha = 0.16f)
+                    if (selected) chromeAccent
+                    else chromeText.copy(alpha = 0.12f)
                 )
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -4360,7 +4420,7 @@ private fun PlayerLookPanel(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
+                    chromeOnAccent
                 } else {
                     chromeTint
                 }
@@ -4376,11 +4436,11 @@ private fun PlayerLookPanel(
             Text(
                 text = "Player look",
                 style = MaterialTheme.typography.titleSmall,
-                color = chromeTint,
+                color = chromeText,
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = onClose) {
-                Text("Close", color = chromeTint)
+                Text("Close", color = chromeText)
             }
         }
         LookRow("Theme") {
@@ -4417,9 +4477,9 @@ private fun PlayerLookPanel(
                         .border(
                             width = if (customIconArgb == argb) 3.dp else 1.dp,
                             color = if (customIconArgb == argb) {
-                                MaterialTheme.colorScheme.primary
+                                chromeAccent
                             } else {
-                                chromeTint.copy(alpha = 0.5f)
+                                chromeText.copy(alpha = 0.5f)
                             },
                             shape = androidx.compose.foundation.shape.CircleShape
                         )

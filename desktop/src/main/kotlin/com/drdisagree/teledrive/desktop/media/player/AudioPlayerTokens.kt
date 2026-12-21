@@ -22,7 +22,14 @@ import androidx.compose.ui.graphics.luminance
  */
 internal data class AudioPlayerTokens(
     val darkTheme: Boolean,
+    /** Neutral panel foreground: all text. */
     val content: Color,
+    /** Exact chosen icon colour. */
+    val icon: Color,
+    /** Inactive glyphs: icon colour at reduced alpha. */
+    val iconMuted: Color,
+    /** Contrasting halo around glyphs. */
+    val halo: Color,
     val secondary: Color,
     val muted: Color,
     val accent: Color,
@@ -45,13 +52,19 @@ internal data class AudioPlayerTokens(
                 .PlayerChromeTokens? = null
         ): AudioPlayerTokens {
             val dark = scheme.surface.luminance() < 0.5f
-            // 2.1.10: the song face follows the same Player look
-            // as video — exact chosen icon colour, backing adapts
-            // so it reads. Without chrome tokens (tests, previews)
-            // the app scheme drives the face as before.
-            val content = chrome?.let { Color(it.tintArgb) }
+            // 2.1.11: the song face follows the same independent
+            // Player look as video — theme decides the panel,
+            // backing the alpha, icon colour is exact, text is
+            // neutral, accent is the chosen tint (never fixed
+            // app primary when a look is chosen). Without chrome
+            // tokens (tests, previews) the app scheme drives the
+            // face as before.
+            val content = chrome?.let { Color(it.textArgb) }
                 ?: scheme.onSurface
-            val accent = scheme.primary
+            val icon = chrome?.let { Color(it.tintArgb) }
+                ?: scheme.onSurface
+            val accent = chrome?.let { Color(it.accentArgb) }
+                ?: scheme.primary
             val sheet = chrome?.let {
                 composite(
                     Color(it.backingArgb).copy(alpha = it.backingAlpha),
@@ -63,6 +76,11 @@ internal data class AudioPlayerTokens(
             return AudioPlayerTokens(
                 darkTheme = dark,
                 content = content,
+                icon = icon,
+                iconMuted = icon.copy(alpha = 0.65f),
+                halo = chrome?.let {
+                    Color(it.haloArgb).copy(alpha = it.haloAlpha)
+                } ?: Color.Transparent,
                 secondary = content.copy(alpha = 0.85f),
                 muted = if (chrome != null) {
                     content.copy(alpha = 0.65f)
@@ -70,10 +88,11 @@ internal data class AudioPlayerTokens(
                     scheme.onSurfaceVariant
                 },
                 accent = accent,
-                onAccent = guarded(scheme.onPrimary, accent),
+                onAccent = chrome?.let { Color(it.onAccentArgb) }
+                    ?: guarded(scheme.onPrimary, accent),
                 accentText = guarded(accent, sheet),
                 activeSurface = accent.copy(alpha = 0.92f),
-                seekTrack = content.copy(alpha = 0.55f),
+                seekTrack = content.copy(alpha = 0.35f),
                 seekThumb = accent,
                 surface = glassBase.copy(alpha = 0.58f),
                 discSurface = glassBase.copy(alpha = 0.70f),

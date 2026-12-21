@@ -208,34 +208,63 @@ fun playerChromeTintArgb(
 }
 
 /**
- * The one chrome-token decision for the video player AND its Settings
- * preview (2.1.7): theme, icon colour (custom wins only while set),
- * and backing strength resolve to exactly the backing + glyph colours
- * both surfaces render, so the preview can never promise a look the
- * player does not deliver (2.1.6: preview alphas .55/.90 vs player
- * .45/.80, Transparent and Auto ignored in preview, a stale custom
- * colour silently overriding the Black/White chips).
+ * The one chrome-token decision for the video player, the audio
+ * player AND the Settings preview (2.1.11 theming fix).
  *
- * Backing alphas have a floor: at the old Soft 0.45 the surface over
- * the opposite scene was mid-grey and NO glyph colour read on both a
- * white and a black scene — Light looked washed out and only one
- * combination was acceptable. Soft 0.78 / Strong 0.95 /
- * Transparent 0.55 keep the three looks visibly different while the
- * chosen tint can always read at >= 3:1 (WCAG non-text) on
- * both scenes once the backing adapts (2.1.10: the tint itself
- * is never substituted — Light/Transparent icon choices used
- * to silently stay black/white).
+ * The controls are INDEPENDENT — each decides exactly one thing
+ * and never rewrites another (2.1.10 flipped the panel pole and
+ * deepened alpha to make the tint read, so choosing an icon
+ * colour changed the panel colour, Light usually showed a black
+ * panel, Transparent was neither, and Soft/Strong often looked
+ * identical; chips/seek stayed fixed green and all text took
+ * the tint):
+ *
+ * - Theme decides the panel pole only: Dark = black panel,
+ *   Light = white panel, Auto = app-theme panel, Transparent =
+ *   near-no fill (alpha 0.12/0.25 of the app pole) over a soft
+ *   scrim gradient behind the controls. The pole NEVER flips
+ *   because of the icon colour.
+ * - Backing decides alpha only, fixed: Dark/Light/Auto panel
+ *   0.72 Soft / 0.92 Strong, Transparent 0.12 / 0.25, scrim
+ *   0.45 / 0.65, halo 0.45 / 0.65. Never auto-deepened.
+ * - Icon colour is exact, always: Theme (= panel foreground),
+ *   Black, White, or the custom swatch verbatim. Readability
+ *   on bright and dark scenes comes from a contrasting halo
+ *   drawn around each glyph, not from repainting the panel —
+ *   white icons on a Light panel and black icons on a Dark
+ *   panel stay as chosen, readable via the halo.
+ * - Text is neutral panel foreground, never tinted.
+ * - Accent (seek fill/thumb, selected chip, active toggles)
+ *   is the chosen tint, or panel foreground for Theme, with
+ *   readable on-accent text. No fixed app primary anywhere.
+ * - Unselected chips are neutral foreground at 12% alpha.
+ *
+ * Stored preferences are unchanged; existing selections simply
+ * become predictable. Pinned by the token-table matrix test
+ * (4 themes x 11 icon choices x 2 backings x bright/dark).
  */
 data class PlayerChromeTokens(
     val backingArgb: Long,
     val backingAlpha: Float,
+    /** Exact chosen icon colour. */
     val tintArgb: Long,
-    /** Kept for callers: the tint is never substituted any more. */
-    val tintSubstituted: Boolean,
-    /**
-     * True when the backing pole/alpha had to move so the exact
-     * chosen icon colour reads on bright and dark scenes alike.
-     */
+    /** Neutral panel foreground for all text. */
+    val textArgb: Long,
+    /** Seek fill/thumb, selected chip, active toggles. */
+    val accentArgb: Long,
+    /** Readable text/glyph on [accentArgb]. */
+    val onAccentArgb: Long,
+    /** Contrasting halo pole drawn around glyphs. */
+    val haloArgb: Long,
+    val haloAlpha: Float,
+    /** Scrim behind controls (Transparent only; else 0). */
+    val scrimArgb: Long,
+    val scrimAlpha: Float,
+    /** Unselected chip fill alpha over [textArgb]. */
+    val chipAlpha: Float = 0.12f,
+    /** Kept for callers: the tint is never substituted. */
+    val tintSubstituted: Boolean = false,
+    /** Kept for callers: the backing never adapts any more. */
     val backingAdjusted: Boolean = false
 )
 
@@ -246,70 +275,42 @@ fun playerChromeTokens(
     backing: PlayerBackingStrength,
     appDark: Boolean
 ): PlayerChromeTokens {
-    val darkChrome = when (theme) {
+    val darkPanel = when (theme) {
         PlayerTheme.DARK -> true
         PlayerTheme.LIGHT -> false
         PlayerTheme.AUTO, PlayerTheme.TRANSPARENT -> appDark
     }
-    val themeBackingArgb = if (darkChrome) ARGB_BLACK else ARGB_WHITE
-    val baseAlpha = when (theme) {
-        // Transparent still honours backing strength (Soft lighter
-        // than Strong) — a control that changes nothing is for show.
-        PlayerTheme.TRANSPARENT -> when (backing) {
-            PlayerBackingStrength.SOFT -> 0.55f
-            PlayerBackingStrength.STRONG -> 0.70f
-        }
-        else -> when (backing) {
-            PlayerBackingStrength.SOFT -> 0.78f
-            PlayerBackingStrength.STRONG -> 0.95f
-        }
+    val backingArgb = if (darkPanel) ARGB_BLACK else ARGB_WHITE
+    val textArgb = if (darkPanel) ARGB_WHITE else ARGB_BLACK
+    val strong = backing == PlayerBackingStrength.STRONG
+    val backingAlpha = when (theme) {
+        PlayerTheme.TRANSPARENT -> if (strong) 0.25f else 0.12f
+        else -> if (strong) 0.92f else 0.72f
     }
-    // 2.1.10: the chosen icon colour is honoured EXACTLY in every
-    // mode. The old guard substituted black/white whenever the
-    // choice could not read on both scenes, so in Light mode the
-    // White chip (and most custom colours) silently stayed black,
-    // and in Transparent mode Black stayed white — the icons
-    // "did not change colours". Now the BACKING adapts instead:
-    // its pole flips and/or its alpha deepens just enough for the
-    // exact chosen tint to read >= 3:1 over a white scene and a
-    // black scene. One pole always works (contrast vs black and
-    // vs white multiply to 21, so the better pole is >= 4.58:1
-    // at full alpha).
-    val chosen = customIconArgb ?: when (iconColor) {
+    val tintArgb = customIconArgb ?: when (iconColor) {
         PlayerIconColor.BLACK -> ARGB_BLACK
         PlayerIconColor.WHITE -> ARGB_WHITE
-        PlayerIconColor.THEME_DEFAULT ->
-            if (darkChrome) ARGB_WHITE else ARGB_BLACK
+        PlayerIconColor.THEME_DEFAULT -> textArgb
     }
-    fun reads(backingArgb: Long, alpha: Float): Boolean {
-        val surface = ((alpha.coerceIn(0f, 1f) * 255).toLong() shl 24) or
-            (backingArgb and 0x00FFFFFFL)
-        return glyphReadsOnAnyScene(chosen, surface, 3.0)
-    }
-    // Prefer the theme's own backing; only move when needed.
-    val poles = listOf(themeBackingArgb, if (darkChrome) ARGB_WHITE else ARGB_BLACK)
-    for (pole in poles) {
-        var alpha = baseAlpha
-        while (alpha <= 0.98f) {
-            if (reads(pole, alpha)) {
-                return PlayerChromeTokens(
-                    backingArgb = pole,
-                    backingAlpha = alpha,
-                    tintArgb = chosen,
-                    tintSubstituted = false,
-                    backingAdjusted = pole != themeBackingArgb ||
-                        alpha != baseAlpha
-                )
-            }
-            alpha += 0.03f
-        }
-    }
-    // Unreachable by the contrast argument above; stay readable.
+    val themeDefault = customIconArgb == null &&
+        iconColor == PlayerIconColor.THEME_DEFAULT
+    val accentArgb = if (themeDefault) textArgb else tintArgb
     return PlayerChromeTokens(
-        backingArgb = if (chosen == ARGB_WHITE) ARGB_BLACK else ARGB_WHITE,
-        backingAlpha = 0.98f,
-        tintArgb = chosen,
-        tintSubstituted = false,
-        backingAdjusted = true
+        backingArgb = backingArgb,
+        backingAlpha = backingAlpha,
+        tintArgb = tintArgb,
+        textArgb = textArgb,
+        accentArgb = accentArgb,
+        onAccentArgb = readableGlyphArgb(accentArgb),
+        // Halo pole contrasts the tint itself: black halo for
+        // light tints, white halo for dark tints.
+        haloArgb = readableGlyphArgb(tintArgb),
+        haloAlpha = if (strong) 0.65f else 0.45f,
+        scrimArgb = backingArgb,
+        scrimAlpha = if (theme == PlayerTheme.TRANSPARENT) {
+            if (strong) 0.65f else 0.45f
+        } else {
+            0f
+        }
     )
 }

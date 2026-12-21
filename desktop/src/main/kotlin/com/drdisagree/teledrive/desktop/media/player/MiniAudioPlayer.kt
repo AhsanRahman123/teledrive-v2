@@ -53,6 +53,7 @@ import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.audioGlyphPlaying
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -114,10 +115,35 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
     }
 
-    // Same one token set as the full face: accent is the theme
-    // primary, the pill is an opaque theme surface — the cover
-    // never recolours controls (2.1.5 colour laws).
-    val tokens = AudioPlayerTokens.from(MaterialTheme.colorScheme)
+    // Same one token set as the full face and the video player
+    // (2.1.11): the Player look drives panel/icon/accent here
+    // too; text stays neutral, the cover never recolours
+    // controls.
+    val settingsRepository = koinInject<SettingsRepository>()
+    val lookPrefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    val appDark = MaterialTheme.colorScheme.background.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
+    }
+    val tokens = AudioPlayerTokens.from(
+        MaterialTheme.colorScheme,
+        com.drdisagree.teledrive.domain.model.playerChromeTokens(
+            theme = lookPrefs?.playerTheme
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerTheme.AUTO,
+            iconColor = lookPrefs?.playerIconColor
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerIconColor.THEME_DEFAULT,
+            customIconArgb = com.drdisagree.teledrive.domain.model
+                .PlayerCustomColorsCodec.parse(
+                    lookPrefs?.playerCustomColors.orEmpty()
+                )["dark.icon"],
+            backing = lookPrefs?.playerBackingStrength
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerBackingStrength.SOFT,
+            appDark = appDark
+        )
+    )
 
     if (session.hasSession && current != null && fullPlayerSurfaces == 0) {
         Row(
@@ -125,7 +151,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(tokens.sheetContainer)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -144,7 +170,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     Icon(
                         Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = tokens.iconMuted, halo = tokens.halo
                     )
                 }
             }
@@ -182,7 +208,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                                 }).takeIf { it > 0 } ?: current.durationMs
                             ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = tokens.muted
                 )
                 // Armed sleep timer stays visible here too,
                 // counting down (Android behaviour).
@@ -215,7 +241,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_previous),
                 onClick = { service.previous() }) {
-                Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
+                ChromeIcon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous, tint = tokens.icon, halo = tokens.halo))
             }
             PlayCircleButton(
                 playing = audioGlyphPlaying(
@@ -236,7 +262,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_next),
                 onClick = { service.next() }) {
-                Icon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next))
+                ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next, tint = tokens.icon, halo = tokens.halo))
             }
             Slider(
                 value = volumeUi.toFloat(),
@@ -263,12 +289,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {
-                Icon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player))
+                ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player, tint = tokens.icon, halo = tokens.halo))
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_stop_playback),
                 onClick = { service.stop() }) {
-                Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback))
+                ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback, tint = tokens.icon, halo = tokens.halo))
             }
         }
     }
@@ -298,7 +324,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     onClick = { expanded = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_close_player))
+                    ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_close_player, tint = tokens.icon, halo = tokens.halo))
                 }
             }
         }

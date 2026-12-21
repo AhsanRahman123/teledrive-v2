@@ -294,7 +294,11 @@ fun ImageViewer(
     val isGif = remember(file.id, model) {
         GifFrameSource.looksLikeGif(file.mimeType, file.name, model)
     }
-    var gifBitmap by remember(file.id) { mutableStateOf<ImageBitmap?>(null) }
+    // Retained across switches (2.1.11): the prior picture stays
+    // up until the next decode lands — no blank/loading flash
+    // on W/E. shownForId/gifForId say which file it belongs to.
+    var gifBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var gifForId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(file.id, model, isGif, retryTick) {
         if (!isGif) return@LaunchedEffect
         withContext(Dispatchers.Default) {
@@ -320,12 +324,13 @@ fun ImageViewer(
                         dims = source.canvasWidth to source.canvasHeight
                     }
                     gifBitmap = frame.image.toComposeImageBitmap()
+                    gifForId = file.id
                     loadState = loadState.onSuccess()
                     delay(frame.delayMs)
                 }
             } finally {
                 source.close()
-                if (gifBitmap == null) {
+                if (gifForId != file.id) {
                     loadState = loadState.onFailure(
                         "This picture could not be opened"
                     )
@@ -346,44 +351,13 @@ fun ImageViewer(
         }
     }
 
-    // Neighbouring images pre-decoded (spec Part 5 speed method): the two
-    // scope neighbours warm the capped Coil caches, full-size when a local
-    // copy exists, thumbnail-only otherwise.
-    val context = LocalPlatformContext.current
-    LaunchedEffect(scopeImages, file.id) {
-        val index = scopeImages.indexOfFirst { it.id == file.id }
-        if (index < 0) return@LaunchedEffect
-        val loader = SingletonImageLoader.get(context)
-        val plan = neighbourPrefetchPlan(index, scopeImages.size) { i ->
-            scopeImages.getOrNull(i)?.takeIf { it.localPath != null }?.sizeBytes
-        }
-        for (step in plan) {
-            val neighbour = scopeImages[step.index]
-            if (!neighbour.id.startsWith("archive-entry:")) {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(ThumbnailModel(neighbour.id)).build()
-                )
-            }
-            if (step.fullDecode) {
-                neighbour.localPath?.let { path ->
-                    loader.enqueue(
-                        ImageRequest.Builder(context)
-                            .data(File(path))
-                            .size(PREFETCH_DECODE_BOUND, PREFETCH_DECODE_BOUND)
-                            .build()
-                    )
-                }
-            }
-        }
-    }
-
     // Full-resolution decode (problem 7): the bound follows the zoom
     // (ImageDecodePlan), only ever rises within one image, and the new
     // bitmap replaces the old only once decoded — zooming never flashes
     // blank or crossfades. The sharp bitmap is held by this viewer only
     // (outside Coil's capped memory cache) and dropped on switch/exit.
-    var shownBitmap by remember(file.id) { mutableStateOf<ImageBitmap?>(null) }
+    var shownBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var shownForId by remember { mutableStateOf<String?>(null) }
     var sharpening by remember(file.id) { mutableStateOf(false) }
     // Vector decodes (SVG) have no bitmap to hold; they render through
     // AsyncImage and scale losslessly at any zoom.
@@ -404,6 +378,48 @@ fun ImageViewer(
             naturalWidth = if (dimsFromBitmap) null else dims?.first,
             naturalHeight = if (dimsFromBitmap) null else dims?.second
         )
+    }
+    val context = LocalPlatformContext.current
+    // Neighbouring images pre-decoded (2.1.11 instant switch):
+    // the two scope neighbours warm the capped Coil memory
+    // cache at the EXACT bound + cache key the switch decode
+    // will request (the old 1600 prefetch missed the decode
+    // bound's cache key, so every switch re-decoded and
+    // flashed). Bounded: two neighbours, local copies up to
+    // the plan's size cap, bound capped at the base bound.
+    // Archive entries ride their extracted local copy when the
+    // archive neighbour extraction has landed it.
+    LaunchedEffect(scopeImages, file.id) {
+        val index = scopeImages.indexOfFirst { it.id == file.id }
+        if (index < 0) return@LaunchedEffect
+        val loader = SingletonImageLoader.get(context)
+        val bound = wantedBound.coerceAtMost(BASE_DECODE_BOUND)
+        val plan = neighbourPrefetchPlan(index, scopeImages.size) { i ->
+            scopeImages.getOrNull(i)?.takeIf { it.localPath != null }?.sizeBytes
+        }
+        for (step in plan) {
+            val neighbour = scopeImages[step.index]
+            if (!neighbour.id.startsWith("archive-entry:")) {
+                loader.enqueue(
+                    ImageRequest.Builder(context)
+                        .data(ThumbnailModel(neighbour.id)).build()
+                )
+            }
+            if (step.fullDecode) {
+                neighbour.localPath?.let { path ->
+                    loader.enqueue(
+                        ImageRequest.Builder(context)
+                            .data(File(path))
+                            .size(bound, bound)
+                            .memoryCacheKey(
+                                imageDecodeCacheKey(neighbour.id, bound)
+                            )
+                            .diskCachePolicy(CachePolicy.DISABLED)
+                            .build()
+                    )
+                }
+            }
+        }
     }
     LaunchedEffect(wantedBound) {
         if (wantedBound > decodeBound) {
@@ -433,9 +449,13 @@ fun ImageViewer(
         if (isGif || decodeBound <= 0) return@LaunchedEffect
         // Only a decode larger than what is shown is "sharpening";
         // the memory-trim shrink decode stays silent.
-        sharpening = shownBitmap?.let {
-            decodeBound > maxOf(it.width, it.height)
-        } ?: false
+        sharpening = if (shownForId == file.id) {
+            shownBitmap?.let {
+                decodeBound > maxOf(it.width, it.height)
+            } ?: false
+        } else {
+            false
+        }
         val loader = SingletonImageLoader.get(context)
         // A first decode that never answers must not pin
         // "Loading picture…" forever (2.1.5 archives verdict:
@@ -450,6 +470,9 @@ fun ImageViewer(
             ImageRequest.Builder(context)
                 .data(model)
                 .size(decodeBound, decodeBound)
+                .memoryCacheKey(
+                    imageDecodeCacheKey(file.id, decodeBound)
+                )
                 .diskCachePolicy(CachePolicy.DISABLED)
                 .memoryCachePolicy(
                     if (decodeBound <= BASE_DECODE_BOUND) {
@@ -466,6 +489,7 @@ fun ImageViewer(
         if (image is BitmapImage) {
             loadState = loadState.onSuccess()
             shownBitmap = image.bitmap.asComposeImageBitmap()
+            shownForId = file.id
             if (dims == null && image.width > 0 && image.height > 0) {
                 // Header never answered (AVIF/RAW-class): the decoded
                 // size still gives true aspect, so every control works;
@@ -476,9 +500,11 @@ fun ImageViewer(
         } else if (image != null) {
             loadState = loadState.onSuccess()
             vectorFallback = true
-        } else if (shownBitmap == null) {
+        } else if (shownForId != file.id) {
             // Bounded, honest, retryable — never "Loading picture…"
             // forever (the state machine has no such transition).
+            // A prior picture kept up during the switch does not
+            // hide a real failure of the new one.
             loadState = loadState.onFailure(
                 if (result == null) {
                     "This picture did not finish loading"
@@ -488,9 +514,9 @@ fun ImageViewer(
             )
         }
     }
-    DisposableEffect(file.id) {
-        onDispose { shownBitmap = null; gifBitmap = null }
-    }
+    // No dispose-clear on switch: the retained bitmap is the
+    // keep-prior picture. It is dropped when this viewer leaves
+    // composition entirely (remember state dies with it).
     // Dimensions landing late must pull any pre-dimension pan/zoom
     // back inside the real framing.
     LaunchedEffect(dims) {
@@ -503,7 +529,7 @@ fun ImageViewer(
     }
 
     val failedLoad = loadState as? ImageLoadState.Failed
-    if (failedLoad != null && shownBitmap == null && gifBitmap == null) {
+    if (failedLoad != null && gifForId != file.id) {
         EmptyState(
             icon = Icons.Filled.BrokenImage,
             title = stringResource(Res.string.preview_image_undecodable),
@@ -857,6 +883,7 @@ fun ImageViewer(
                                 scaleY = if (transform.flippedVertically) -1f else 1f
                             }
                         val bitmap = gifBitmap ?: shownBitmap
+                            ?: filmstripBitmaps[file.id]
                         if (bitmap != null) {
                             // Animated GIF frame or the held decode,
                             // swapped in place: zoom/pan/rotate keep
@@ -882,6 +909,7 @@ fun ImageViewer(
 
         if (sharpening || (loadState.isLoading &&
                 shownBitmap == null && gifBitmap == null &&
+                filmstripBitmaps[file.id] == null &&
                 !isGif && !vectorFallback)
         ) {
             // One honest loading line everywhere: name + true size,
@@ -1565,6 +1593,14 @@ private fun infoLabel(kind: ImageInfoKind): String = stringResource(
 
 /** At/below this bound the decode may sit in Coil's capped memory cache. */
 private const val BASE_DECODE_BOUND = 2048
+
+/**
+ * One memory-cache key for a switch decode and its neighbour
+ * prefetch (2.1.11): same file + same bound = cache hit on
+ * switch, whatever model object carries the bytes.
+ */
+internal fun imageDecodeCacheKey(fileId: String, bound: Int): String =
+    "image-decode:$fileId:$bound"
 
 private const val DECODE_SHRINK_DELAY_MS = 4_000L
 private const val DECODE_BOUND_SETTLE_MS = 180L

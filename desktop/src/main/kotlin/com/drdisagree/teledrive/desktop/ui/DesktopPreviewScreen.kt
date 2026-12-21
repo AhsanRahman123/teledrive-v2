@@ -85,6 +85,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -1854,6 +1855,29 @@ private fun PreviewPane(
     }
     val effectiveContent: PreviewContent =
         if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
+    // Keep-prior switching (2.1.11): while the next image /
+    // archive entry / HTML / PDF / MD / TXT is still loading,
+    // the prior ready viewer stays on screen instead of a
+    // split-second loading flash on every W/E switch. It is
+    // replaced only when the next content is ready; first open
+    // (no prior) shows the honest loading stage as before.
+    var priorReadyViewer by remember {
+        mutableStateOf<Pair<DriveFile, PreviewContent>?>(null)
+    }
+    LaunchedEffect(effectiveContent, effectiveFile.id) {
+        if (effectiveContent.isKeepPriorViewerContent()) {
+            priorReadyViewer = effectiveFile to effectiveContent
+        }
+    }
+    val keepPriorViewer = shouldKeepPriorViewer(
+        nextContent = effectiveContent,
+        priorFileId = priorReadyViewer?.first?.id,
+        nextFileId = effectiveFile.id
+    )
+    val displayFile =
+        if (keepPriorViewer) priorReadyViewer!!.first else effectiveFile
+    val displayContent =
+        if (keepPriorViewer) priorReadyViewer!!.second else effectiveContent
 
     // The local bytes of the archive the pane should browse, if any: the
     // file's own local copy, else the preview-cache copy the resolver
@@ -2130,7 +2154,10 @@ private fun PreviewPane(
     // audio, image...) owns the session while it is open, not the
     // archive browser it was opened from.
     val kind = effectiveContent.viewerKind()
-    var session by remember(file.id) { mutableStateOf<ViewerSession?>(null) }
+    // Not keyed by file: resetting the session on every W/E
+    // switch flashed "Preparing…" while the same-kind acquire
+    // completed (2.1.11). The session is replaced by acquire.
+    var session by remember { mutableStateOf<ViewerSession?>(null) }
     LaunchedEffect(effectiveFile.id, kind, isCurrent) {
         if (!isCurrent) return@LaunchedEffect
         if (kind == null) {
@@ -2159,12 +2186,15 @@ private fun PreviewPane(
             session = acquired
         }
     }
-    DisposableEffect(effectiveFile.id, session) {
+    DisposableEffect(session) {
         val held = session
         onDispose { held?.close() }
     }
     val activeSession by sessionManager.active.collectAsState()
-    val heavyReady = kind == null || (session != null && activeSession === session)
+    // Same-kind switch: the prior viewer of this family stays
+    // up while the new session acquires — no Preparing flash.
+    val heavyReady = kind == null || (session != null &&
+        (activeSession === session || session?.kind == kind))
 
     // Entry-to-entry switching: the owner archive state knows the
     // sibling list; switching replaces the top frame, so Back still
@@ -2307,7 +2337,7 @@ private fun PreviewPane(
         onDispose { onEntryNavigationChanged(null) }
     }
 
-    val edgeToEdge = when (effectiveContent) {
+    val edgeToEdge = when (displayContent) {
         is PreviewContent.Image,
         is PreviewContent.LocalMedia,
         is PreviewContent.StreamedMedia -> true
@@ -2570,7 +2600,7 @@ private fun PreviewPane(
                     }
                 }
             )
-        } else when (val current = effectiveContent) {
+        } else when (val current = displayContent) {
             is PreviewContent.Loading -> {
                 // The good fetching language everywhere (slice C for
                 // image/archive, slice B for HTML/PDF/documents):
@@ -2586,7 +2616,7 @@ private fun PreviewPane(
                         modifier = Modifier.size(56.dp)
                     )
                     Text(
-                        text = "Opening " + effectiveFile.name + "\u2026",
+                        text = "Opening " + displayFile.name + "\u2026",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
@@ -2595,7 +2625,7 @@ private fun PreviewPane(
                         modifier = Modifier.padding(top = 16.dp)
                     )
                     Text(
-                        text = Formatters.bytes(effectiveFile.sizeBytes),
+                        text = Formatters.bytes(displayFile.sizeBytes),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
@@ -2607,7 +2637,7 @@ private fun PreviewPane(
                 // Measured speed/ETA (2.1.9): first true sample
                 // anchors the rate; nothing shows until a second
                 // of real byte movement proves it.
-                val fetchAnchor = remember(effectiveFile.id) {
+                val fetchAnchor = remember(displayFile.id) {
                     longArrayOf(
                         System.currentTimeMillis(), current.transferred
                     )
@@ -2635,7 +2665,7 @@ private fun PreviewPane(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(Res.string.preview_preparing, effectiveFile.name),
+                    text = stringResource(Res.string.preview_preparing, displayFile.name),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
@@ -2767,12 +2797,12 @@ private fun PreviewPane(
                     emptyMap()
                 }
                 ImageViewer(
-                    file = effectiveFile,
+                    file = displayFile,
                     model = current.model,
                     scopeImages = if (entryFile == null) {
                         imageScope
                     } else {
-                        entryScope.ifEmpty { listOf(effectiveFile) }
+                        entryScope.ifEmpty { listOf(displayFile) }
                     },
                     slideshow = slideshow ?: remember { SlideshowState() },
                     onOpenImage = if (entryFile == null) {
@@ -2799,7 +2829,7 @@ private fun PreviewPane(
                 DesktopMediaPlayer(
                     mrl = current.path,
                     isAudio = current.isAudio,
-                    title = effectiveFile.name,
+                    title = displayFile.name,
                     preferredAudioLanguage = preferredAudioLanguage,
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
@@ -2807,7 +2837,7 @@ private fun PreviewPane(
                     backgroundPlayback = backgroundPlayback,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onControlsVisibilityChange = onPlayerControlsVisibilityChange,
-                    fileId = effectiveFile.id,
+                    fileId = displayFile.id,
                     // An archive entry plays alone: no folder queue is
                     // built for it, the archive is not a folder.
                     queueItems = if (current.isAudio && entryFile == null) {
@@ -2864,7 +2894,7 @@ private fun PreviewPane(
             } else {
                 OpenExternallyState(
                     icon = if (current.isAudio) Icons.Filled.Audiotrack else Icons.Filled.Movie,
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     snackbarHostState = snackbarHostState
                 )
@@ -2873,13 +2903,13 @@ private fun PreviewPane(
             is PreviewContent.Pdf -> if (pdfEngine == PdfEngine.SYSTEM) {
                 OpenExternallyState(
                     icon = Icons.Filled.PictureAsPdf,
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     snackbarHostState = snackbarHostState
                 )
             } else {
                 PdfViewer(
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     folderDocuments = if (entryFile == null) folderPdfFiles else emptyList(),
                     onOpenDocument = if (entryFile == null) {
@@ -2928,7 +2958,7 @@ private fun PreviewPane(
 
             is PreviewContent.Document -> when (current.kind) {
                 DocumentKind.EPUB, DocumentKind.FB2 -> BookViewer(
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     kind = current.kind,
                     modifier = Modifier.fillMaxSize()
@@ -2936,13 +2966,13 @@ private fun PreviewPane(
 
                 DocumentKind.CBZ, DocumentKind.CBR, DocumentKind.CBT,
                 DocumentKind.CB7 -> ComicViewer(
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 else -> DocumentUnavailableState(
-                    file = effectiveFile,
+                    file = displayFile,
                     path = current.path,
                     kind = current.kind,
                     snackbarHostState = snackbarHostState,
@@ -2996,7 +3026,7 @@ private fun PreviewPane(
             }
 
             is PreviewContent.HtmlDocument -> HtmlViewer(
-                file = effectiveFile,
+                file = displayFile,
                 path = current.path,
                 textScale = textScale,
                 onTextScaleChange = viewModel::setTextScale,
@@ -3011,15 +3041,15 @@ private fun PreviewPane(
             )
 
             is PreviewContent.PlainText -> {
-                val isHtml = effectiveFile.mimeType == "text/html" ||
-                        effectiveFile.name.endsWith(".html", ignoreCase = true) ||
-                        effectiveFile.name.endsWith(".htm", ignoreCase = true)
+                val isHtml = displayFile.mimeType == "text/html" ||
+                        displayFile.name.endsWith(".html", ignoreCase = true) ||
+                        displayFile.name.endsWith(".htm", ignoreCase = true)
                 when {
-                    MimeTypes.isMarkdown(effectiveFile.mimeType) ->
+                    MimeTypes.isMarkdown(displayFile.mimeType) ->
                         com.drdisagree.teledrive.desktop.documents.MarkdownViewer(
                             text = current.text,
                             onOpenUrl = { url -> urlOpener.open(url) },
-                            fileKey = effectiveFile.id,
+                            fileKey = displayFile.id,
                             modifier = Modifier.fillMaxSize()
                         )
                     // HTML is a page for the browser engine on every
@@ -3031,11 +3061,11 @@ private fun PreviewPane(
                     // still renders it. Text blocks remain only as
                     // the named fallback when no local file exists.
                     isHtml -> {
-                        val localHtmlPath = effectiveFile.localPath
+                        val localHtmlPath = displayFile.localPath
                             ?.takeIf { File(it).exists() }
                         if (localHtmlPath != null) {
                             HtmlViewer(
-                                file = effectiveFile,
+                                file = displayFile,
                                 path = localHtmlPath,
                                 textScale = textScale,
                                 onTextScaleChange = viewModel::setTextScale,
@@ -3077,7 +3107,7 @@ private fun PreviewPane(
                         textScale = textScale,
                         onTextScaleChange = viewModel::setTextScale,
                         onOpenUrl = { url -> urlOpener.open(url) },
-                        fileKey = effectiveFile.id,
+                        fileKey = displayFile.id,
                         truncated = current.truncated,
                         truncatedNote = stringResource(
                             Res.string.preview_truncated_download_view
@@ -3147,18 +3177,18 @@ private fun PreviewPane(
 
             is PreviewContent.Apk -> ApkPreview(
                 content = current,
-                fallbackName = effectiveFile.name
+                fallbackName = displayFile.name
             )
 
             is PreviewContent.RequiresDownload -> when {
                 isRemoteApk && remoteSourceFactory != null ->
                     com.drdisagree.teledrive.desktop.documents.ApkRemotePreview(
-                        file = effectiveFile,
+                        file = displayFile,
                         sourceFactory = remoteSourceFactory,
                         modifier = Modifier.fillMaxSize()
                     )
                 isRemoteComic && remoteSourceFactory != null -> ComicViewer(
-                    file = effectiveFile,
+                    file = displayFile,
                     path = "",
                     modifier = Modifier.fillMaxSize(),
                     remoteSourceFactory = remoteSourceFactory,
@@ -3262,6 +3292,26 @@ private fun PreviewPane(
                     viewModel.invalidateContent(file.id)
                     retryTick++
                 }
+            )
+        }
+        if (keepPriorViewer) {
+            // Prior viewer stays up (no loading flash); this
+            // small chip names what is opening meanwhile.
+            Text(
+                text = "Opening " + effectiveFile.name + "\u2026",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = TOP_BAR_INSET + 8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainer
+                            .copy(alpha = 0.94f)
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
         }

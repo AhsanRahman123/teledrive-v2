@@ -236,7 +236,10 @@ class VideoFix217Test {
     }
 
     @Test
-    fun `every chrome combination reads on bright and dark scenes`() {
+    fun `every chrome combination keeps panel pole and exact tint`() {
+        // 2.1.11: panel pole is the theme's, never flipped for
+        // tint contrast; the tint is exact; text is neutral.
+        // Full matrix + readability: PlayerChromeTokensTest.
         val customs = listOf<Long?>(null, 0xFFE5484DL, 0xFF4F86F7L, 0xFF3FA34DL)
         for (theme in PlayerTheme.entries) {
             for (icon in PlayerIconColor.entries) {
@@ -246,21 +249,26 @@ class VideoFix217Test {
                             val tokens = playerChromeTokens(
                                 theme, icon, custom, backing, appDark
                             )
-                            val surface = ((tokens.backingAlpha * 255)
-                                .toLong() shl 24) or
-                                (tokens.backingArgb and 0xFFFFFFL)
-                            for (scene in listOf(0xFFFFFFFFL, 0xFF000000L)) {
-                                val ratio = argbContrastRatio(
-                                    tokens.tintArgb,
-                                    compositeArgbOver(surface, scene)
-                                )
-                                assertTrue(
-                                    "$theme/$icon/$backing/appDark=$appDark/" +
-                                        "custom=$custom on scene $scene: " +
-                                        "ratio $ratio < 3",
-                                    ratio >= 3.0
-                                )
+                            val expectedPanel = when (theme) {
+                                PlayerTheme.DARK -> 0xFF000000L
+                                PlayerTheme.LIGHT -> 0xFFFFFFFFL
+                                PlayerTheme.AUTO,
+                                PlayerTheme.TRANSPARENT ->
+                                    if (appDark) 0xFF000000L
+                                    else 0xFFFFFFFFL
                             }
+                            assertEquals(
+                                "$theme/$icon/$backing/$appDark/$custom",
+                                expectedPanel, tokens.backingArgb
+                            )
+                            if (custom != null) {
+                                assertEquals(custom, tokens.tintArgb)
+                                assertEquals(custom, tokens.accentArgb)
+                            }
+                            assertTrue(
+                                tokens.textArgb == 0xFF000000L ||
+                                    tokens.textArgb == 0xFFFFFFFFL
+                            )
                         }
                     }
                 }

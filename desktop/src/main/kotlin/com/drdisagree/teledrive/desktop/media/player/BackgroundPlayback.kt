@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -247,10 +248,18 @@ fun MiniVideoPlayer(modifier: Modifier = Modifier) {
             }
         }
         if (parked.durationMs > 0L) {
+            val seekDrag = remember { SeekDragController() }
             Slider(
-                value = parked.positionMs.toFloat(),
+                value = seekDrag.targetMs?.toFloat()
+                    ?: parked.positionMs.toFloat(),
                 onValueChange = { value ->
-                    BackgroundPlayback.seekTo(value.toLong())
+                    // Drag: thumb only, no scrub seeks (2.1.11).
+                    seekDrag.onDrag(value.toLong())
+                },
+                onValueChangeFinished = {
+                    seekDrag.onRelease()?.let {
+                        BackgroundPlayback.seekTo(it)
+                    }
                 },
                 valueRange = 0f..parked.durationMs.toFloat()
             )

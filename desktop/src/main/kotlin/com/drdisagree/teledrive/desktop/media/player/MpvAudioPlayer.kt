@@ -719,7 +719,7 @@ internal fun MpvAudioPlayer(
     var showSourcePicker by remember { mutableStateOf(false) }
     var showRematch by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
-    var scrubMs by remember { mutableStateOf<Long?>(null) }
+    val seekDrag = remember { SeekDragController() }
     var volumeUi by remember { mutableIntStateOf(100) }
     var volumeTouched by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
@@ -1071,7 +1071,7 @@ internal fun MpvAudioPlayer(
                                     modifier = Modifier.size(
                                         (plan.cardEdgeDp * 0.4f).dp
                                     ),
-                                    tint = tokens.muted
+                                    tint = tokens.iconMuted
                                 )
                             }
                         }
@@ -1165,10 +1165,11 @@ internal fun MpvAudioPlayer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(
+                        ChromeIcon(
                             Icons.Filled.Bedtime,
                             contentDescription = null,
-                            tint = tokens.accentText,
+                            tint = tokens.accent,
+                            halo = tokens.halo,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -1187,7 +1188,7 @@ internal fun MpvAudioPlayer(
                                 contentDescription = stringResource(
                                     Res.string.player_off
                                 ),
-                                tint = tokens.muted
+                                tint = tokens.iconMuted
                             )
                         }
                     }
@@ -1228,7 +1229,7 @@ internal fun MpvAudioPlayer(
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = null,
-                            tint = tokens.muted
+                            tint = tokens.iconMuted
                         )
                     }
                 }
@@ -1278,7 +1279,7 @@ internal fun MpvAudioPlayer(
                                     Icons.Filled.Audiotrack,
                                     contentDescription = null,
                                     modifier = Modifier.size(20.dp),
-                                    tint = tokens.muted
+                                    tint = tokens.iconMuted
                                 )
                             }
                         }
@@ -1346,7 +1347,7 @@ internal fun MpvAudioPlayer(
                                     } else {
                                         Icons.Filled.Fullscreen
                                     },
-                                    tint = tokens.muted,
+                                    tint = tokens.iconMuted,
                                     contentDescription = if (inFullscreen) {
                                         "Exit fullscreen"
                                     } else {
@@ -1363,7 +1364,7 @@ internal fun MpvAudioPlayer(
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = null,
-                                    tint = tokens.muted
+                                    tint = tokens.iconMuted
                                 )
                             }
                             AudioOverflowMenu(
@@ -1431,10 +1432,10 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_previous),
                                 onClick = { service.previous() }
                             ) {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.SkipPrevious,
                                     contentDescription = stringResource(Res.string.player_previous),
-                                    tint = tokens.content
+                                    tint = tokens.icon, halo = tokens.halo
                                 )
                             }
                             PlayCircleButton(
@@ -1456,10 +1457,10 @@ internal fun MpvAudioPlayer(
                                 tooltip = stringResource(Res.string.player_next),
                                 onClick = { service.next() }
                             ) {
-                                Icon(
+                                ChromeIcon(
                                     Icons.Filled.SkipNext,
                                     contentDescription = stringResource(Res.string.player_next),
-                                    tint = tokens.content
+                                    tint = tokens.icon, halo = tokens.halo
                                 )
                             }
                             if (barLayout.showShuffleRepeat) {
@@ -1500,20 +1501,30 @@ internal fun MpvAudioPlayer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = Formatters.duration(scrubMs ?: displayEnginePositionMs),
+                                text = Formatters.duration(seekDrag.targetMs ?: displayEnginePositionMs),
                                 fontSize = 11.sp,
                                 color = tokens.muted,
                                 modifier = Modifier.width(44.dp),
                                 textAlign = TextAlign.End
                             )
                             Slider(
-                                value = (scrubMs ?: displayEnginePositionMs).toFloat(),
+                                value = (seekDrag.targetMs
+                                    ?: displayEnginePositionMs).toFloat(),
                                 onValueChange = { value ->
-                                    // Seek acts while dragging, paused or not.
-                                    scrubMs = value.toLong()
-                                    service.seekTo(value.toLong())
+                                    // 2.1.11: dragging only moves the
+                                    // thumb/readout; the song keeps
+                                    // playing normally, no scrub seeks
+                                    // (they made CD-skip flicker noise).
+                                    seekDrag.onDrag(value.toLong())
                                 },
-                                onValueChangeFinished = { scrubMs = null },
+                                onValueChangeFinished = {
+                                    // Release: one seek, instantly to
+                                    // the released position. A
+                                    // cancelled drag seeks nowhere.
+                                    seekDrag.onRelease()?.let {
+                                        service.seekTo(it)
+                                    }
+                                },
                                 valueRange = 0f..displayDurationMs
                                     .coerceAtLeast(1).toFloat(),
 colors = SliderDefaults.colors(
@@ -1523,6 +1534,17 @@ colors = SliderDefaults.colors(
                                 ),
                                 modifier = Modifier.weight(1f).height(24.dp)
                                     .padding(horizontal = 8.dp)
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type == KeyEventType.KeyDown &&
+                                            event.key == Key.Escape &&
+                                            seekDrag.dragging
+                                        ) {
+                                            seekDrag.onCancel()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                             )
                             if (barLayout.showSeekTotalTime) {
                                 Text(
@@ -1553,7 +1575,7 @@ colors = SliderDefaults.colors(
                                     Icons.AutoMirrored.Filled.VolumeUp
                                 },
                                 contentDescription = null,
-                                tint = tokens.muted
+                                tint = tokens.iconMuted
                             )
                         }
                         if (barLayout.showVolumeSlider) {
@@ -1655,7 +1677,7 @@ colors = SliderDefaults.colors(
                                     Icons.Filled.KeyboardArrowRight
                                 },
                                 contentDescription = null,
-                                tint = tokens.muted
+                                tint = tokens.iconMuted
                             )
                         }
                     }
@@ -2018,7 +2040,7 @@ private fun AudioSideColumn(
                     Icon(
                         Icons.Filled.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = tokens.muted
+                        tint = tokens.iconMuted
                     )
                 }
             }
