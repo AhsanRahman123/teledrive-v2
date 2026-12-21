@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_LOAD_DEADLINE_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_LOAD_IDLE_GRACE_MS
+import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_RESOLVE_DEADLINE_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioLoadWatchdogAction
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioToggleAction
 import com.drdisagree.teledrive.desktop.media.player.audio.audioGlyphPlaying
@@ -135,88 +136,99 @@ class Slice219SongsTest {
         )
     }
 
-    // -- Load watchdog: idle detection, bounded auto-skip. --
+    // -- Load watchdog: resolve + load phases, bounded failure. --
 
     @Test
     fun `confirmed load stands watchdog down`() {
         assertEquals(
             AudioLoadWatchdogAction.CONFIRMED,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_DEADLINE_MS + 1,
                 confirmed = true, idle = false,
-                intendedPaused = false, consecutiveFailures = 2
+                intendedPaused = false,
+                resolveElapsedMs = AUDIO_RESOLVE_DEADLINE_MS + 1,
+                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS + 1
             )
         )
     }
 
     @Test
-    fun `idle after grace skips, idle before grace waits`() {
+    fun `hanging resolve fails at the resolve deadline`() {
+        // The 2.1.10 wedge: watchdog armed only after load was
+        // issued, so a resolve that never returned sat on
+        // Loading forever. Now the resolve phase is watched.
         assertEquals(
             AudioLoadWatchdogAction.WAIT,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_IDLE_GRACE_MS - 1,
                 confirmed = false, idle = true,
-                intendedPaused = false, consecutiveFailures = 0
+                intendedPaused = false,
+                resolveElapsedMs = AUDIO_RESOLVE_DEADLINE_MS - 1,
+                issuedElapsedMs = null
             )
         )
         assertEquals(
-            AudioLoadWatchdogAction.SKIP,
+            AudioLoadWatchdogAction.FAILED,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_IDLE_GRACE_MS,
                 confirmed = false, idle = true,
-                intendedPaused = false, consecutiveFailures = 0
+                intendedPaused = false,
+                resolveElapsedMs = AUDIO_RESOLVE_DEADLINE_MS,
+                issuedElapsedMs = null
             )
         )
     }
 
     @Test
-    fun `unconfirmed by deadline skips even when not idle`() {
+    fun `idle after grace fails, idle before grace waits`() {
         assertEquals(
             AudioLoadWatchdogAction.WAIT,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_DEADLINE_MS - 1,
+                confirmed = false, idle = true,
+                intendedPaused = false,
+                resolveElapsedMs = 0,
+                issuedElapsedMs = AUDIO_LOAD_IDLE_GRACE_MS - 1
+            )
+        )
+        assertEquals(
+            AudioLoadWatchdogAction.FAILED,
+            audioLoadWatchdogDecision(
+                confirmed = false, idle = true,
+                intendedPaused = false,
+                resolveElapsedMs = 0,
+                issuedElapsedMs = AUDIO_LOAD_IDLE_GRACE_MS
+            )
+        )
+    }
+
+    @Test
+    fun `unconfirmed by deadline fails even when not idle`() {
+        assertEquals(
+            AudioLoadWatchdogAction.WAIT,
+            audioLoadWatchdogDecision(
                 confirmed = false, idle = false,
-                intendedPaused = false, consecutiveFailures = 0
+                intendedPaused = false,
+                resolveElapsedMs = 0,
+                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS - 1
             )
         )
         assertEquals(
-            AudioLoadWatchdogAction.SKIP,
+            AudioLoadWatchdogAction.FAILED,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_DEADLINE_MS,
                 confirmed = false, idle = false,
-                intendedPaused = false, consecutiveFailures = 1
+                intendedPaused = false,
+                resolveElapsedMs = 0,
+                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS
             )
         )
     }
 
     @Test
-    fun `third consecutive failure stops instead of skipping`() {
-        assertEquals(
-            AudioLoadWatchdogAction.STOP,
-            audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_IDLE_GRACE_MS,
-                confirmed = false, idle = true,
-                intendedPaused = false, consecutiveFailures = 2
-            )
-        )
-        assertEquals(
-            AudioLoadWatchdogAction.SKIP,
-            audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_IDLE_GRACE_MS,
-                confirmed = false, idle = true,
-                intendedPaused = false, consecutiveFailures = 1
-            )
-        )
-    }
-
-    @Test
-    fun `user holding a paused load is never skipped away`() {
+    fun `user holding a paused load is never failed away`() {
         assertEquals(
             AudioLoadWatchdogAction.WAIT,
             audioLoadWatchdogDecision(
-                elapsedMs = AUDIO_LOAD_DEADLINE_MS * 4,
                 confirmed = false, idle = true,
-                intendedPaused = true, consecutiveFailures = 0
+                intendedPaused = true,
+                resolveElapsedMs = AUDIO_RESOLVE_DEADLINE_MS * 4,
+                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS * 4
             )
         )
     }

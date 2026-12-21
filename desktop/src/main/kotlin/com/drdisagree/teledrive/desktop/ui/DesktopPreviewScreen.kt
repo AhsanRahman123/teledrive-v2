@@ -606,8 +606,16 @@ fun DesktopPreviewScreen(
         fun PreviewTopBar() {
             TopAppBar(
                 title = {
-                  Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    // The row fills the title slot and the title
+                    // weight fills its share (2.1.10): a long song
+                    // name on a switch ellipsizes inside its own
+                    // space instead of pushing the label/icon
+                    // over the header actions.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         val entryNav = entryNavigation
                         Text(
                             text = AudioFaceIdentity.headerTitle(
@@ -624,7 +632,7 @@ fun DesktopPreviewScreen(
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.weight(1f)
                         )
                         if (entryNav != null && entryNav.entryTypeLabel.isNotEmpty()) {
                             Spacer(Modifier.width(8.dp))
@@ -2041,9 +2049,9 @@ private fun PreviewPane(
     val telegramClientForAudio = koinInject<TelegramClient>()
     val streamCryptoForAudio = koinInject<StreamCrypto>()
     val wrappedKeysForAudio = koinInject<WrappedKeyRepository>()
-    val audioResolver: suspend (String, Boolean) -> String? =
+    val audioResolver: suspend (String, Boolean, Boolean) -> String? =
         remember(viewModel, audioQueueFiles) {
-            { fileId, preload ->
+            { fileId, preload, forceFresh ->
                 val target = audioQueueFiles.firstOrNull { it.id == fileId }
                 if (target == null) {
                     null
@@ -2052,6 +2060,7 @@ private fun PreviewPane(
                         viewModel = viewModel,
                         target = target,
                         preload = preload,
+                        forceFresh = forceFresh,
                         streamServer = streamServerForAudio,
                         telegramClient = telegramClientForAudio,
                         streamCrypto = streamCryptoForAudio,
@@ -3318,6 +3327,7 @@ private suspend fun resolveAudioMrl(
     viewModel: PreviewViewModel,
     target: DriveFile,
     preload: Boolean,
+    forceFresh: Boolean = false,
     streamServer: MediaStreamServer,
     telegramClient: TelegramClient,
     streamCrypto: StreamCrypto,
@@ -3337,6 +3347,10 @@ private suspend fun resolveAudioMrl(
         is PreviewContent.StreamedMedia -> if (preload) {
             null
         } else {
+            // Fresh retry (2.1.10): drop the wedged/expired
+            // stream so serve mints a new byte source and URL
+            // instead of reusing the failed attempt's.
+            if (forceFresh) streamServer.shutdownStream(target.id)
             streamServer.serve(target.id, target.name, target.mimeType) {
                 streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
             }
@@ -3361,7 +3375,7 @@ internal fun InlineStreamPlayer(
     onControlsVisibilityChange: (Boolean) -> Unit,
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
     onDelete: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     onPreviousVideo: (() -> Unit)? = null,
@@ -3385,13 +3399,27 @@ internal fun InlineStreamPlayer(
     }
     // This file is already served at [url]; the audio service keeps
     // using that address for it instead of re-serving (which would
-    // restart its byte source mid-play).
-    val playerResolver: (suspend (String, Boolean) -> String?)? =
+    // restart its byte source mid-play). A force-fresh retry
+    // (2.1.10) goes upstream for a new stream and becomes the
+    // address later resolves return — the old URL is dead once
+    // its stream was shut down for the fresh one.
+    val playerResolver: (suspend (String, Boolean, Boolean) -> String?)? =
         remember(mrlResolver, url, file.id) {
             val upstream = mrlResolver ?: return@remember null
-            val resolver: suspend (String, Boolean) -> String? = { fileId, preload ->
-                if (fileId == file.id && !preload) url else upstream(fileId, preload)
-            }
+            val latestUrl = arrayOf(url)
+            val resolver: suspend (String, Boolean, Boolean) -> String? =
+                { fileId, preload, forceFresh ->
+                    when {
+                        fileId == file.id && !preload && !forceFresh ->
+                            latestUrl[0]
+                        fileId == file.id && !preload -> {
+                            val fresh = upstream(fileId, false, true)
+                            if (fresh != null) latestUrl[0] = fresh
+                            fresh
+                        }
+                        else -> upstream(fileId, preload, forceFresh)
+                    }
+                }
             resolver
         }
     DesktopMediaPlayer(

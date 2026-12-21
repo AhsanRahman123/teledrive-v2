@@ -17,8 +17,8 @@ class SwitchKeySuspenderTest {
     fun `open close cycles pair suspend and resume exactly`() {
         var suspensions = 0
         val lease = SwitchKeySuspender(
-            suspend = { suspensions++ },
-            resume = { suspensions-- }
+            suspend = { suspensions += 1 },
+            resume = { suspensions -= 1 }
         )
         // Menu opens, closes; dialog opens, closes; menu again.
         repeat(3) {
@@ -35,8 +35,8 @@ class SwitchKeySuspenderTest {
     fun `repeated setOpen is idempotent`() {
         var suspensions = 0
         val lease = SwitchKeySuspender(
-            suspend = { suspensions++ },
-            resume = { suspensions-- }
+            suspend = { suspensions += 1 },
+            resume = { suspensions -= 1 }
         )
         lease.setOpen(false)
         lease.setOpen(true)
@@ -51,8 +51,8 @@ class SwitchKeySuspenderTest {
     fun `close while open releases once and stays closed`() {
         var suspensions = 0
         val lease = SwitchKeySuspender(
-            suspend = { suspensions++ },
-            resume = { suspensions-- }
+            suspend = { suspensions += 1 },
+            resume = { suspensions -= 1 }
         )
         lease.setOpen(true)
         lease.close()
@@ -65,8 +65,8 @@ class SwitchKeySuspenderTest {
     @Test
     fun `nested leases need every owner to release`() {
         var suspensions = 0
-        val suspend = { suspensions++ }
-        val resume = { suspensions-- }
+        val suspend = { suspensions += 1 }
+        val resume = { suspensions -= 1 }
         val audioFace = SwitchKeySuspender(suspend, resume)
         val directLook = SwitchKeySuspender(suspend, resume)
         audioFace.setOpen(true)

@@ -3025,9 +3025,21 @@ private fun PlayerControlsBar(
                         Text("Close", color = chromeTint)
                     }
                 }
+                // Visible draggable scrollbar (2.1.10), rows
+                // end before its strip.
+                com.drdisagree.teledrive.presentation.components
+                    .DesktopVerticalScrollContainer(
+                    state = queueScroll,
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 240.dp),
+                    showEdgeControls = false
+                ) {
                 androidx.compose.foundation.lazy.LazyColumn(
                     state = queueScroll,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(max = 240.dp),
+                    contentPadding = androidx.compose.foundation
+                        .layout.PaddingValues(end = 14.dp)
                 ) {
                     itemsIndexed(queueItems) { index, item ->
                         val isCurrent = item.id == currentQueueItemId
@@ -3073,6 +3085,7 @@ private fun PlayerControlsBar(
                             }
                         }
                     }
+                }
                 }
             }
         }

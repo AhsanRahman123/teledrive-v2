@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One playable entry of the audio queue: a TeleDrive file. The actual
  *  stream/local address is resolved lazily through [AudioPlaybackService
@@ -72,44 +73,126 @@ internal fun audioToggleDecision(
 }
 
 /**
- * Load watchdog decision (2.1.9), pure for tests. A load that
- * never confirms (engine idle after the grace, or nothing
- * playing/position/duration by the deadline) is a failed track:
- * skip it with a named notice, bounded — after
- * [AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES] in a row, stop with a
- * word instead of looping the queue or wedging silently.
+ * Load watchdog decision (2.1.9, reshaped 2.1.10), pure for
+ * tests. A load that never confirms is a failed track, in
+ * either phase: the stream address never resolves
+ * ([issuedElapsedMs] still null past the resolve deadline —
+ * the old watchdog was armed only after the load was issued,
+ * so a hanging resolve wedged on "Loading…" forever while
+ * lyrics, resolving independently, loaded fine), or the
+ * issued load goes idle / never confirms by its deadline.
+ * Failure feeds [audioLoadRecoveryDecision]: bounded fresh
+ * retries of the same song, then a plain error with Retry /
+ * Skip — never an endless Loading, never a silent skip loop.
  */
-internal enum class AudioLoadWatchdogAction { WAIT, CONFIRMED, SKIP, STOP }
+internal enum class AudioLoadWatchdogAction { WAIT, CONFIRMED, FAILED }
 
-internal const val AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES = 3
-internal const val AUDIO_LOAD_IDLE_GRACE_MS = 2_500L
+// 6 s, not 2.5 (2.1.10 video evidence): a streamed switch
+// sits idle in mpv while the HTTP stream primes, and the old
+// grace declared playable tracks failed — "Couldn't play —
+// skipping", then the same track played on retry.
+internal const val AUDIO_LOAD_IDLE_GRACE_MS = 6_000L
 internal const val AUDIO_LOAD_DEADLINE_MS = 15_000L
+internal const val AUDIO_RESOLVE_DEADLINE_MS = 25_000L
+internal const val AUDIO_RESOLVE_TIMEOUT_MS = 20_000L
+internal const val AUDIO_PRELOAD_RESOLVE_TIMEOUT_MS = 5_000L
+internal const val AUDIO_STALL_TIMEOUT_MS = 25_000L
 
 internal fun audioLoadWatchdogDecision(
-    elapsedMs: Long,
     confirmed: Boolean,
     idle: Boolean,
     intendedPaused: Boolean,
-    consecutiveFailures: Int
+    resolveElapsedMs: Long,
+    issuedElapsedMs: Long?
 ): AudioLoadWatchdogAction = when {
     confirmed -> AudioLoadWatchdogAction.CONFIRMED
-    // The user paused the loading track: never skip away from a
+    // The user paused the loading track: never fail away from a
     // song they are holding; wait for their play press.
     intendedPaused -> AudioLoadWatchdogAction.WAIT
-    idle && elapsedMs >= AUDIO_LOAD_IDLE_GRACE_MS ->
-        if (consecutiveFailures + 1 >= AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES) {
-            AudioLoadWatchdogAction.STOP
+    issuedElapsedMs == null ->
+        if (resolveElapsedMs >= AUDIO_RESOLVE_DEADLINE_MS) {
+            AudioLoadWatchdogAction.FAILED
         } else {
-            AudioLoadWatchdogAction.SKIP
+            AudioLoadWatchdogAction.WAIT
         }
-    elapsedMs >= AUDIO_LOAD_DEADLINE_MS ->
-        if (consecutiveFailures + 1 >= AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES) {
-            AudioLoadWatchdogAction.STOP
-        } else {
-            AudioLoadWatchdogAction.SKIP
-        }
+    idle && issuedElapsedMs >= AUDIO_LOAD_IDLE_GRACE_MS ->
+        AudioLoadWatchdogAction.FAILED
+    issuedElapsedMs >= AUDIO_LOAD_DEADLINE_MS ->
+        AudioLoadWatchdogAction.FAILED
     else -> AudioLoadWatchdogAction.WAIT
 }
+
+/** Why a song would not load, named for the log and the error
+ *  card's plain words. */
+internal enum class AudioLoadFailureKind {
+    RESOLVE_FAILED, LOAD_TIMEOUT, STALLED,
+    ENGINE_UNAVAILABLE, NO_RESOLVER
+}
+
+internal enum class AudioLoadRecoveryAction { RETRY_FRESH, SHOW_ERROR }
+
+/** Fresh-resolve retries of the same song before the error
+ *  card: attempts 1..3 total, then the user decides. */
+internal const val AUDIO_MAX_LOAD_RETRIES = 2
+
+internal fun audioLoadRecoveryDecision(
+    failedAttempt: Int,
+    kind: AudioLoadFailureKind
+): AudioLoadRecoveryAction = when (kind) {
+    // Retrying cannot conjure an engine or a host resolver;
+    // the error card's Retry is the door once one exists.
+    AudioLoadFailureKind.ENGINE_UNAVAILABLE,
+    AudioLoadFailureKind.NO_RESOLVER ->
+        AudioLoadRecoveryAction.SHOW_ERROR
+    else ->
+        if (failedAttempt <= AUDIO_MAX_LOAD_RETRIES) {
+            AudioLoadRecoveryAction.RETRY_FRESH
+        } else {
+            AudioLoadRecoveryAction.SHOW_ERROR
+        }
+}
+
+/** The plain error the face shows instead of Loading forever. */
+internal data class AudioLoadError(
+    val fileId: String,
+    val title: String,
+    val message: String,
+    val hasNext: Boolean
+)
+
+internal fun audioLoadErrorMessage(
+    title: String,
+    kind: AudioLoadFailureKind
+): String = when (kind) {
+    AudioLoadFailureKind.ENGINE_UNAVAILABLE ->
+        "The music player engine is not available on this PC, " +
+            "so \"$title\" cannot play here."
+    AudioLoadFailureKind.NO_RESOLVER ->
+        "\"$title\" could not be opened from here. " +
+            "Open the song again, or skip to the next one."
+    else ->
+        "\"$title\" could not be loaded. Check your connection, " +
+            "then try again — or skip to the next song."
+}
+
+/**
+ * Stall decision (2.1.10), pure for tests: a confirmed load
+ * whose position has not moved for [AUDIO_STALL_TIMEOUT_MS]
+ * while the user wants it playing is wedged (mpv cache-paused
+ * on a starved stream at 0:00 read as "Loading…" forever —
+ * the old watchdog stood down at confirmation). Near the end
+ * of the track the ended handler owns the transition.
+ */
+internal fun audioStallDecision(
+    msSinceProgress: Long,
+    intendedPaused: Boolean,
+    finished: Boolean,
+    positionMs: Long,
+    durationMs: Long
+): Boolean =
+    !intendedPaused && !finished &&
+        msSinceProgress >= AUDIO_STALL_TIMEOUT_MS &&
+        (durationMs <= 0L || positionMs < durationMs - 1_500L)
 
 /**
  * Play/pause glyph truth (2.1.9): intent first (a press shows at
@@ -173,7 +256,15 @@ internal data class AudioSessionState(
      * songs (2.1.6).
      */
     val engineSnapshot: EngineIdentity.EngineSnapshot? = null,
-    val engineConfirmed: Boolean = true
+    val engineConfirmed: Boolean = true,
+    /**
+     * Set when the current song exhausted its bounded fresh
+     * retries (2.1.10): the face shows this plain error with
+     * Retry / Skip instead of Loading forever. Cleared by any
+     * identity advance; lyrics keep showing beside it — they
+     * never mask the failure.
+     */
+    val loadError: AudioLoadError? = null
 ) {
     val currentItem: AudioQueueItem? get() = queue.getOrNull(currentIndex)
     val hasSession: Boolean get() = queue.isNotEmpty() && currentIndex >= 0
@@ -287,13 +378,15 @@ internal class AudioPlaybackService internal constructor(
      *  pause property. Reset to playing on every track advance. */
     private val _intendedPaused = MutableStateFlow<Boolean?>(null)
     val intendedPaused: StateFlow<Boolean?> = _intendedPaused.asStateFlow()
-    /** Consecutive loads that never confirmed; bounded auto-skip. */
-    private var consecutiveLoadFailures = 0
     private var loadWatchdogJob: Job? = null
     /** When the current load was handed to the engine (0 = none),
      *  so toggle can tell a dying load from one still starting. */
     @Volatile
     private var loadIssuedAtMs: Long = 0L
+    /** Which song's load was last handed to the engine, so the
+     *  watchdog can tell the resolve phase from the load phase. */
+    @Volatile
+    private var loadIssuedToken: SongToken? = null
     private var sleepJob: Job? = null
     private var unregisterMediaKeys: (() -> Unit)? = null
     /** Resume seek waiting for the engine to know the track's duration. */
@@ -313,6 +406,10 @@ internal class AudioPlaybackService internal constructor(
      * the service then advances at the track's end instead (a short
      * reload, not true gapless). Local files answer their path either
      * way, so local queues are truly gapless.
+     *
+     * [forceFresh] marks a load-failure retry (2.1.10): a streamed
+     * host must mint a fresh stream (new byte source), not reuse
+     * the wedged/expired one the failed attempt was handed.
      */
     /** Address of the track now loaded, for stream-head cover art. */
     @Volatile
@@ -326,7 +423,7 @@ internal class AudioPlaybackService internal constructor(
         private set
 
     @Volatile
-    var mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+    var mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null
 
     val available: Boolean get() = MpvPlayback.available
 
@@ -576,7 +673,6 @@ internal class AudioPlaybackService internal constructor(
 
     /** Caller holds [identityLock]. */
     private fun startQueueLocked(items: List<AudioQueueItem>, start: Int) {
-        consecutiveLoadFailures = 0
         _intendedPaused.value = false
         val previous = _session.value
         order = PlaybackOrder(items.size).also {
@@ -594,7 +690,8 @@ internal class AudioPlaybackService internal constructor(
             engineFileId = null,
             engineSnapshot = engineSnapshotNow(),
             engineConfirmed = false,
-            resumedPositionMs = null
+            resumedPositionMs = null,
+            loadError = null
         )
         if (unregisterMediaKeys == null) {
             unregisterMediaKeys = MediaKeyHub.register(
@@ -634,7 +731,8 @@ internal class AudioPlaybackService internal constructor(
             engineFileId = engineFileId,
             engineSnapshot = engineSnapshotNow(),
             engineConfirmed = false,
-            resumedPositionMs = null
+            resumedPositionMs = null,
+            loadError = null
         )
         return SongToken(generation, state.queue[index].fileId)
             .also { stampSwitch(it) }
@@ -646,7 +744,6 @@ internal class AudioPlaybackService internal constructor(
         synchronized(identityLock) {
             val state = _session.value
             if (index !in state.queue.indices) return
-            consecutiveLoadFailures = 0
             order.resetShuffleHistory()
             pendingNextIndex = null
             pendingNextMrl = null
@@ -668,7 +765,6 @@ internal class AudioPlaybackService internal constructor(
                 publishNotice("Last song in the queue")
                 return AudioSwitchOutcome.QUEUE_END
             }
-            consecutiveLoadFailures = 0
             order.commitAdvance(state.currentIndex, target)
             if (target == pendingNextIndex) {
                 // Already loaded behind the current track. The
@@ -694,7 +790,9 @@ internal class AudioPlaybackService internal constructor(
                     "local-preloaded"
                 }
                 ensureEngine()?.playlistPlayIndex(1)
-                armLoadWatchdog(token, targetItem)
+                loadIssuedAtMs = System.currentTimeMillis()
+                loadIssuedToken = token
+                armLoadWatchdog(token, targetItem, target, attempt = 1)
                 shiftWindowLocked(target, token)
             } else {
                 pendingNextIndex = null
@@ -738,8 +836,7 @@ internal class AudioPlaybackService internal constructor(
                 synchronized(identityLock) {
                     val current = _session.value
                     if (target!! in current.queue.indices) {
-                        consecutiveLoadFailures = 0
-                        order.commitPrevious(
+                                    order.commitPrevious(
                             current.currentIndex, target
                         )
                         pendingNextIndex = null
@@ -899,7 +996,6 @@ internal class AudioPlaybackService internal constructor(
             sleepJob = null
             loadWatchdogJob?.cancel()
             loadWatchdogJob = null
-            consecutiveLoadFailures = 0
             _intendedPaused.value = null
             loadIssuedAtMs = 0L
             pendingResume = null
@@ -959,11 +1055,15 @@ internal class AudioPlaybackService internal constructor(
                 AudioToggleAction.RELOAD -> {
                     // Idle/failed/finished: setPaused on an empty
                     // engine is a no-op forever (his stuck
-                    // play/pause). Reload the current track.
-                    consecutiveLoadFailures = 0
+                    // play/pause). Reload the current track —
+                    // fresh stream when it is the error card's
+                    // song (mini-player play is its Retry).
                     val index = session.currentIndex
+                    val fresh = session.loadError != null
                     val token = advanceIdentityLocked(index)
-                    scope.launch { loadWindow(index, token) }
+                    scope.launch {
+                        loadWindow(index, token, forceFresh = fresh)
+                    }
                 }
             }
         }
@@ -1055,47 +1155,63 @@ internal class AudioPlaybackService internal constructor(
      * song's, which is how audio, tags and art used to belong to
      * a different song than the title (2.1.3).
      */
-    private suspend fun loadWindow(index: Int, token: SongToken) {
-        val engine = ensureEngine() ?: return
-        val resolver = mrlResolver ?: run {
-            SafeLog.w(TAG, "No MRL resolver registered; cannot play index $index")
-            return
-        }
+    /**
+     * Loads [index] and preloads its next entry. Every suspension
+     * is followed by a token check: if the user has already moved
+     * to another song, this load is discarded whole — the engine
+     * is never handed the previous song's address after the new
+     * song's, which is how audio, tags and art used to belong to
+     * a different song than the title (2.1.3).
+     *
+     * Failure is bounded and honest (2.1.10): the watchdog is
+     * armed BEFORE the address resolves (a hanging resolve used
+     * to wedge on Loading forever), the resolve itself times
+     * out, the preload resolve can never block the current song,
+     * and every failure feeds [onLoadFailed] — fresh retries of
+     * this song, then a plain error with Retry / Skip.
+     * [attempt] is 1-based; [forceFresh] asks the host for a
+     * fresh stream instead of the wedged one.
+     */
+    private suspend fun loadWindow(
+        index: Int,
+        token: SongToken,
+        attempt: Int = 1,
+        forceFresh: Boolean = false
+    ) {
         val item = synchronized(identityLock) {
             if (!isCurrent(token)) return
             _session.value.queue.getOrNull(index)
         } ?: return
-        val mrl = runCatching { resolver(item.fileId, false) }.getOrNull()
-        if (mrl == null) {
-            // Unresolvable track: named notice + bounded skip
-            // forward rather than wedging (2.1.9), but only if this
-            // song is still the current one.
-            val fallbackToken = synchronized(identityLock) {
-                if (!isCurrent(token)) return
-                consecutiveLoadFailures++
-                if (consecutiveLoadFailures >=
-                    AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES
-                ) {
-                    publishNotice(
-                        "Couldn't play ${item.title} — stopped after " +
-                            "$AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES songs " +
-                            "that would not load"
-                    )
-                    _session.value = _session.value.copy(finished = true)
-                    return
-                }
-                val fallback = order.onNext(index)
-                if (fallback == null || fallback == index) {
-                    publishNotice("Couldn't play ${item.title}")
-                    _session.value = _session.value.copy(finished = true)
-                    return
-                }
-                publishNotice("Couldn't play ${item.title} — skipping")
-                pendingNextIndex = null
-                pendingNextMrl = null
-                fallback to advanceIdentityLocked(fallback)
+        // Armed first, resolve included: no phase of a load is
+        // unwatched.
+        armLoadWatchdog(token, item, index, attempt)
+        val engine = ensureEngine()
+        if (engine == null) {
+            onLoadFailed(
+                index, token, item,
+                AudioLoadFailureKind.ENGINE_UNAVAILABLE, attempt
+            )
+            return
+        }
+        val resolver = mrlResolver
+        if (resolver == null) {
+            SafeLog.w(TAG, "No MRL resolver registered; cannot play index $index")
+            onLoadFailed(
+                index, token, item,
+                AudioLoadFailureKind.NO_RESOLVER, attempt
+            )
+            return
+        }
+        val mrl = runCatching {
+            withTimeoutOrNull(AUDIO_RESOLVE_TIMEOUT_MS) {
+                resolver(item.fileId, false, forceFresh)
             }
-            loadWindow(fallbackToken.first, fallbackToken.second)
+        }.getOrNull()
+        if (mrl == null) {
+            onLoadFailed(
+                index, token, item,
+                AudioLoadFailureKind.RESOLVE_FAILED, attempt
+            )
             return
         }
         if (!isCurrent(token)) return
@@ -1108,11 +1224,19 @@ internal class AudioPlaybackService internal constructor(
             if (!isCurrent(token)) return
             computeNext(index)
         }
+        // The preload is a nicety, never a gate: a slow or
+        // hanging next-track resolve must not hold this song's
+        // load hostage (it did — it was awaited before load).
         val nextMrl = nextIndex?.let { next ->
             state.queue.getOrNull(next)?.let {
-                runCatching { resolver(it.fileId, true) }.getOrNull()
+                runCatching {
+                    withTimeoutOrNull(AUDIO_PRELOAD_RESOLVE_TIMEOUT_MS) {
+                        resolver(it.fileId, true, false)
+                    }
+                }.getOrNull()
             }
         }
+        var loadThrew = false
         synchronized(identityLock) {
             if (!isCurrent(token)) return
             // Resume where this file was left (parity 145); the seek
@@ -1136,6 +1260,7 @@ internal class AudioPlaybackService internal constructor(
             SafeLog.d(
                 TAG,
                 "load issued kind=$switchKind file=${item.fileId} " +
+                    "attempt=$attempt fresh=$forceFresh " +
                     "resolveMs=${System.currentTimeMillis() - switchStartedAtMs}"
             )
             // Explicit autoplay (D11/D37): a switch lands playing
@@ -1144,17 +1269,130 @@ internal class AudioPlaybackService internal constructor(
             // which case their intent lands with it.
             val autoplay = _intendedPaused.value != true
             loadIssuedAtMs = System.currentTimeMillis()
-            if (nextMrl != null) {
-                engine.loadPlaylist(
-                    listOf(mrl, nextMrl), startPos = 0, autoplay = autoplay
-                )
-            } else {
-                engine.load(mrl, autoplay = autoplay)
-            }
-            armLoadWatchdog(token, item)
+            loadIssuedToken = token
+            loadThrew = runCatching {
+                if (nextMrl != null) {
+                    engine.loadPlaylist(
+                        listOf(mrl, nextMrl), startPos = 0,
+                        autoplay = autoplay
+                    )
+                } else {
+                    engine.load(mrl, autoplay = autoplay)
+                }
+            }.isFailure
+        }
+        if (loadThrew) {
+            onLoadFailed(
+                index, token, item,
+                AudioLoadFailureKind.LOAD_TIMEOUT, attempt
+            )
+            return
         }
         applyEffects()
     }
+
+    /**
+     * One failed attempt (2.1.10): retry this same song with a
+     * fresh resolve while attempts remain, else stop on a plain
+     * error the face shows with Retry / Skip. Token-guarded: a
+     * user switch in the meantime wins and this stands down.
+     * Shuffle never wedges on one bad track — Skip is named on
+     * the error card, and every track gets its own bounded
+     * attempts, so a queue of bad tracks cannot loop either.
+     */
+    private fun onLoadFailed(
+        index: Int,
+        token: SongToken,
+        item: AudioQueueItem,
+        kind: AudioLoadFailureKind,
+        attempt: Int
+    ) {
+        val retry = synchronized(identityLock) {
+            if (!isCurrent(token)) return
+            if (_session.value.loadError?.fileId == item.fileId) return
+            SafeLog.w(
+                TAG,
+                "load failed file=${item.fileId} kind=$kind " +
+                    "attempt=$attempt"
+            )
+            when (audioLoadRecoveryDecision(attempt, kind)) {
+                AudioLoadRecoveryAction.RETRY_FRESH -> {
+                    // Silent (2.1.10): a transient stream race on
+                    // switch is not a failure the user should be
+                    // told about — the old "Couldn't play —
+                    // skipping" fired on tracks that then played.
+                    // Only the exhausted error card speaks.
+                    true
+                }
+                AudioLoadRecoveryAction.SHOW_ERROR -> {
+                    val message = audioLoadErrorMessage(item.title, kind)
+                    _session.value = _session.value.copy(
+                        finished = true,
+                        loadError = AudioLoadError(
+                            fileId = item.fileId,
+                            title = item.title,
+                            message = message,
+                            hasNext = order.onNextPeek(index)
+                                ?.let { it != index } == true
+                        )
+                    )
+                    // A wedged stream must not suddenly blast
+                    // later; the error card owns what happens next.
+                    engine?.setPaused(true)
+                    if (kind != AudioLoadFailureKind.ENGINE_UNAVAILABLE &&
+                        kind != AudioLoadFailureKind.NO_RESOLVER
+                    ) {
+                        publishNotice(message)
+                    }
+                    false
+                }
+            }
+        }
+        if (!retry) return
+        scope.launch {
+            delay(LOAD_RETRY_DELAY_MS)
+            val retryToken = synchronized(identityLock) {
+                if (!isCurrent(token)) return@launch
+                if (_session.value.loadError != null) return@launch
+                // A retry keeps the user's pause intent; only a
+                // user switch lands playing.
+                val wasPaused = _intendedPaused.value
+                val next = advanceIdentityLocked(index)
+                if (wasPaused == true) _intendedPaused.value = true
+                next
+            }
+            loadWindow(
+                index, retryToken,
+                attempt = attempt + 1, forceFresh = true
+            )
+        }
+    }
+
+    /** Error-card Retry: this song again, fresh stream, full
+     *  bounded attempts. False when no error is showing. */
+    fun retryFailedTrack(): Boolean {
+        val load = synchronized(identityLock) {
+            val state = _session.value
+            if (state.loadError == null || !state.hasSession) {
+                return false
+            }
+            state.currentIndex to advanceIdentityLocked(state.currentIndex)
+        }
+        scope.launch {
+            loadWindow(load.first, load.second, forceFresh = true)
+        }
+        return true
+    }
+
+    /** Error-card Skip: the named way past a bad track,
+     *  shuffle order included. */
+    fun skipFailedTrack(): AudioSwitchOutcome {
+        if (_session.value.loadError == null) {
+            return AudioSwitchOutcome.NO_SESSION
+        }
+        return next()
+    }
+
 
     /** Recomputes only the preloaded next entry after a queue edit.
      *  A refill resolved for a song that is no longer current is
@@ -1177,7 +1415,7 @@ internal class AudioPlaybackService internal constructor(
         val resolver = mrlResolver ?: return
         val nextItem = _session.value.queue.getOrNull(nextIndex) ?: return
         val nextMrl = runCatching {
-            resolver(nextItem.fileId, true)
+            resolver(nextItem.fileId, true, false)
         }.getOrNull() ?: return
         synchronized(identityLock) {
             if (!isCurrent(token) || pendingNextIndex != null) return
@@ -1203,111 +1441,115 @@ internal class AudioPlaybackService internal constructor(
     }
 
     /**
-     * Arms the per-token load watchdog (2.1.9): if this load never
-     * confirms — engine idle after the grace (failed loadfile), or
-     * nothing playing/position/duration by the deadline — publish
-     * a named notice and skip, bounded at
-     * [AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES] consecutive failures,
-     * then stop with a word. Token-guarded like every async path:
-     * a user switch in the meantime wins and this stands down.
+     * Arms the per-token load watchdog (2.1.9, extended
+     * 2.1.10): it now covers every phase — resolve (armed
+     * before the address is minted), issued load (idle grace /
+     * confirm deadline), and confirmed playback (position
+     * stall: cache-paused at 0:00 on a starved stream used to
+     * read Loading forever because confirmation stood the old
+     * watchdog down). A failure feeds [onLoadFailed]: bounded
+     * fresh retries, then the plain error card. Token-guarded
+     * like every async path: a user switch wins.
      */
-    private fun armLoadWatchdog(token: SongToken, item: AudioQueueItem) {
+    private fun armLoadWatchdog(
+        token: SongToken,
+        item: AudioQueueItem,
+        index: Int,
+        attempt: Int
+    ) {
         loadWatchdogJob?.cancel()
         val startedAt = System.currentTimeMillis()
         loadWatchdogJob = scope.launch {
+            var confirmed = false
+            var lastPositionMs = -1L
+            var lastProgressAt = System.currentTimeMillis()
             while (true) {
                 delay(LOAD_WATCHDOG_POLL_MS)
-                val action = synchronized(identityLock) {
+                val failure = synchronized(identityLock) {
                     if (!isCurrent(token)) return@launch
                     val session = _session.value
-                    if (session.finished) return@launch
+                    if (session.finished || session.loadError != null) {
+                        return@launch
+                    }
                     val state = _engineState.value
-                    val elapsed = System.currentTimeMillis() - startedAt
-                    // A duplicate song (identical tags/duration,
-                    // snapshot near zero) may never move the
-                    // identity signature, yet it is plainly
-                    // playing: sustained playing/non-idle after
-                    // the load was issued is confirmation too —
-                    // a failed loadfile goes idle, it does not
-                    // keep playing the old track.
-                    val sustained = elapsed >= LOAD_CONFIRM_SUSTAIN_MS &&
-                        !state.idle &&
-                        (state.playing || state.durationMs > 0)
-                    val confirmed = sustained ||
-                        (session.engineConfirmed &&
+                    val now = System.currentTimeMillis()
+                    val issuedAt = if (loadIssuedToken == token) {
+                        loadIssuedAtMs
+                    } else {
+                        null
+                    }
+                    if (!confirmed) {
+                        // A duplicate song (identical tags/duration,
+                        // snapshot near zero) may never move the
+                        // identity signature, yet it is plainly
+                        // playing: sustained playing/non-idle after
+                        // the load was issued is confirmation too —
+                        // a failed loadfile goes idle, it does not
+                        // keep playing the old track.
+                        val issuedElapsed = issuedAt?.let { now - it }
+                        val sustained = issuedElapsed != null &&
+                            issuedElapsed >= LOAD_CONFIRM_SUSTAIN_MS &&
+                            !state.idle &&
+                            (state.playing || state.durationMs > 0)
+                        val identityConfirmed =
+                            session.engineConfirmed &&
+                                session.engineFileId == item.fileId &&
+                                (state.playing || state.positionMs > 0 ||
+                                    state.durationMs > 0)
+                        // Paused intent with a confirmed duration is
+                        // a landed load held by the user.
+                        val landedPaused = session.engineConfirmed &&
                             session.engineFileId == item.fileId &&
-                            (state.playing || state.positionMs > 0 ||
-                                state.durationMs > 0))
-                    // Paused intent with a confirmed duration is a
-                    // landed load held by the user, not a failure.
-                    val landedPaused = session.engineConfirmed &&
-                        session.engineFileId == item.fileId &&
-                        state.durationMs > 0
-                    when (
-                        audioLoadWatchdogDecision(
-                            elapsedMs = elapsed,
-                            confirmed = confirmed || landedPaused,
-                            idle = state.idle,
-                            intendedPaused = _intendedPaused.value == true,
-                            consecutiveFailures = consecutiveLoadFailures
-                        )
-                    ) {
-                        AudioLoadWatchdogAction.WAIT -> null
-                        AudioLoadWatchdogAction.CONFIRMED -> {
-                            consecutiveLoadFailures = 0
-                            return@launch
+                            state.durationMs > 0
+                        when (
+                            audioLoadWatchdogDecision(
+                                confirmed = sustained ||
+                                    identityConfirmed || landedPaused,
+                                idle = state.idle,
+                                intendedPaused =
+                                    _intendedPaused.value == true,
+                                resolveElapsedMs = now - startedAt,
+                                issuedElapsedMs = issuedElapsed
+                            )
+                        ) {
+                            AudioLoadWatchdogAction.WAIT -> null
+                            AudioLoadWatchdogAction.CONFIRMED -> {
+                                confirmed = true
+                                lastPositionMs = state.positionMs
+                                lastProgressAt = now
+                                null
+                            }
+                            AudioLoadWatchdogAction.FAILED ->
+                                AudioLoadFailureKind.LOAD_TIMEOUT
                         }
-                        AudioLoadWatchdogAction.SKIP,
-                        AudioLoadWatchdogAction.STOP -> {
-                            consecutiveLoadFailures++
-                            SafeLog.w(
-                                TAG,
-                                "load watchdog: ${item.fileId} never " +
-                                    "confirmed (idle=${state.idle}); " +
-                                    "failure $consecutiveLoadFailures"
+                    } else {
+                        if (state.positionMs != lastPositionMs) {
+                            lastPositionMs = state.positionMs
+                            lastProgressAt = now
+                        }
+                        if (audioStallDecision(
+                                msSinceProgress = now - lastProgressAt,
+                                intendedPaused =
+                                    _intendedPaused.value == true,
+                                finished = session.finished,
+                                positionMs = state.positionMs,
+                                durationMs = state.durationMs
                             )
-                            if (consecutiveLoadFailures >=
-                                AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES
-                            ) {
-                                publishNotice(
-                                    "Couldn't play ${item.title} — " +
-                                        "stopped after " +
-                                        "$AUDIO_MAX_CONSECUTIVE_LOAD_FAILURES " +
-                                        "songs that would not load"
-                                )
-                                _session.value =
-                                    _session.value.copy(finished = true)
-                                engine?.setPaused(true)
-                                return@launch
-                            }
-                            val fallback =
-                                order.onNext(session.currentIndex)
-                            if (fallback == null ||
-                                fallback == session.currentIndex
-                            ) {
-                                publishNotice(
-                                    "Couldn't play ${item.title}"
-                                )
-                                _session.value =
-                                    _session.value.copy(finished = true)
-                                return@launch
-                            }
-                            publishNotice(
-                                "Couldn't play ${item.title} — skipping"
-                            )
-                            pendingNextIndex = null
-                            pendingNextMrl = null
-                            fallback to advanceIdentityLocked(fallback)
+                        ) {
+                            AudioLoadFailureKind.STALLED
+                        } else {
+                            null
                         }
                     }
                 }
-                if (action != null) {
-                    loadWindow(action.first, action.second)
+                if (failure != null) {
+                    onLoadFailed(index, token, item, failure, attempt)
                     return@launch
                 }
             }
         }
     }
+
 
     /**
      * The engine advanced into the preloaded entry by itself
@@ -1329,7 +1571,9 @@ internal class AudioPlaybackService internal constructor(
             val token = advanceIdentityLocked(
                 next, engineFileId = targetItem.fileId
             )
-            armLoadWatchdog(token, targetItem)
+            loadIssuedAtMs = System.currentTimeMillis()
+            loadIssuedToken = token
+            armLoadWatchdog(token, targetItem, next, attempt = 1)
             switchKind = if (currentMrl?.startsWith("http") == true) {
                 "streamed"
             } else {
@@ -1431,6 +1675,7 @@ internal class AudioPlaybackService internal constructor(
         private const val ENDED_RECHECK_MS = 600L
         private const val LOAD_WATCHDOG_POLL_MS = 500L
         private const val LOAD_CONFIRM_SUSTAIN_MS = 3_000L
+        private const val LOAD_RETRY_DELAY_MS = 800L
         private const val POSITION_SAVE_STEP_MS = 5_000L
 
         /** The one process-lifetime instance. */

@@ -66,7 +66,7 @@ fun DesktopMediaPlayer(
     fileId: String = "",
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
     videoPlaylist: List<String> = emptyList(),
     videoStartIndex: Int = 0,
     seekPreviewFile: File? = null,
@@ -94,7 +94,7 @@ fun DesktopMediaPlayer(
         val service = AudioPlaybackService.instance
         androidx.compose.runtime.SideEffect {
             service.mrlResolver =
-                mrlResolver ?: { id, _ -> if (id == fileId) mrl else null }
+                mrlResolver ?: { id, _, _ -> if (id == fileId) mrl else null }
         }
         MpvAudioPlayer(
             fileId = fileId,

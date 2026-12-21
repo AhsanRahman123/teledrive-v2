@@ -509,9 +509,9 @@ private fun DirectLookPane(
     val audioTelegramClient = koinInject<TelegramClient>()
     val audioStreamCrypto = koinInject<StreamCrypto>()
     val audioWrappedKeys = koinInject<WrappedKeyRepository>()
-    val audioResolver: suspend (String, Boolean) -> String? =
+    val audioResolver: suspend (String, Boolean, Boolean) -> String? =
         remember(resolver, audioQueueFiles) {
-            { fileId, preload ->
+            { fileId, preload, forceFresh ->
                 val target = audioQueueFiles.firstOrNull { it.id == fileId }
                 if (target == null) {
                     null
@@ -530,6 +530,12 @@ private fun DirectLookPane(
                         is PreviewContent.StreamedMedia -> if (preload) {
                             null
                         } else {
+                            // Fresh retry (2.1.10): drop the
+                            // wedged stream so serve mints a new
+                            // byte source instead of reusing it.
+                            if (forceFresh) {
+                                audioStreamServer.shutdownStream(target.id)
+                            }
                             audioStreamServer.serve(target.id, target.name, target.mimeType) {
                                 streamByteSource(
                                     audioTelegramClient,
@@ -1493,7 +1499,7 @@ private fun TrackLanguagePlayer(
     fileId: String = "",
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null,
+    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
     videoPlaylist: List<String> = emptyList(),
     videoStartIndex: Int = 0
 ) {
@@ -1535,7 +1541,7 @@ private fun TrackLanguageStreamPlayer(
     content: PreviewContent.StreamedMedia,
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean) -> String?)? = null
+    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null
 ) {
     val languages = rememberTrackLanguages()
     InlineStreamPlayer(

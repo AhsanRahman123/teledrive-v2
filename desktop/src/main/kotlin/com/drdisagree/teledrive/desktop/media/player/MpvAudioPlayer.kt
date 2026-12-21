@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -228,6 +229,8 @@ import com.drdisagree.teledrive.desktop.resources.player_wrong_song
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
 import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -1016,11 +1019,22 @@ internal fun MpvAudioPlayer(
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
+                    // Scrollable + clipped to the stage region
+                    // (2.1.10): a long two-line title plus artist
+                    // and album on a switch used to overflow the
+                    // column over the bottom bar / header. Now it
+                    // scrolls inside its own region, with the
+                    // visible scrollbar beside it.
+                    val stageScrollState = rememberScrollState()
+                    Box(modifier = Modifier.fillMaxHeight()) {
                     Column(
                         modifier = Modifier
                             .width(plan.artworkBlock.width.dp)
+                            .fillMaxHeight()
+                            .verticalScroll(stageScrollState)
                             .padding(
-                                top = AudioFaceLayout.ARTWORK_TOP_PAD_DP.dp
+                                top = AudioFaceLayout.ARTWORK_TOP_PAD_DP.dp,
+                                end = 14.dp
                             ),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -1106,6 +1120,13 @@ internal fun MpvAudioPlayer(
                                 textAlign = TextAlign.Center
                             )
                         }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    DesktopVerticalScrollbar(
+                        state = stageScrollState,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                    )
                     }
                 }
 
@@ -1279,7 +1300,18 @@ internal fun MpvAudioPlayer(
                                 // Loading says so (2.1.5: after fast
                                 // switching it "appears stopped" with
                                 // no word why).
-                                if (!engineOwnsSong ||
+                                if (session.loadError != null) {
+                                    // The error card below owns the
+                                    // words; never "Loading…" over a
+                                    // song that already failed.
+                                    Text(
+                                        text = "Couldn't load",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = tokens.accentText,
+                                        maxLines = 1
+                                    )
+                                } else if (!engineOwnsSong ||
                                     engineState.pausedForCache ||
                                     engineState.seeking
                                 ) {
@@ -1690,6 +1722,52 @@ colors = SliderDefaults.colors(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        // Load-failure card (2.1.10): the song exhausted its
+        // bounded fresh retries. Plain words, Retry and the
+        // named Skip — never Loading forever, and the lyrics
+        // panel beside it stays readable; the failure is not
+        // masked by lyrics that loaded fine.
+        session.loadError?.let { error ->
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = (AudioBarLayout.BAR_HEIGHT_DP + 12).dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text(
+                    text = error.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    if (error.hasNext) {
+                        TextButton(
+                            onClick = { service.skipFailedTrack() }
+                        ) {
+                            Text("Skip to next song")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Button(
+                        onClick = { service.retryFailedTrack() }
+                    ) {
+                        Text("Retry")
+                    }
+                }
             }
         }
     }
@@ -2350,7 +2428,16 @@ private fun LyricsPanel(
                             glideTo(target)
                         }
                     }
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    DesktopVerticalScrollContainer(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        showEdgeControls = false
+                    ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(end = 14.dp)
+                    ) {
                         itemsIndexed(
                             document.lines,
                             key = { index, line ->
@@ -2375,6 +2462,7 @@ private fun LyricsPanel(
                                 }
                             )
                         }
+                    }
                     }
                 }
             }
@@ -2779,9 +2867,17 @@ private fun QueuePanel(
                 )
             }
         }
+        DesktopVerticalScrollContainer(
+            state = queueListState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            showEdgeControls = false
+        ) {
         LazyColumn(
             state = queueListState,
-            modifier = Modifier.fillMaxWidth().weight(1f)
+            modifier = Modifier.fillMaxSize(),
+            // Row buttons end before the scrollbar strip, never
+            // under it.
+            contentPadding = PaddingValues(end = 14.dp)
         ) {
             // Keyed rows: unkeyed rows are reused by position, so
             // scrolling painted one song's row over another's
@@ -2801,7 +2897,10 @@ private fun QueuePanel(
                 val rowHovered by rowInteraction.collectIsHoveredAsState()
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        // Fixed height: title + detail can never
+                        // grow into the next row or under the
+                        // buttons on a switch (2.1.10 overlap).
+                        .height(56.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (rowHovered) {
@@ -2816,7 +2915,11 @@ private fun QueuePanel(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f)
+                            .padding(end = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = if (isCurrent) {
                                 "▶ " + item.title
@@ -2854,6 +2957,8 @@ private fun QueuePanel(
                         if (detail.isNotEmpty()) {
                             Text(
                                 text = detail,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isCurrent) {
                                     accent
@@ -2903,6 +3008,7 @@ private fun QueuePanel(
                     }
                 }
             }
+        }
         }
         Spacer(Modifier.height(10.dp))
         // Save-as-playlist, in plain words: what it does, the one
@@ -3005,11 +3111,15 @@ private fun QueuePanel(
             )
         }
         // Playlists are listed in place with plain Play / Delete
-        // actions — no popup menu to decode.
+        // actions — no popup menu to decode. Visible draggable
+        // scrollbar (2.1.10); rows end before its strip.
+        val playlistScrollState = rememberScrollState()
+        Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth()
                 .heightIn(max = 180.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(playlistScrollState)
+                .padding(end = 14.dp)
         ) {
             visiblePlaylistNames.forEach { name ->
                 Row(
@@ -3059,6 +3169,12 @@ private fun QueuePanel(
                 }
             }
         }
+        DesktopVerticalScrollbar(
+            state = playlistScrollState,
+            modifier = Modifier.align(Alignment.CenterEnd)
+                .heightIn(max = 180.dp)
+        )
+        }
     }
 }
 
@@ -3102,10 +3218,13 @@ private fun EffectsPanel(
     // squeezed inside the card with content clipped off the
     // bottom (field-test problem 9). Limusic gives effects its
     // own window/panel; here it is the side column, full height.
+    // Visible draggable scrollbar (2.1.10), content clear of it.
+    val effectsScrollState = rememberScrollState()
+    Box(modifier = modifier) {
     Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+        modifier = Modifier.fillMaxSize()
+            .verticalScroll(effectsScrollState)
+            .padding(start = 4.dp, end = 18.dp, top = 4.dp, bottom = 4.dp)
     ) {
         Text(stringResource(Res.string.player_sound), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
@@ -3296,5 +3415,10 @@ private fun EffectsPanel(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+    DesktopVerticalScrollbar(
+        state = effectsScrollState,
+        modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+    )
     }
 }
