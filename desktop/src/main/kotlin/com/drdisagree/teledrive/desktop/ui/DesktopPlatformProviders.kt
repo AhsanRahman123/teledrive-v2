@@ -206,7 +206,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     // (Arke error retry) never answers.
     fun replaceNoticePick(next: Pair<PickerNotice, PendingPick>?) {
         val old = noticePick
-        if (old != null && old.second !== next?.second) {
+        if (pickerPendingDisplaced(old?.second, next?.second)) {
             old.second.onResult(emptyList())
         }
         noticePick = next
@@ -214,7 +214,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
 
     fun replaceArkeConfirm(next: ArkeConfirm?) {
         val old = arkeConfirm
-        if (old != null && old.pending !== next?.pending) {
+        if (pickerPendingDisplaced(old?.pending, next?.pending)) {
             old.pending.onResult(emptyList())
         }
         arkeConfirm = next

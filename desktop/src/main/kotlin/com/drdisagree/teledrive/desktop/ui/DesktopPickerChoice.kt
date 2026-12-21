@@ -337,21 +337,11 @@ internal fun validateArkeSelection(
 }
 
 /**
- * One pending-pick slot (G3): replacing the occupant answers
- * the displaced caller with the cancel value instead of
- * dropping its callback into a hang. Reassigning the same
- * pending pick (error retry) never answers it.
+ * Pending-pick displacement (G3): replacing a slot occupant
+ * answers the displaced caller with the cancel value instead
+ * of dropping its callback into a hang. Reassigning the same
+ * pending pick (error retry) never answers it. Clearing after
+ * an answer assigns directly and does not pass through here.
  */
-internal class PickerPendingSlot<T>(
-    private val cancelValue: T,
-    private val answer: (T) -> Unit
-) {
-    var current: Any? = null
-        private set
-
-    fun replace(next: Any?) {
-        val old = current
-        if (old != null && old !== next) answer(cancelValue)
-        current = next
-    }
-}
+internal fun pickerPendingDisplaced(old: Any?, next: Any?): Boolean =
+    old != null && old !== next

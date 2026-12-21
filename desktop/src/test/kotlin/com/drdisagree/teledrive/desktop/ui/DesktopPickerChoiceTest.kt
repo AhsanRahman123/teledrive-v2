@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.desktop.ui
 import com.drdisagree.teledrive.domain.model.FilePickerChoice
 import com.drdisagree.teledrive.domain.model.filePickerChoiceFromStored
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -426,18 +428,11 @@ class DesktopPickerChoiceTest {
 
     @Test
     fun `displaced picker caller is answered, same pending is not`() {
-        val answers = mutableListOf<List<String>>()
-        val slot = PickerPendingSlot<List<String>>(emptyList()) {
-            answers += it
-        }
         val first = Any()
         val second = Any()
-        slot.replace(first)
-        slot.replace(first) // error retry, same pending
-        assertEquals(0, answers.size)
-        slot.replace(second) // displaced: answered cancelled
-        assertEquals(listOf(emptyList<String>()), answers)
-        slot.replace(null)
-        assertEquals(2, answers.size)
+        assertFalse(pickerPendingDisplaced(null, first))
+        assertFalse(pickerPendingDisplaced(first, first))
+        assertTrue(pickerPendingDisplaced(first, second))
+        assertTrue(pickerPendingDisplaced(first, null))
     }
 }
