@@ -39,6 +39,7 @@ import com.drdisagree.teledrive.domain.model.SettledCopy
 import com.drdisagree.teledrive.domain.model.SettledMove
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.DuplicateMatch
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
@@ -693,13 +694,31 @@ class FileRepositoryImpl(
         localPath: String,
         folderId: String?,
         displayName: String?
+    ): AppResult<DriveFile> = importLocalFileInternal(localPath, folderId, displayName, asNew = false)
+
+    override suspend fun importLocalFileAsNew(
+        localPath: String,
+        folderId: String?,
+        displayName: String?
+    ): AppResult<DriveFile> = importLocalFileInternal(localPath, folderId, displayName, asNew = true)
+
+    private suspend fun importLocalFileInternal(
+        localPath: String,
+        folderId: String?,
+        displayName: String?,
+        asNew: Boolean
     ): AppResult<DriveFile> {
         val source = File(localPath)
         if (!source.exists() || !source.isFile) return AppResult.Failure(AppError.NotFound)
-        fileDao.byLocalPath(localPath, activeChannel.id())?.takeIf { it.trashedAt == null }?.let {
-            return AppResult.Success(it.toDomain())
+        if (!asNew) {
+            fileDao.byLocalPath(localPath, activeChannel.id())
+                ?.takeIf { it.trashedAt == null }?.let {
+                    return AppResult.Success(it.toDomain())
+                }
+            reviveTrashedCopy(localPath) { folderId }?.let {
+                return AppResult.Success(it)
+            }
         }
-        reviveTrashedCopy(localPath) { folderId }?.let { return AppResult.Success(it) }
 
         val name = displayName ?: source.name
         val mime = MimeTypes.fromFileName(name)
@@ -860,6 +879,39 @@ class FileRepositoryImpl(
 
         val localHash = Hashing.sha256(source) ?: return null
         return candidates.firstOrNull { it.contentHash == localHash }?.toDomain()
+    }
+
+    override suspend fun duplicateMatch(localPath: String): DuplicateMatch? {
+        val source = File(localPath)
+        if (!source.exists() || !source.isFile || source.length() == 0L) return null
+        findDuplicate(localPath)?.let { existing ->
+            return DuplicateMatch(
+                existing = existing,
+                locationPath = locationLabel(existing.folderId, trashed = false),
+                trashed = false
+            )
+        }
+        val trashedCandidates = fileDao.trashedMatches(
+            source.name, source.length(), activeChannel.id()
+        )
+        if (trashedCandidates.isEmpty()) return null
+        val localHash = Hashing.sha256(source) ?: return null
+        val match = trashedCandidates.firstOrNull { it.contentHash == localHash }
+            ?: return null
+        return DuplicateMatch(
+            existing = match.toDomain(),
+            locationPath = locationLabel(
+                match.folderId ?: match.preTrashFolderId, trashed = true
+            ),
+            trashed = true
+        )
+    }
+
+    private suspend fun locationLabel(folderId: String?, trashed: Boolean): String {
+        val path = folderPathResolver.pathOf(folderId)
+            .replace("/", " / ")
+            .ifBlank { "Drive root" }
+        return if (trashed) "Trash / $path" else path
     }
 
     override suspend fun reviveTrashedCopy(

@@ -29,6 +29,7 @@ import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.core.files.FileNameUtils
 import com.drdisagree.teledrive.domain.model.ConflictChoice
+import com.drdisagree.teledrive.domain.model.DuplicateChoice
 import com.drdisagree.teledrive.domain.model.ConflictingItem
 import com.drdisagree.teledrive.domain.model.FolderViewMemory
 import com.drdisagree.teledrive.domain.model.FolderViewState
@@ -67,10 +68,9 @@ import com.drdisagree.teledrive.resources.files_copy_into_itself
 import com.drdisagree.teledrive.resources.files_link_copied
 import com.drdisagree.teledrive.resources.files_link_unavailable
 import com.drdisagree.teledrive.resources.files_cut_count
-import com.drdisagree.teledrive.resources.files_import_copied
-import com.drdisagree.teledrive.resources.files_import_duplicates
 import com.drdisagree.teledrive.resources.files_import_failed
 import com.drdisagree.teledrive.resources.files_import_preparing
+import com.drdisagree.teledrive.resources.files_duplicate_cancelled
 import com.drdisagree.teledrive.resources.files_paste_nothing
 import com.drdisagree.teledrive.resources.files_shelf_added
 import com.drdisagree.teledrive.resources.shelf_cleared
@@ -91,8 +91,6 @@ import com.drdisagree.teledrive.resources.files_favorite_removed
 import com.drdisagree.teledrive.resources.files_favorite_added
 import com.drdisagree.teledrive.resources.files_import_restored
 import com.drdisagree.teledrive.resources.files_import_uploading
-import com.drdisagree.teledrive.resources.files_import_uploading_copied
-import com.drdisagree.teledrive.resources.files_import_uploading_duplicates
 import com.drdisagree.teledrive.resources.files_import_uploading_failed
 import com.drdisagree.teledrive.resources.files_import_summary_with_failures
 import com.drdisagree.teledrive.resources.files_import_summary_with_more_failures
@@ -1600,6 +1598,34 @@ class FilesViewModel(
     private val _folderConflict = MutableStateFlow<FolderConflict?>(null)
     val folderConflict: StateFlow<FolderConflict?> = _folderConflict.asStateFlow()
 
+    private val _duplicateUpload = MutableStateFlow<PendingDuplicateUpload?>(null)
+    val duplicateUpload: StateFlow<PendingDuplicateUpload?> =
+        _duplicateUpload.asStateFlow()
+
+    /** vc255: one choice for every duplicate in the batch. */
+    fun resolveDuplicateUpload(choice: DuplicateChoice) {
+        val pending = _duplicateUpload.getAndUpdate { null } ?: return
+        when (choice) {
+            DuplicateChoice.CANCEL -> _messages.tryEmit(
+                UiText.Resource(Res.string.files_duplicate_cancelled)
+            )
+            DuplicateChoice.UPLOAD_ANYWAY -> importScope.launch {
+                beginImportAfterDuplicates(
+                    pending.sources, pending.target,
+                    duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
+                    uploadAnyway = true
+                )
+            }
+            DuplicateChoice.SKIP_DUPLICATES -> importScope.launch {
+                beginImportAfterDuplicates(
+                    pending.sources, pending.target,
+                    duplicateIndices = pending.items.map { it.sourceIndex }.toSet(),
+                    uploadAnyway = false
+                )
+            }
+        }
+    }
+
     fun importAndUpload(uris: List<String>, target: String? = folderId) {
         if (uris.isEmpty()) return
         importScope.launch {
@@ -1668,11 +1694,78 @@ class FilesViewModel(
      * silently duplicated or overwritten. Sources landing in a folder
      * that does not exist yet cannot conflict.
      */
+    /**
+     * vc255 duplicate pre-scan, before anything is imported: exact
+     * size+SHA-256 matches in this drive (live or trashed) and repeats
+     * inside the batch are shown once, with where the existing copy is.
+     * Uploads never silently refuse a file already somewhere in the
+     * drive — securing data by uploading must always be possible.
+     */
     private suspend fun beginImport(sources: List<ImportSource>, target: String?) {
+        _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
+        val duplicates = mutableListOf<DuplicateUploadItem>()
+        // Batch repeats: hash only when sizes collide inside the batch.
+        val bySize = sources.withIndex()
+            .filter { !it.value.folderOnly && !it.value.emptyFile }
+            .mapNotNull { indexed ->
+                val file = File(indexed.value.reference)
+                if (file.isFile && file.length() > 0) {
+                    indexed.index to file
+                } else {
+                    null
+                }
+            }
+            .groupBy { it.second.length() }
+        val batchFirstByHash = mutableMapOf<String, String>()
+        val batchRepeatOf = mutableMapOf<Int, String>()
+        for ((_, group) in bySize) {
+            if (group.size < 2) continue
+            for ((index, file) in group) {
+                val hash = Hashing.sha256(file) ?: continue
+                val first = batchFirstByHash[hash]
+                if (first == null) {
+                    batchFirstByHash[hash] = sources[index].relativeFolder
+                        .let { if (it.isEmpty()) file.name else "$it/${file.name}" }
+                } else {
+                    batchRepeatOf[index] = first
+                }
+            }
+        }
+        sources.forEachIndexed { index, source ->
+            if (source.folderOnly || source.emptyFile) return@forEachIndexed
+            val file = File(source.reference)
+            if (!file.isFile || file.length() == 0L) return@forEachIndexed
+            val match = fileRepository.duplicateMatch(file.absolutePath)
+            val repeatOf = batchRepeatOf[index]
+            if (match != null || repeatOf != null) {
+                duplicates += DuplicateUploadItem(
+                    sourceIndex = index,
+                    name = file.name,
+                    relativeFolder = source.relativeFolder,
+                    sizeBytes = file.length(),
+                    existingLocation = match?.locationPath ?: "",
+                    batchRepeatOf = if (match == null) repeatOf else null
+                )
+            }
+        }
+        if (duplicates.isEmpty()) {
+            beginImportAfterDuplicates(sources, target, emptySet(), uploadAnyway = false)
+        } else {
+            _duplicateUpload.value = PendingDuplicateUpload(duplicates, sources, target)
+        }
+    }
+
+    private suspend fun beginImportAfterDuplicates(
+        sources: List<ImportSource>,
+        target: String?,
+        duplicateIndices: Set<Int>,
+        uploadAnyway: Boolean
+    ) {
         val conflicts = mutableListOf<ConflictingItem>()
         val namesByDestination = mutableMapOf<String?, List<String>>()
         sources.forEachIndexed { index, source ->
             if (source.folderOnly || source.emptyFile) return@forEachIndexed
+            if (index in duplicateIndices) return@forEachIndexed
             val destination = existingImportDestination(source.relativeFolder, target)
                 ?: return@forEachIndexed
             val names = namesByDestination.getOrPut(destination.folderId) {
@@ -1684,10 +1777,12 @@ class FilesViewModel(
             }
         }
         if (conflicts.isEmpty()) {
-            runImport(sources, target, emptyMap())
+            runImport(sources, target, emptyMap(), duplicateIndices, uploadAnyway)
         } else {
             pendingTransfer = { choices ->
-                importScope.launch { runImport(sources, target, choices) }
+                importScope.launch {
+                    runImport(sources, target, choices, duplicateIndices, uploadAnyway)
+                }
             }
             _nameConflicts.value = PendingNameConflicts(conflicts)
         }
@@ -1732,12 +1827,14 @@ class FilesViewModel(
     private suspend fun runImport(
         sources: List<ImportSource>,
         target: String?,
-        choices: Map<String, ConflictChoice>
+        choices: Map<String, ConflictChoice>,
+        duplicateIndices: Set<Int> = emptySet(),
+        uploadAnyway: Boolean = false
     ) {
         _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
         var imported = 0
         var restored = 0
-        var duplicates = 0
+        var skippedDuplicates = 0
         var copied = 0
         var emptySkipped = 0
         var foldersCreated = 0
@@ -1756,6 +1853,10 @@ class FilesViewModel(
             if (choice == ConflictChoice.SKIP) return@forEachIndexed
             if (source.emptyFile) {
                 emptySkipped++
+                return@forEachIndexed
+            }
+            if (index in duplicateIndices && !uploadAnyway) {
+                skippedDuplicates++
                 return@forEachIndexed
             }
             if (source.folderOnly) {
@@ -1778,24 +1879,16 @@ class FilesViewModel(
                 failedNames += importSourceName(source)
                 return@forEachIndexed
             }
-            val existing = fileRepository.findDuplicate(file.path)
-            if (existing != null) {
-                if (existing.folderId == destination) {
-                    duplicates++
-                } else if (fileRepository.copyFiles(listOf(existing.id), destination)
-                            is AppResult.Success
-                ) {
-                    copied++
-                    takenNames(destination) += existing.name.lowercase()
-                } else {
-                    failedNames += file.name
-                }
-                fileImporter.discard(file)
-                return@forEachIndexed
-            }
+            // vc255: duplicates were decided in the pre-scan sheet.
+            // Upload anyway imports a brand-new row below; there is no
+            // silent skip, silent server-copy, or silent trash revive.
             val taken = takenNames(destination)
             var displayName = file.name
             when {
+                index in duplicateIndices && uploadAnyway -> {
+                    // Keep both under the same name as a separate file.
+                }
+
                 choice == ConflictChoice.REPLACE &&
                     displayName.lowercase() in taken -> {
                     // Replace: the existing same-name file goes to Trash
@@ -1823,9 +1916,12 @@ class FilesViewModel(
                     }
                 }
             }
-            when (
-                val result = fileRepository.importLocalFile(file.path, destination, displayName)
-            ) {
+            val importResult = if (index in duplicateIndices && uploadAnyway) {
+                fileRepository.importLocalFileAsNew(file.path, destination, displayName)
+            } else {
+                fileRepository.importLocalFile(file.path, destination, displayName)
+            }
+            when (val result = importResult) {
                 is AppResult.Success -> {
                     taken += displayName.lowercase()
                     val drive = result.value
@@ -1845,7 +1941,7 @@ class FilesViewModel(
         }
         _messages.tryEmit(
             importSummary(
-                imported, restored, duplicates, copied, failedNames,
+                imported, restored, skippedDuplicates, copied, failedNames,
                 emptySkipped, foldersCreated
             )
         )
@@ -1865,23 +1961,31 @@ class FilesViewModel(
         foldersCreated: Int = 0
     ): UiText {
         val failed = failedNames.size
+        // vc255 truthful finish: duplicates are only ever "skipped
+        // because you chose to skip them", never a bare refusal.
         val base = when {
-            imported == 0 && restored == 0 && duplicates == 0 && copied > 0 ->
-                UiText.Resource(Res.string.files_import_copied, copied)
-
-            imported > 0 && copied > 0 ->
-                UiText.Resource(Res.string.files_import_uploading_copied, imported, copied)
-
-            imported == 0 && restored == 0 && duplicates > 0 ->
-                UiText.Resource(Res.string.files_import_duplicates, duplicates)
+            imported == 0 && restored == 0 && duplicates > 0 && failed == 0 ->
+                UiText.Plain(
+                    "Skipped $duplicates duplicate" +
+                        (if (duplicates == 1) "" else "s") + " you chose to skip"
+                )
 
             imported > 0 && duplicates > 0 ->
-                UiText.Resource(Res.string.files_import_uploading_duplicates, imported, duplicates)
+                UiText.Plain(
+                    "Uploading $imported, skipped $duplicates duplicate" +
+                        (if (duplicates == 1) "" else "s") + " you chose to skip"
+                )
 
             imported == 0 && restored > 0 && failed == 0 ->
                 UiText.Resource(Res.string.files_import_restored, restored)
 
-            imported == 0 && restored == 0 && copied == 0 ->
+            imported == 0 && restored == 0 && foldersCreated > 0 && failed == 0 ->
+                UiText.Plain(
+                    "Created $foldersCreated folder" +
+                        if (foldersCreated == 1) "" else "s"
+                )
+
+            imported == 0 && restored == 0 ->
                 UiText.Resource(Res.string.files_import_failed)
 
             restored > 0 && failed == 0 ->

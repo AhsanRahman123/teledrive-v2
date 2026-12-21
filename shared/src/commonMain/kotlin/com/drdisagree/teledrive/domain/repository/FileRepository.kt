@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.LocalCleanup
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.DriveFolder
+import com.drdisagree.teledrive.domain.model.DuplicateMatch
 import com.drdisagree.teledrive.domain.model.ConflictChoice
 import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.domain.model.SettledCopy
@@ -224,6 +225,25 @@ interface FileRepository {
     suspend fun linkPreview(url: String): LinkMetadata?
 
     suspend fun findDuplicate(localPath: String): DriveFile?
+
+    /**
+     * vc255 duplicate pre-scan: exact size+SHA-256 match in the active
+     * drive, live copy first, then a trashed name+size+hash copy, with
+     * the existing copy's location named. Null when unprobable or no
+     * match — an unhashable source is never blocked.
+     */
+    suspend fun duplicateMatch(localPath: String): DuplicateMatch? = null
+
+    /**
+     * vc255 Upload anyway: import as a brand-new file row with its own
+     * upload, never reviving a trashed copy and never returning an
+     * existing row for the same local path.
+     */
+    suspend fun importLocalFileAsNew(
+        localPath: String,
+        folderId: String?,
+        displayName: String? = null
+    ): AppResult<DriveFile> = importLocalFile(localPath, folderId, displayName)
 
     suspend fun sweepImportOrphans()
 

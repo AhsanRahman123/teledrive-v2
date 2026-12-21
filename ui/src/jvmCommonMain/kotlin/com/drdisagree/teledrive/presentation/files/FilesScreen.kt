@@ -1443,6 +1443,14 @@ fun FilesScreen(
         }
     }
 
+    val duplicateUpload by viewModel.duplicateUpload.collectAsStateWithLifecycle()
+    duplicateUpload?.let { pending ->
+        DuplicateUploadDialog(
+            pending = pending,
+            onChoice = viewModel::resolveDuplicateUpload
+        )
+    }
+
     val folderConflict by viewModel.folderConflict.collectAsStateWithLifecycle()
     folderConflict?.let { conflict ->
         val single = conflict.names.singleOrNull()
