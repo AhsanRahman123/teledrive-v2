@@ -83,6 +83,16 @@ internal class PlayerEventGate<Player : Any> {
 
     fun generation(): Long = frameGeneration.get()
 
+    /**
+     * True when [generation] is still the live media load. Delayed
+     * work captured against one file (the subtitle sequenced
+     * readback/retry, guardian F4) checks this before acting, so a
+     * file switch inside its wait abandons it instead of applying
+     * the previous file's track id to the new file.
+     */
+    fun isGenerationCurrent(generation: Long): Boolean =
+        generation == frameGeneration.get()
+
     /** The in-flight start task has stopped the outgoing source; events for [generation] may open the gate. */
     fun expectGeneration(generation: Long) {
         expectedGeneration.set(generation)

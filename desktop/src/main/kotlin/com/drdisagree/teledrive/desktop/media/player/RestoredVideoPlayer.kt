@@ -1357,12 +1357,30 @@ internal fun RestoredVideoPlayer(
         tracks.joinToString(", ") {
             "id=${it.id} lang=${it.language} selected=${it.selected}"
         }.ifEmpty { "(none)" }
-    fun selectSubtitleTrackSequenced(trackId: Int, source: String) {
+    fun selectSubtitleTrackSequenced(
+        trackId: Int,
+        source: String,
+        // Guardian F4: the media load this request belongs to.
+        // Callers that picked the track inside a native submit pass
+        // the generation they read there; the picker captures at
+        // click time. A file switch (W/E) inside the readback wait
+        // abandons readback + retry instead of applying the
+        // previous file's track id to the new file.
+        mediaGeneration: Long = eventGate.generation()
+    ) {
         SafeLog.d(
             "SubtitleSelect",
             "request source=$source trackId=$trackId media=$mediaTitle"
         )
         player.submit {
+            if (!eventGate.isGenerationCurrent(mediaGeneration)) {
+                SafeLog.d(
+                    "SubtitleSelect",
+                    "abandoned source=$source trackId=$trackId: " +
+                        "media changed before set"
+                )
+                return@submit
+            }
             val before = runCatching {
                 player.textTracks(trackWord)
             }.getOrDefault(emptyList())
@@ -1385,11 +1403,25 @@ internal fun RestoredVideoPlayer(
         }
         playerScope.launch {
             delay(500)
+            if (!eventGate.isGenerationCurrent(mediaGeneration)) {
+                SafeLog.d(
+                    "SubtitleSelect",
+                    "abandoned source=$source trackId=$trackId: " +
+                        "media changed during readback wait"
+                )
+                return@launch
+            }
             val first = CompletableDeferred<List<VlcTrack>>()
             player.submit {
+                // Re-check at execution: the switch can land while
+                // this submit sits in the native queue.
                 first.complete(
-                    runCatching { player.textTracks(trackWord) }
-                        .getOrDefault(emptyList())
+                    if (eventGate.isGenerationCurrent(mediaGeneration)) {
+                        runCatching { player.textTracks(trackWord) }
+                            .getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
                 )
             }
             val readback = withTimeoutOrNull(PLAYER_NATIVE_CALL_TIMEOUT_MS) {
@@ -1402,6 +1434,14 @@ internal fun RestoredVideoPlayer(
                     "selected=$selectedId tracks=[" +
                     describeTextTracks(readback.orEmpty()) + "]"
             )
+            if (!eventGate.isGenerationCurrent(mediaGeneration)) {
+                SafeLog.d(
+                    "SubtitleSelect",
+                    "abandoned source=$source trackId=$trackId: " +
+                        "media changed before retry"
+                )
+                return@launch
+            }
             if (trackId != VLC_TRACK_DISABLED && selectedId != trackId) {
                 SafeLog.d(
                     "SubtitleSelect",
@@ -1409,6 +1449,14 @@ internal fun RestoredVideoPlayer(
                         "$trackId without pre-disable"
                 )
                 player.submit {
+                    if (!eventGate.isGenerationCurrent(mediaGeneration)) {
+                        SafeLog.d(
+                            "SubtitleSelect",
+                            "abandoned retry source=$source " +
+                                "trackId=$trackId: media changed"
+                        )
+                        return@submit
+                    }
                     runCatching {
                         player.subpictures().setTrack(trackId)
                     }.onFailure {
@@ -1419,11 +1467,18 @@ internal fun RestoredVideoPlayer(
                     }
                 }
                 delay(500)
+                if (!eventGate.isGenerationCurrent(mediaGeneration)) {
+                    return@launch
+                }
                 val second = CompletableDeferred<List<VlcTrack>>()
                 player.submit {
                     second.complete(
-                        runCatching { player.textTracks(trackWord) }
-                            .getOrDefault(emptyList())
+                        if (eventGate.isGenerationCurrent(mediaGeneration)) {
+                            runCatching { player.textTracks(trackWord) }
+                                .getOrDefault(emptyList())
+                        } else {
+                            emptyList()
+                        }
                     )
                 }
                 val retryReadback =
@@ -1467,9 +1522,12 @@ internal fun RestoredVideoPlayer(
                     (selected + 1) % tracks.size
                 }
                 val next = tracks[nextIndex]
+                val pickedGeneration = eventGate.generation()
                 playerScope.launch {
                     onPreferredSubtitleLanguage(next.language)
-                    selectSubtitleTrackSequenced(next.id, "cycle")
+                    selectSubtitleTrackSequenced(
+                        next.id, "cycle", pickedGeneration
+                    )
                 }
             }
         }
@@ -1479,10 +1537,12 @@ internal fun RestoredVideoPlayer(
             val tracks = runCatching { player.textTracks(trackWord) }.getOrDefault(emptyList())
             if (tracks.isNotEmpty()) {
                 val selected = tracks.firstOrNull { it.selected }
+                val pickedGeneration = eventGate.generation()
                 if (selected != null) {
                     playerScope.launch {
                         selectSubtitleTrackSequenced(
-                            VLC_TRACK_DISABLED, "toggle-off"
+                            VLC_TRACK_DISABLED, "toggle-off",
+                            pickedGeneration
                         )
                     }
                 } else {
@@ -1490,7 +1550,9 @@ internal fun RestoredVideoPlayer(
                         ?: tracks.first()
                     playerScope.launch {
                         onPreferredSubtitleLanguage(next.language)
-                        selectSubtitleTrackSequenced(next.id, "toggle-on")
+                        selectSubtitleTrackSequenced(
+                            next.id, "toggle-on", pickedGeneration
+                        )
                     }
                 }
             }
@@ -1519,9 +1581,12 @@ internal fun RestoredVideoPlayer(
                                 // check): the helper keeps the
                                 // pre-disable that stops doubled
                                 // subtitles and logs the result.
+                                val pickedGeneration =
+                                    eventGate.generation()
                                 playerScope.launch {
                                     selectSubtitleTrackSequenced(
-                                        chosen.id, "preferred"
+                                        chosen.id, "preferred",
+                                        pickedGeneration
                                     )
                                 }
                             }

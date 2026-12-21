@@ -145,4 +145,22 @@ class PlayerEventGateTest {
         assertFalse(gate.closeEvents())
         assertFalse(gate.eventsOpen())
     }
+
+    @Test
+    fun `captured generation goes stale when the media switches`() {
+        // Guardian F4: the subtitle sequenced retry captures the
+        // generation at request time and abandons readback + retry
+        // when a file switch (beginMedia) has moved it on, so the
+        // previous file's track id never lands on the new file.
+        val gate = PlayerEventGate<FakePlayer>()
+        gate.attach(FakePlayer("live"))
+        val requested = gate.beginMedia()
+        assertTrue(gate.isGenerationCurrent(requested))
+        // Same file still playing through the readback wait.
+        assertTrue(gate.isGenerationCurrent(requested))
+        // W/E switch inside the wait: captured generation is stale.
+        val next = gate.beginMedia()
+        assertFalse(gate.isGenerationCurrent(requested))
+        assertTrue(gate.isGenerationCurrent(next))
+    }
 }
