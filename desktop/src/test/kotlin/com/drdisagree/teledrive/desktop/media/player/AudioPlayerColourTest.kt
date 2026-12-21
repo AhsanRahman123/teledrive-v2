@@ -118,6 +118,68 @@ class AudioPlayerColourTest {
     }
 
     @Test
+    fun `queue muted reads on opposite-pole panel both ways`() {
+        // Guardian R1: song-queue row number/detail/glyphs and
+        // playlist count use tokens.muted on the themed sheet.
+        // Light panel inside a dark app and Dark panel inside a
+        // light app must both read; the app onSurfaceVariant
+        // they replaced was light-grey on white / dark-grey on
+        // black in exactly these cells.
+        val cells = listOf(
+            Triple(
+                darkColorScheme(),
+                com.drdisagree.teledrive.domain.model
+                    .PlayerTheme.LIGHT, true
+            ),
+            Triple(
+                lightColorScheme(),
+                com.drdisagree.teledrive.domain.model
+                    .PlayerTheme.DARK, false
+            )
+        )
+        for ((scheme, theme, appDark) in cells) {
+            for (backing in com.drdisagree.teledrive.domain.model
+                .PlayerBackingStrength.entries) {
+                val chrome = com.drdisagree.teledrive.domain.model
+                    .playerChromeTokens(
+                        theme = theme,
+                        iconColor = com.drdisagree.teledrive
+                            .domain.model.PlayerIconColor
+                            .THEME_DEFAULT,
+                        customIconArgb = null,
+                        backing = backing,
+                        appDark = appDark
+                    )
+                val tokens = AudioPlayerTokens.from(scheme, chrome)
+                fun check(label: String, fg: Color) {
+                    val ratio = CoverColour.contrastRatio(
+                        AudioPlayerTokens.composite(
+                            fg, tokens.sheetContainer
+                        ),
+                        tokens.sheetContainer
+                    )
+                    assertTrue(
+                        "$theme/$backing $label ratio $ratio",
+                        ratio >= 4.5f
+                    )
+                }
+                check("muted/sheet", tokens.muted)
+                check("content/sheet", tokens.content)
+                check("iconMuted/sheet", tokens.iconMuted)
+                // The replaced app colour really was unreadable
+                // here, so this test cannot pass by accident.
+                val appRatio = CoverColour.contrastRatio(
+                    scheme.onSurfaceVariant, tokens.sheetContainer
+                )
+                assertTrue(
+                    "$theme app onSurfaceVariant ratio $appRatio",
+                    appRatio < 4.5f
+                )
+            }
+        }
+    }
+
+    @Test
     fun `a hostile primary is guarded for text and glyph duty`() {
         // Bright yellow primary: accent stays primary (the disc),
         // but accent text and the glyph on the disc are walked to

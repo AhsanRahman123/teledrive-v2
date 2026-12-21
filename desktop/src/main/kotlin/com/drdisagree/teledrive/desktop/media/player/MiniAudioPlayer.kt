@@ -154,6 +154,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     if (session.hasSession && current != null &&
         fullPlayerSurfaces == 0 && !expanded
     ) {
+      // R1 audit: hover/default colour = panel foreground.
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides
+            tokens.content
+      ) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
@@ -318,6 +323,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback), tint = tokens.icon, halo = tokens.halo)
             }
         }
+      }
     }
 
     if (expanded && current != null) {

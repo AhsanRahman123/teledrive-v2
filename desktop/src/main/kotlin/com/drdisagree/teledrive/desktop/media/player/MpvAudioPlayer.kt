@@ -838,7 +838,12 @@ internal fun MpvAudioPlayer(
 
     // F3: every glyph on this face draws its halo.
     androidx.compose.runtime.CompositionLocalProvider(
-        LocalChromeHalo provides tokens.halo
+        LocalChromeHalo provides tokens.halo,
+        // R1 audit: default text/glyph/hover colour on the
+        // whole face is the panel foreground, never the app
+        // theme's (Light panel in a dark app and vice versa).
+        androidx.compose.material3.LocalContentColor provides
+            tokens.content
     ) {
     BoxWithConstraints(
         modifier = modifier
@@ -1069,8 +1074,8 @@ internal fun MpvAudioPlayer(
                                 .shadow(3.dp, RoundedCornerShape(28.dp))
                                 .clip(RoundedCornerShape(28.dp))
                                 .background(
-                                    MaterialTheme.colorScheme
-                                        .surfaceContainerHigh
+                                    tokens.content
+                                        .copy(alpha = 0.08f)
                                 )
                                 .semantics {
                                     contentDescription = "Album artwork"
@@ -1141,7 +1146,10 @@ internal fun MpvAudioPlayer(
                                 text = stringResource(
                                     Res.string.player_song_unplayable
                                 ),
-                                color = MaterialTheme.colorScheme.error,
+                                color = AudioPlayerTokens.guarded(
+                                    MaterialTheme.colorScheme.error,
+                                    tokens.stageBackground
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 textAlign = TextAlign.Center
                             )
@@ -1288,8 +1296,8 @@ internal fun MpvAudioPlayer(
                             modifier = Modifier.size(AudioBarLayout.COVER_THUMB_DP.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    MaterialTheme.colorScheme
-                                        .surfaceContainerHigh
+                                    tokens.content
+                                        .copy(alpha = 0.08f)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1920,7 +1928,12 @@ internal fun SlimIconButton(
                 .background(
                     when {
                         active -> activeColor
-                        hovered -> MaterialTheme.colorScheme.onSurface
+                        // Hover wash follows the surface's
+                        // provided content colour (panel
+                        // foreground on the player, app colour
+                        // elsewhere), never a fixed app pole.
+                        hovered -> androidx.compose.material3
+                            .LocalContentColor.current
                             .copy(alpha = 0.10f)
                         else -> Color.Transparent
                     }
@@ -2972,8 +2985,7 @@ private fun QueuePanel(
                         ChromeIcon(
                             Icons.Filled.Close,
                             contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            tint = tokens.muted
                         )
                     }
                 }
@@ -3084,8 +3096,7 @@ private fun QueuePanel(
                     Text(
                         text = "${index + 1}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme
-                            .onSurfaceVariant,
+                        color = tokens.muted,
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         modifier = Modifier.width(40.dp)
@@ -3139,8 +3150,7 @@ private fun QueuePanel(
                                 color = if (isCurrent) {
                                     accent
                                 } else {
-                                    MaterialTheme.colorScheme
-                                        .onSurfaceVariant
+                                    tokens.muted
                                 }
                             )
                         }
@@ -3154,8 +3164,7 @@ private fun QueuePanel(
                             contentDescription = stringResource(
                                 Res.string.player_move_up
                             ),
-                            tint = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            tint = tokens.muted
                         )
                     }
                     SlimIconButton(
@@ -3167,8 +3176,7 @@ private fun QueuePanel(
                             contentDescription = stringResource(
                                 Res.string.player_move_down
                             ),
-                            tint = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            tint = tokens.muted
                         )
                     }
                     SlimIconButton(
@@ -3367,8 +3375,7 @@ private fun QueuePanel(
                                 }
                             ),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme
-                                .onSurfaceVariant
+                            color = tokens.muted
                         )
                     }
                     TextButton(
@@ -3697,7 +3704,10 @@ private fun EffectsPanel(
                 text = "${job.title}: ${job.message}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (failed) {
-                    MaterialTheme.colorScheme.error
+                    AudioPlayerTokens.guarded(
+                        MaterialTheme.colorScheme.error,
+                        tokens.sheetContainer
+                    )
                 } else {
                     tokens.content
                 },
