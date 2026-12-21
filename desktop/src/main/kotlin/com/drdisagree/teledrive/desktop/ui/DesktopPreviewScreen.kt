@@ -615,14 +615,6 @@ fun DesktopPreviewScreen(
         @Composable
         fun PreviewTopBar() {
             TopAppBar(
-                // Opaque header (live F9 ghost title): the bar
-                // overlays the stage; a translucent/default
-                // container let the previous file's title show
-                // through during a switch.
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor =
-                        MaterialTheme.colorScheme.surface
-                ),
                 title = {
                   Column(modifier = Modifier.fillMaxWidth()) {
                     // The row fills the title slot and the title
@@ -993,11 +985,11 @@ fun DesktopPreviewScreen(
                     // player reserves this header's height and
                     // nothing shows through it. Other viewers keep
                     // the translucent chrome over their content.
-                    containerColor = if (isAudioPage) {
+                    // Opaque everywhere (live F9 ghost title):
+                    // the old 0.92 alpha let the previous
+                    // file's title show through on switch.
+                    containerColor =
                         MaterialTheme.colorScheme.surface
-                    } else {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                    }
                 )
             )
         }
