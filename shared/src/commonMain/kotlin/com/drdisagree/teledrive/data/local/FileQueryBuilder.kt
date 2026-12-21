@@ -27,7 +27,22 @@ object FileQueryBuilder {
     private fun notUnder(name: String): String =
         " AND (folderId IS NULL OR folderId NOT IN (SELECT id FROM $name))"
 
-    fun build(spec: FileQuerySpec): RoomRawQuery = query("*", spec)
+    /**
+     * vc253 list projection: every list/paging row loads capped columns,
+     * never the unbounded text columns (manifestExtra, remoteBase) that
+     * made fat rows at Drive-2 scale. Those two stay null in list rows;
+     * anything needing them reads the full row by id.
+     */
+    const val LIST_PROJECTION =
+        "id, folderId, name, sizeBytes, mimeType, category, localPath, " +
+            "contentHash, chatId, messageId, remoteFileId, remoteUniqueId, " +
+            "backupState, isHidden, isArchived, isFavorite, " +
+            "isAvailableOffline, isEncrypted, width, height, durationMs, " +
+            "trashedAt, preTrashFolderId, pendingPublish, remoteMissing, " +
+            "partCount, iconFileId, createdAt, modifiedAt, addedAt, " +
+            "openCount, lastOpenedAt"
+
+    fun build(spec: FileQuerySpec): RoomRawQuery = query(LIST_PROJECTION, spec)
 
     fun buildIds(spec: FileQuerySpec): RoomRawQuery = query("id", spec)
 

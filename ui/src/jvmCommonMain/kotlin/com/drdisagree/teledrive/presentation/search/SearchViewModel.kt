@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.search
 
+import com.drdisagree.teledrive.core.common.runGuarded
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -496,9 +497,21 @@ class SearchViewModel(
     fun trashSelected() {
         val ids = selection.value.toList()
         clearSelection()
-        trashHistory.recordTrashed(ids)
         viewModelScope.launch {
-            withContext(NonCancellable) { trashRepository.moveFilesToTrash(ids) }
+            val trashed = runGuarded(
+                onFailure = { failure ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Could not move to Trash: " +
+                                (failure.message ?: "unknown error")
+                        )
+                    )
+                }
+            ) {
+                withContext(NonCancellable) { trashRepository.moveFilesToTrash(ids) }
+                true
+            } ?: false
+            if (trashed) trashHistory.recordTrashed(ids)
         }
     }
 

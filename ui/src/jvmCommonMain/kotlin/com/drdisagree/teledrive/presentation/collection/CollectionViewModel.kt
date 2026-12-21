@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.collection
 
+import com.drdisagree.teledrive.core.common.runGuarded
 import com.drdisagree.teledrive.presentation.components.zoomedIn
 import com.drdisagree.teledrive.presentation.components.zoomedOut
 import androidx.lifecycle.SavedStateHandle
@@ -780,10 +781,22 @@ class CollectionViewModel(
 
     fun trashItems(fileIds: List<String>, folderIds: List<String>) {
         clearSelection()
-        trashHistory.recordTrashed(fileIds, folderIds)
         viewModelScope.launch {
-            if (fileIds.isNotEmpty()) trashRepository.moveFilesToTrash(fileIds)
-            folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+            val trashed = runGuarded(
+                onFailure = { failure ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Could not move to Trash: " +
+                                (failure.message ?: "unknown error")
+                        )
+                    )
+                }
+            ) {
+                if (fileIds.isNotEmpty()) trashRepository.moveFilesToTrash(fileIds)
+                folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+                true
+            } ?: false
+            if (trashed) trashHistory.recordTrashed(fileIds, folderIds)
         }
     }
 
@@ -810,10 +823,22 @@ class CollectionViewModel(
         val ids = _selection.value.toList()
         val folderIds = _folderSelection.value.toList()
         clearSelection()
-        trashHistory.recordTrashed(ids, folderIds)
         viewModelScope.launch {
-            if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
-            folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+            val trashed = runGuarded(
+                onFailure = { failure ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Could not move to Trash: " +
+                                (failure.message ?: "unknown error")
+                        )
+                    )
+                }
+            ) {
+                if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
+                folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+                true
+            } ?: false
+            if (trashed) trashHistory.recordTrashed(ids, folderIds)
         }
     }
 

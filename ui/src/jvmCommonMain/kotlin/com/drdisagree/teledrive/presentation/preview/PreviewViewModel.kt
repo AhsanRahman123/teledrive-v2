@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.preview
 
+import com.drdisagree.teledrive.core.common.runGuarded
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -430,7 +431,20 @@ class PreviewViewModel(
 
     fun moveToTrash(file: DriveFile) {
         viewModelScope.launch {
-            trashRepository.moveFilesToTrash(listOf(file.id))
+            val trashed = runGuarded(
+                onFailure = { failure ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Could not move to Trash: " +
+                                (failure.message ?: "unknown error")
+                        )
+                    )
+                }
+            ) {
+                trashRepository.moveFilesToTrash(listOf(file.id))
+                true
+            } ?: false
+            if (!trashed) return@launch
             _messages.tryEmit(UiText.Resource(Res.string.message_moved_to_trash))
             val remaining = _uiState.value.files.filterNot { it.id == file.id }
             if (remaining.isEmpty()) {

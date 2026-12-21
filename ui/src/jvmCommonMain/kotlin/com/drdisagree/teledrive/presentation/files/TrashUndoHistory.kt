@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.files
 
+import com.drdisagree.teledrive.core.common.runGuarded
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 
 /**
@@ -32,14 +33,28 @@ class TrashUndoHistory(private val trashRepository: TrashRepository) {
 
     suspend fun undo(): Boolean {
         val batch = undoStack.removeLastOrNull() ?: return false
-        apply(batch, toTrash = !batch.trashed)
+        val done = runGuarded(onFailure = {}) {
+            apply(batch, toTrash = !batch.trashed)
+            true
+        } ?: false
+        if (!done) {
+            undoStack.addLast(batch)
+            return false
+        }
         redoStack.addLast(batch)
         return true
     }
 
     suspend fun redo(): Boolean {
         val batch = redoStack.removeLastOrNull() ?: return false
-        apply(batch, toTrash = batch.trashed)
+        val done = runGuarded(onFailure = {}) {
+            apply(batch, toTrash = batch.trashed)
+            true
+        } ?: false
+        if (!done) {
+            redoStack.addLast(batch)
+            return false
+        }
         undoStack.addLast(batch)
         return true
     }

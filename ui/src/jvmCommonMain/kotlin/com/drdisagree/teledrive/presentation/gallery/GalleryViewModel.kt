@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.presentation.gallery
 
+import com.drdisagree.teledrive.core.common.runGuarded
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.presentation.common.UiText
 import com.drdisagree.teledrive.presentation.platform.FileShareResult
@@ -1018,8 +1019,22 @@ class GalleryViewModel(
     fun trashSelected() {
         val ids = selection.value.toList()
         clearSelection()
-        trashHistory.recordTrashed(ids)
-        viewModelScope.launch { trashRepository.moveFilesToTrash(ids).reportFailure() }
+        viewModelScope.launch {
+            val trashed = runGuarded(
+                onFailure = { failure ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            "Could not move to Trash: " +
+                                (failure.message ?: "unknown error")
+                        )
+                    )
+                }
+            ) {
+                trashRepository.moveFilesToTrash(ids).reportFailure()
+                true
+            } ?: false
+            if (trashed) trashHistory.recordTrashed(ids)
+        }
     }
 
     private val trashHistory =

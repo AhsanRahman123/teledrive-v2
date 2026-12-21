@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.common.runGuarded
 import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
@@ -1003,11 +1004,29 @@ class FilesViewModel(
         clearSelection()
         _working.value = UiText.Resource(Res.string.files_moving_to_trash, total)
         viewModelScope.launch {
-            withContext(NonCancellable) {
-                if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
-                folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+            // vc253 guarded trash: failure surfaces, working always
+            // clears in finally, history only for a trash that happened.
+            val trashed = try {
+                runGuarded(
+                    onFailure = { failure ->
+                        _messages.tryEmit(
+                            UiText.Plain(
+                                "Could not move to Trash: " +
+                                    (failure.message ?: "unknown error")
+                            )
+                        )
+                    }
+                ) {
+                    withContext(NonCancellable) {
+                        if (ids.isNotEmpty()) trashRepository.moveFilesToTrash(ids)
+                        folderIds.forEach { trashRepository.moveFolderToTrash(it) }
+                    }
+                    true
+                } ?: false
+            } finally {
+                _working.value = null
             }
-            _working.value = null
+            if (!trashed) return@launch
             recordHistory(
                 HistoryEntry(
                     label = UiText.Resource(Res.string.message_moved_to_trash_count, total),

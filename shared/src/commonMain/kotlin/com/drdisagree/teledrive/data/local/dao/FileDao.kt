@@ -193,7 +193,7 @@ interface FileDao {
      * active-drive scope hid other drives' copies entirely.
      */
     @Query(
-        """SELECT * FROM files
+"""SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
             WHERE localPath IS NOT NULL
               AND messageId IS NOT NULL
               AND chatId IS NOT NULL
@@ -228,14 +228,14 @@ interface FileDao {
     fun observeCount(query: RoomRawQuery): Flow<Int>
 
     @Query(
-        """SELECT * FROM files
+"""SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
            WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0
            ORDER BY MAX(lastOpenedAt, addedAt) DESC, id ASC LIMIT :limit"""
     )
     fun observeRecent(limit: Int, chatId: Long?): Flow<List<FileEntity>>
 
     @Query(
-        """SELECT * FROM files
+"""SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
            WHERE trashedAt IS NULL AND isFavorite = 1 AND chatId IS :chatId
            ORDER BY name COLLATE NOCASE ASC"""
     )
@@ -521,7 +521,7 @@ interface FileDao {
     suspend fun restoreFromTrash(ids: List<String>)
 
     @Query(
-        """SELECT * FROM files
+"""SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
            WHERE trashedAt IS NOT NULL AND chatId IS :chatId
              AND (preTrashFolderId IS NULL
                   OR preTrashFolderId NOT IN
