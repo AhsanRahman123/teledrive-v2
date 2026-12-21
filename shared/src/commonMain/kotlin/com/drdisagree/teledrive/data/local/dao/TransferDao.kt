@@ -102,6 +102,14 @@ interface TransferDao {
     @Query("SELECT COUNT(*) FROM transfers WHERE state IN ('QUEUED', 'RUNNING')")
     fun observeActiveCount(): Flow<Int>
 
+    /** vc253 upload priority: uploads actually moving or next in line. */
+    @Query(
+        """SELECT COUNT(*) FROM transfers
+            WHERE state IN ('QUEUED', 'RUNNING')
+              AND type IN ('UPLOAD', 'BACKUP')"""
+    )
+    suspend fun activeUploadCount(): Int
+
     /**
      * Overall byte totals over unfinished work, queue included —
      * the widget's overall percent must not jump as queued tasks

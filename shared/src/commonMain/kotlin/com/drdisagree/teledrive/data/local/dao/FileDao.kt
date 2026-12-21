@@ -66,9 +66,6 @@ interface FileDao {
     @Query("UPDATE files SET pendingPublish = 1 WHERE id IN (:ids)")
     suspend fun markPendingPublish(ids: List<String>)
 
-    @Query("UPDATE files SET pendingPublish = 1 WHERE folderId IN (:folderIds)")
-    suspend fun markPendingPublishInFolders(folderIds: List<String>)
-
     @Query("UPDATE files SET partCount = :partCount WHERE id = :id")
     suspend fun setPartCount(id: String, partCount: Int)
 
@@ -102,6 +99,30 @@ interface FileDao {
 
     @Query("SELECT * FROM files WHERE pendingPublish = 1 AND remoteMissing = 0 LIMIT :limit")
     suspend fun pendingPublish(limit: Int): List<FileEntity>
+
+    /**
+     * vc253 quarantine scan: pending rows as capped projections, keyset
+     * paged by (addedAt, id) so sealing a batch never shifts the scan.
+     */
+    @Query(
+        """SELECT id, name, folderId, preTrashFolderId, isHidden, isArchived,
+                  isFavorite, trashedAt, chatId, messageId, partCount,
+                  remoteBase, addedAt
+             FROM files
+            WHERE pendingPublish = 1 AND remoteMissing = 0
+              AND (addedAt > :afterAddedAt
+                   OR (addedAt = :afterAddedAt AND id > :afterId))
+            ORDER BY addedAt ASC, id ASC
+            LIMIT :limit"""
+    )
+    suspend fun pendingPublishRefs(
+        afterAddedAt: Long,
+        afterId: String,
+        limit: Int
+    ): List<PendingPublishRef>
+
+    @Query("UPDATE files SET pendingPublish = 0 WHERE id IN (:ids)")
+    suspend fun clearPendingPublishBatch(ids: List<String>)
 
     /**
      * PC-37: the repair ladder's terminal mark for a row whose Telegram

@@ -403,8 +403,10 @@ class FileRepositoryImpl(
             return AppResult.Failure(AppError.FolderNameTaken)
         }
         folderDao.rename(id, sanitized, System.currentTimeMillis())
+        // vc253: folder record + folders index only. Descendant captions
+        // carry fid; the caption path is legacy fallback, so a rename
+        // enqueues zero descendant caption rewrites.
         markFolderStateDirty()
-        markFolderContentsDirty(id)
         return AppResult.Success(Unit)
     }
 
@@ -613,8 +615,9 @@ class FileRepositoryImpl(
             )
         }
         folderDao.move(id, targetParentId, System.currentTimeMillis())
+        // vc253: folder record + folders index only, zero descendant
+        // caption rewrites (see renameFolder).
         markFolderStateDirty()
-        markFolderContentsDirty(id)
         return AppResult.Success(Unit)
     }
 
@@ -635,22 +638,6 @@ class FileRepositoryImpl(
             cursor = folderDao.byId(cursor)?.parentId
         }
         return chain
-    }
-
-    /**
-     * Marks rows by folder instead of walking files: a rename can cover thousands of captions
-     * without blocking the caller.
-     */
-    private suspend fun markFolderContentsDirty(folderId: String) {
-        var frontier = listOf(folderId)
-        var guard = 0
-        while (frontier.isNotEmpty() && guard++ < MAX_FOLDER_DEPTH) {
-            fileDao.markPendingPublishInFolders(frontier)
-            frontier = frontier.flatMap { parent ->
-                folderDao.childrenOf(parent, activeChannel.id()).map { it.id }
-            }
-        }
-        publishScheduler.kick()
     }
 
     private suspend fun markFilesDirty(ids: List<String>) {

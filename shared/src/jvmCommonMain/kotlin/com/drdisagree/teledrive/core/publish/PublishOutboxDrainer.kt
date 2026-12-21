@@ -44,6 +44,14 @@ class PublishOutboxDrainer(
     private val reuploadEnqueuer: ReuploadEnqueuer
 ) {
 
+    /** Test seam: shorten the upload-yield bound/poll. Production defaults stand. */
+    internal var uploadYieldMs: Long = UPLOAD_YIELD_MS
+    internal var uploadYieldPollMs: Long = UPLOAD_YIELD_POLL_MS
+
+    /** True while this drain started with a bulk genuine backlog (vc253). */
+    @Volatile
+    private var bulkDrain: Boolean = false
+
     suspend fun drain(
         isStopped: () -> Boolean,
         onProgress: suspend (published: Int, total: Int) -> Unit = { _, _ -> },
@@ -53,10 +61,27 @@ class PublishOutboxDrainer(
         // A delete replay that cannot settle defers the drain's verdict, not its
         // work: publishing still proceeds, and the drain reports not-settled so
         // the scheduler retries the deletes later (poison-pill corpus).
+        // vc253 first-open quarantine, before any caption edit: seal
+        // path-only rows locally (see quarantinePathOnlyRows). A stale
+        // backlog from past folder moves leaves in seconds with zero
+        // Telegram edits; genuine rows stay pending and publish.
+        val quarantined = quarantinePathOnlyRows()
+        if (isStopped()) return false
+        // vc253: folders index before file captions — fid + folders.json
+        // are authoritative, it is one small upload, and a stale index
+        // must never wait behind a bulk file backlog. A failed push does
+        // not block the file phase; the end-of-drain phase retries.
+        runFolderPhase()
+        if (isStopped()) return false
+
         val deletesSettled = replayDeletes(isStopped)
         if (isStopped()) return false
 
-        var published = 0
+        var published = quarantined
+        if (quarantined > 0) {
+            onProgress(published, published + fileDao.pendingPublishCount())
+        }
+        bulkDrain = fileDao.pendingPublishCount() > BULK_DRAIN_THRESHOLD
         var deferred = false
         val deferredIds = mutableSetOf<String>()
         // PC-37: mis-bound rows met during this drain share one repair
@@ -65,6 +90,10 @@ class PublishOutboxDrainer(
         val repairContext = RepairContext()
         while (true) {
             if (isStopped()) return false
+            // vc253 upload priority: bulk caption backlog yields the
+            // network to active uploads in bounded windows. Rows are
+            // durable; stopping here loses nothing.
+            if (!awaitUploadWindow(isStopped)) return false
             val batch = fileDao.pendingPublish(BATCH_SIZE).filter { it.id !in deferredIds }
             if (batch.isEmpty()) break
             onProgress(published, published + fileDao.pendingPublishCount())
@@ -109,6 +138,16 @@ class PublishOutboxDrainer(
                                         return false
                                     }
                                     // Waited out: the loop retries the same row.
+                                }
+
+                                error is AppError.MisboundRemote && bulkDrain -> {
+                                    // vc253: repair (channel scan / re-upload)
+                                    // is deferred in bulk drains so a mass
+                                    // queue cannot eat network/disk per row;
+                                    // a later small drain runs the ladder.
+                                    deferred = true
+                                    deferredIds += entity.id
+                                    rowDone = true
                                 }
 
                                 error is AppError.MisboundRemote -> {
@@ -180,6 +219,66 @@ class PublishOutboxDrainer(
             }
         }
 
+        val foldersSettled = runFolderPhase()
+        return deletesSettled && !deferred && foldersSettled
+    }
+
+
+    /**
+     * vc253 quarantine of obsolete path-only publish rows. A folder
+     * move/rename used to mark every descendant pending because the
+     * caption carries a folder path; the caption also carries fid and
+     * folders.json carries the tree, so for a row whose
+     * name/folder/hidden/archived/favorite/trashedAt still equal the
+     * last-published baseline, only the legacy path is stale. Seal it
+     * locally, no Telegram edit. Genuine rows stay pending: any baseline
+     * difference, no baseline (never guess), split files, local-only.
+     * Bounded keyset scan over capped projections, chunked writes,
+     * idempotent, nothing deleted. Returns the number sealed.
+     */
+    private suspend fun quarantinePathOnlyRows(): Int {
+        var sealed = 0
+        var kept = 0
+        var afterAddedAt = Long.MIN_VALUE
+        var afterId = ""
+        while (true) {
+            val batch = fileDao.pendingPublishRefs(afterAddedAt, afterId, QUARANTINE_BATCH)
+            if (batch.isEmpty()) break
+            afterAddedAt = batch.last().addedAt
+            afterId = batch.last().id
+            val pathOnly = batch.filter { row ->
+                row.chatId != null && row.messageId != null && row.partCount <= 1 &&
+                    FileBase.fromText(row.remoteBase)?.let { baseline ->
+                        baseline == FileBase(
+                            name = row.name,
+                            folderId = row.folderId ?: row.preTrashFolderId,
+                            hidden = row.isHidden,
+                            archived = row.isArchived,
+                            favorite = row.isFavorite,
+                            trashedAt = row.trashedAt
+                        )
+                    } == true
+            }
+            kept += batch.size - pathOnly.size
+            pathOnly.map { it.id }.chunked(SQL_BATCH).forEach { ids ->
+                fileDao.clearPendingPublishBatch(ids)
+                sealed += ids.size
+            }
+            if (batch.size < QUARANTINE_BATCH) break
+        }
+        if (sealed > 0 || kept > BULK_DRAIN_THRESHOLD) {
+            SafeLog.w(
+                TAG,
+                "Publish quarantine: sealed $sealed path-only rows " +
+                    "(folder tree/index authoritative, zero caption edits), " +
+                    "kept $kept genuine rows pending, nothing deleted"
+            )
+        }
+        return sealed
+    }
+
+    /** Push the folders index if dirty; true when none remains. */
+    private suspend fun runFolderPhase(): Boolean {
         var foldersSettled = folderDao.pendingPublishCount() == 0
         repeat(MAX_FOLDER_PUSHES) {
             if (foldersSettled) return@repeat
@@ -193,7 +292,27 @@ class PublishOutboxDrainer(
             }
             foldersSettled = folderDao.pendingPublishCount() == 0
         }
-        return deletesSettled && !deferred && foldersSettled
+        return foldersSettled
+    }
+
+    /**
+     * vc253 upload priority. While a bulk backlog and an upload is
+     * active, wait in short polls up to [uploadYieldMs] per batch
+     * window; false stops this drain (durable queue resumes later).
+     */
+    private suspend fun awaitUploadWindow(isStopped: () -> Boolean): Boolean {
+        if (fileDao.pendingPublishCount() <= BULK_DRAIN_THRESHOLD) return true
+        if (transferDao.activeUploadCount() == 0) return true
+        SafeLog.d(TAG, "Bulk publish yielding to active upload")
+        var waitedMs = 0L
+        while (transferDao.activeUploadCount() > 0) {
+            if (isStopped()) return false
+            if (waitedMs >= uploadYieldMs) return false
+            delay(uploadYieldPollMs.milliseconds)
+            waitedMs += uploadYieldPollMs
+        }
+        SafeLog.d(TAG, "Upload finished; bulk publish resuming")
+        return true
     }
 
     /**
@@ -538,6 +657,11 @@ class PublishOutboxDrainer(
         const val INLINE_WAIT_LIMIT = 900
         const val WAIT_TICK_SECONDS = 15
         const val MAX_FOLDER_PUSHES = 3
+        const val BULK_DRAIN_THRESHOLD = 20
+        const val QUARANTINE_BATCH = 500
+        const val SQL_BATCH = 400
+        const val UPLOAD_YIELD_MS = 120_000L
+        const val UPLOAD_YIELD_POLL_MS = 5_000L
         val PERMANENT_CODES = 400..499
     }
 }
