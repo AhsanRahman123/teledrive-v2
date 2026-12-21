@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Search
@@ -73,6 +74,9 @@ import com.drdisagree.teledrive.presentation.components.ConfirmDialog
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.FileThumbnail
 import com.drdisagree.teledrive.presentation.components.SelectionCheckbox
+import com.drdisagree.teledrive.presentation.components.SelectionPropertiesSheet
+import com.drdisagree.teledrive.presentation.components.selectionHeaderParts
+import com.drdisagree.teledrive.presentation.components.selectionHeaderText
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
@@ -109,7 +113,7 @@ import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.common_select
 import com.drdisagree.teledrive.resources.common_select_all
 import com.drdisagree.teledrive.resources.files_invert_selection
-import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.properties_title
 import com.drdisagree.teledrive.resources.trash
 import com.drdisagree.teledrive.resources.trash_auto_clear_after_days
 import com.drdisagree.teledrive.resources.trash_delete_permanently
@@ -139,6 +143,14 @@ fun TrashScreen(
     viewModel: TrashViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val selectionTotals by viewModel.selectionTotals
+        .collectAsStateWithLifecycle()
+    val selectedFolderCount by viewModel.selectedFolderCount
+        .collectAsStateWithLifecycle()
+    val propertiesOpen by viewModel.propertiesOpen
+        .collectAsStateWithLifecycle()
+    val selectionProperties by viewModel.selectionProperties
+        .collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmEmpty by remember { mutableStateOf(false) }
     var confirmRestoreAll by remember { mutableStateOf(false) }
@@ -299,14 +311,27 @@ fun TrashScreen(
                 MenuAction(
                     label = stringResource(Res.string.common_delete_forever),
                     icon = Icons.Filled.DeleteForever
-                ) { confirmDeleteSelected = true }
+                ) { confirmDeleteSelected = true },
+                // Universal Properties (guardian F2): Trash was the
+                // one selection surface without it.
+                MenuAction(
+                    label = stringResource(Res.string.properties_title),
+                    icon = Icons.Outlined.Info,
+                    onClick = viewModel::showSelectionProperties
+                )
             )
             SideEffect { selectionMenuActions = selectionActions }
             if (state.selectionMode) {
                 PaneBar(
-                    title = stringResource(
-                        Res.string.common_selection_count,
-                        state.selection.size
+                    // Live total size in the bar (guardian F2), the
+                    // same selection header every other surface shows:
+                    // distinct trashed files covered + true bytes.
+                    title = selectionHeaderText(
+                        selectionHeaderParts(
+                            folderCount = selectedFolderCount,
+                            totals = selectionTotals
+                        ),
+                        selectedItems = state.selection.size
                     ),
                     navigationIcon = {
                         TooltipIconButton(
@@ -669,6 +694,12 @@ fun TrashScreen(
             )
         }
     )
+    if (propertiesOpen) {
+        SelectionPropertiesSheet(
+            properties = selectionProperties,
+            onDismiss = viewModel::dismissProperties
+        )
+    }
     if (confirmEmpty) {
         ConfirmDialog(
             title = stringResource(Res.string.trash_empty_trash_title),

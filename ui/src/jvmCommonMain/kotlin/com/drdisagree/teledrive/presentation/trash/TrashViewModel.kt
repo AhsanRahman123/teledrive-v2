@@ -33,7 +33,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -121,6 +125,73 @@ class TrashViewModel(
             query = searchText
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TrashUiState())
+
+    /**
+     * Live trash selection totals (guardian F2): distinct trashed
+     * files covered, trashed folder trees included, for the
+     * selection bar's total size — same behaviour as Files,
+     * Gallery, Search and Collection. The mixed selection set is
+     * partitioned against every known trash item (top level plus
+     * expanded children), so nested selections count too.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val selectionPartition = combine(
+        selection, trashTree, cache
+    ) { selected, tree, loaded ->
+        partitionTrashSelection(
+            selected,
+            tree.first + loaded.children.values.flatten()
+        )
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val selectionTotals:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionTotals> =
+        selectionPartition.flatMapLatest { (fileIds, folderIds) ->
+            fileRepository.observeTrashedSelectionTotals(fileIds, folderIds)
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            com.drdisagree.teledrive.domain.model.SelectionTotals()
+        )
+
+    val selectedFolderCount: StateFlow<Int> =
+        selectionPartition.map { it.second.size }.stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5_000), 0
+        )
+
+    private val _propertiesOpen = MutableStateFlow(false)
+    val propertiesOpen: StateFlow<Boolean> = _propertiesOpen.asStateFlow()
+
+    private val _selectionProperties =
+        MutableStateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?>(null)
+    val selectionProperties:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?> =
+        _selectionProperties.asStateFlow()
+
+    /** Universal Properties for the trash selection (guardian F2). */
+    fun showSelectionProperties() {
+        val (fileIds, folderIds) = partitionTrashSelection(
+            selection.value,
+            uiState.value.items + cache.value.children.values.flatten()
+        )
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        _propertiesOpen.value = true
+        _selectionProperties.value = null
+        viewModelScope.launch {
+            _selectionProperties.value = runCatching {
+                fileRepository.trashedSelectionProperties(fileIds, folderIds)
+            }.getOrElse {
+                com.drdisagree.teledrive.domain.model.SelectionProperties()
+            }
+        }
+        clearSelection()
+    }
+
+    fun dismissProperties() {
+        _propertiesOpen.value = false
+        _selectionProperties.value = null
+    }
 
     fun toggleExpanded(folderId: String) {
         val opening = folderId !in expanded.value
@@ -533,4 +604,22 @@ internal fun trashComparator(
         else -> compareBy { it.trashedAt }
     }
     return if (direction == SortDirection.DESCENDING) base.reversed() else base
+}
+
+/**
+ * Split the trash's mixed selection set into file and folder ids
+ * against every known item (top level plus expanded children).
+ * An id no known item claims is treated as a file id: the trashed
+ * queries match it only if a trashed file row carries it, so an
+ * unknown id can never invent counts.
+ */
+internal fun partitionTrashSelection(
+    selected: Set<String>,
+    knownItems: List<TrashItem>
+): Pair<List<String>, List<String>> {
+    val knownFolderIds = knownItems.filterIsInstance<TrashItem.Folder>()
+        .mapTo(mutableSetOf()) { it.folder.id }
+    val folderIds = selected.filter { it in knownFolderIds }
+    val fileIds = selected.filter { it !in knownFolderIds }
+    return fileIds to folderIds
 }

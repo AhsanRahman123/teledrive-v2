@@ -789,6 +789,44 @@ class FileRepositoryImpl(
         )
     }
 
+    override fun observeTrashedSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotals> =
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            flowOf(SelectionTotals())
+        } else {
+            // Sentinel instead of an empty IN list (Room/SQLite).
+            fileDao.observeTrashedSelectionTotals(
+                fileIds.ifEmpty { listOf("") },
+                folderIds.ifEmpty { listOf("") }
+            ).map { SelectionTotals(it.fileCount, it.totalBytes) }
+        }
+
+    override suspend fun trashedSelectionProperties(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): SelectionProperties {
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            return SelectionProperties()
+        }
+        val rows = fileDao.trashedSelectionPropertyFiles(
+            fileIds.ifEmpty { listOf("") },
+            folderIds.ifEmpty { listOf("") }
+        )
+        val folderCount = if (folderIds.isEmpty()) {
+            0
+        } else {
+            fileDao.trashedSelectionPropertyFolderCount(folderIds)
+        }
+        return selectionPropertiesOf(
+            rows.map {
+                SelectionPropertyFile(it.name, it.sizeBytes, it.category, it.mimeType)
+            },
+            folderCount = folderCount
+        )
+    }
+
     override fun observeLocalCopiesAllDrives(): Flow<List<DriveFile>> =
         fileDao.observeLocalCopiesAllDrives()
             .map { rows -> rows.map { it.toDomain() } }

@@ -226,6 +226,73 @@ interface FileDao {
     suspend fun selectionPropertyFolderCount(folderIds: List<String>): Int
 
     /**
+     * Trash selection totals (guardian F2): the trashed twin of
+     * [observeSelectionTotals]. Trashing nulls folderId/parentId and
+     * records the original parent in preTrashFolderId /
+     * preTrashParentId, so the tree walk follows those links and
+     * only trashed rows count — a live file can never inflate a
+     * trash selection, and the live queries above can never serve
+     * Trash (they filter trashedAt IS NULL and would read 0).
+     */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders
+                WHERE id IN (:folderIds) AND trashedAt IS NOT NULL
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.preTrashParentId = tree.id
+               WHERE child.trashedAt IS NOT NULL
+           )
+           SELECT COUNT(*) AS fileCount,
+                  COALESCE(SUM(sizeBytes), 0) AS totalBytes
+             FROM files
+            WHERE trashedAt IS NOT NULL
+              AND (id IN (:fileIds)
+                   OR preTrashFolderId IN (SELECT id FROM tree))"""
+    )
+    fun observeTrashedSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotalsRow>
+
+    /** Trash Properties rows: trashed twin of [selectionPropertyFiles]. */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders
+                WHERE id IN (:folderIds) AND trashedAt IS NOT NULL
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.preTrashParentId = tree.id
+               WHERE child.trashedAt IS NOT NULL
+           )
+           SELECT name, sizeBytes, category, mimeType
+             FROM files
+            WHERE trashedAt IS NOT NULL
+              AND (id IN (:fileIds)
+                   OR preTrashFolderId IN (SELECT id FROM tree))"""
+    )
+    suspend fun trashedSelectionPropertyFiles(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): List<SelectionPropertyFileRow>
+
+    /** Deep trashed folder count: selected plus trashed descendants, once. */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders
+                WHERE id IN (:folderIds) AND trashedAt IS NOT NULL
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.preTrashParentId = tree.id
+               WHERE child.trashedAt IS NOT NULL
+           )
+           SELECT COUNT(*) FROM tree"""
+    )
+    suspend fun trashedSelectionPropertyFolderCount(
+        folderIds: List<String>
+    ): Int
+
+    /**
      * Local copies on EVERY drive (slice 9, D36): a copy whose
      * Telegram original exists, whichever channel owns it. The
      * active-drive scope hid other drives' copies entirely.

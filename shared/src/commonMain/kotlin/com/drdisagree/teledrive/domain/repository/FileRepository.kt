@@ -218,6 +218,48 @@ interface FileRepository {
     }
 
     /**
+     * Trash twin of [observeSelectionTotals] (guardian F2):
+     * distinct trashed files the selection covers, trashed folder
+     * trees included via their pre-trash parent links, each once.
+     * The default counts loose trashed files only; the real
+     * implementation expands the trees live.
+     */
+    fun observeTrashedSelectionTotals(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): Flow<SelectionTotals> =
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            flowOf(SelectionTotals())
+        } else {
+            observeFilesByIds(fileIds).map { files ->
+                selectionTotalsOf(files.filter { it.trashedAt != null })
+            }
+        }
+
+    /**
+     * Trash twin of [selectionProperties] (guardian F2): deep
+     * counts over trashed rows only. The default counts loose
+     * trashed files; the real implementation reads projected
+     * trashed rows and expands trashed folder trees.
+     */
+    suspend fun trashedSelectionProperties(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): SelectionProperties {
+        val files = if (fileIds.isEmpty()) {
+            emptyList()
+        } else {
+            getFiles(fileIds).filter { it.trashedAt != null }
+        }
+        return selectionPropertiesOf(
+            files.map {
+                SelectionPropertyFile(it.name, it.sizeBytes, it.category, it.mimeType)
+            },
+            folderCount = folderIds.distinct().size
+        )
+    }
+
+    /**
      * Local copies across ALL drives (slice 9, D36), never just the
      * active one. The default is the active-drive scope; the real
      * implementation reads every channel's copies.
