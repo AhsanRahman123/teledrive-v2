@@ -1039,6 +1039,13 @@ internal class HtmlEngineHolder {
                 if (pagePainted) {
                     onLoadStageChangeCb(loadStage)
                     applyZoomScript()
+                    // Bridge may have died with a stand-down /
+                    // reparent while the page survived: re-inject
+                    // (idempotent) so W/E/find are alive on the
+                    // reused page without a reload.
+                    nativeOnEdt { view ->
+                        runCatching { view.eval(htmlBridgeScript()) }
+                    }
                 } else {
                     // Cached but never painted: navigate again,
                     // but only once the peer is showing — the

@@ -99,7 +99,7 @@ class HtmlGate219Test {
     }
 
     @Test
-    fun `blank page retries once then fails, unknown extends bounded`() {
+    fun `blank page retries twice then fails, unknown extends bounded`() {
         assertEquals(
             HtmlWatchdogDecision.RETRY_NAVIGATION,
             htmlWatchdogDecision(
@@ -107,9 +107,15 @@ class HtmlGate219Test {
             )
         )
         assertEquals(
-            HtmlWatchdogDecision.FAIL,
+            HtmlWatchdogDecision.RETRY_NAVIGATION,
             htmlWatchdogDecision(
                 true, false, true, HtmlProbeOutcome.NOT_PAINTED, 1, 0
+            )
+        )
+        assertEquals(
+            HtmlWatchdogDecision.FAIL,
+            htmlWatchdogDecision(
+                true, false, true, HtmlProbeOutcome.NOT_PAINTED, 2, 0
             )
         )
         assertEquals(
@@ -121,7 +127,7 @@ class HtmlGate219Test {
         assertEquals(
             HtmlWatchdogDecision.FAIL,
             htmlWatchdogDecision(
-                true, false, true, HtmlProbeOutcome.UNKNOWN, 1, 2
+                true, false, true, HtmlProbeOutcome.UNKNOWN, 2, 4
             )
         )
     }

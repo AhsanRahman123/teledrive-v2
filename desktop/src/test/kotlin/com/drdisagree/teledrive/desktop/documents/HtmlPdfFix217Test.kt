@@ -434,10 +434,9 @@ class HtmlPdfFix217Test {
     fun htmlLoadWatchdogFailsHonestlyAndScalesBySize() {
         // 6 KB in-archive file: seconds per attempt, two attempts,
         // then a named failure — never 14 s of blank Rendering.
-        assertEquals(3000, htmlLoadTimeoutMs(6 * 1024))
-        assertTrue(htmlLoadTimeoutMs(6 * 1024) * 2 <= 8000)
+        assertEquals(5000, htmlLoadTimeoutMs(6 * 1024))
         // Big bookmarks file gets more room, bounded.
-        assertTrue(htmlLoadTimeoutMs(17_500_000) in 8000..9000)
+        assertTrue(htmlLoadTimeoutMs(17_500_000) in 10000..12000)
         assertEquals(
             HtmlLoadTimeoutAction.RETRY_NAVIGATION,
             htmlLoadTimeoutAction(HtmlLoadStage.RENDERING, 0)

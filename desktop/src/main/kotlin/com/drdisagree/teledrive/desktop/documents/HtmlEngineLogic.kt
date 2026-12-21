@@ -203,7 +203,11 @@ internal fun htmlLoadTimeoutAction(
  */
 internal fun htmlLoadTimeoutMs(sizeBytes: Long): Int {
     val sizeMb = sizeBytes.coerceAtLeast(0) / (1024L * 1024L)
-    return (3000 + sizeMb * 400).toInt().coerceIn(3000, 9000)
+    // Viewer overhaul: his PC + a cold WebView2 controller
+    // regularly exceeded the old 3 s floor, so a page that
+    // would have painted was errored into Try again. Honest
+    // "Still loading" for longer beats a false failure.
+    return (5000 + sizeMb * 400).toInt().coerceIn(5000, 12000)
 }
 
 /** The label for a stage; null when there is nothing true to say. */
@@ -883,9 +887,11 @@ internal fun htmlWatchdogDecision(
         HtmlWatchdogDecision.NO_OP
     probe == HtmlProbeOutcome.PAINTED ->
         HtmlWatchdogDecision.ACCEPT_PAINTED
-    probe == HtmlProbeOutcome.UNKNOWN && extensionsUsed < 2 ->
+    probe == HtmlProbeOutcome.UNKNOWN && extensionsUsed < 4 ->
         HtmlWatchdogDecision.EXTEND
-    retriesUsed == 0 -> HtmlWatchdogDecision.RETRY_NAVIGATION
+    // Two internal re-navigations before any Try-again
+    // error reaches him (viewer overhaul).
+    retriesUsed < 2 -> HtmlWatchdogDecision.RETRY_NAVIGATION
     else -> HtmlWatchdogDecision.FAIL
 }
 
