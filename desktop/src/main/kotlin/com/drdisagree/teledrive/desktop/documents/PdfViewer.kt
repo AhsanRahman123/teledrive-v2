@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
@@ -410,9 +411,40 @@ private fun PdfViewerContent(
     var pageFieldText by remember(file.id) { mutableStateOf("") }
     var selectionPage by remember(file.id) { mutableIntStateOf(-1) }
     var selectionRange by remember(file.id) { mutableStateOf<IntRange?>(null) }
+    // Cross-page selection (2.1.9): one segment per page the
+    // drag covers; selectionPage/selectionRange keep the
+    // anchor segment for the existing single-page doors.
+    var selectionSegments by remember(file.id) {
+        mutableStateOf<Map<Int, IntRange>>(emptyMap())
+    }
+    // Hand tool + space-held drag-pan (2.1.9).
+    var handPanMode by remember(file.id) { mutableStateOf(false) }
+    var spaceHeld by remember(file.id) { mutableStateOf(false) }
+    val spaceDragged = remember(file.id) { booleanArrayOf(false) }
+    // Page the right-click menu's Select all acts on: the page
+    // under the pointer, or the current page from the surround.
+    var menuPage by remember(file.id) { mutableIntStateOf(-1) }
+    // Select-all asked before its text model landed.
+    val pendingSelectAll = remember(file.id) { intArrayOf(-1) }
+
     // Ctrl+drag rectangle (scanned pages too): copy-as-image area.
     var rectPage by remember(file.id) { mutableIntStateOf(-1) }
     var rectSelection by remember(file.id) { mutableStateOf<PdfRectF?>(null) }
+    fun clearTextSelection() {
+        selectionRange = null
+        selectionSegments = emptyMap()
+    }
+
+    fun setTextSelection(
+        anchorPage: Int,
+        segments: Map<Int, IntRange>
+    ) {
+        selectionPage = anchorPage
+        selectionSegments = segments
+        selectionRange = segments[anchorPage]
+            ?: segments.values.firstOrNull()
+        rectSelection = null
+    }
     var saveCopyConfirm by remember(file.id) { mutableStateOf(false) }
     // Middle-mouse autoscroll anchor/current (SumatraPDF discipline).
     var autoscrollAnchor by remember(file.id) { mutableStateOf<Offset?>(null) }
@@ -421,9 +453,6 @@ private fun PdfViewerContent(
     // for the whole viewport, Android vc227 pattern).
     var menuAt by remember(file.id) { mutableStateOf<Offset?>(null) }
     val menuActionChosen = remember(file.id) { booleanArrayOf(false) }
-    // Page bounds in window coordinates, written from layout, read
-    // only from pointer events — plain holder, no recomposition.
-    val boundsRegistry = remember(file.id) { PdfPageBoundsRegistry() }
     val dragState = remember(file.id) { PdfDragState() }
     var dragActive by remember(file.id) { mutableStateOf(false) }
     val toastJob = remember(file.id) { arrayOfNulls<Job>(1) }
@@ -510,6 +539,21 @@ private fun PdfViewerContent(
             viewportHeight = viewport.height
         )
 
+    /** Paged spread geometry from the CURRENT zoom/fit — the
+     * one offset arithmetic every paged surface reads (2.1.9). */
+    fun pagedLayoutNow(): PdfPagedSpreadLayout {
+        val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+        return PdfPagedSpreadLayout(
+            pageSizes = spread.map { page ->
+                val (_, pixelW, pixelH) = displayFor(page)
+                PdfPageDisplaySize(pixelW, pixelH)
+            },
+            viewportWidth = viewport.width,
+            viewportHeight = viewport.height,
+            gapPx = with(densityObj) { 16.dp.roundToPx() }
+        )
+    }
+
     fun currentTextPage(page: Int): PdfTextPage? =
         textPages[PdfTextModelKey.of(page, rotationQuarter)]
 
@@ -531,7 +575,7 @@ private fun PdfViewerContent(
         }
     }
 
-    fun ensureTextPage(page: Int) {
+    fun ensureTextPage(page: Int, background: Boolean = false) {
         val doc = document ?: return
         if (page !in 0 until doc.pageCount) return
         val key = PdfTextModelKey.of(page, rotationQuarter)
@@ -541,7 +585,7 @@ private fun PdfViewerContent(
         scope.launch {
             try {
                 val extracted = withContext(Dispatchers.Default) {
-                    doc.textPage(page, rotation)
+                    doc.textPage(page, rotation, background)
                 }
                 if (extracted != null) {
                     textPages[key] = extracted
@@ -557,6 +601,12 @@ private fun PdfViewerContent(
                     // A drag that finished before this model landed
                     // resolves now, exactly as if the model had
                     // been there at press time (2.1.7).
+                    if (pendingSelectAll[0] == page) {
+                        pendingSelectAll[0] = -1
+                        pdfSelectAllRange(extracted.charCount)?.let {
+                            setTextSelection(page, mapOf(page to it))
+                        }
+                    }
                     val pending = dragState.pendingSelection
                     if (pending != null && pending.first == page) {
                         dragState.pendingSelection = null
@@ -570,9 +620,7 @@ private fun PdfViewerContent(
                             }
                         )
                         if (range != null) {
-                            selectionPage = page
-                            rectSelection = null
-                            selectionRange = range
+                            setTextSelection(page, mapOf(page to range))
                         } else if (extracted.isEmpty) {
                             showToast(
                                 if (extracted.hasTextWithoutGeometry) {
@@ -694,8 +742,10 @@ private fun PdfViewerContent(
     LaunchedEffect(currentPage, document, rotationQuarter) {
         if (document == null) return@LaunchedEffect
         ensureTextPage(currentPage)
-        ensureTextPage(currentPage - 1)
-        ensureTextPage(currentPage + 1)
+        // Neighbours warm in the background: they must never
+        // queue ahead of the current page's render/text.
+        ensureTextPage(currentPage - 1, background = true)
+        ensureTextPage(currentPage + 1, background = true)
     }
     LaunchedEffect(findOpen) {
         if (findOpen) runCatching { findFocusRequester.requestFocus() }
@@ -720,22 +770,19 @@ private fun PdfViewerContent(
                     scrollX = layout.clampScrollX(scrollX + stepX)
                     scrollY = layout.clampScrollY(scrollY + stepY)
                 } else {
-                    val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
-                    val displays = spread.map { displayFor(it) }
-                    val spreadWidth = displays.sumOf { it.second } +
-                        (spread.size - 1).coerceAtLeast(0) * 16
-                    val spreadHeight = displays.maxOfOrNull { it.third } ?: 0
-                    val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
-                    val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
-                    panX = (panX - stepX).coerceIn(-maxPanX, maxPanX)
-                    panY = (panY - stepY).coerceIn(-maxPanY, maxPanY)
+                    val layout = pagedLayoutNow()
+                    panX = layout.clampPanX(panX - stepX)
+                    panY = layout.clampPanY(panY - stepY)
                 }
             }
             delay(16)
         }
     }
-    // Pan belongs to one framing: a new page, fit or rotation recentres.
-    LaunchedEffect(currentPage, fitMode, rotationQuarter, continuous) {
+    // Pan belongs to one framing: a new page, rotation or mode
+    // recentres. NOT fitMode (2.1.9): the first zoom notch
+    // flips fit to CUSTOM and used to reset the pan the
+    // cursor/centre anchor had just computed.
+    LaunchedEffect(currentPage, rotationQuarter, continuous) {
         panX = 0f
         panY = 0f
     }
@@ -776,12 +823,22 @@ private fun PdfViewerContent(
             fitMode = PdfFitMode.CUSTOM
             zoom = clamped / dpiScale
         }
-        if (!continuous && cursor != null && viewport.width > 0) {
-            // Keep the page point under the cursor under the cursor.
-            val cx = cursor.x - viewport.width / 2f
-            val cy = cursor.y - viewport.height / 2f
-            panX = cx - (cx - panX) * ratio
-            panY = cy - (cy - panY) * ratio
+        if (!continuous && viewport.width > 0) {
+            // Cursor zoom keeps the cursor's page point; toolbar
+            // /key zoom anchors the viewport centre (2.1.9).
+            // Either way pan is then clamped to the new spread.
+            if (cursor != null) {
+                val cx = cursor.x - viewport.width / 2f
+                val cy = cursor.y - viewport.height / 2f
+                panX = pdfCursorZoomPan(cx, panX, ratio)
+                panY = pdfCursorZoomPan(cy, panY, ratio)
+            } else {
+                panX = pdfCentreZoomPan(panX, ratio)
+                panY = pdfCentreZoomPan(panY, ratio)
+            }
+            val layout = pagedLayoutNow()
+            panX = layout.clampPanX(panX)
+            panY = layout.clampPanY(panY)
         }
         if (continuous) {
             // Anchor the page point under the cursor (or viewport
@@ -887,7 +944,7 @@ private fun PdfViewerContent(
         var jumped = false
         for (page in 0 until doc.pageCount) {
             val extracted = withContext(Dispatchers.Default) {
-                doc.textPage(page, rotationQuarter)
+                doc.textPage(page, rotationQuarter, background = true)
             } ?: continue
             textPages[PdfTextModelKey.of(page, rotationQuarter)] = extracted
             if (extracted.text.isNotEmpty()) anyText = true
@@ -920,48 +977,85 @@ private fun PdfViewerContent(
 
     // ---- selection actions ----
 
-    fun annotateSelection(underline: Boolean) {
-        val range = selectionRange ?: return
-        val page = selectionPage
-        val textPage = currentTextPage(page) ?: return
-        val size = pageSizes.getOrNull(page) ?: return
-        val rects = textPage.rectsFor(range).map {
-            PdfViewerMath.fractionRectToPagePoints(
-                it, rotationQuarter, size.width, size.height
-            )
+    /** Select all text on [page]; pending if its model is
+     * still extracting, resolved on landing (2.1.9). */
+    fun selectAllPage(page: Int) {
+        if (page !in 0 until pageCount) return
+        ensureTextPage(page)
+        val textPage = currentTextPage(page)
+        val range = textPage?.let { pdfSelectAllRange(it.charCount) }
+        if (range != null) {
+            setTextSelection(page, mapOf(page to range))
+        } else if (textPage == null) {
+            pendingSelectAll[0] = page
+        } else {
+            showToast("This page has no text layer (scanned)")
         }
-        if (rects.isEmpty()) return
-        val record = PdfAnnotationRecord(
-            pageIndex = page,
-            rects = rects,
-            underline = underline,
-            colorArgb = if (underline) UNDERLINE_COLOR else HIGHLIGHT_COLOR
-        )
+    }
+
+    fun annotateSelection(underline: Boolean) {
+        // Every segment annotates (2.1.9 cross-page): one record
+        // per page, toggled as a set — re-clicking the same
+        // selection removes them all instead of stacking.
+        val segments = selectionSegments.ifEmpty {
+            val range = selectionRange ?: return
+            mapOf(selectionPage to range)
+        }
+        val records = segments.entries.sortedBy { it.key }
+            .mapNotNull { (page, range) ->
+                val textPage = currentTextPage(page) ?: return@mapNotNull null
+                val size = pageSizes.getOrNull(page)
+                    ?: return@mapNotNull null
+                val rects = textPage.rectsFor(range).map {
+                    PdfViewerMath.fractionRectToPagePoints(
+                        it, rotationQuarter, size.width, size.height
+                    )
+                }
+                if (rects.isEmpty()) {
+                    null
+                } else {
+                    PdfAnnotationRecord(
+                        pageIndex = page,
+                        rects = rects,
+                        underline = underline,
+                        colorArgb = if (underline) {
+                            UNDERLINE_COLOR
+                        } else {
+                            HIGHLIGHT_COLOR
+                        }
+                    )
+                }
+            }
+        if (records.isEmpty()) return
         val doc = document ?: return
-        // Two-way door: the same button on the same selection
-        // cancels the annotation instead of stacking a second one.
-        val existingIndex = PdfAnnotationToggle.matchIndex(
-            annotations.map { it.toModel() }, record
-        )
-        if (existingIndex >= 0) {
-            val existing = annotations[existingIndex]
+        val existing = records.map { record ->
+            val index = PdfAnnotationToggle.matchIndex(
+                annotations.map { it.toModel() }, record
+            )
+            if (index >= 0) annotations[index] else null
+        }
+        if (existing.all { it != null }) {
+            val removing = existing.filterNotNull()
             scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    doc.removeAnnotation(existing.toModel())
+                var ok = true
+                for (item in removing) {
+                    ok = withContext(Dispatchers.IO) {
+                        doc.removeAnnotation(item.toModel())
+                    } && ok
                 }
                 if (ok) {
-                    annotations = annotations - existing
+                    annotations = annotations - removing.toSet()
                     annotationVersion++
-                    selectionRange = null
+                    clearTextSelection()
                     pushUndo {
                         scope.launch {
-                            val restored = withContext(Dispatchers.IO) {
-                                doc.addAnnotation(existing.toModel())
+                            for (item in removing) {
+                                withContext(Dispatchers.IO) {
+                                    doc.addAnnotation(item.toModel())
+                                }
                             }
-                            if (restored) {
-                                annotations = annotations + existing
-                                annotationVersion++
-                            }
+                            annotations = annotations + removing
+                            annotationVersion++
                         }
                     }
                 }
@@ -969,21 +1063,27 @@ private fun PdfViewerContent(
             return
         }
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { doc.addAnnotation(record) }
-            if (ok) {
-                val saved = SerializablePdfAnnotation.fromModel(record)
+            val saved = mutableListOf<SerializablePdfAnnotation>()
+            for ((record, already) in records.zip(existing)) {
+                if (already != null) continue
+                val ok = withContext(Dispatchers.IO) {
+                    doc.addAnnotation(record)
+                }
+                if (ok) saved += SerializablePdfAnnotation.fromModel(record)
+            }
+            if (saved.isNotEmpty()) {
                 annotations = annotations + saved
                 annotationVersion++
-                selectionRange = null
+                clearTextSelection()
                 pushUndo {
                     scope.launch {
-                        val removed = withContext(Dispatchers.IO) {
-                            doc.removeAnnotation(record)
+                        for (item in saved) {
+                            withContext(Dispatchers.IO) {
+                                doc.removeAnnotation(item.toModel())
+                            }
                         }
-                        if (removed) {
-                            annotations = annotations - saved
-                            annotationVersion++
-                        }
+                        annotations = annotations - saved.toSet()
+                        annotationVersion++
                     }
                 }
             }
@@ -991,9 +1091,19 @@ private fun PdfViewerContent(
     }
 
     fun copySelection() {
-        val range = selectionRange ?: return
-        val textPage = currentTextPage(selectionPage) ?: return
-        val text = PdfTextPage.reflow(textPage.textFor(range))
+        // Cross-page: segment texts in reading order, reflowed
+        // as one passage (2.1.9).
+        val segments = selectionSegments.ifEmpty {
+            val range = selectionRange ?: return
+            mapOf(selectionPage to range)
+        }
+        val text = PdfTextPage.reflow(
+            segments.entries.sortedBy { it.key }
+                .mapNotNull { (page, range) ->
+                    currentTextPage(page)?.textFor(range)
+                }
+                .joinToString("\n")
+        )
         if (text.isNotEmpty()) {
             clipboard.setText(AnnotatedString(text))
             scope.launch {
@@ -1098,7 +1208,7 @@ private fun PdfViewerContent(
 
                 selection -> {
                     menuAt = null
-                    selectionRange = null
+                    clearTextSelection()
                     rectSelection = null
                     true
                 }
@@ -1120,6 +1230,30 @@ private fun PdfViewerContent(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                // Space held = drag-pan (2.1.9); a space tap with
+                // no drag still pages, on release.
+                if (event.key == Key.Spacebar &&
+                    !findFieldFocused && !pageFieldFocused
+                ) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (!spaceHeld) {
+                            spaceHeld = true
+                            spaceDragged[0] = false
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (event.type == KeyEventType.KeyUp) {
+                        val wasHeld = spaceHeld
+                        spaceHeld = false
+                        if (wasHeld && !spaceDragged[0]) {
+                            stepSpread(
+                                if (event.isShiftPressed) -1 else 1
+                            )
+                        }
+                        spaceDragged[0] = false
+                        return@onPreviewKeyEvent wasHeld
+                    }
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.isCtrlPressed && event.key == Key.F) {
                     chromeVisible = true
@@ -1134,7 +1268,7 @@ private fun PdfViewerContent(
                     (selectionRange != null || rectSelection != null || menuAt != null)
                 ) {
                     menuAt = null
-                    selectionRange = null
+                    clearTextSelection()
                     rectSelection = null
                     return@onPreviewKeyEvent true
                 }
@@ -1157,13 +1291,7 @@ private fun PdfViewerContent(
                     return@onPreviewKeyEvent true
                 }
                 if (event.isCtrlPressed && event.key == Key.A) {
-                    ensureTextPage(currentPage)
-                    val textPage = currentTextPage(currentPage)
-                    if (textPage != null && !textPage.isEmpty) {
-                        selectionPage = currentPage
-                        rectSelection = null
-                        selectionRange = 0 until textPage.charCount
-                    }
+                    selectAllPage(currentPage)
                     return@onPreviewKeyEvent true
                 }
                 if (event.isCtrlPressed && event.key == Key.C) {
@@ -1178,11 +1306,6 @@ private fun PdfViewerContent(
 
                     Key.PageUp -> {
                         stepSpread(-1)
-                        true
-                    }
-
-                    Key.Spacebar -> {
-                        stepSpread(if (event.isShiftPressed) -1 else 1)
                         true
                     }
 
@@ -1706,6 +1829,30 @@ private fun PdfViewerContent(
                             enabled = fitMode != PdfFitMode.ACTUAL ||
                                 zoom != 1f
                         ) { actualSize() }
+                    }
+                    // Hand tool (2.1.9): visible drag-pan affordance
+                    // at zoom; space+drag and right-drag pan too.
+                    // Off = selection-first, as before.
+                    TooltipIconButton(
+                        tooltip = if (handPanMode) {
+                            "Hand tool on — drag to pan " +
+                                "(space+drag / right-drag also pan)"
+                        } else {
+                            "Hand tool — drag to pan at zoom " +
+                                "(or hold Space, or right-drag)"
+                        },
+                        onClick = { handPanMode = !handPanMode }
+                    ) {
+                        Icon(
+                            Icons.Filled.PanTool,
+                            contentDescription = "Hand tool",
+                            tint = if (handPanMode) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            }
+                        )
                     }
                     if (PdfToolbarGroup.ROTATE in plan.inRow) {
                         TooltipIconButton(
@@ -2490,15 +2637,9 @@ private fun PdfViewerContent(
                     scrollX = layout.clampScrollX(scrollX - dx)
                     scrollY = layout.clampScrollY(scrollY - dy)
                 } else {
-                    val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
-                    val displays = spread.map { displayFor(it) }
-                    val spreadWidth = displays.sumOf { it.second } +
-                        (spread.size - 1).coerceAtLeast(0) * 16
-                    val spreadHeight = displays.maxOfOrNull { it.third } ?: 0
-                    val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
-                    val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
-                    panX = (panX + dx).coerceIn(-maxPanX, maxPanX)
-                    panY = (panY + dy).coerceIn(-maxPanY, maxPanY)
+                    val layout = pagedLayoutNow()
+                    panX = layout.clampPanX(panX + dx)
+                    panY = layout.clampPanY(panY + dy)
                 }
             }
 
@@ -2522,21 +2663,46 @@ private fun PdfViewerContent(
             // from the page bounds. Recomputed on move, on scroll
             // and on edge-autoscroll ticks, so scrolling under a
             // still mouse extends the selection and the bands
-            // never smear off glyphs. The drag clamps to its
-            // anchor page (nearest cell) with edge autoscroll;
-            // cross-page extension is held back, named in the
-            // slice report.
+            // never smear off glyphs. Cross-page (2.1.9): the
+            // focus page is wherever the pointer now is — the
+            // nearest continuous page, or the other spread page
+            // — and the selection is one segment per page.
             fun updateDragFocus(pointer: Offset) {
                 val page = dragState.page
                 if (page < 0) return
-                val (fx, fy) = if (continuous) {
-                    continuousLayout.fractionAt(
-                        page, scrollX, scrollY, pointer.x, pointer.y
+                val focusPage: Int
+                val fx: Float
+                val fy: Float
+                if (continuous) {
+                    focusPage = continuousLayout
+                        .pageNearestY(scrollY, pointer.y)
+                        .takeIf { it >= 0 } ?: page
+                    val fraction = continuousLayout.fractionAt(
+                        focusPage, scrollX, scrollY,
+                        pointer.x, pointer.y
                     )
+                    fx = fraction.first
+                    fy = fraction.second
                 } else {
-                    boundsRegistry.fractionAt(
-                        page, pointer.x, pointer.y
-                    ) ?: return
+                    // Paged fractions from spread arithmetic too
+                    // (2.1.9): bounds-registry rects went stale
+                    // after zoom/pan and misplaced bands.
+                    val layout = pagedLayoutNow()
+                    val spread = spreads.getOrNull(spreadIndex)
+                        ?: emptyList()
+                    val index = layout.pageAt(
+                        panX, panY, pointer.x, pointer.y
+                    )
+                    focusPage = index?.let { spread.getOrNull(it) }
+                        ?: page
+                    val focusIndex = spread.indexOf(focusPage)
+                    if (focusIndex < 0) return
+                    val fraction = layout.fractionAt(
+                        focusIndex, panX, panY,
+                        pointer.x, pointer.y
+                    )
+                    fx = fraction.first
+                    fy = fraction.second
                 }
                 when (dragState.kind) {
                     PdfDragKind.TEXT -> {
@@ -2560,31 +2726,104 @@ private fun PdfViewerContent(
                                 anchorFraction.first, anchorFraction.second
                             )
                         }
-                        val focus = model.nearestCell(fx, fy) ?: return
-                        val range = if (dragState.wordMode &&
+                        val anchorCell = dragState.anchorCell ?: return
+                        // Focus page model at user priority: the
+                        // drag is waiting on it. Middle pages
+                        // warm the same way; segments omit any
+                        // page not landed yet and fill in on
+                        // the next tick.
+                        if (focusPage != page) ensureTextPage(focusPage)
+                        val focusModel = currentTextPage(focusPage)
+                        if (focusModel == null) return
+                        if (focusModel.isEmpty && focusPage != page) {
+                            return
+                        }
+                        val focus = focusModel.nearestCell(fx, fy)
+                            ?: return
+                        if (focusPage == page) {
+                            val range = if (dragState.wordMode &&
+                                dragState.anchorWord != null
+                            ) {
+                                model.wordFlowRange(
+                                    dragState.anchorWord!!, focus
+                                )
+                            } else {
+                                model.flowRange(anchorCell, focus)
+                            }
+                            if (range != null) {
+                                setTextSelection(
+                                    page, mapOf(page to range)
+                                )
+                            }
+                            return
+                        }
+                        val forward = focusPage > page
+                        val anchorEdge = if (dragState.wordMode &&
                             dragState.anchorWord != null
                         ) {
-                            model.wordFlowRange(dragState.anchorWord!!, focus)
+                            if (forward) {
+                                dragState.anchorWord!!.first
+                            } else {
+                                dragState.anchorWord!!.last
+                            }
                         } else {
-                            dragState.anchorCell?.let { anchor ->
-                                model.flowRange(anchor, focus)
+                            anchorCell
+                        }
+                        val focusEdge = if (dragState.wordMode) {
+                            val word = focusModel.wordRangeAt(focus)
+                            if (word != null) {
+                                if (forward) word.last else word.first
+                            } else {
+                                focus
+                            }
+                        } else {
+                            focus
+                        }
+                        val segments = pdfCrossPageSegments(
+                            anchorPage = page,
+                            anchorCell = anchorEdge,
+                            focusPage = focusPage,
+                            focusCell = focusEdge
+                        ) { segmentPage ->
+                            val segmentModel =
+                                currentTextPage(segmentPage)
+                            if (segmentModel == null) {
+                                ensureTextPage(segmentPage)
+                                null
+                            } else {
+                                segmentModel.charCount
                             }
                         }
-                        if (range != null) {
-                            selectionPage = page
-                            rectSelection = null
-                            selectionRange = range
+                        if (segments.isNotEmpty()) {
+                            setTextSelection(page, segments)
                         }
                     }
                     PdfDragKind.RECT -> {
                         val anchor = dragState.rectAnchor ?: return
+                        // Rect stays on its anchor page.
+                        val rectFraction = if (continuous) {
+                            continuousLayout.fractionAt(
+                                page, scrollX, scrollY,
+                                pointer.x, pointer.y
+                            )
+                        } else {
+                            val layout = pagedLayoutNow()
+                            val spread = spreads.getOrNull(spreadIndex)
+                                ?: emptyList()
+                            val index = spread.indexOf(page)
+                            if (index < 0) return
+                            layout.fractionAt(
+                                index, panX, panY,
+                                pointer.x, pointer.y
+                            )
+                        }
                         rectPage = page
-                        selectionRange = null
+                        clearTextSelection()
                         rectSelection = PdfViewerMath.dragRect(
                             anchor.first.coerceIn(0f, 1f),
                             anchor.second.coerceIn(0f, 1f),
-                            fx.coerceIn(0f, 1f),
-                            fy.coerceIn(0f, 1f)
+                            rectFraction.first.coerceIn(0f, 1f),
+                            rectFraction.second.coerceIn(0f, 1f)
                         )
                     }
                     else -> Unit
@@ -2629,12 +2868,6 @@ private fun PdfViewerContent(
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .onSizeChanged { viewport = it }
-                        .onGloballyPositioned {
-                            val rect = it.boundsInWindow()
-                            boundsRegistry.viewport = PdfPageBounds(
-                                rect.left, rect.top, rect.right, rect.bottom
-                            )
-                        }
                         .pointerInput(Unit) {
                             // Ctrl+wheel must work EVERY notch: the
                             // handler reads the current zoom/pan through
@@ -2747,9 +2980,9 @@ private fun PdfViewerContent(
                             var lastPressMs = 0L
                             var lastPressPos: Offset? = null
 
-                            // Continuous hit-testing is offset
-                            // arithmetic (no stale bounds);
-                            // paged keeps its bounds registry.
+                            // Hit-testing is offset arithmetic in
+                            // both modes (2.1.9 paged too): no
+                            // stale bounds registry after zoom/pan.
                             fun pageAt(pointer: Offset): Int? =
                                 if (currentContinuous.value) {
                                     currentLayout.value.pageAt(
@@ -2757,9 +2990,13 @@ private fun PdfViewerContent(
                                         pointer.x, pointer.y
                                     )
                                 } else {
-                                    boundsRegistry.pageAt(
+                                    val spread = spreads
+                                        .getOrNull(spreadIndex)
+                                        ?: emptyList()
+                                    pagedLayoutNow().pageAt(
+                                        panX, panY,
                                         pointer.x, pointer.y
-                                    )
+                                    )?.let { spread.getOrNull(it) }
                                 }
 
                             fun fractionAt(
@@ -2772,17 +3009,36 @@ private fun PdfViewerContent(
                                         pointer.x, pointer.y
                                     )
                                 } else {
-                                    boundsRegistry.fractionAt(
-                                        page, pointer.x, pointer.y
-                                    )
+                                    val spread = spreads
+                                        .getOrNull(spreadIndex)
+                                        ?: emptyList()
+                                    val index = spread.indexOf(page)
+                                    if (index < 0) {
+                                        null
+                                    } else {
+                                        pagedLayoutNow().fractionAt(
+                                            index, panX, panY,
+                                            pointer.x, pointer.y
+                                        )
+                                    }
                                 }
 
                             fun insideSelection(pointer: Offset): Boolean {
-                                val range = selectionRange
-                                if (range != null && selectionPage >= 0) {
-                                    val model = currentTextPage(selectionPage)
+                                val segments = selectionSegments.ifEmpty {
+                                    val range = selectionRange
+                                    if (range != null &&
+                                        selectionPage >= 0
+                                    ) {
+                                        mapOf(selectionPage to range)
+                                    } else {
+                                        emptyMap()
+                                    }
+                                }
+                                for ((segmentPage, range) in segments) {
+                                    val model =
+                                        currentTextPage(segmentPage)
                                     val fraction = fractionAt(
-                                        selectionPage, pointer
+                                        segmentPage, pointer
                                     )
                                     if (model != null && fraction != null &&
                                         model.rectsFor(range).any {
@@ -2857,7 +3113,9 @@ private fun PdfViewerContent(
                                                         change.position.x >
                                                             size.width - 18 ||
                                                             change.position.y >
-                                                            size.height - 18
+                                                            size.height - 18,
+                                                    handPan = handPanMode,
+                                                    spaceHeld = spaceHeld
                                                 )
                                             )
                                             when (decision) {
@@ -2879,6 +3137,14 @@ private fun PdfViewerContent(
                                             secondary = decision ==
                                                 PdfPressDecision
                                                     .MENU_OR_DISMISS
+                                            if (secondary) {
+                                                // Menu Select all acts
+                                                // on this page, or the
+                                                // current page from
+                                                // the surround.
+                                                menuPage = page
+                                                    ?: currentPage
+                                            }
                                             ctrl = event.keyboardModifiers
                                                 .isCtrlPressed
                                             dragState.lastPointer =
@@ -2909,7 +3175,7 @@ private fun PdfViewerContent(
                                                 )
                                                 when (decision) {
                                                     PdfPressDecision.RECT -> {
-                                                        selectionRange = null
+                                                        clearTextSelection()
                                                         dragState.kind =
                                                             PdfDragKind.RECT
                                                         dragState.page = page
@@ -2919,13 +3185,25 @@ private fun PdfViewerContent(
                                                             PdfTapLocation.TEXT
                                                     }
                                                     PdfPressDecision.PAN -> {
-                                                        // Scanned page:
-                                                        // drag pans, the
-                                                        // release says why.
+                                                        // Scanned page,
+                                                        // hand tool or
+                                                        // space+drag:
+                                                        // drag pans; only
+                                                        // a scanned page
+                                                        // says why on
+                                                        // release.
                                                         dragState.page = page
                                                         location =
-                                                            PdfTapLocation
-                                                                .SCANNED_PAGE
+                                                            if (model
+                                                                    ?.isEmpty ==
+                                                                true
+                                                            ) {
+                                                                PdfTapLocation
+                                                                    .SCANNED_PAGE
+                                                            } else {
+                                                                PdfTapLocation
+                                                                    .MARGIN
+                                                            }
                                                     }
                                                     PdfPressDecision.SELECT -> {
                                                         // Anchor on ANY
@@ -3003,12 +3281,12 @@ private fun PdfViewerContent(
                                                                     dragState
                                                                         .anchorWord =
                                                                         word
-                                                                    selectionPage =
-                                                                        page
-                                                                    rectSelection =
-                                                                        null
-                                                                    selectionRange =
-                                                                        word
+                                                                    setTextSelection(
+                                                                        page,
+                                                                        mapOf(
+                                                                            page to word
+                                                                        )
+                                                                    )
                                                                 }
                                                             }
                                                         }
@@ -3034,6 +3312,9 @@ private fun PdfViewerContent(
                                                 )
                                             ) {
                                                 dragged = true
+                                                if (spaceHeld) {
+                                                    spaceDragged[0] = true
+                                                }
                                             }
                                             if (!dragged) continue
                                             when (dragState.kind) {
@@ -3150,7 +3431,7 @@ private fun PdfViewerContent(
                                                 PdfReleaseAction
                                                     .CLEAR_SELECTION -> {
                                                     menuAt = null
-                                                    selectionRange = null
+                                                    clearTextSelection()
                                                     rectSelection = null
                                                 }
                                                 PdfReleaseAction.OPEN_MENU ->
@@ -3268,13 +3549,15 @@ private fun PdfViewerContent(
                                                 // Canvas, it does not
                                                 // recompose the viewer.
                                                 selectionProvider = {
-                                                    if (selectionPage ==
-                                                        page
-                                                    ) {
-                                                        selectionRange
-                                                    } else {
-                                                        null
-                                                    }
+                                                    selectionSegments[page]
+                                                        ?: if (
+                                                            selectionPage ==
+                                                            page
+                                                        ) {
+                                                            selectionRange
+                                                        } else {
+                                                            null
+                                                        }
                                                 },
                                                 rectProvider = {
                                                     if (rectPage == page) {
@@ -3298,25 +3581,34 @@ private fun PdfViewerContent(
                             }
                         }
                         else -> {
-                            val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+                            // Paged spread by explicit offset
+                            // arithmetic (2.1.9): centred, pan
+                            // range exact. The old Row-in-Box
+                            // coerced its width to the viewport
+                            // and laid pages out from x=0.
+                            val spread = spreads.getOrNull(spreadIndex)
+                                ?: emptyList()
                             val spreadDisplays = spread.map { displayFor(it) }
-                            val spreadWidth = spreadDisplays.sumOf { it.second } +
-                                    (spread.size - 1).coerceAtLeast(0) * 16
-                            val spreadHeight = spreadDisplays.maxOfOrNull { it.third } ?: 0
-                            val maxPanX = max(0f, (spreadWidth - viewport.width) / 2f)
-                            val maxPanY = max(0f, (spreadHeight - viewport.height) / 2f)
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .offset {
-                                            IntOffset(panX.roundToInt(), panY.roundToInt())
-                                        },
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    spread.forEachIndexed { i, page ->
-                                        val (_, pixelW, pixelH) = spreadDisplays[i]
+                            val pagedLayout = pagedLayoutNow()
+                            Box(
+                                modifier = Modifier.fillMaxSize()
+                                    .clipToBounds()
+                            ) {
+                                spread.forEachIndexed { i, page ->
+                                    val (_, pixelW, pixelH) =
+                                        spreadDisplays[i]
+                                    Box(
+                                        modifier = Modifier.offset {
+                                            IntOffset(
+                                                pagedLayout.pageLeft(
+                                                    i, panX
+                                                ).roundToInt(),
+                                                pagedLayout.pageTop(
+                                                    i, panY
+                                                ).roundToInt()
+                                            )
+                                        }
+                                    ) {
                                         PdfPage(
                                             document = document!!,
                                             cache = cache,
@@ -3330,18 +3622,19 @@ private fun PdfViewerContent(
                                             textPage = currentTextPage(page),
                                             findRanges = findRangesByPage[page]
                                                 ?: emptyList(),
-                                            currentFindRange = findHits.getOrNull(currentHit)
-                                                ?.takeIf { it.page == page }?.range,
-                                            // Providers read in the overlay
-                                            // draw phase: a drag redraws
-                                            // one Canvas, it does not
-                                            // recompose the viewer.
+                                            currentFindRange = findHits
+                                                .getOrNull(currentHit)
+                                                ?.takeIf { it.page == page }
+                                                ?.range,
                                             selectionProvider = {
-                                                if (selectionPage == page) {
-                                                    selectionRange
-                                                } else {
-                                                    null
-                                                }
+                                                selectionSegments[page]
+                                                    ?: if (
+                                                        selectionPage == page
+                                                    ) {
+                                                        selectionRange
+                                                    } else {
+                                                        null
+                                                    }
                                             },
                                             rectProvider = {
                                                 if (rectPage == page) {
@@ -3350,14 +3643,14 @@ private fun PdfViewerContent(
                                                     null
                                                 }
                                             },
-                                            onEnsureTextPage = { ensureTextPage(page) },
-                                            onBounds = { rect ->
-                                                boundsRegistry.put(page, rect)
+                                            onEnsureTextPage = {
+                                                ensureTextPage(page)
                                             },
-                                            onBoundsDispose = { rect ->
-                                                boundsRegistry
-                                                    .removeIfMatches(page, rect)
-                                            }
+                                            // Offset arithmetic in
+                                            // both modes; no bounds
+                                            // registry to go stale.
+                                            onBounds = null,
+                                            onBoundsDispose = null
                                         )
                                     }
                                 }
@@ -3401,17 +3694,9 @@ private fun PdfViewerContent(
                                 .fillMaxWidth()
                         )
                     } else if (document != null) {
-                        val spread = spreads.getOrNull(spreadIndex)
-                            ?: emptyList()
-                        val displays = spread.map { displayFor(it) }
-                        val spreadWidth = displays.sumOf { it.second } +
-                            (spread.size - 1).coerceAtLeast(0) * 16
-                        val spreadHeight =
-                            displays.maxOfOrNull { it.third } ?: 0
-                        val maxPanX =
-                            max(0f, (spreadWidth - viewport.width) / 2f)
-                        val maxPanY =
-                            max(0f, (spreadHeight - viewport.height) / 2f)
+                        val pagedLayout = pagedLayoutNow()
+                        val maxPanX = pagedLayout.maxPanX
+                        val maxPanY = pagedLayout.maxPanY
                         if (maxPanX > 0f) {
                             HorizontalScrollbar(
                                 adapter = PanScrollbarAdapter(
@@ -3468,10 +3753,17 @@ private fun PdfViewerContent(
                             )
                         }
                     }
-                    // Right-click menu, opened only from inside the
-                    // selection. Clicking away dismisses the menu AND
-                    // the selection (universal mouse dismiss).
+                    // Right-click menu anywhere (2.1.9): Copy /
+                    // Highlight / Underline only with a selection,
+                    // Select all for the page under the pointer
+                    // (current page from the surround), Clear
+                    // only when something is selected. Dismissing
+                    // the menu keeps the selection.
                     menuAt?.let { at ->
+                        val items = pdfMenuItems(
+                            hasSelection = selectionRange != null,
+                            hasRect = rectSelection != null
+                        )
                         Box(
                             modifier = Modifier.offset {
                                 IntOffset(
@@ -3483,63 +3775,75 @@ private fun PdfViewerContent(
                                 expanded = true,
                                 onDismissRequest = {
                                     menuAt = null
-                                    if (!menuActionChosen[0]) {
-                                        selectionRange = null
-                                        rectSelection = null
-                                    }
                                     menuActionChosen[0] = false
                                 }
                             ) {
-                                if (selectionRange != null) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    DesktopRes.string.pdf_copy
-                                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string.pdf_copy
                                             )
-                                        },
-                                        onClick = {
-                                            menuActionChosen[0] = true
-                                            menuAt = null
-                                            copySelection()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    DesktopRes.string
-                                                        .pdf_highlight
-                                                )
+                                        )
+                                    },
+                                    enabled = items.copy,
+                                    onClick = {
+                                        menuActionChosen[0] = true
+                                        menuAt = null
+                                        copySelection()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select all page") },
+                                    enabled = items.selectAll,
+                                    onClick = {
+                                        menuActionChosen[0] = true
+                                        menuAt = null
+                                        selectAllPage(
+                                            if (menuPage >= 0) {
+                                                menuPage
+                                            } else {
+                                                currentPage
+                                            }
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_highlight
                                             )
-                                        },
-                                        onClick = {
-                                            menuActionChosen[0] = true
-                                            menuAt = null
-                                            annotateSelection(
-                                                underline = false
+                                        )
+                                    },
+                                    enabled = items.highlight,
+                                    onClick = {
+                                        menuActionChosen[0] = true
+                                        menuAt = null
+                                        annotateSelection(
+                                            underline = false
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                DesktopRes.string
+                                                    .pdf_underline
                                             )
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    DesktopRes.string
-                                                        .pdf_underline
-                                                )
-                                            )
-                                        },
-                                        onClick = {
-                                            menuActionChosen[0] = true
-                                            menuAt = null
-                                            annotateSelection(
-                                                underline = true
-                                            )
-                                        }
-                                    )
-                                }
+                                        )
+                                    },
+                                    enabled = items.underline,
+                                    onClick = {
+                                        menuActionChosen[0] = true
+                                        menuAt = null
+                                        annotateSelection(
+                                            underline = true
+                                        )
+                                    }
+                                )
                                 if (rectSelection != null) {
                                     DropdownMenuItem(
                                         text = {
@@ -3561,10 +3865,11 @@ private fun PdfViewerContent(
                                             )
                                         )
                                     },
+                                    enabled = items.clear,
                                     onClick = {
                                         menuActionChosen[0] = true
                                         menuAt = null
-                                        selectionRange = null
+                                        clearTextSelection()
                                         rectSelection = null
                                     }
                                 )

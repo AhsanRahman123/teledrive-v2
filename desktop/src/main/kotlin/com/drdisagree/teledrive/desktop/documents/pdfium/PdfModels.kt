@@ -127,6 +127,38 @@ class PdfTextPage private constructor(
      * [textFor] re-derives them, so find ranges index [cells]). */
     val text: String = buildString(cells.size) { cells.forEach { append(it.char) } }
 
+    /**
+     * Per-line union boxes, the nearestCell line index (2.1.9):
+     * distance to a line's union box is a lower bound on the
+     * distance to every cell in it, so lines can be visited
+     * nearest-first and pruned exactly — same answer as the
+     * old O(cells) scan, without scanning a dense page on
+     * every drag-move event.
+     */
+    private val lineBboxes: List<PdfRectF> = run {
+        if (cells.isEmpty() || lineStarts.isEmpty()) {
+            emptyList()
+        } else {
+            lineStarts.mapIndexed { line, start ->
+                val end = if (line + 1 < lineStarts.size) {
+                    lineStarts[line + 1] - 1
+                } else {
+                    cells.lastIndex
+                }
+                var l = Float.POSITIVE_INFINITY
+                var t = Float.POSITIVE_INFINITY
+                var r = Float.NEGATIVE_INFINITY
+                var b = Float.NEGATIVE_INFINITY
+                for (i in start..end) {
+                    val c = cells[i]
+                    l = min(l, c.left); t = min(t, c.top)
+                    r = max(r, c.right); b = max(b, c.bottom)
+                }
+                PdfRectF(l, t, r, b)
+            }
+        }
+    }
+
     val charCount: Int get() = cells.size
     val isEmpty: Boolean get() = cells.isEmpty()
 
@@ -170,23 +202,71 @@ class PdfTextPage private constructor(
      */
     fun nearestCell(x: Float, y: Float): Int? {
         if (cells.isEmpty()) return null
+        if (lineBboxes.isEmpty()) return null
+        // Visit lines nearest-first by union-box distance (a
+        // lower bound for their cells) and prune exactly:
+        //  - a containing cell can only live in a line whose box
+        //    contains the point (distance 0), scanned first;
+        //  - once no containing cell exists, lines whose lower
+        //    bound exceeds the best distance cannot win or tie.
+        // Ties keep the earlier canonical cell, as before.
+        val lineOrder = lineBboxes.indices.sortedBy { line ->
+            val box = lineBboxes[line]
+            val dx = when {
+                x < box.left -> box.left - x
+                x > box.right -> x - box.right
+                else -> 0f
+            }
+            val dy = when {
+                y < box.top -> box.top - y
+                y > box.bottom -> y - box.bottom
+                else -> 0f
+            }
+            dx * dx + dy * dy
+        }
         var containing = -1
         var containingArea = Float.POSITIVE_INFINITY
         var nearest = -1
         var nearestDistance = Float.POSITIVE_INFINITY
-        for (i in cells.indices) {
-            val c = cells[i]
-            if (c.contains(x, y)) {
-                val area = max(c.width, 0f) * max(c.height, 0f)
-                if (area < containingArea) {
-                    containingArea = area
-                    containing = i
-                }
-            } else if (containing < 0) {
-                val d = c.distanceTo(x, y)
-                if (d < nearestDistance) {
-                    nearestDistance = d
-                    nearest = i
+        for (line in lineOrder) {
+            val box = lineBboxes[line]
+            val dx = when {
+                x < box.left -> box.left - x
+                x > box.right -> x - box.right
+                else -> 0f
+            }
+            val dy = when {
+                y < box.top -> box.top - y
+                y > box.bottom -> y - box.bottom
+                else -> 0f
+            }
+            val lowerBound = sqrt(dx * dx + dy * dy)
+            if (containing >= 0 && lowerBound > 0f) break
+            if (containing < 0 && lowerBound > nearestDistance) break
+            val start = lineStarts[line]
+            val end = if (line + 1 < lineStarts.size) {
+                lineStarts[line + 1] - 1
+            } else {
+                cells.lastIndex
+            }
+            for (i in start..end) {
+                val c = cells[i]
+                if (c.contains(x, y)) {
+                    val area = max(c.width, 0f) * max(c.height, 0f)
+                    if (area < containingArea ||
+                        (area == containingArea && i < containing)
+                    ) {
+                        containingArea = area
+                        containing = i
+                    }
+                } else if (containing < 0) {
+                    val d = c.distanceTo(x, y)
+                    if (d < nearestDistance ||
+                        (d == nearestDistance && i < nearest)
+                    ) {
+                        nearestDistance = d
+                        nearest = i
+                    }
                 }
             }
         }

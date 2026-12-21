@@ -340,13 +340,15 @@ class PdfSelection215Test {
     }
 
     @Test
-    fun rightClickInsideOpensMenuOutsideDismisses() {
+    fun rightClickOpensMenuAnywhere() {
         assertEquals(
             PdfReleaseAction.OPEN_MENU,
             pdfSecondaryReleaseAction(dragged = false, insideSelection = true)
         )
+        // 2.1.9: outside a selection the menu still opens
+        // (Select all lives there); it no longer clears silently.
         assertEquals(
-            PdfReleaseAction.CLEAR_SELECTION,
+            PdfReleaseAction.OPEN_MENU,
             pdfSecondaryReleaseAction(dragged = false, insideSelection = false)
         )
         // Right-drag is a pan; selection survives it.

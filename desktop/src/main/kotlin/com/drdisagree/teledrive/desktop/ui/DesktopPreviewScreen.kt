@@ -315,7 +315,9 @@ fun DesktopPreviewScreen(
         )) {
             val local = neighbour.localPath?.takeIf { File(it).exists() }
             if (local != null || !neighbour.hasRemoteCopy) continue
-            if (neighbour.sizeBytes !in 1..NEIGHBOUR_PREFETCH_MAX_BYTES) continue
+            if (neighbour.sizeBytes !in
+                1..neighbourPrefetchMaxBytes(isDocument = false)
+            ) continue
             runCatching {
                 // Background priority: warming a neighbour must never
                 // starve the photo actually on screen.
@@ -349,9 +351,21 @@ fun DesktopPreviewScreen(
             if (!isDocumentPreviewFile(neighbour)) continue
             if (neighbour.localPath?.let { File(it).exists() } == true) continue
             if (!neighbour.hasRemoteCopy) continue
-            if (neighbour.sizeBytes !in 1..NEIGHBOUR_PREFETCH_MAX_BYTES) continue
+            if (neighbour.sizeBytes !in
+                1..neighbourPrefetchMaxBytes(isDocument = true)
+            ) continue
             runCatching {
-                viewModel.contentFor(neighbour, PreviewFetchPolicy.DESKTOP_VIEWER)
+                // Background priority (2.1.9): warming a 64 MB
+                // document neighbour must never starve the file
+                // on screen.
+                viewModel.contentFor(
+                    neighbour,
+                    PreviewFetchPolicy.DESKTOP_VIEWER.copy(
+                        downloadPriority =
+                            com.drdisagree.teledrive.core.telegram
+                                .TelegramClient.PRIORITY_BACKGROUND
+                    )
+                )
                     .first {
                         it is PreviewContent.HtmlDocument ||
                             it is PreviewContent.Pdf ||
@@ -2076,6 +2090,25 @@ private fun PreviewPane(
             pushEntry(target, extracted, frame.ownerKey, replaceTop = true)
         }
     }
+    // Esc inside an HTML page (bridge) runs the same ladder as
+    // Esc outside it (2.1.9): cancel an opening entry first,
+    // never close the entry and let the pending open
+    // resurrect it.
+    fun htmlEscape() {
+        when (archiveEscapeAction(
+            entryOpen = entryStack.isNotEmpty(),
+            query = "",
+            currentFolder = "",
+            openingEntry = (ownerState ?: archiveState)
+                ?.openingEntry != null
+        )) {
+            ArchiveEscapeAction.CANCEL_OPENING ->
+                (ownerState ?: archiveState)?.cancelOpeningEntry()
+            ArchiveEscapeAction.CLOSE_ENTRY ->
+                entryStack = entryStack.dropLast(1)
+            else -> onBack()
+        }
+    }
     val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     val entryClipboard = LocalClipboardManager.current
@@ -2106,7 +2139,11 @@ private fun PreviewPane(
                         .ifEmpty { entryFile.mimeType },
                     entrySizeBytes = entryFile.sizeBytes,
                     archiveName = file.name,
-                    entryPath = ownerState.openedEntryPath.orEmpty(),
+                    // Info names the current entry: the opening
+                    // target while a switch is in flight, else
+                    // the opened entry (2.1.9).
+                    entryPath = ownerState.openingEntry
+                        ?: ownerState.openedEntryPath.orEmpty(),
                     entryIsImage = MimeTypes.isImage(entryFile.mimeType),
                     archiveIsFavourite = file.isFavorite,
                     onDownloadEntry = {
@@ -2454,7 +2491,31 @@ private fun PreviewPane(
                 }
             }
 
-            is PreviewContent.DownloadProgress -> Column(
+            is PreviewContent.DownloadProgress -> {
+                // Measured speed/ETA (2.1.9): first true sample
+                // anchors the rate; nothing shows until a second
+                // of real byte movement proves it.
+                val fetchAnchor = remember(effectiveFile.id) {
+                    longArrayOf(
+                        System.currentTimeMillis(), current.transferred
+                    )
+                }
+                if (current.transferred < fetchAnchor[1]) {
+                    fetchAnchor[0] = System.currentTimeMillis()
+                    fetchAnchor[1] = current.transferred
+                }
+                val fetchRate = if (current.finishing) {
+                    null
+                } else {
+                    previewFetchRate(
+                        startMs = fetchAnchor[0],
+                        startBytes = fetchAnchor[1],
+                        nowMs = System.currentTimeMillis(),
+                        nowBytes = current.transferred,
+                        totalBytes = current.total
+                    )
+                }
+                Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 48.dp),
@@ -2513,6 +2574,21 @@ private fun PreviewPane(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 12.dp)
                 )
+                if (fetchRate != null) {
+                    Text(
+                        text = Formatters.bytes(
+                            fetchRate.bytesPerSecond
+                        ) + "/s" + (fetchRate.etaSeconds?.let {
+                            " · " + previewEtaText(it)
+                        } ?: ""),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                }
             }
 
             is PreviewContent.Image -> {
@@ -2809,13 +2885,7 @@ private fun PreviewPane(
                 // Esc inside the page (WebView owns the key) behaves
                 // like Esc outside it: pop an archive entry first,
                 // otherwise leave the viewer.
-                onEscape = {
-                    if (entryStack.isNotEmpty()) {
-                        entryStack = entryStack.dropLast(1)
-                    } else {
-                        onBack()
-                    }
-                }
+                onEscape = { htmlEscape() }
             )
 
             is PreviewContent.PlainText -> {
@@ -2856,13 +2926,7 @@ private fun PreviewPane(
                                 modifier = Modifier.fillMaxSize(),
                                 overlayOpen = overlayOpen,
                                 onSwitchFile = onSwitchFile,
-                                onEscape = {
-                                    if (entryStack.isNotEmpty()) {
-                                        entryStack = entryStack.dropLast(1)
-                                    } else {
-                                        onBack()
-                                    }
-                                }
+                                onEscape = { htmlEscape() }
                             )
                         } else {
                             SelectionContainer {
@@ -3407,8 +3471,6 @@ internal fun isArchivePreviewFile(file: DriveFile): Boolean =
         MimeTypes.isArchive(file.mimeType)
 
 
-/** Neighbour-image prefetch cap: two neighbours, this size at most each. */
-private const val NEIGHBOUR_PREFETCH_MAX_BYTES: Long = 20L * 1024 * 1024
 
 /** HTML by mime or extension — the header-arrow / no-side-arrow rule keys on this. */
 internal fun isHtmlPreviewFile(file: DriveFile?): Boolean =

@@ -182,6 +182,31 @@ class PdfContinuousLayout(
         return (scrollY - tops[page]).toInt().coerceAtLeast(0)
     }
 
+    /**
+     * The page nearest a viewport-local Y (2.1.9 cross-page
+     * selection): inside a page is that page, a gap belongs to
+     * whichever page edge is closer, past either end clamps to
+     * the first/last page. -1 for an empty document.
+     */
+    fun pageNearestY(scrollY: Float, pointerY: Float): Int {
+        if (pageSizes.isEmpty()) return -1
+        val y = scrollY + pointerY
+        for (page in pageSizes.indices) {
+            val bottom = tops[page] + pageSizes[page].heightPx
+            if (y <= bottom) {
+                if (page == 0 || y >= tops[page]) return page
+                val previousBottom =
+                    tops[page - 1] + pageSizes[page - 1].heightPx
+                return if (y - previousBottom <= tops[page] - y) {
+                    page - 1
+                } else {
+                    page
+                }
+            }
+        }
+        return pageSizes.lastIndex
+    }
+
     /** The page point under the cursor, for zoom anchoring. When
      * the cursor is over surround/gap, the first visible page's
      * nearest fraction anchors instead, so zoom never jumps. */
@@ -240,7 +265,11 @@ data class PdfPressInput(
     val onPage: Boolean,
     val modelLoaded: Boolean,
     val modelEmpty: Boolean,
-    val inScrollbarStrip: Boolean
+    val inScrollbarStrip: Boolean,
+    /** Hand-tool toggle on: left-drag pans (2.1.9). */
+    val handPan: Boolean = false,
+    /** Space held: left-drag pans (2.1.9). */
+    val spaceHeld: Boolean = false
 )
 
 fun pdfPressDecision(input: PdfPressInput): PdfPressDecision = when {
@@ -250,6 +279,11 @@ fun pdfPressDecision(input: PdfPressInput): PdfPressDecision = when {
     !input.primary -> PdfPressDecision.IGNORE
     !input.onPage -> PdfPressDecision.PAN
     input.ctrl -> PdfPressDecision.RECT
+    // Hand tool / space+drag pans even on a text page at zoom,
+    // where the page fills the viewport and there is no surround
+    // to grab. Without them a text press still selects first —
+    // selection at fit zoom is unchanged (2.1.9).
+    input.handPan || input.spaceHeld -> PdfPressDecision.PAN
     // Known scanned/no-geometry page: the drag pans (and the
     // release says why). A model still loading is SELECT with a
     // pending anchor, exactly as 2.1.6/2.1.7 settled.
@@ -282,4 +316,147 @@ class PdfOpenGeneration {
     fun invalidate() {
         generation.incrementAndGet()
     }
+}
+
+/**
+ * Paged/spread layout by explicit offset arithmetic (2.1.9):
+ * the spread is centred in the viewport and pan shifts it,
+ * exactly like continuous mode positions pages. The old
+ * Row-inside-Box layout coerced the row width to the viewport
+ * while children kept requiredSize, so pages laid out from
+ * x=0 instead of centred — horizontal pan range was shifted,
+ * zoom anchored to a corner, and one side was unreachable.
+ * [pageSizes] are the spread's pages in order; indices here
+ * are spread positions, not document page numbers.
+ */
+class PdfPagedSpreadLayout(
+    private val pageSizes: List<PdfPageDisplaySize>,
+    private val viewportWidth: Int,
+    private val viewportHeight: Int,
+    private val gapPx: Int = 16
+) {
+    val spreadWidth: Int = if (pageSizes.isEmpty()) {
+        0
+    } else {
+        pageSizes.sumOf { it.widthPx } +
+            gapPx * (pageSizes.size - 1)
+    }
+    val spreadHeight: Int =
+        pageSizes.maxOfOrNull { it.heightPx } ?: 0
+
+    val maxPanX: Float =
+        maxOf(0f, (spreadWidth - viewportWidth) / 2f)
+    val maxPanY: Float =
+        maxOf(0f, (spreadHeight - viewportHeight) / 2f)
+
+    fun clampPanX(panX: Float): Float =
+        panX.coerceIn(-maxPanX, maxPanX)
+
+    fun clampPanY(panY: Float): Float =
+        panY.coerceIn(-maxPanY, maxPanY)
+
+    /** Left edge of spread page [index] in viewport pixels. */
+    fun pageLeft(index: Int, panX: Float): Float {
+        var left = (viewportWidth - spreadWidth) / 2f + clampPanX(panX)
+        for (i in 0 until index.coerceIn(0, pageSizes.size)) {
+            left += pageSizes[i].widthPx + gapPx
+        }
+        return left
+    }
+
+    /** Top edge of spread page [index]: each page centres
+     * vertically in the spread, the spread centres + pan. */
+    fun pageTop(index: Int, panY: Float): Float {
+        val height = pageSizes.getOrNull(index)?.heightPx ?: 0
+        return (viewportHeight - spreadHeight) / 2f +
+            (spreadHeight - height) / 2f + clampPanY(panY)
+    }
+
+    /** Spread index under a viewport pointer, or null. */
+    fun pageAt(
+        panX: Float,
+        panY: Float,
+        pointerX: Float,
+        pointerY: Float
+    ): Int? {
+        for (index in pageSizes.indices) {
+            val left = pageLeft(index, panX)
+            val top = pageTop(index, panY)
+            val size = pageSizes[index]
+            if (pointerX >= left && pointerX <= left + size.widthPx &&
+                pointerY >= top && pointerY <= top + size.heightPx
+            ) {
+                return index
+            }
+        }
+        return null
+    }
+
+    /** Pointer as page fractions for spread page [index];
+     * may leave 0..1 mid-drag, like continuous mode. */
+    fun fractionAt(
+        index: Int,
+        panX: Float,
+        panY: Float,
+        pointerX: Float,
+        pointerY: Float
+    ): Pair<Float, Float> {
+        val size = pageSizes.getOrNull(index) ?: return 0f to 0f
+        if (size.widthPx <= 0 || size.heightPx <= 0) return 0f to 0f
+        return ((pointerX - pageLeft(index, panX)) / size.widthPx) to
+            ((pointerY - pageTop(index, panY)) / size.heightPx)
+    }
+}
+
+/** Toolbar/key zoom in paged mode anchors the viewport centre:
+ * the centre page point stays centred, so pan scales by the
+ * zoom ratio instead of being left (off-centre) or reset. */
+fun pdfCentreZoomPan(pan: Float, ratio: Float): Float = pan * ratio
+
+/** Ctrl+wheel zoom in paged mode anchors the cursor: the page
+ * point under it stays under it. [cursorFromCentre] is the
+ * cursor offset from the viewport centre on that axis. */
+fun pdfCursorZoomPan(
+    cursorFromCentre: Float,
+    pan: Float,
+    ratio: Float
+): Float = cursorFromCentre - (cursorFromCentre - pan) * ratio
+
+/**
+ * Cross-page selection segments (2.1.9, continuous mode): the
+ * anchor page from the anchor cell to its end, every middle
+ * page whole, the focus page from its start to the focus
+ * cell — in reading order whichever direction the drag went.
+ * A page whose text model has not landed ([charCount] null or
+ * 0) is omitted; the drag tick re-asks as models arrive, so
+ * the selection fills in instead of inventing a range.
+ */
+fun pdfCrossPageSegments(
+    anchorPage: Int,
+    anchorCell: Int,
+    focusPage: Int,
+    focusCell: Int,
+    charCount: (Int) -> Int?
+): Map<Int, IntRange> {
+    if (anchorPage == focusPage) {
+        val from = minOf(anchorCell, focusCell)
+        val to = maxOf(anchorCell, focusCell)
+        return mapOf(anchorPage to from..to)
+    }
+    val forward = anchorPage < focusPage
+    val firstPage = if (forward) anchorPage else focusPage
+    val firstCell = if (forward) anchorCell else focusCell
+    val lastPage = if (forward) focusPage else anchorPage
+    val lastCell = if (forward) focusCell else anchorCell
+    val segments = LinkedHashMap<Int, IntRange>()
+    for (page in firstPage..lastPage) {
+        val count = charCount(page)?.takeIf { it > 0 } ?: continue
+        val range = when (page) {
+            firstPage -> firstCell.coerceIn(0, count - 1) until count
+            lastPage -> 0..lastCell.coerceIn(0, count - 1)
+            else -> 0 until count
+        }
+        if (!range.isEmpty()) segments[page] = range
+    }
+    return segments
 }

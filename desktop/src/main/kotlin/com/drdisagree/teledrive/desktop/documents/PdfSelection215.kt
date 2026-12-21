@@ -240,18 +240,47 @@ fun pdfPrimaryReleaseAction(
 }
 
 /**
- * Secondary-button release: right-click inside the selection opens
- * the menu; right-click outside dismisses and opens nothing;
- * right-drag is a pan and keeps the selection.
+ * Secondary-button release (2.1.9): right-click ANYWHERE opens
+ * the menu — on a page, on the surround, inside or outside a
+ * selection. The old rule (menu only inside a selection,
+ * otherwise clear and open nothing) is exactly why Copy /
+ * Select all looked missing. Right-drag is still a pan and
+ * keeps the selection. [insideSelection] is carried for the
+ * test matrix; the decision no longer depends on it.
  */
 fun pdfSecondaryReleaseAction(
     dragged: Boolean,
     insideSelection: Boolean
 ): PdfReleaseAction = when {
     dragged -> PdfReleaseAction.KEEP_SELECTION
-    insideSelection -> PdfReleaseAction.OPEN_MENU
-    else -> PdfReleaseAction.CLEAR_SELECTION
+    else -> PdfReleaseAction.OPEN_MENU
 }
+
+/** Which right-click menu items are enabled (2.1.9): Copy,
+ * Highlight and Underline only with a text selection, Select
+ * all always (current page), Clear only when something is
+ * selected. Items render disabled rather than vanishing, so
+ * the menu shape never changes under the pointer. */
+data class PdfMenuItems(
+    val copy: Boolean,
+    val selectAll: Boolean,
+    val highlight: Boolean,
+    val underline: Boolean,
+    val clear: Boolean
+)
+
+fun pdfMenuItems(hasSelection: Boolean, hasRect: Boolean): PdfMenuItems =
+    PdfMenuItems(
+        copy = hasSelection,
+        selectAll = true,
+        highlight = hasSelection,
+        underline = hasSelection,
+        clear = hasSelection || hasRect
+    )
+
+/** Select-all range for a page, or null when it has no text. */
+fun pdfSelectAllRange(charCount: Int): IntRange? =
+    if (charCount > 0) 0 until charCount else null
 
 /**
  * Pointer position as page fractions given the page's current

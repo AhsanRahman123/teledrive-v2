@@ -293,10 +293,30 @@ class PdfiumDocument private constructor(
      * fractions carry sub-point precision and match the renderer's
      * rotation exactly, inherent page rotation included.
      */
-    fun textPage(index: Int, rotationQuarter: Int): PdfTextPage? {
+    /**
+     * [background] extraction (neighbour pages, find scan)
+     * queues behind user work — renders and the text model of
+     * the page being read/selected (2.1.9 priority).
+     */
+    fun textPage(
+        index: Int,
+        rotationQuarter: Int,
+        background: Boolean = false
+    ): PdfTextPage? {
         val key = TextKey(index, ((rotationQuarter % 4) + 4) % 4)
         synchronized(textCache) { textCache[key]?.let { return it } }
-        return onNative {
+        return onNative(
+            if (background) {
+                PdfNativePriority.BACKGROUND
+            } else {
+                PdfNativePriority.USER
+            },
+            if (background) {
+                PdfiumTaskKind.BACKGROUND_WORK
+            } else {
+                PdfiumTaskKind.USER_WORK
+            }
+        ) {
             // Double-checked AND cached inside the native task:
             // duplicates that queued while the first extraction ran
             // return its result instead of extracting the page
