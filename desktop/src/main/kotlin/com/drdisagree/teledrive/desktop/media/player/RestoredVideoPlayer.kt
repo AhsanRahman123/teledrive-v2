@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
+import com.drdisagree.teledrive.desktop.media.player.audio.filterQueueIndices
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -3059,14 +3060,35 @@ private fun PlayerControlsBar(
         // panel is bounded, scrolls, and highlights the item that
         // is actually playing.
         if (showQueueMenu && queueItems.isNotEmpty()) {
+            // Queue redesign (2.1.11): search on top, list
+            // dominant (420dp), wide draggable scrollbar,
+            // keyboard paging, current item visible on open.
+            var queueSearch by remember { mutableStateOf("") }
+            val visibleQueueIndices = remember(queueItems, queueSearch) {
+                filterQueueIndices(
+                    queueItems.map { it.name }, queueSearch
+                )
+            }
             val currentIndex = queueItems.indexOfFirst {
                 it.id == currentQueueItemId
             }
             val queueScroll = androidx.compose.foundation.lazy
                 .rememberLazyListState(
                     initialFirstVisibleItemIndex =
-                        currentIndex.coerceAtLeast(0)
+                        visibleQueueIndices.indexOf(currentIndex)
+                            .coerceAtLeast(0)
                 )
+            val queueScope = rememberCoroutineScope()
+            fun scrollQueueTo(position: Int) {
+                if (visibleQueueIndices.isEmpty()) return
+                queueScope.launch {
+                    queueScroll.scrollToItem(
+                        position.coerceIn(
+                            0, visibleQueueIndices.lastIndex
+                        )
+                    )
+                }
+            }
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -3083,26 +3105,94 @@ private fun PlayerControlsBar(
                         Text("Close", color = chromeText)
                     }
                 }
-                // Visible draggable scrollbar (2.1.10), rows
-                // end before its strip.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                ) {
+                    com.drdisagree.teledrive.presentation.components
+                        .AppSearchField(
+                        value = queueSearch,
+                        onValueChange = { queueSearch = it },
+                        placeholder = "Search queue",
+                        label = "Search queue",
+                        modifier = Modifier.weight(1f)
+                            .reportTextInputFocus()
+                    )
+                    if (queueSearch.isNotEmpty()) {
+                        TextButton(onClick = {
+                            queueSearch = ""
+                            scrollQueueTo(currentIndex)
+                        }) {
+                            Text("Clear", color = chromeText)
+                        }
+                    }
+                }
+                if (visibleQueueIndices.isEmpty()) {
+                    Text(
+                        text = "No videos match \"" + queueSearch + "\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = chromeText,
+                        modifier = Modifier.padding(
+                            horizontal = 8.dp, vertical = 16.dp
+                        )
+                    )
+                } else {
                 com.drdisagree.teledrive.presentation.components
                     .DesktopVerticalScrollContainer(
                     state = queueScroll,
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(max = 240.dp),
+                        .heightIn(max = 420.dp)
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) {
+                                false
+                            } else {
+                                val page = queueScroll.layoutInfo
+                                    .visibleItemsInfo.size
+                                    .coerceAtLeast(1)
+                                val first = queueScroll
+                                    .firstVisibleItemIndex
+                                when (event.key) {
+                                    Key.PageDown -> {
+                                        scrollQueueTo(first + page)
+                                        true
+                                    }
+                                    Key.PageUp -> {
+                                        scrollQueueTo(first - page)
+                                        true
+                                    }
+                                    Key.MoveHome -> {
+                                        scrollQueueTo(0); true
+                                    }
+                                    Key.MoveEnd -> {
+                                        scrollQueueTo(
+                                            visibleQueueIndices
+                                                .lastIndex
+                                        ); true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        },
                     showEdgeControls = false
                 ) {
                 androidx.compose.foundation.lazy.LazyColumn(
                     state = queueScroll,
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(max = 240.dp),
+                        .heightIn(max = 420.dp),
                     contentPadding = androidx.compose.foundation
-                        .layout.PaddingValues(end = 14.dp)
+                        .layout.PaddingValues(end = 16.dp)
                 ) {
-                    itemsIndexed(queueItems) { index, item ->
+                    itemsIndexed(
+                        visibleQueueIndices,
+                        key = { _, index -> queueItems[index].id }
+                    ) { _, index ->
+                        val item = queueItems[index]
                         val isCurrent = item.id == currentQueueItemId
                         Row(
                             modifier = Modifier.fillMaxWidth()
+                                .height(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(
                                     if (isCurrent) {
@@ -3117,14 +3207,17 @@ private fun PlayerControlsBar(
                                     onSelectQueueItem(item.id)
                                     onInteraction()
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = "${index + 1}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = chromeText.copy(alpha = 0.7f)
+                                color = chromeText.copy(alpha = 0.7f),
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                modifier = Modifier.width(40.dp)
                             )
                             Text(
                                 text = item.name,
@@ -3138,11 +3231,13 @@ private fun PlayerControlsBar(
                                 Text(
                                     text = "Now playing",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = chromeAccent
+                                    color = chromeAccent,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
+                }
                 }
                 }
             }

@@ -2700,7 +2700,12 @@ private fun QueuePanel(
     // scroll, go-top/bottom or a search clears it, the now-playing
     // button (or reopening the panel) restores it. Lyrics are a
     // sibling panel and are untouched by any of this.
-    var searchOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(true) }
+    // Save-as-playlist + saved playlists are secondary: one
+    // compact collapsed row at the bottom, expanded on demand,
+    // so the queue list owns the panel height (2.1.11: the
+    // save box squeezed 2,295 songs into 1-3 visible rows).
+    var saveSectionOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var following by remember { mutableStateOf(true) }
     var programmaticScroll by remember { mutableStateOf(false) }
@@ -2727,7 +2732,7 @@ private fun QueuePanel(
         ) {
             programmaticScroll = true
             try {
-                queueListState.scrollToItem(session.currentIndex)
+                queueListState.scrollToItem(session.currentIndex, -112)
             } finally {
                 programmaticScroll = false
             }
@@ -2792,29 +2797,6 @@ private fun QueuePanel(
                 }
             }
             SlimIconButton(
-                tooltip = "Search queue",
-                active = searchOpen,
-                activeColor = accent,
-                onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) {
-                        searchQuery = ""
-                    } else {
-                        following = false
-                    }
-                }
-            ) {
-                Icon(
-                    Icons.Filled.Search,
-                    contentDescription = "Search queue",
-                    tint = if (searchOpen) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-            }
-            SlimIconButton(
                 tooltip = "Go to top",
                 enabled = visibleIndices.isNotEmpty(),
                 onClick = {
@@ -2843,7 +2825,7 @@ private fun QueuePanel(
                 )
             }
         }
-        if (searchOpen) {
+        run {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -2856,8 +2838,8 @@ private fun QueuePanel(
                         searchQuery = it
                         following = false
                     },
-                    placeholder = "Search songs and playlists",
-                    label = "Search songs and playlists",
+                    placeholder = "Search queue",
+                    label = "Search queue",
                     // Typing W/E/Space here must never switch songs.
                     modifier = Modifier.weight(1f).reportTextInputFocus()
                 )
@@ -2891,7 +2873,39 @@ private fun QueuePanel(
         }
         DesktopVerticalScrollContainer(
             state = queueListState,
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier.fillMaxWidth().weight(1f)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) {
+                        false
+                    } else {
+                        val page = queueListState.layoutInfo
+                            .visibleItemsInfo.size.coerceAtLeast(1)
+                        val first = queueListState
+                            .firstVisibleItemIndex
+                        when (event.key) {
+                            Key.PageDown -> {
+                                following = false
+                                scrollQueueTo(first + page); true
+                            }
+                            Key.PageUp -> {
+                                following = false
+                                scrollQueueTo(first - page); true
+                            }
+                            Key.MoveHome -> {
+                                following = false
+                                scrollQueueTo(0); true
+                            }
+                            Key.MoveEnd -> {
+                                following = false
+                                scrollQueueTo(
+                                    visibleIndices.lastIndex
+                                ); true
+                            }
+                            else -> false
+                        }
+                    }
+                },
             showEdgeControls = false
         ) {
         LazyColumn(
@@ -2922,7 +2936,7 @@ private fun QueuePanel(
                         // Fixed height: title + detail can never
                         // grow into the next row or under the
                         // buttons on a switch (2.1.10 overlap).
-                        .height(56.dp)
+                        .height(52.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
                             if (rowHovered) {
@@ -2937,6 +2951,16 @@ private fun QueuePanel(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Text(
+                        text = "${index + 1}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.width(40.dp)
+                            .padding(end = 8.dp)
+                    )
                     Column(
                         modifier = Modifier.weight(1f)
                             .padding(end = 4.dp),
@@ -3032,7 +3056,46 @@ private fun QueuePanel(
             }
         }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { saveSectionOpen = !saveSectionOpen }
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = stringResource(Res.string.player_playlists) +
+                    if (playlistNames.isEmpty()) {
+                        ""
+                    } else {
+                        " (" + playlistNames.size + ")"
+                    },
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (saveSectionOpen) {
+                    "Hide"
+                } else {
+                    stringResource(Res.string.player_save_queue)
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = accent
+            )
+            Icon(
+                imageVector = if (saveSectionOpen) {
+                    Icons.Filled.KeyboardArrowUp
+                } else {
+                    Icons.Filled.KeyboardArrowDown
+                },
+                contentDescription = null,
+                tint = accent
+            )
+        }
+        if (saveSectionOpen) {
+        Column(modifier = Modifier.fillMaxWidth()
+            .heightIn(max = 280.dp)) {
         // Save-as-playlist, in plain words: what it does, the one
         // step (type a name), and what happened after saving.
         Text(
@@ -3139,7 +3202,7 @@ private fun QueuePanel(
         Box(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth()
-                .heightIn(max = 180.dp)
+                .heightIn(max = 120.dp)
                 .verticalScroll(playlistScrollState)
                 .padding(end = 14.dp)
         ) {
@@ -3194,8 +3257,10 @@ private fun QueuePanel(
         DesktopVerticalScrollbar(
             state = playlistScrollState,
             modifier = Modifier.align(Alignment.CenterEnd)
-                .heightIn(max = 180.dp)
+                .heightIn(max = 120.dp)
         )
+        }
+        }
         }
     }
 }
