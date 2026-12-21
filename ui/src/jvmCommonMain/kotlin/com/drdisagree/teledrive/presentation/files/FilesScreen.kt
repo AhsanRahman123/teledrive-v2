@@ -422,25 +422,11 @@ fun FilesScreen(
     val showPickerChoice = LocalPlatformCapabilities.current.supportsExplicitPickerChoice &&
         inAppUploadPicker != null && inAppFolderUploadPicker != null &&
         nativeUploadPicker != null && nativeFolderUploadPicker != null
-    val onPickUploadsInApp = {
-        inAppUploadPicker?.pick { references ->
-            if (references.isNotEmpty()) viewModel.importAndUpload(references)
-        }
-    }
-    val onPickUploadFolderInApp = {
-        val multi = inAppMultiFolderUploadPicker
-        if (multi != null) {
-            multi.pickMultiple { references ->
-                if (references.isNotEmpty()) viewModel.importAndUpload(references)
-            }
-        } else {
-            inAppFolderUploadPicker?.pick { result ->
-                if (result is PickResult.Picked) {
-                    viewModel.importAndUpload(listOf(result.path))
-                }
-            }
-        }
-    }
+    // Plain upload entries use the chosen picker from Settings
+    // (Ours/Windows/RustyFiles/Arke) through the classic
+    // pickers; only the explicit (Windows) entries bypass it.
+    val onPickUploadsInApp = onPickUploads
+    val onPickUploadFolderInApp = onPickUploadFolder
     val onPickUploadsNative = {
         nativeUploadPicker?.pick { references ->
             if (references.isNotEmpty()) viewModel.importAndUpload(references)
@@ -1208,7 +1194,7 @@ fun FilesScreen(
                                         Text(stringResource(Res.string.files_add_files))
                                         if (showPickerChoice) {
                                             Text(
-                                                "Pranto Drive picker",
+                                                stringResource(Res.string.files_add_picker_chosen_subtitle),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme
                                                     .onSurfaceVariant
@@ -1237,7 +1223,7 @@ fun FilesScreen(
                                         Text(stringResource(Res.string.files_add_folder))
                                         if (showPickerChoice) {
                                             Text(
-                                                "Pranto Drive picker",
+                                                stringResource(Res.string.files_add_picker_chosen_subtitle),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme
                                                     .onSurfaceVariant

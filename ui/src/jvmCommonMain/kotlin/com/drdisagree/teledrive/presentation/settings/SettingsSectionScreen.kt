@@ -156,6 +156,7 @@ import com.drdisagree.teledrive.domain.model.ContextMenuConfig
 import com.drdisagree.teledrive.domain.model.ResettableSettingsPage
 import com.drdisagree.teledrive.domain.model.SettingsResets
 import com.drdisagree.teledrive.domain.model.DarkStyle
+import com.drdisagree.teledrive.domain.model.FilePickerChoice
 import com.drdisagree.teledrive.domain.model.PdfEngine
 import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
@@ -372,6 +373,7 @@ import com.drdisagree.teledrive.presentation.platform.LocalDeviceOwnerGate
 import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalAppVersion
 import com.drdisagree.teledrive.presentation.platform.LocalFilePicker
+import com.drdisagree.teledrive.presentation.platform.LocalFilePickerStatus
 import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.PickResult
@@ -1051,6 +1053,7 @@ private fun StorageSection(
     val prefs = state.preferences
     val reclaimable by viewModel.reclaimableBytes.collectAsStateWithLifecycle()
     var showTrashDialog by remember { mutableStateOf(false) }
+    var showPickerChoiceDialog by remember { mutableStateOf(false) }
     var confirmFreeUpSpace by remember { mutableStateOf(false) }
     var confirmClearThumbnails by remember { mutableStateOf(false) }
 
@@ -1097,6 +1100,69 @@ private fun StorageSection(
         )
     }
 
+    if (showPickerChoiceDialog) {
+        val pickerStatus = LocalFilePickerStatus.current
+        fun pickerLabel(
+            choice: FilePickerChoice,
+            name: String,
+            description: String
+        ): String {
+            val status = pickerStatus[choice]
+            return if (status.isNullOrBlank()) {
+                "$name — $description"
+            } else {
+                "$name — $status"
+            }
+        }
+        ChoiceDialog(
+            title = stringResource(Res.string.settings_picker_choice),
+            options = listOf(
+                FilePickerChoice.OURS to pickerLabel(
+                    FilePickerChoice.OURS,
+                    stringResource(Res.string.settings_picker_choice_ours),
+                    stringResource(
+                        Res.string.settings_picker_choice_ours_subtitle
+                    )
+                ),
+                FilePickerChoice.WINDOWS to pickerLabel(
+                    FilePickerChoice.WINDOWS,
+                    stringResource(Res.string.settings_picker_choice_windows),
+                    stringResource(
+                        Res.string.settings_picker_choice_windows_subtitle
+                    )
+                ),
+                FilePickerChoice.RUSTYFILES to pickerLabel(
+                    FilePickerChoice.RUSTYFILES,
+                    stringResource(
+                        Res.string.settings_picker_choice_rustyfiles
+                    ),
+                    stringResource(
+                        Res.string.settings_picker_choice_rustyfiles_subtitle
+                    )
+                ),
+                FilePickerChoice.ARKE to pickerLabel(
+                    FilePickerChoice.ARKE,
+                    stringResource(Res.string.settings_picker_choice_arke),
+                    stringResource(
+                        Res.string.settings_picker_choice_arke_subtitle
+                    )
+                )
+            ),
+            selected = prefs.filePickerChoice,
+            onSelect = { choice ->
+                showPickerChoiceDialog = false
+                viewModel.update {
+                    it.copy(
+                        filePickerChoice = choice,
+                        useNativeFilePicker =
+                            choice == FilePickerChoice.WINDOWS
+                    )
+                }
+            },
+            onDismiss = { showPickerChoiceDialog = false }
+        )
+    }
+
     val downloadLocationConfigurable = LocalDownloadLocationConfigurable.current
     val downloadFolderPicker = LocalFolderPicker.current
     val showNativePickerSetting =
@@ -1117,15 +1183,25 @@ private fun StorageSection(
             )
         }
         add(visible = showNativePickerSetting) {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.settings_use_native_file_picker),
-                subtitle = stringResource(
-                    Res.string.settings_use_native_file_picker_subtitle
-                ),
-                checked = prefs.useNativeFilePicker,
-                onChange = { value ->
-                    viewModel.update { it.copy(useNativeFilePicker = value) }
-                }
+            val pickerStatus = LocalFilePickerStatus.current
+            SettingsClickRow(
+                title = stringResource(Res.string.settings_picker_choice),
+                subtitle = listOfNotNull(
+                    stringResource(
+                        when (prefs.filePickerChoice) {
+                            FilePickerChoice.OURS ->
+                                Res.string.settings_picker_choice_ours
+                            FilePickerChoice.WINDOWS ->
+                                Res.string.settings_picker_choice_windows
+                            FilePickerChoice.RUSTYFILES ->
+                                Res.string.settings_picker_choice_rustyfiles
+                            FilePickerChoice.ARKE ->
+                                Res.string.settings_picker_choice_arke
+                        }
+                    ),
+                    pickerStatus[prefs.filePickerChoice]
+                ).joinToString(" — "),
+                onClick = { showPickerChoiceDialog = true }
             )
         }
         add(visible = downloadLocationConfigurable && prefs.downloadDirectory != null) {

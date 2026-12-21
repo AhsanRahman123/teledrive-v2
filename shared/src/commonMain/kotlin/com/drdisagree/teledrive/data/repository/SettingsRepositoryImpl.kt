@@ -16,6 +16,8 @@ import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
 import com.drdisagree.teledrive.data.local.preferences.SettingsBackup
 import com.drdisagree.teledrive.domain.repository.SettingsBackupPreview
 import com.drdisagree.teledrive.domain.model.AppLanguage
+import com.drdisagree.teledrive.domain.model.FilePickerChoice
+import com.drdisagree.teledrive.domain.model.filePickerChoiceFromStored
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.model.WindowMaterial
 import com.drdisagree.teledrive.domain.model.migratedWindowMaterial
@@ -241,6 +243,10 @@ class SettingsRepositoryImpl(
                 ?: defaults.searchRankFrequentFirst,
             useNativeFilePicker = this[PreferenceKeys.USE_NATIVE_FILE_PICKER]
                 ?: defaults.useNativeFilePicker,
+            filePickerChoice = filePickerChoiceFromStored(
+                this[PreferenceKeys.FILE_PICKER_CHOICE],
+                this[PreferenceKeys.USE_NATIVE_FILE_PICKER]
+            ),
             folderViewMemory = this[PreferenceKeys.FOLDER_VIEW_MEMORY]
                 ?: defaults.folderViewMemory,
             shortcutOverrides = this[PreferenceKeys.SHORTCUT_OVERRIDES]
@@ -370,7 +376,10 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.ALLOW_METERED_TRANSFERS] = prefs.allowMeteredTransfers
         this[PreferenceKeys.DEBUG_LOGGING] = prefs.debugLogging
         this[PreferenceKeys.SEARCH_RANK_FREQUENT_FIRST] = prefs.searchRankFrequentFirst
-        this[PreferenceKeys.USE_NATIVE_FILE_PICKER] = prefs.useNativeFilePicker
+        this[PreferenceKeys.FILE_PICKER_CHOICE] = prefs.filePickerChoice.name
+        // Legacy mirror so an older build still gets a sane picker.
+        this[PreferenceKeys.USE_NATIVE_FILE_PICKER] =
+            prefs.filePickerChoice == FilePickerChoice.WINDOWS
         this[PreferenceKeys.FOLDER_VIEW_MEMORY] = prefs.folderViewMemory
         this[PreferenceKeys.SHORTCUT_OVERRIDES] = prefs.shortcutOverrides
         this[PreferenceKeys.CUSTOM_COMMANDS] = prefs.customCommands

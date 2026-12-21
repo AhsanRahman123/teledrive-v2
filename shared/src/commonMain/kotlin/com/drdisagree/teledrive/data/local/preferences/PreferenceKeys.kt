@@ -84,6 +84,7 @@ object PreferenceKeys {
     val DEBUG_LOGGING = booleanPreferencesKey("debug_logging")
     val SEARCH_RANK_FREQUENT_FIRST = booleanPreferencesKey("search_rank_frequent_first")
     val USE_NATIVE_FILE_PICKER = booleanPreferencesKey("use_native_file_picker")
+    val FILE_PICKER_CHOICE = stringPreferencesKey("file_picker_choice")
     val FOLDER_VIEW_MEMORY = stringPreferencesKey("folder_view_memory")
     val SHORTCUT_OVERRIDES = stringPreferencesKey("shortcut_overrides")
     val CUSTOM_COMMANDS = stringPreferencesKey("custom_commands")

@@ -1,0 +1,249 @@
+package com.drdisagree.teledrive.desktop.ui
+
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import com.sun.jna.platform.win32.Guid
+import com.sun.jna.platform.win32.Ole32
+import com.sun.jna.platform.win32.WinDef
+import com.sun.jna.platform.win32.WinNT
+import com.sun.jna.ptr.PointerByReference
+import java.awt.Window
+import java.io.File
+
+/**
+ * The real Windows folder dialog: IFileOpenDialog with
+ * FOS_PICKFOLDERS through JNA COM. This replaces the Swing
+ * JFileChooser folder picker, which was a Java-drawn dialog
+ * RustyFiles' Open/Save replacement could never intercept
+ * and which looked foreign beside the AWT file dialog.
+ * Through this route the Windows choice and the RustyFiles
+ * choice (replacement on) both show the real dialog, and
+ * the selection returns normally, multi-select included.
+ *
+ * Must run on the AWT event thread (modal, owner-parented),
+ * like the native dialogs it replaces. Returns null when
+ * the dialog cannot run at all (not Windows, COM failure)
+ * so the caller falls back to our picker with a notice;
+ * an empty list means the user cancelled.
+ */
+internal object WindowsFolderDialog {
+
+    // CLSID_FileOpenDialog / IID_IFileOpenDialog.
+    private val clsidFileOpenDialog =
+        Guid.CLSID("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")
+    private val iidFileOpenDialog =
+        Guid.IID("D57C7288-D4AD-4768-BE02-9D969532D960")
+
+    private const val CLSCTX_INPROC_SERVER = 0x1
+    private const val COINIT_APARTMENTTHREADED = 0x2
+
+    // FILEOPENDIALOGOPTIONS.
+    private const val FOS_PICKFOLDERS = 0x00000020
+    private const val FOS_FORCEFILESYSTEM = 0x00000040
+    private const val FOS_ALLOWMULTISELECT = 0x00000200
+    private const val FOS_PATHMUSTEXIST = 0x00000800
+
+    private const val SIGDN_FILESYSPATH = 0x80058000.toInt()
+    private const val HRESULT_CANCELLED = 0x800704C7.toInt()
+
+    // IFileDialog vtable indices (IUnknown 0-2, IModalWindow
+    // Show 3, then IFileDialog in declaration order).
+    private const val VT_RELEASE = 2
+    private const val VT_SHOW = 3
+    private const val VT_SET_OPTIONS = 9
+    private const val VT_GET_RESULT = 20
+    // IFileOpenDialog additions.
+    private const val VT_GET_RESULTS = 27
+    // IShellItem: GetDisplayName after BindToHandler,
+    // GetParent, GetDisplayName, GetAttributes.
+    private const val VT_ITEM_GET_DISPLAY_NAME = 5
+    // IShellItemArray: GetCount, GetItemAt at the end.
+    private const val VT_ARRAY_GET_COUNT = 7
+    private const val VT_ARRAY_GET_ITEM_AT = 8
+
+    fun pickFolders(
+        owner: Window?,
+        multiSelect: Boolean,
+        startDirectory: File?
+    ): List<String>? {
+        if (!isWindows()) return null
+        return runCatching {
+            pickFoldersCom(owner, multiSelect, startDirectory)
+        }.getOrNull()
+    }
+
+    private fun isWindows(): Boolean =
+        System.getProperty("os.name")
+            ?.contains("win", ignoreCase = true) == true
+
+    private fun pickFoldersCom(
+        owner: Window?,
+        multiSelect: Boolean,
+        startDirectory: File?
+    ): List<String>? {
+        val initHr = Ole32.INSTANCE.CoInitializeEx(
+            null, COINIT_APARTMENTTHREADED
+        ).toInt()
+        // S_OK (0) or S_FALSE (1): already initialized on this
+        // thread is fine; only balance our own successful init.
+        val mustUninitialize = initHr == 0
+        if (initHr < 0) return null
+        var dialog: Pointer? = null
+        try {
+            val dialogRef = PointerByReference()
+            val createHr = Ole32.INSTANCE.CoCreateInstance(
+                clsidFileOpenDialog,
+                null,
+                CLSCTX_INPROC_SERVER,
+                iidFileOpenDialog,
+                dialogRef
+            ).toInt()
+            if (createHr < 0) return null
+            dialog = dialogRef.value ?: return null
+
+            var options = FOS_PICKFOLDERS or
+                FOS_FORCEFILESYSTEM or FOS_PATHMUSTEXIST
+            if (multiSelect) options = options or FOS_ALLOWMULTISELECT
+            if (call(dialog, VT_SET_OPTIONS, options) < 0) return null
+
+            // Start folder is a nicety; failure just opens at
+            // the dialog's own remembered place.
+            if (startDirectory != null && startDirectory.isDirectory) {
+                setStartFolder(dialog, startDirectory)
+            }
+
+            val ownerHwnd = owner?.let {
+                runCatching { Native.getWindowPointer(it) }.getOrNull()
+            }
+            val showHr = call(
+                dialog, VT_SHOW,
+                ownerHwnd?.let { WinDef.HWND(it) } ?: Pointer(0)
+            )
+            if (showHr == HRESULT_CANCELLED) return emptyList()
+            if (showHr < 0) return null
+
+            return if (multiSelect) {
+                readResults(dialog)
+            } else {
+                readResult(dialog)?.let { listOf(it) }
+            }
+        } finally {
+            dialog?.let { release(it) }
+            if (mustUninitialize) Ole32.INSTANCE.CoUninitialize()
+        }
+    }
+
+    private fun setStartFolder(dialog: Pointer, folder: File) {
+        // SHCreateItemFromParsingName -> IShellItem, then
+        // IFileDialog::SetFolder (vtable 12).
+        val itemRef = PointerByReference()
+        val hr = Shell32Ex.INSTANCE.SHCreateItemFromParsingName(
+            folder.absolutePath,
+            null,
+            Guid.IID("43826D1E-E718-42EE-BC55-A1E261C37BFE"),
+            itemRef
+        ).toInt()
+        if (hr < 0) return
+        val item = itemRef.value ?: return
+        try {
+            call(dialog, 12, item)
+        } finally {
+            release(item)
+        }
+    }
+
+    private fun readResult(dialog: Pointer): String? {
+        val itemRef = PointerByReference()
+        if (call(dialog, VT_GET_RESULT, itemRef) < 0) return null
+        val item = itemRef.value ?: return null
+        try {
+            return displayName(item)
+        } finally {
+            release(item)
+        }
+    }
+
+    private fun readResults(dialog: Pointer): List<String>? {
+        val arrayRef = PointerByReference()
+        if (call(dialog, VT_GET_RESULTS, arrayRef) < 0) return null
+        val array = arrayRef.value ?: return null
+        try {
+            val countRef = com.sun.jna.ptr.IntByReference()
+            if (call(array, VT_ARRAY_GET_COUNT, countRef) < 0) {
+                return null
+            }
+            val paths = mutableListOf<String>()
+            for (index in 0 until countRef.value) {
+                val itemRef = PointerByReference()
+                if (call(
+                        array, VT_ARRAY_GET_ITEM_AT, index, itemRef
+                    ) < 0
+                ) {
+                    continue
+                }
+                val item = itemRef.value ?: continue
+                try {
+                    displayName(item)?.let { paths += it }
+                } finally {
+                    release(item)
+                }
+            }
+            return paths
+        } finally {
+            release(array)
+        }
+    }
+
+    private fun displayName(item: Pointer): String? {
+        val nameRef = PointerByReference()
+        if (call(
+                item, VT_ITEM_GET_DISPLAY_NAME,
+                SIGDN_FILESYSPATH, nameRef
+            ) < 0
+        ) {
+            return null
+        }
+        val namePointer = nameRef.value ?: return null
+        try {
+            return namePointer.getWideString(0)
+        } finally {
+            Ole32.INSTANCE.CoTaskMemFree(namePointer)
+        }
+    }
+
+    /** Calls vtable slot [index] on COM object [self]; HRESULT. */
+    private fun call(
+        self: Pointer,
+        index: Int,
+        vararg args: Any?
+    ): Int {
+        val vtable = self.getPointer(0)
+        val functionPointer = vtable.getPointer(index * Native.POINTER_SIZE.toLong())
+        val function = com.sun.jna.Function.getFunction(
+            functionPointer, com.sun.jna.Function.ALT_CONVENTION
+        )
+        val allArgs = arrayOfNulls<Any>(args.size + 1)
+        allArgs[0] = self
+        args.copyInto(allArgs, destinationOffset = 1)
+        return function.invokeInt(allArgs)
+    }
+
+    private fun release(self: Pointer) {
+        runCatching { call(self, VT_RELEASE) }
+    }
+
+    private interface Shell32Ex : com.sun.jna.Library {
+        fun SHCreateItemFromParsingName(
+            path: String,
+            bindContext: Pointer?,
+            riid: Guid.IID,
+            item: PointerByReference
+        ): WinNT.HRESULT
+
+        companion object {
+            val INSTANCE: Shell32Ex = Native.load(
+                "shell32", Shell32Ex::class.java
+            )
+        }
+    }
+}

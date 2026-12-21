@@ -89,7 +89,8 @@ object SettingsResets {
                 maxCacheSizeMb = defaults.maxCacheSizeMb,
                 trashAutoClearDays = defaults.trashAutoClearDays,
                 downloadDirectory = defaults.downloadDirectory,
-                useNativeFilePicker = defaults.useNativeFilePicker
+                useNativeFilePicker = defaults.useNativeFilePicker,
+                filePickerChoice = defaults.filePickerChoice
             )
 
             ResettableSettingsPage.NOTIFICATIONS -> prefs.copy(

@@ -1,5 +1,9 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.desktop.ui.DesktopPickerRouter
+import com.drdisagree.teledrive.desktop.ui.LocalDesktopPickerRouter
+import com.drdisagree.teledrive.desktop.ui.PickerKind
+import com.drdisagree.teledrive.desktop.ui.PickerRequest
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,8 +87,6 @@ import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSourceIds
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSourceStatus
 import com.drdisagree.teledrive.presentation.common.Formatters
 import java.io.File
-import javax.swing.JFileChooser
-import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -312,6 +314,7 @@ internal fun LyricsEditorDialog(
     var pasteText by remember { mutableStateOf("") }
     var instrumental by remember { mutableStateOf(initialDocument?.instrumental ?: false) }
     val scope = rememberCoroutineScope()
+    val pickerRouter = LocalDesktopPickerRouter.current
 
     fun replaceLines(newLines: List<LyricLine>) {
         lines = newLines.toMutableList()
@@ -353,7 +356,7 @@ internal fun LyricsEditorDialog(
                 }) { Text(stringResource(Res.string.player_load_pasted)) }
                 OutlinedButton(onClick = {
                     scope.launch {
-                        val file = pickFile(open = true) ?: return@launch
+                        val file = pickFile(pickerRouter, open = true) ?: return@launch
                         val text = withContext(Dispatchers.IO) {
                             runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
                         } ?: return@launch
@@ -362,7 +365,7 @@ internal fun LyricsEditorDialog(
                 }) { Text(stringResource(Res.string.player_open_file)) }
                 OutlinedButton(onClick = {
                     scope.launch {
-                        val file = pickFile(open = false) ?: return@launch
+                        val file = pickFile(pickerRouter, open = false) ?: return@launch
                         val document = buildDocument(lines, instrumental, initialDocument)
                         withContext(Dispatchers.IO) {
                             runCatching {
@@ -501,14 +504,43 @@ private fun buildDocument(
     )
 }
 
-private suspend fun pickFile(open: Boolean): File? = withContext(Dispatchers.IO) {
-    var chosen: File? = null
-    SwingUtilities.invokeAndWait {
-        val chooser = JFileChooser()
-        val result = if (open) chooser.showOpenDialog(null) else chooser.showSaveDialog(null)
-        if (result == JFileChooser.APPROVE_OPTION) chosen = chooser.selectedFile
+/**
+ * Lyrics file picking goes through the chosen picker
+ * (Ours/Windows/RustyFiles/Arke) like everywhere else;
+ * export is save-name picking, which the router sends to
+ * the Windows save dialog with a notice when the chosen
+ * picker cannot name a new file. No router (outside the
+ * platform providers) falls back to the AWT dialog.
+ */
+private suspend fun pickFile(
+    router: DesktopPickerRouter?,
+    open: Boolean
+): File? {
+    if (router != null) {
+        val paths = router.pick(
+            PickerRequest(
+                kind = PickerKind.FILES,
+                multiSelect = false,
+                saveName = !open
+            )
+        )
+        return paths.firstOrNull()?.let { File(it) }
     }
-    chosen
+    return withContext(Dispatchers.IO) {
+        var chosen: File? = null
+        javax.swing.SwingUtilities.invokeAndWait {
+            val dialog = java.awt.FileDialog(
+                null as java.awt.Frame?,
+                "",
+                if (open) java.awt.FileDialog.LOAD
+                else java.awt.FileDialog.SAVE
+            )
+            dialog.isVisible = true
+            val name = dialog.file
+            if (name != null) chosen = File(dialog.directory, name)
+        }
+        chosen
+    }
 }
 
 /** Dialog surface colour without repeating the shape boilerplate. */
