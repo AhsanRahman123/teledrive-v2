@@ -1482,9 +1482,22 @@ private fun TrackLanguagePlayer(
     videoStartIndex: Int = 0
 ) {
     val languages = rememberTrackLanguages()
+    val settingsRepository = koinInject<SettingsRepository>()
+    val scope = rememberCoroutineScope()
+    val backgroundPlayback by remember {
+        settingsRepository.preferences.map { it.backgroundPlayback }
+    }.collectAsState(initial = false)
     DesktopMediaPlayer(
         mrl = mrl,
         isAudio = isAudio,
+        backgroundPlayback = backgroundPlayback,
+        onBackgroundPlaybackChange = { enabled ->
+            scope.launch {
+                settingsRepository.update {
+                    it.copy(backgroundPlayback = enabled)
+                }
+            }
+        },
         title = title,
         preferredAudioLanguage = languages.audio,
         preferredSubtitleLanguage = languages.subtitle,

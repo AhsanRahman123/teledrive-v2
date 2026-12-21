@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -211,6 +212,7 @@ import com.drdisagree.teledrive.desktop.resources.player_save_queue
 import com.drdisagree.teledrive.desktop.resources.player_save_sound_as
 import com.drdisagree.teledrive.desktop.resources.player_shuffle
 import com.drdisagree.teledrive.desktop.resources.player_sleep_end_of_track
+import com.drdisagree.teledrive.desktop.resources.player_background_playback
 import com.drdisagree.teledrive.desktop.resources.player_sleep_timer
 import com.drdisagree.teledrive.desktop.resources.player_song_unplayable
 import com.drdisagree.teledrive.desktop.resources.player_sound
@@ -255,8 +257,11 @@ private enum class CoverStatus { LOADING, FOUND, NONE }
  * title. The panel opens by default at wide windows and
  * becomes a modal sheet below 900 dp; the bar never hides.
  *
- * Playback lives in [AudioPlaybackService]; closing this surface
- * never stops the song (background playback + mini player).
+ * Playback lives in [AudioPlaybackService]. Leaving this
+ * surface follows the shared background-playback setting
+ * (same toggle as the video player, one persisted value):
+ * on keeps the song playing in the mini player, off stops
+ * it. The toggle lives in the 3-dot options panel.
  * H and a left-click on the artwork toggle the panel — visible,
  * two-way, and play/pause stays put.
  */
@@ -267,17 +272,37 @@ internal fun MpvAudioPlayer(
     queueItems: List<AudioQueueItem>,
     startIndex: Int,
     modifier: Modifier = Modifier,
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit = {},
     /** Height the shell header owns above this face; the stage
      *  starts below it, never under it (Android top reserve). */
     topReserveDp: Int = AudioFaceLayout.HEADER_DP
 ) {
     val service = AudioPlaybackService.instance
+    val latestBackgroundPlayback = rememberUpdatedState(backgroundPlayback)
     // While this full face is on screen the shell mini pill
     // stands down (one control set at one place, problem 20).
+    // Leaving (back/close) with background playback off stops
+    // the song; on keeps it in the mini player. A switch that
+    // already opened a new full surface supersedes this leave.
     DisposableEffect(service) {
         service.registerFullPlayerSurface()
-        onDispose { service.unregisterFullPlayerSurface() }
+        onDispose {
+            service.unregisterFullPlayerSurface()
+            val session = service.session.value
+            val action = backgroundLeaveAction(
+                backgroundPlaybackEnabled =
+                    latestBackgroundPlayback.value,
+                hasSession = session.hasSession,
+                finished = session.finished,
+                supersededByNewSurface =
+                    service.fullPlayerSurfaces.value > 0
+            )
+            if (action == BackgroundLeaveAction.STOP) {
+                service.stop()
+            }
+        }
     }
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
@@ -1285,6 +1310,9 @@ internal fun MpvAudioPlayer(
                                 onSeekBy = { service.seekBy(it) },
                                 seekStepMs = seekStepMs,
                                 onVolume = { setVolume(it) },
+                                backgroundPlayback = backgroundPlayback,
+                                onBackgroundPlaybackChange =
+                                    onBackgroundPlaybackChange,
                                 showCoverRetry =
                                     coverStatus == CoverStatus.NONE,
                                 onCoverRetry = {
@@ -1912,6 +1940,8 @@ private fun AudioOverflowMenu(
     onSeekBy: (Long) -> Unit,
     seekStepMs: Long,
     onVolume: (Int) -> Unit,
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {},
     showCoverRetry: Boolean = false,
     onCoverRetry: () -> Unit = {}
 ) {
@@ -2081,6 +2111,27 @@ private fun AudioOverflowMenu(
                             }
                         )
                     }
+            }
+            // Background playback: same shared setting and
+            // behaviour as the video player's toggle — on
+            // keeps the song playing in the mini player when
+            // leaving, off stops it.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.PictureInPictureAlt,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(Res.string.player_background_playback),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = backgroundPlayback,
+                    onCheckedChange = onBackgroundPlaybackChange
+                )
             }
             // Sleep timer as one chip row; the armed timer also
             // shows in the player with its remaining time.

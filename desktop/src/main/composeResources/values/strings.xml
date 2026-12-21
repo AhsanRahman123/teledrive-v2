@@ -297,6 +297,7 @@
     <string name="player_seek_step">Seek step (the −/+ buttons and arrow keys)</string>
     <string name="player_seconds_value">%1$ds</string>
     <string name="player_sleep_timer">Sleep timer</string>
+    <string name="player_background_playback">Background playback</string>
     <string name="player_sleep_end_of_track">End of track</string>
     <string name="player_sleep_end_of_video">End of video</string>
     <string name="player_resumed_at">Resumed at %1$s</string>

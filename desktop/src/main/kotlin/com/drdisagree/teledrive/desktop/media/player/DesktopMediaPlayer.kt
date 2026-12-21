@@ -109,6 +109,8 @@ fun DesktopMediaPlayer(
             },
             startIndex = startIndex,
             modifier = modifier,
+            backgroundPlayback = backgroundPlayback,
+            onBackgroundPlaybackChange = onBackgroundPlaybackChange,
             onControlsVisibilityChange = onControlsVisibilityChange
         )
         return

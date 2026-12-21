@@ -1166,7 +1166,13 @@ internal fun RestoredVideoPlayer(
     // letting the teardown above release it.
     DisposableEffect(Unit) {
         onDispose {
-            if (latestBackgroundPlayback.value && latestPlaying.value && !latestFinished.value) {
+            val action = backgroundLeaveAction(
+                backgroundPlaybackEnabled =
+                    latestBackgroundPlayback.value,
+                hasSession = latestPlaying.value,
+                finished = latestFinished.value
+            )
+            if (action == BackgroundLeaveAction.KEEP_PLAYING) {
                 player.parkCurrent(mediaTitle, mediaId)
             }
         }

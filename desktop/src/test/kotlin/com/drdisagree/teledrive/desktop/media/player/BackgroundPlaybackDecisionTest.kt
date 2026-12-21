@@ -1,0 +1,87 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Background-play toggle on the song screen too (2.1.10):
+ * one shared persisted setting for video and audio. On =
+ * leaving keeps playing (mini player); off = leaving stops.
+ * Gate rows: both states x both players (the decision is
+ * shared), persistence across restart (preference seam),
+ * leaving via back/close/switch (superseded surface).
+ */
+class BackgroundPlaybackDecisionTest {
+
+    @Test
+    fun `on keeps playing when leaving either player`() {
+        assertEquals(
+            BackgroundLeaveAction.KEEP_PLAYING,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = true,
+                hasSession = true,
+                finished = false
+            )
+        )
+    }
+
+    @Test
+    fun `off stops when leaving either player`() {
+        assertEquals(
+            BackgroundLeaveAction.STOP,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = false,
+                hasSession = true,
+                finished = false
+            )
+        )
+    }
+
+    @Test
+    fun `finished or no session does nothing either way`() {
+        for (enabled in listOf(true, false)) {
+            assertEquals(
+                BackgroundLeaveAction.NONE,
+                backgroundLeaveAction(enabled, hasSession = true, finished = true)
+            )
+            assertEquals(
+                BackgroundLeaveAction.NONE,
+                backgroundLeaveAction(enabled, hasSession = false, finished = false)
+            )
+        }
+    }
+
+    @Test
+    fun `switch to a new surface supersedes the old leave`() {
+        // Leaving via switch: the new full player owns
+        // playback; the old surface must not stop it even
+        // with background playback off.
+        for (enabled in listOf(true, false)) {
+            assertEquals(
+                BackgroundLeaveAction.NONE,
+                backgroundLeaveAction(
+                    backgroundPlaybackEnabled = enabled,
+                    hasSession = true,
+                    finished = false,
+                    supersededByNewSurface = true
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `shared preference defaults off and toggles as one value`() {
+        // Persistence seam: one field both players read/write;
+        // SettingsRepository stores it under BACKGROUND_PLAYBACK
+        // and restores it on restart (existing video behaviour).
+        val defaults = UserPreferences()
+        assertFalse(defaults.backgroundPlayback)
+        val on = defaults.copy(backgroundPlayback = true)
+        assertTrue(on.backgroundPlayback)
+        val offAgain = on.copy(backgroundPlayback = false)
+        assertFalse(offAgain.backgroundPlayback)
+    }
+}
