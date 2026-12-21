@@ -103,7 +103,8 @@ fun FolderGridItem(
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = folder.name,
+                    text = com.drdisagree.teledrive.core.files
+                        .decodePercentEncodedName(folder.name),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

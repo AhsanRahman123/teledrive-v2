@@ -83,6 +83,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -576,6 +577,33 @@ private fun ArchiveHeader(
                     // shared field keeps its full 56dp.
                     modifier = Modifier.weight(1f)
                         .reportTextInputFocus()
+                        .onPreviewKeyEvent { event ->
+                            // Esc with search focus (live F8):
+                            // the shell guard used to swallow it
+                            // and Esc did nothing. One level:
+                            // clear search, up a folder, exit.
+                            if (event.type ==
+                                androidx.compose.ui.input.key
+                                    .KeyEventType.KeyDown &&
+                                event.key ==
+                                androidx.compose.ui.input.key.Key.Escape
+                            ) {
+                                when (archiveEscapeAction(
+                                    entryOpen = false,
+                                    query = state.query,
+                                    currentFolder = state.currentFolder
+                                )) {
+                                    ArchiveEscapeAction.CLEAR_SEARCH ->
+                                        state.updateQuery("")
+                                    ArchiveEscapeAction.UP_FOLDER ->
+                                        state.goUpFolder()
+                                    else -> onExitArchive()
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
                 )
                 ArchiveSortMenu(state)
                 ArchiveLayoutToggle(state)

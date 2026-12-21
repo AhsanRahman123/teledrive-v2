@@ -69,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -450,6 +451,38 @@ internal fun DesktopUploadPickerDialog(
     }
     val allVisibleSelected = visibleSelectable.isNotEmpty() &&
         visibleSelectable.all { it.absolutePath in selected }
+    // Window Ctrl+A ownership (live F6): the picker never
+    // registered, so Ctrl+A in its search fell through the
+    // AWT dispatcher to Files behind (70 selected). Modal
+    // registration wins; search focus keeps text meaning.
+    com.drdisagree.teledrive.presentation.components
+        .RegisterWindowSelectAll(
+            modal = true,
+            isTextInputFocused = { searchFocused || namingNewFolder }
+        ) {
+            if (!multiSelect) {
+                false
+            } else {
+                val paths = visibleSelectable
+                    .map { it.absolutePath }.toSet()
+                selected = if (paths.isNotEmpty() &&
+                    selected.containsAll(paths)
+                ) {
+                    selected - paths
+                } else {
+                    selected + paths
+                }
+                true
+            }
+        }
+    // Drag-paint click suppression (live F7): release after a
+    // paint drag navigated into the start folder. The drag
+    // stamps this; row/checkbox clicks inside the window are
+    // the drag's tail, not a click.
+    var suppressClickUntilMs by remember { mutableStateOf(0L) }
+    fun clickSuppressed(): Boolean =
+        System.currentTimeMillis() < suppressClickUntilMs
+    val currentSelected by rememberUpdatedState(selected)
     val visibleFolders = visible.filter { it.isDirectory }
     val allVisibleFoldersSelected = visibleFolders.isNotEmpty() &&
         visibleFolders.all { it.absolutePath in selected }
@@ -1158,7 +1191,7 @@ internal fun DesktopUploadPickerDialog(
                                 if (!selectable(anchorFile)) {
                                     return@awaitEachGesture
                                 }
-                                val base = selected
+                                val base = currentSelected
                                 val paintMode = pickerDragMode(
                                     ctrl = ctrl,
                                     shift = shift,
@@ -1187,8 +1220,13 @@ internal fun DesktopUploadPickerDialog(
                                     if (!change.pressed) {
                                         // A paint drag must not end
                                         // as a row/checkbox click
-                                        // toggling the start cell.
-                                        if (dragging) change.consume()
+                                        // toggling/navigating the
+                                        // start cell (live F7).
+                                        if (dragging) {
+                                            change.consume()
+                                            suppressClickUntilMs =
+                                                System.currentTimeMillis() + 350L
+                                        }
                                         break
                                     }
                                     total += change.positionChange()
@@ -1259,6 +1297,9 @@ internal fun DesktopUploadPickerDialog(
                                         )
                                         .pickerSelectionClick(index, file)
                                         .clickable {
+                                            if (clickSuppressed()) {
+                                                return@clickable
+                                            }
                                             focusedIndex = index
                                             when {
                                                 // Plain click navigates
@@ -1316,10 +1357,12 @@ internal fun DesktopUploadPickerDialog(
                                         Checkbox(
                                             checked = file.absolutePath in selected,
                                             onCheckedChange = {
+                                                if (!clickSuppressed()) {
                                                 focusedIndex = index
                                                 selectionAnchor.toggle(
                                                     index, ::toggleAt
                                                 )
+                                                }
                                             }
                                         )
                                     }
@@ -1349,6 +1392,9 @@ internal fun DesktopUploadPickerDialog(
                                         )
                                         .pickerSelectionClick(index, file)
                                         .clickable {
+                                            if (clickSuppressed()) {
+                                                return@clickable
+                                            }
                                             focusedIndex = index
                                             when {
                                                 // Plain click navigates
@@ -1378,10 +1424,12 @@ internal fun DesktopUploadPickerDialog(
                                         Checkbox(
                                             checked = file.absolutePath in selected,
                                             onCheckedChange = {
+                                                if (!clickSuppressed()) {
                                                 focusedIndex = index
                                                 selectionAnchor.toggle(
                                                     index, ::toggleAt
                                                 )
+                                                }
                                             }
                                         )
                                     }

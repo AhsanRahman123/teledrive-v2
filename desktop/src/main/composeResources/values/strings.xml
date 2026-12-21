@@ -61,7 +61,7 @@
     <!-- Archive browser -->
     <string name="archive_entries_count">%1$d entries</string>
     <string name="archive_packed_summary">%1$s packed from %2$s</string>
-    <string name="archive_packed_summary_saved">%1$s packed from %2$s \u00b7 %3$d%% smaller</string>
+    <string name="archive_packed_summary_saved">%1$s packed from %2$s \u00b7 %3$d% smaller</string>
     <string name="archive_remote_browsing_note">Browsing online: only the listing and the entries you open are downloaded, not the whole archive.</string>
     <string name="archive_extract_all">Extract all</string>
     <string name="archive_extract_selected">Extract selected (%1$d)</string>
@@ -118,7 +118,7 @@
     <!-- Image viewer -->
     <string name="image_zoom_in">Zoom in</string>
     <string name="image_zoom_out">Zoom out</string>
-    <string name="image_zoom_percent">%1$d%%</string>
+    <string name="image_zoom_percent">%1$d%</string>
     <string name="image_auto">Auto</string>
     <string name="image_fit">Fit</string>
     <string name="image_fit_width">Fit width</string>
@@ -156,7 +156,7 @@
     <string name="pdf_previous_page">Previous page</string>
     <string name="pdf_next_page">Next page</string>
     <string name="pdf_page_of">of %1$d</string>
-    <string name="pdf_percent_read">%1$d%% read</string>
+    <string name="pdf_percent_read">%1$d% read</string>
     <string name="pdf_find">Find</string>
     <string name="pdf_find_hint">Find in document</string>
     <string name="pdf_find_matches">%1$d / %2$d</string>
@@ -310,8 +310,8 @@
     <string name="player_stats_overlay">Stats overlay</string>
     <string name="player_toggle">Toggle</string>
     <string name="player_use_defaults">Use player defaults</string>
-    <string name="player_text_size">Text size %1$d%%</string>
-    <string name="player_background_opacity">Background opacity %1$d%%</string>
+    <string name="player_text_size">Text size %1$d%</string>
+    <string name="player_background_opacity">Background opacity %1$d%</string>
     <string name="player_position">Position</string>
     <string name="player_controls_auto_hide">Hide controls after</string>
     <string name="player_controls_auto_hide_never">Never</string>
@@ -319,7 +319,7 @@
     <string name="player_queue_empty">Nothing else in the queue</string>
     <string name="subtitle_font">Font</string>
     <string name="subtitle_text_color">Text color</string>
-    <string name="subtitle_text_opacity">Text opacity %1$d%%</string>
+    <string name="subtitle_text_opacity">Text opacity %1$d%</string>
     <string name="subtitle_background_color">Background color</string>
     <string name="subtitle_edge">Text outline</string>
     <string name="subtitle_edge_none">None</string>
@@ -328,7 +328,7 @@
     <string name="subtitle_edge_raised">Raised</string>
     <string name="subtitle_edge_depressed">Depressed</string>
     <string name="subtitle_outline_color">Outline color</string>
-    <string name="subtitle_outline_opacity">Outline opacity %1$d%%</string>
+    <string name="subtitle_outline_opacity">Outline opacity %1$d%</string>
     <string name="subtitle_reset">Reset appearance</string>
     <string name="subtitle_color_white">White</string>
     <string name="subtitle_color_yellow">Yellow</string>
@@ -372,7 +372,7 @@
     <string name="player_brightness_monitor">Monitor brightness</string>
     <string name="player_brightness_monitor_unavailable">Monitor brightness is not available for this display.</string>
     <string name="player_window_color">Window colour</string>
-    <string name="player_window_opacity">Window opacity %1$d%%</string>
+    <string name="player_window_opacity">Window opacity %1$d%</string>
     <string name="player_drag_subtitle_hint">Drag the subtitle line on the video to position it.</string>
     <string name="player_effects_karaoke">Effects and karaoke</string>
     <string name="player_lyrics_improve">Improve a word or a timing</string>
@@ -402,7 +402,7 @@
     <string name="player_sound">Sound</string>
     <string name="player_delete_preset">Delete preset %1$s</string>
     <string name="player_save_sound_as">Save current sound as</string>
-    <string name="player_pitch">Pitch: %1$d%%</string>
+    <string name="player_pitch">Pitch: %1$d%</string>
     <string name="player_karaoke">Karaoke</string>
     <string name="player_quick_karaoke">Quick karaoke (CPU vocal reducer)</string>
     <string name="player_prepare_karaoke">Prepare karaoke for this song</string>

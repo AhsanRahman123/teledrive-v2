@@ -63,7 +63,7 @@ fun FileThumbnail(
     // queue was busy) retries instead of sitting grey forever while
     // the tile stays on screen (2.1.6 gallery placeholders).
     LaunchedEffect(failed, file.id) {
-        if (failed && attempt < 3) {
+        if (failed && attempt < 12) {
             delay(2_500L)
             attempt++
             failed = false
@@ -101,7 +101,16 @@ fun FileThumbnail(
                 }
             )
             if (loading) {
-                // Say it is loading; a silent grey tile reads as broken.
+                // Type icon under the spinner: never a silent
+                // grey tile while generation queues (live F4).
+                FileTypeIcon(
+                    name = file.name,
+                    mimeType = file.mimeType,
+                    category = file.category,
+                    tileDp = shortestSide.value,
+                    iconColor = iconColor,
+                    contentDescription = null
+                )
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
                     strokeWidth = 2.dp

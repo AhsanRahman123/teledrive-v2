@@ -45,6 +45,11 @@ import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_back
+import com.drdisagree.teledrive.resources.settings_picker_choice_ours
+import com.drdisagree.teledrive.resources.settings_picker_choice_windows
+import com.drdisagree.teledrive.resources.settings_picker_choice_rustyfiles
+import com.drdisagree.teledrive.resources.settings_picker_choice_arke
+import com.drdisagree.teledrive.resources.settings_picker_choice
 import com.drdisagree.teledrive.resources.settings
 import com.drdisagree.teledrive.resources.settings_accent
 import com.drdisagree.teledrive.resources.settings_app_lock
@@ -238,6 +243,11 @@ private fun settingsSearchIndex(): List<SettingsSearchEntry> {
             SettingsSearchEntry(SettingsSectionType.BACKUP, Res.string.settings_backup_interval),
             SettingsSearchEntry(SettingsSectionType.BACKUP, Res.string.settings_exclusions),
             SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_download_location),
+            SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_picker_choice),
+            SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_picker_choice_arke),
+            SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_picker_choice_rustyfiles),
+            SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_picker_choice_windows),
+            SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_picker_choice_ours),
             SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_cache_limit),
             SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_auto_clear_trash),
             SettingsSearchEntry(SettingsSectionType.STORAGE, Res.string.settings_clear_cache_title),

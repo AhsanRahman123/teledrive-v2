@@ -290,11 +290,20 @@ class SearchViewModel(
                 result.filter { LocalContentSearch.matches(it, parsed.contentTerms) }
             }
         }
-        if (input.rankFrequentFirst && input.scope != SearchScope.FOLDER) {
+        if (input.rankFrequentFirst && input.scope != SearchScope.FOLDER &&
+            parsed.text.isNotBlank()
+        ) {
             // Stable sort: equally-opened files keep the catalogue's own order.
+            // Only for typed searches: category browsing (Videos
+            // 648, Archives) must keep catalogue order, or
+            // opening a file bumps its openCount and the list
+            // reorders under the returning user (live-test F8).
             result = result.sortedByDescending { it.openCount }
         }
-        return result.take(500)
+        // No 500 cap (live-test F4): Videos count said 648 while
+        // the list stopped at 500 and 148 were unreachable. The
+        // lazy list renders the full result set.
+        return result
     }
 
     fun toggleSelection(id: String) = selection.update { current ->

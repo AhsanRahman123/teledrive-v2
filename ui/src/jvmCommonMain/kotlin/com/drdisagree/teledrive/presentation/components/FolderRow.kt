@@ -100,7 +100,8 @@ fun FolderRow(
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = displayName ?: folder.name,
+                text = displayName ?: com.drdisagree.teledrive.core.files
+                    .decodePercentEncodedName(folder.name),
                 style = MaterialTheme.typography.bodyLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

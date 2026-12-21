@@ -138,7 +138,9 @@ fun FileTypeLabelBadge(
         fontSize = fontSize.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
-        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        softWrap = false,
+        lineHeight = fontSize.sp,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
         modifier = modifier
             .clip(shape)
             .background(Color.White.copy(alpha = 0.78f))

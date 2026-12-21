@@ -317,7 +317,8 @@ fun SearchScreen(
                             placeholder = stringResource(
                                 Res.string.app_search_files
                             ),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(end = 64.dp),
                             trailingIcon = {
                                 if (state.query.isNotEmpty()) {
                                     TooltipIconButton(

@@ -158,3 +158,55 @@ fun fileTypeLabelFontSizeSp(label: String, tileDp: Float): Float {
 /** Estimated badge width for [label] at [fontSizeSp], in dp. */
 fun fileTypeLabelWidthDp(label: String, fontSizeSp: Float): Float =
     label.length * fontSizeSp * 0.62f + 8f
+
+/**
+ * Display name for stored names carrying percent-encoding
+ * (live F11: "%%24bijoy" / "%24bijoy" for "$24bijoy" from
+ * Telegram metadata double-encoding). Decodes %%XX and %XX
+ * hex escapes to their character; a % not followed by two
+ * hex digits stays literal, so "100% done" is untouched.
+ * Display only — stored names and paths never change.
+ */
+fun decodePercentEncodedName(name: String): String {
+    if (!name.contains('%')) return name
+    val out = StringBuilder(name.length)
+    var i = 0
+    while (i < name.length) {
+        val c = name[i]
+        if (c == '%') {
+            // %%XX (double-encoded) first, then %XX.
+            val doubleHex = name.getOrNull(i + 1) == '%' &&
+                isHex(name.getOrNull(i + 2)) &&
+                isHex(name.getOrNull(i + 3))
+            val singleHex = isHex(name.getOrNull(i + 1)) &&
+                isHex(name.getOrNull(i + 2))
+            when {
+                doubleHex -> {
+                    out.append(
+                        name.substring(i + 2, i + 4)
+                            .toInt(16).toChar()
+                    )
+                    i += 4
+                }
+                singleHex -> {
+                    out.append(
+                        name.substring(i + 1, i + 3)
+                            .toInt(16).toChar()
+                    )
+                    i += 3
+                }
+                else -> {
+                    out.append(c)
+                    i++
+                }
+            }
+        } else {
+            out.append(c)
+            i++
+        }
+    }
+    return out.toString()
+}
+
+private fun isHex(c: Char?): Boolean =
+    c != null && (c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F')

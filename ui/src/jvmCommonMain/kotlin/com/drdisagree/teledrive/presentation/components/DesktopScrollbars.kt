@@ -70,15 +70,22 @@ fun DesktopVerticalScrollContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
-        content()
+        // Reserved gutter (live F10): content ends before the
+        // chevron pill/scrollbar, never under them.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .fillMaxHeight()
+                .padding(end = if (showEdgeControls) 44.dp else 14.dp)
+        ) { content() }
         DesktopVerticalScrollbar(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         )
         if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
+            vertical = true,
             modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 14.dp, top = edgeControlsTopPadding)
+                .padding(end = 2.dp, top = edgeControlsTopPadding)
         )
     }
 }
@@ -93,15 +100,22 @@ fun DesktopVerticalScrollContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
-        content()
+        // Reserved gutter (live F10): content ends before the
+        // chevron pill/scrollbar, never under them.
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .fillMaxHeight()
+                .padding(end = if (showEdgeControls) 44.dp else 14.dp)
+        ) { content() }
         DesktopVerticalScrollbar(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         )
         if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
+            vertical = true,
             modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 14.dp, top = edgeControlsTopPadding)
+                .padding(end = 2.dp, top = edgeControlsTopPadding)
         )
     }
 }
@@ -115,15 +129,20 @@ fun DesktopVerticalScrollContainer(
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
-        content()
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .fillMaxHeight()
+                .padding(end = 44.dp)
+        ) { content() }
         DesktopVerticalScrollbar(
             state = state,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
         )
         DesktopScrollEdgeControls(
             state = state,
+            vertical = true,
             modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 14.dp, top = edgeControlsTopPadding)
+                .padding(end = 2.dp, top = edgeControlsTopPadding)
         )
     }
 }

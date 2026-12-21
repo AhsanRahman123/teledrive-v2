@@ -89,6 +89,15 @@ class PdfContinuousLayout(
      * below the scroll offset (a scroll resting in a gap belongs
      * to the next page). -1 for an empty document.
      */
+    /**
+     * Page indicator page (live-test F3): the page occupying
+     * the viewport centre, so the indicator moves as the
+     * reader scrolls into the next page instead of waiting
+     * for the previous page's last sliver to leave the top.
+     */
+    fun currentPageAt(scrollY: Float): Int =
+        firstVisiblePage(scrollY + viewportHeight / 2f)
+
     fun firstVisiblePage(scrollY: Float): Int {
         if (pageSizes.isEmpty()) return -1
         for (page in pageSizes.indices) {

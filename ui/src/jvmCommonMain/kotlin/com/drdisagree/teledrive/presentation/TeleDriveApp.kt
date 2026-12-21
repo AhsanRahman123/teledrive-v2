@@ -887,6 +887,16 @@ private fun MainScaffold(
     }
 
     fun openNewTab() {
+        // Live F11: + opened a duplicate Files tab beside the
+        // existing one. An existing Files-root tab is
+        // activated instead; a new tab only when none exists.
+        val existing = shellTabs.firstOrNull {
+            it.route == Route.Files()
+        }
+        if (existing != null) {
+            activateTab(existing)
+            return
+        }
         val tab = ShellTab(nextTabId++, Route.Files())
         shellTabs = shellTabs + tab
         activeTabId = tab.id

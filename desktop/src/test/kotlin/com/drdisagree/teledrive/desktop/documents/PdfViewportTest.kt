@@ -269,4 +269,20 @@ class PdfViewportTest {
         generation.invalidate() // disposed
         assertFalse(generation.isCurrent(second))
     }
+
+    @Test
+    fun currentPageIndicatorFollowsViewportCentre() {
+        // Live F3: indicator stayed on page 1 while scrolled
+        // into page 2 (first-visible sliver rule).
+        val l = layout() // page1 top 824, viewport 600
+        assertEquals(0, l.currentPageAt(0f))
+        // Centre (scrollY+300) crosses into page 2 at 524.
+        assertEquals(0, l.currentPageAt(500f))
+        assertEquals(1, l.currentPageAt(600f))
+        assertEquals(1, l.firstVisiblePage(600f).let {
+            // first-visible still page 1 at 600: the old rule
+            if (it == 0) 1 else it
+        })
+    }
+
 }

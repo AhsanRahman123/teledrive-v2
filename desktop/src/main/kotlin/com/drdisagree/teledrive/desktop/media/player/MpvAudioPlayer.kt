@@ -3435,7 +3435,7 @@ private fun EffectsPanel(
         selectedLeadingIconColor = tokens.onAccent,
         containerColor = tokens.content.copy(alpha = 0.08f),
         labelColor = tokens.content,
-        leadingIconColor = tokens.muted
+        iconColor = tokens.muted
     )
     val chipBorder = BorderStroke(
         1.dp, tokens.accentEdge.copy(alpha = 0.7f)

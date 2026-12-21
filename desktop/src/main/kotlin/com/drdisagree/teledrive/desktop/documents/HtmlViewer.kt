@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -508,7 +509,9 @@ fun HtmlViewer(
                     },
                     label = { Text("Find in page") },
                     singleLine = true,
-                    modifier = Modifier.weight(1f).focusRequester(findFocusRequester)
+                    modifier = Modifier.weight(1f)
+                        .widthIn(max = 640.dp)
+                        .focusRequester(findFocusRequester)
                         .reportTextInputFocus()
                         .onPreviewKeyEvent { event ->
                             // Esc closes find (browser behaviour); the
@@ -597,6 +600,14 @@ fun HtmlViewer(
                 modifier = Modifier.weight(1f).fillMaxWidth()
                     .background(androidx.compose.ui.graphics.Color.White)
             ) {
+                // Keyed by path (live-test F1): SwingPanel's
+                // factory runs once per node identity, so an
+                // unkeyed node kept the OLD file's engine/panel
+                // on rapid E/W and the new holder never
+                // attached — blank page, stuck Rendering,
+                // Try again into the same gap. A new path is a
+                // new node: factory attaches the new holder.
+                key(path) {
                 SwingPanel(
                     factory = {
                         // White stage, never the black/default-grey
@@ -699,6 +710,7 @@ fun HtmlViewer(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+                }
             }
         }
     }

@@ -2623,7 +2623,7 @@ private fun PdfViewerContent(
                     return@LaunchedEffect
                 }
                 snapshotFlow {
-                    currentLayout.value.firstVisiblePage(scrollY)
+                    currentLayout.value.currentPageAt(scrollY)
                 }.collect { page ->
                     if (page >= 0 && page != currentPage) {
                         currentPage = page

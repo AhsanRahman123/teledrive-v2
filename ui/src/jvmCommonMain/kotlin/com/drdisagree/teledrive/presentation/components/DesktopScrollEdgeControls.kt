@@ -4,6 +4,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
@@ -39,13 +40,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun DesktopScrollEdgeControls(
     state: LazyListState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    vertical: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
     if (!state.canScrollBackward && !state.canScrollForward && !working) return
     ScrollEdgeControlRow(
         modifier = modifier,
+        vertical = vertical,
         working = working,
         onTop = {
             scope.launch {
@@ -87,13 +90,15 @@ fun DesktopScrollEdgeControls(
 @Composable
 fun DesktopScrollEdgeControls(
     state: LazyGridState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    vertical: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
     if (!state.canScrollBackward && !state.canScrollForward && !working) return
     ScrollEdgeControlRow(
         modifier = modifier,
+        vertical = vertical,
         working = working,
         onTop = {
             scope.launch {
@@ -132,12 +137,14 @@ fun DesktopScrollEdgeControls(
 @Composable
 fun DesktopScrollEdgeControls(
     state: ScrollState,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    vertical: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     if (!state.canScrollBackward && !state.canScrollForward) return
     ScrollEdgeControlRow(
         modifier = modifier,
+        vertical = vertical,
         working = false,
         onTop = { scope.launch { state.animateScrollTo(0) } },
         onBottom = { scope.launch { state.animateScrollTo(state.maxValue) } }
@@ -149,16 +156,40 @@ private fun ScrollEdgeControlRow(
     modifier: Modifier,
     working: Boolean,
     onTop: () -> Unit,
+    onBottom: () -> Unit,
+    vertical: Boolean = false
+) {
+    // Vertical = reserved right gutter (live F10): the pill
+    // never floats over row text/size again.
+    val pillModifier = modifier
+        .zIndex(2f)
+        .clip(RoundedCornerShape(24.dp))
+        .background(MaterialTheme.colorScheme.surface)
+    if (vertical) {
+        Column(
+            modifier = pillModifier,
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ScrollEdgeButtons(working, onTop, onBottom)
+        }
+    } else {
+        Row(
+            modifier = pillModifier,
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ScrollEdgeButtons(working, onTop, onBottom)
+        }
+    }
+}
+
+@Composable
+private fun ScrollEdgeButtons(
+    working: Boolean,
+    onTop: () -> Unit,
     onBottom: () -> Unit
 ) {
-    Row(
-        modifier = modifier
-            .zIndex(2f)
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)),
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
         TooltipIconButton(
             tooltip = "Go to first item",
             onClick = onTop

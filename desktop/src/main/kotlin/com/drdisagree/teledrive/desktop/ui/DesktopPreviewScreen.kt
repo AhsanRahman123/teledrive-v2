@@ -615,6 +615,14 @@ fun DesktopPreviewScreen(
         @Composable
         fun PreviewTopBar() {
             TopAppBar(
+                // Opaque header (live F9 ghost title): the bar
+                // overlays the stage; a translucent/default
+                // container let the previous file's title show
+                // through during a switch.
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor =
+                        MaterialTheme.colorScheme.surface
+                ),
                 title = {
                   Column(modifier = Modifier.fillMaxWidth()) {
                     // The row fills the title slot and the title
@@ -1184,7 +1192,11 @@ fun DesktopPreviewScreen(
                 exit = ExitTransition.None,
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                PreviewTopBar()
+                // Keyed by file: no previous title node survives
+                // a switch frame (live F9).
+                androidx.compose.runtime.key(file?.id) {
+                    PreviewTopBar()
+                }
             }
             // Next/previous live at the left/right side corners,
             // vertically centred on the edges (ImageGlass; field-

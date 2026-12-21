@@ -113,7 +113,8 @@ fun FileListItem(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = file.name,
+                    text = com.drdisagree.teledrive.core.files
+                        .decodePercentEncodedName(file.name),
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

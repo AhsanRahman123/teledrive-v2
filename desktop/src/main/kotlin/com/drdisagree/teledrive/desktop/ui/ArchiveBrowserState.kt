@@ -1871,7 +1871,8 @@ internal fun <T> archiveSiblingAt(siblings: List<T>, index: Int, delta: Int): T?
 
 private val ARCHIVE_IMAGE_EXTENSIONS = setOf(
     "jpg", "jpeg", "png", "gif", "webp", "bmp",
-    "avif", "jfif", "pjpeg", "pjp", "tif", "tiff", "heic", "heif", "jxl"
+    "avif", "jfif", "pjpeg", "pjp", "tif", "tiff", "heic", "heif", "jxl",
+    "cur", "ico"
 )
 
 /** Image entries small enough to thumbnail without a huge fetch. */

@@ -60,4 +60,34 @@ class WindowSelectAllRegistryTest {
         assertTrue(WindowSelectAllRegistry.dispatchSelectAll(targetIsDialog = false))
         assertEquals(listOf("below"), calls)
     }
+
+    @Test
+    fun `modal picker owns ctrl-a and search focus keeps text`() {
+        // Live F6: picker search Ctrl+A selected Files behind.
+        val calls = mutableListOf<String>()
+        WindowSelectAllRegistry.register(false, { false }) {
+            calls += "files"; true
+        }
+        var searchFocused = true
+        WindowSelectAllRegistry.register(
+            modal = true,
+            isTextInputFocused = { searchFocused }
+        ) { calls += "picker"; true }
+        // In search: nobody toggles, field keeps select-text.
+        assertFalse(
+            WindowSelectAllRegistry.dispatchSelectAll(
+                targetIsDialog = true
+            )
+        )
+        assertEquals(emptyList<String>(), calls)
+        // List focused: picker toggles, never Files.
+        searchFocused = false
+        assertTrue(
+            WindowSelectAllRegistry.dispatchSelectAll(
+                targetIsDialog = true
+            )
+        )
+        assertEquals(listOf("picker"), calls)
+    }
+
 }
