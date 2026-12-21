@@ -551,10 +551,11 @@ fun PlaybackParitySection(
                         }
                 }
                 Text(
-                    if (tokens.tintSubstituted) {
-                        "That icon colour would vanish on one scene, so a " +
-                            "readable colour is used instead — exactly as " +
-                            "shown here and in the player."
+                    if (tokens.backingAdjusted) {
+                        "Your exact icon colour is kept; the backing " +
+                            "deepens just enough for it to read on " +
+                            "bright and dark scenes — exactly as shown " +
+                            "here and in the player."
                     } else {
                         "This is exactly how the player controls will look."
                     },

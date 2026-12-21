@@ -39,17 +39,36 @@ internal data class AudioPlayerTokens(
     val divider: Color
 ) {
     companion object {
-        fun from(scheme: ColorScheme): AudioPlayerTokens {
+        fun from(
+            scheme: ColorScheme,
+            chrome: com.drdisagree.teledrive.domain.model
+                .PlayerChromeTokens? = null
+        ): AudioPlayerTokens {
             val dark = scheme.surface.luminance() < 0.5f
-            val content = scheme.onSurface
+            // 2.1.10: the song face follows the same Player look
+            // as video — exact chosen icon colour, backing adapts
+            // so it reads. Without chrome tokens (tests, previews)
+            // the app scheme drives the face as before.
+            val content = chrome?.let { Color(it.tintArgb) }
+                ?: scheme.onSurface
             val accent = scheme.primary
-            val sheet = scheme.surfaceContainerLow
-            val glassBase = if (dark) Color.Black else Color.White
+            val sheet = chrome?.let {
+                composite(
+                    Color(it.backingArgb).copy(alpha = it.backingAlpha),
+                    scheme.surfaceContainerLow
+                )
+            } ?: scheme.surfaceContainerLow
+            val glassBase = chrome?.let { Color(it.backingArgb) }
+                ?: if (dark) Color.Black else Color.White
             return AudioPlayerTokens(
                 darkTheme = dark,
                 content = content,
                 secondary = content.copy(alpha = 0.85f),
-                muted = scheme.onSurfaceVariant,
+                muted = if (chrome != null) {
+                    content.copy(alpha = 0.65f)
+                } else {
+                    scheme.onSurfaceVariant
+                },
                 accent = accent,
                 onAccent = guarded(scheme.onPrimary, accent),
                 accentText = guarded(accent, sheet),
@@ -58,14 +77,14 @@ internal data class AudioPlayerTokens(
                 seekThumb = accent,
                 surface = glassBase.copy(alpha = 0.58f),
                 discSurface = glassBase.copy(alpha = 0.70f),
-                border = if (dark) {
-                    Color.White.copy(alpha = 0.55f)
-                } else {
-                    Color.Black.copy(alpha = 0.38f)
-                },
+                border = content.copy(alpha = 0.45f),
                 sheetContainer = sheet,
                 stageBackground = sheet,
-                divider = scheme.outlineVariant
+                divider = if (chrome != null) {
+                    content.copy(alpha = 0.25f)
+                } else {
+                    scheme.outlineVariant
+                }
             )
         }
 

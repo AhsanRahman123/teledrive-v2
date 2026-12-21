@@ -221,15 +221,22 @@ fun playerChromeTintArgb(
  * white and a black scene — Light looked washed out and only one
  * combination was acceptable. Soft 0.78 / Strong 0.95 /
  * Transparent 0.55 keep the three looks visibly different while the
- * glyph guard below can always find a colour reading at >= 3:1
- * (WCAG non-text) on both scenes.
+ * chosen tint can always read at >= 3:1 (WCAG non-text) on
+ * both scenes once the backing adapts (2.1.10: the tint itself
+ * is never substituted — Light/Transparent icon choices used
+ * to silently stay black/white).
  */
 data class PlayerChromeTokens(
     val backingArgb: Long,
     val backingAlpha: Float,
     val tintArgb: Long,
-    /** True when the chosen icon colour had to be replaced to stay readable. */
-    val tintSubstituted: Boolean
+    /** Kept for callers: the tint is never substituted any more. */
+    val tintSubstituted: Boolean,
+    /**
+     * True when the backing pole/alpha had to move so the exact
+     * chosen icon colour reads on bright and dark scenes alike.
+     */
+    val backingAdjusted: Boolean = false
 )
 
 fun playerChromeTokens(
@@ -244,8 +251,8 @@ fun playerChromeTokens(
         PlayerTheme.LIGHT -> false
         PlayerTheme.AUTO, PlayerTheme.TRANSPARENT -> appDark
     }
-    val backingArgb = if (darkChrome) ARGB_BLACK else ARGB_WHITE
-    val backingAlpha = when (theme) {
+    val themeBackingArgb = if (darkChrome) ARGB_BLACK else ARGB_WHITE
+    val baseAlpha = when (theme) {
         // Transparent still honours backing strength (Soft lighter
         // than Strong) — a control that changes nothing is for show.
         PlayerTheme.TRANSPARENT -> when (backing) {
@@ -257,11 +264,52 @@ fun playerChromeTokens(
             PlayerBackingStrength.STRONG -> 0.95f
         }
     }
+    // 2.1.10: the chosen icon colour is honoured EXACTLY in every
+    // mode. The old guard substituted black/white whenever the
+    // choice could not read on both scenes, so in Light mode the
+    // White chip (and most custom colours) silently stayed black,
+    // and in Transparent mode Black stayed white — the icons
+    // "did not change colours". Now the BACKING adapts instead:
+    // its pole flips and/or its alpha deepens just enough for the
+    // exact chosen tint to read >= 3:1 over a white scene and a
+    // black scene. One pole always works (contrast vs black and
+    // vs white multiply to 21, so the better pole is >= 4.58:1
+    // at full alpha).
     val chosen = customIconArgb ?: when (iconColor) {
         PlayerIconColor.BLACK -> ARGB_BLACK
         PlayerIconColor.WHITE -> ARGB_WHITE
-        PlayerIconColor.THEME_DEFAULT -> if (darkChrome) ARGB_WHITE else ARGB_BLACK
+        PlayerIconColor.THEME_DEFAULT ->
+            if (darkChrome) ARGB_WHITE else ARGB_BLACK
     }
-    val tint = playerChromeTintArgb(chosen, backingArgb, backingAlpha)
-    return PlayerChromeTokens(backingArgb, backingAlpha, tint, tint != chosen)
+    fun reads(backingArgb: Long, alpha: Float): Boolean {
+        val surface = ((alpha.coerceIn(0f, 1f) * 255).toLong() shl 24) or
+            (backingArgb and 0x00FFFFFFL)
+        return glyphReadsOnAnyScene(chosen, surface, 3.0)
+    }
+    // Prefer the theme's own backing; only move when needed.
+    val poles = listOf(themeBackingArgb, if (darkChrome) ARGB_WHITE else ARGB_BLACK)
+    for (pole in poles) {
+        var alpha = baseAlpha
+        while (alpha <= 0.98f) {
+            if (reads(pole, alpha)) {
+                return PlayerChromeTokens(
+                    backingArgb = pole,
+                    backingAlpha = alpha,
+                    tintArgb = chosen,
+                    tintSubstituted = false,
+                    backingAdjusted = pole != themeBackingArgb ||
+                        alpha != baseAlpha
+                )
+            }
+            alpha += 0.03f
+        }
+    }
+    // Unreachable by the contrast argument above; stay readable.
+    return PlayerChromeTokens(
+        backingArgb = if (chosen == ARGB_WHITE) ARGB_BLACK else ARGB_WHITE,
+        backingAlpha = 0.98f,
+        tintArgb = chosen,
+        tintSubstituted = false,
+        backingAdjusted = true
+    )
 }

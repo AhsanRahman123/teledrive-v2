@@ -779,8 +779,34 @@ internal fun MpvAudioPlayer(
     }
 
     // One token set for the whole face; accent is the theme
-    // primary and never changes with the song.
-    val tokens = AudioPlayerTokens.from(MaterialTheme.colorScheme)
+    // primary and never changes with the song. The Player look
+    // (theme/icon colour/backing) drives content + sheet exactly
+    // as on the video face (2.1.10).
+    val lookPrefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    val appDark = MaterialTheme.colorScheme.background.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
+    }
+    val chromeTokens = com.drdisagree.teledrive.domain.model
+        .playerChromeTokens(
+            theme = lookPrefs?.playerTheme
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerTheme.AUTO,
+            iconColor = lookPrefs?.playerIconColor
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerIconColor.THEME_DEFAULT,
+            customIconArgb = com.drdisagree.teledrive.domain.model
+                .PlayerCustomColorsCodec.parse(
+                    lookPrefs?.playerCustomColors.orEmpty()
+                )["dark.icon"],
+            backing = lookPrefs?.playerBackingStrength
+                ?: com.drdisagree.teledrive.domain.model
+                    .PlayerBackingStrength.SOFT,
+            appDark = appDark
+        )
+    val tokens = AudioPlayerTokens.from(
+        MaterialTheme.colorScheme, chromeTokens
+    )
 
     BoxWithConstraints(
         modifier = modifier

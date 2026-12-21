@@ -2714,10 +2714,10 @@ internal fun RestoredVideoPlayer(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 18.dp)
-                    .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                    .background(chromeBacking, RoundedCornerShape(10.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text(toast, color = Color.White)
+                Text(toast, color = chromeTint)
             }
         }
 
@@ -3114,7 +3114,7 @@ private fun PlayerControlsBar(
                             )
                         }
                         .background(
-                            Color.Black.copy(alpha = 0.85f),
+                            chromeBacking,
                             RoundedCornerShape(8.dp)
                         )
                         .padding(6.dp)
