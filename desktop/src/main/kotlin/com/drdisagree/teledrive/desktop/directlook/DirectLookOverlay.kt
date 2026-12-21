@@ -298,6 +298,9 @@ private fun DirectLookOverlay(
     }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    // Effective page is audio/video (archive-entry media reports
+    // through the pane): arrows seek there, never switch (2.1.9).
+    var seekPage by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val openFull: () -> Unit = {
         val target = state.current
@@ -327,7 +330,9 @@ private fun DirectLookOverlay(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) return@onPreviewKeyEvent false
-                when (val action = DirectLookKeys.decide(event.toDirectLookEvent())) {
+                when (val action = DirectLookKeys.decide(
+                        event.toDirectLookEvent(), seekPage = seekPage
+                    )) {
                     DirectLookAction.CLOSE -> {
                         onClose()
                         true
@@ -373,7 +378,8 @@ private fun DirectLookOverlay(
                         onWheelZoom = { steps -> state.zoomBySteps(steps) },
                         snackbarHostState = snackbarHostState,
                         folderFiles = files,
-                        onClose = onClose
+                        onClose = onClose,
+                        onSeekPageChange = { seekPage = it }
                     )
                 }
             }
@@ -472,7 +478,8 @@ private fun DirectLookPane(
     snackbarHostState: SnackbarHostState,
     folderFiles: List<DriveFile> = emptyList(),
     // Esc forwarded from inside the HTML page (WebView owns the key).
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    onSeekPageChange: (Boolean) -> Unit = {}
 ) {
     val audioQueueFiles = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
@@ -564,6 +571,12 @@ private fun DirectLookPane(
     var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
     val entryFile = entryStack.lastOrNull()
     val effectiveFile = entryFile ?: file
+    androidx.compose.runtime.SideEffect {
+        onSeekPageChange(
+            MimeTypes.isAudio(effectiveFile.mimeType) ||
+                MimeTypes.isVideo(effectiveFile.mimeType, effectiveFile.name)
+        )
+    }
     var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
     LaunchedEffect(entryFile?.id) {
         entryContent = null

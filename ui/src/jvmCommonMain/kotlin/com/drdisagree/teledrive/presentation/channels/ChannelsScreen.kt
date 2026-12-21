@@ -306,7 +306,10 @@ fun ChannelsScreen(
                 .DesktopScrollEdgeControls(
                     state = listState,
                     modifier = Modifier.align(Alignment.TopEnd)
-                        .padding(end = 14.dp, top = 8.dp)
+                        .padding(
+                            end = 14.dp,
+                            top = padding.calculateTopPadding() + 8.dp
+                        )
                 )
         }
     }

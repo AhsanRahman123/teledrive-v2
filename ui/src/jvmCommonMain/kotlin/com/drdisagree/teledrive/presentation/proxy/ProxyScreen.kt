@@ -210,7 +210,8 @@ fun ProxyScreen(
         )
         DesktopVerticalScrollContainer(
             state = listState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            edgeControlsTopPadding = padding.calculateTopPadding() + 8.dp
         ) {
         LazyColumn(
             state = listState,

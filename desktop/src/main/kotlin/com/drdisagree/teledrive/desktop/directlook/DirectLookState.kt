@@ -131,7 +131,10 @@ enum class DirectLookAction {
 /**
  * The overlay's key discipline (spec Part 4):
  *
- * - Esc closes; Space again closes; ←/→ walk the folder; Enter opens
+ * - Esc closes; Space again closes; ←/→ walk the folder EXCEPT on
+ *   audio/video pages (archive-entry media included), where they
+ *   are the player's seek keys and pass through (2.1.9, same rule
+ *   as the full preview; W/E switching is suspended here); Enter opens
  *   the full viewer; Ctrl+= / Ctrl+− / Ctrl+0 zoom.
  * - Everything else is [DirectLookAction.NONE] — **not consumed**.
  *   Plain typing, and the media keys the embedded player owns (K, F,
@@ -141,11 +144,18 @@ enum class DirectLookAction {
  */
 object DirectLookKeys {
 
-    fun decide(event: DirectLookKeyEvent): DirectLookAction {
+    fun decide(
+        event: DirectLookKeyEvent,
+        seekPage: Boolean = false
+    ): DirectLookAction {
         val plain = !event.ctrl && !event.alt && !event.meta
         return when {
             event.key == DirectLookKey.ESCAPE && plain -> DirectLookAction.CLOSE
             event.key == DirectLookKey.SPACE && plain && !event.shift -> DirectLookAction.CLOSE
+            // Seek page: arrows belong to the player, never folder
+            // switching. NONE = not consumed here.
+            seekPage && (event.key == DirectLookKey.LEFT ||
+                event.key == DirectLookKey.RIGHT) -> DirectLookAction.NONE
             event.key == DirectLookKey.LEFT && plain && !event.shift -> DirectLookAction.PREVIOUS
             event.key == DirectLookKey.RIGHT && plain && !event.shift -> DirectLookAction.NEXT
             event.key == DirectLookKey.ENTER && plain && !event.shift -> DirectLookAction.OPEN_FULL

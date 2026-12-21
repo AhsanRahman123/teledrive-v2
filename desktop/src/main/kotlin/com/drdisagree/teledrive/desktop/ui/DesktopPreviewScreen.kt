@@ -182,7 +182,9 @@ import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioSwitchOutcome
+import com.drdisagree.teledrive.desktop.window.PreviewArrowAction
 import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
+import com.drdisagree.teledrive.desktop.window.previewArrowAction
 import com.drdisagree.teledrive.desktop.window.SwitchKeyOutcome
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
@@ -403,6 +405,11 @@ fun DesktopPreviewScreen(
     val audioFacePanel by audioService.audioFacePanel.collectAsState()
     val isAudioPage = file != null && entryNavigation == null &&
         MimeTypes.isAudio(file.mimeType)
+    // Video pages seek with Left/Right exactly like audio (2.1.9);
+    // W/E still switch. Archive-entry media reports its kind
+    // through EntryNavigation below.
+    val isVideoPage = file != null && entryNavigation == null &&
+        MimeTypes.isVideo(file.mimeType, file.name)
     // The session owns this page only when its queue contains
     // the opened file. A stale session from an earlier page (or
     // background playback of another folder) must not rename
@@ -981,13 +988,23 @@ fun DesktopPreviewScreen(
                     if (ViewerTextInputFocus.isTextInputFocused) {
                         return@onPreviewKeyEvent false
                     }
+                    // On audio/video pages (archive-entry media
+                    // included) Left/Right are the player's seek
+                    // keys; W/E walk files/entries. Returning
+                    // false lets the player's own preview handler
+                    // take them. Other pages keep arrow switching.
+                    val arrowAction = previewArrowAction(
+                        isAudioPage = isAudioPage,
+                        isVideoPage = isVideoPage,
+                        entryIsAudio =
+                            entryNavigation?.entryIsAudio == true,
+                        entryIsVideo =
+                            entryNavigation?.entryIsVideo == true,
+                        typing = false
+                    )
                     when (event.key) {
-                        // On an audio page Left/Right are the
-                        // player's seek keys; W/E walk the queue.
-                        // Returning false lets the player's own
-                        // preview handler take them.
                         Key.DirectionLeft -> {
-                            if (isAudioPage) {
+                            if (arrowAction == PreviewArrowAction.SEEK) {
                                 false
                             } else {
                                 slideshow.onUserInteraction()
@@ -997,7 +1014,7 @@ fun DesktopPreviewScreen(
                         }
 
                         Key.DirectionRight -> {
-                            if (isAudioPage) {
+                            if (arrowAction == PreviewArrowAction.SEEK) {
                                 false
                             } else {
                                 slideshow.onUserInteraction()
@@ -1656,6 +1673,9 @@ internal data class EntryNavigation(
     val archiveName: String = "",
     val entryPath: String = "",
     val entryIsImage: Boolean = false,
+    /** Entry media kinds: arrows seek inside entry audio/video. */
+    val entryIsAudio: Boolean = false,
+    val entryIsVideo: Boolean = false,
     /** Header buttons like everywhere (his repeated ask): the entry
      *  downloads as itself; favourite and copy-link act on the
      *  archive that holds it, and say so in their tooltips. Share
@@ -2145,6 +2165,10 @@ private fun PreviewPane(
                     entryPath = ownerState.openingEntry
                         ?: ownerState.openedEntryPath.orEmpty(),
                     entryIsImage = MimeTypes.isImage(entryFile.mimeType),
+                    entryIsAudio = MimeTypes.isAudio(entryFile.mimeType),
+                    entryIsVideo = MimeTypes.isVideo(
+                        entryFile.mimeType, entryFile.name
+                    ),
                     archiveIsFavourite = file.isFavorite,
                     onDownloadEntry = {
                         val path = ownerState.openedEntryPath

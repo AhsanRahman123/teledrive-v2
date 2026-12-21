@@ -120,6 +120,29 @@ internal fun switchKeyDirection(
 /** Only a claimed press consumes the key. Guard-blocked and
  *  overlay outcomes leave the letter for the text field or menu
  *  that owns it. */
+/**
+ * Left/Right in the preview shell (2.1.9): on audio AND video
+ * pages — including an archive-entry video/audio, which uses the
+ * same player — arrows are the player's seek keys and pass
+ * through; W/E switch files/entries (unchanged route above).
+ * Image/document/archive-list pages keep arrow switching.
+ * Typing always passes (arrows move the text cursor).
+ */
+internal enum class PreviewArrowAction { SEEK, SWITCH, PASS }
+
+internal fun previewArrowAction(
+    isAudioPage: Boolean,
+    isVideoPage: Boolean,
+    entryIsAudio: Boolean,
+    entryIsVideo: Boolean,
+    typing: Boolean
+): PreviewArrowAction = when {
+    typing -> PreviewArrowAction.PASS
+    isAudioPage || isVideoPage || entryIsAudio || entryIsVideo ->
+        PreviewArrowAction.SEEK
+    else -> PreviewArrowAction.SWITCH
+}
+
 internal fun switchKeyConsumed(outcome: SwitchKeyOutcome): Boolean =
     when (outcome) {
         SwitchKeyOutcome.SWITCHED,

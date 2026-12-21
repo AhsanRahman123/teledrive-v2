@@ -753,7 +753,9 @@ fun CollectionScreen(
         if (gridView) {
             DesktopVerticalScrollContainer(
                 state = gridState,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                edgeControlsTopPadding =
+                    padding.calculateTopPadding() + 8.dp
             ) {
             LazyVerticalGrid(
                 state = gridState,
@@ -995,7 +997,10 @@ fun CollectionScreen(
         )
         DesktopScrollEdgeControls(
             state = listState,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+            modifier = Modifier.align(Alignment.TopEnd).padding(
+                end = 14.dp,
+                top = padding.calculateTopPadding() + 8.dp
+            )
         )
         }
         CursorAnchoredActionMenu(

@@ -373,7 +373,8 @@ fun HomeScreen(
     ) { padding ->
         DesktopVerticalScrollContainer(
             state = homeListState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            edgeControlsTopPadding = padding.calculateTopPadding() + 8.dp
         ) {
         LazyColumn(
             state = homeListState,

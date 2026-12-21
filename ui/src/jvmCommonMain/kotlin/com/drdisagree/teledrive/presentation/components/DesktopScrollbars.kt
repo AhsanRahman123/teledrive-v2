@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -57,6 +58,15 @@ fun DesktopVerticalScrollContainer(
     /** False where the screen carries its own Top/Bottom row:
      *  the floating chevron pill covered row controls (2.1.7). */
     showEdgeControls: Boolean = true,
+    /**
+     * Anchor below the top bar (2.1.9): screens whose container
+     * box starts at the window top (list contentPadding carries
+     * the Scaffold top inset) must pass
+     * `padding.calculateTopPadding() + 8.dp`, or the pill renders
+     * UNDER the top app bar — invisible and unclickable (All
+     * videos). Screens already below the bar keep the default.
+     */
+    edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
@@ -67,7 +77,8 @@ fun DesktopVerticalScrollContainer(
         )
         if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+            modifier = Modifier.align(Alignment.TopEnd)
+                .padding(end = 14.dp, top = edgeControlsTopPadding)
         )
     }
 }
@@ -78,6 +89,7 @@ fun DesktopVerticalScrollContainer(
     state: LazyGridState,
     modifier: Modifier = Modifier,
     showEdgeControls: Boolean = true,
+    edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
@@ -88,7 +100,8 @@ fun DesktopVerticalScrollContainer(
         )
         if (showEdgeControls) DesktopScrollEdgeControls(
             state = state,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+            modifier = Modifier.align(Alignment.TopEnd)
+                .padding(end = 14.dp, top = edgeControlsTopPadding)
         )
     }
 }
@@ -98,6 +111,7 @@ fun DesktopVerticalScrollContainer(
 fun DesktopVerticalScrollContainer(
     state: ScrollState,
     modifier: Modifier = Modifier,
+    edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(modifier = modifier) {
@@ -108,7 +122,8 @@ fun DesktopVerticalScrollContainer(
         )
         DesktopScrollEdgeControls(
             state = state,
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 8.dp)
+            modifier = Modifier.align(Alignment.TopEnd)
+                .padding(end = 14.dp, top = edgeControlsTopPadding)
         )
     }
 }
