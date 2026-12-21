@@ -437,8 +437,10 @@ fun bubbleTextPlan(
     overallLabel: String,
     speedLabel: String?
 ): BubbleTextPlan {
-    if (!summary.visible) {
-        // Idle: counts are the headline when there are any (the
+    if (summary.activeCount == 0) {
+        // Idle (paused-only counts as idle here, even though the
+        // strip itself stays visible for paused work): counts are
+        // the headline when there are any (the
         // word "Idle" plus three count lines never fit), failed
         // first; the panel carries anything dropped here.
         val counts = buildList {
