@@ -11,7 +11,7 @@ import org.junit.Test
  * Free widget position (2.1.10): bubble and Show tab rest
  * exactly where dropped — corners or centre, no snap — clamped
  * fully on screen, persisted as fractions, resize-rescaled.
- * Style switch while hidden un-hides immediately.
+ * Hidden stays hidden until Show (2.1.11).
  */
 class WidgetFreePositionTest {
 
@@ -86,33 +86,20 @@ class WidgetFreePositionTest {
     }
 
     @Test
-    fun `style switch while hidden unhides immediately`() {
-        assertTrue(
-            widgetStyleSwitchUnhides(
-                TransferWidgetStyle.STRIP, TransferWidgetStyle.BUBBLE,
-                hidden = true
-            )
-        )
-        assertTrue(
-            widgetStyleSwitchUnhides(
-                TransferWidgetStyle.BUBBLE, TransferWidgetStyle.STRIP,
-                hidden = true
-            )
-        )
-        // Visible: face switches in place, nothing to un-hide.
-        assertFalse(
-            widgetStyleSwitchUnhides(
-                TransferWidgetStyle.STRIP, TransferWidgetStyle.BUBBLE,
-                hidden = false
-            )
-        )
-        // Same style / first composition never un-hides.
-        assertFalse(
-            widgetStyleSwitchUnhides(
-                TransferWidgetStyle.BUBBLE, TransferWidgetStyle.BUBBLE,
-                hidden = true
-            )
-        )
+    fun `hidden is permanent until Show is clicked`() {
+        // 2.1.11: style switch, new work, navigation, music,
+        // settings, search and restart never resurrect the
+        // wide bar/bubble. Only Show restores it. The style
+        // decision therefore never un-hides.
+        for (previous in TransferWidgetStyle.entries) {
+            for (current in TransferWidgetStyle.entries) {
+                assertFalse(
+                    widgetStyleSwitchUnhides(
+                        previous, current, hidden = true
+                    )
+                )
+            }
+        }
         assertFalse(
             widgetStyleSwitchUnhides(
                 null, TransferWidgetStyle.BUBBLE, hidden = true

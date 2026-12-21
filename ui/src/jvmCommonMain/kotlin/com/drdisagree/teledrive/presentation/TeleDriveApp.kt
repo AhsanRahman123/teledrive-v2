@@ -1246,6 +1246,22 @@ private fun MainScaffold(
                     settingsRepository.update { it.copy(transferWidgetPosition = encoded) }
                 }
             },
+            hidden = appPreferences.transferWidgetHidden,
+            onHiddenChange = { hidden ->
+                paletteScope.launch {
+                    settingsRepository.update {
+                        it.copy(transferWidgetHidden = hidden)
+                    }
+                }
+            },
+            stripPosition = appPreferences.transferStripPosition,
+            onStripPositionChange = { encoded ->
+                paletteScope.launch {
+                    settingsRepository.update {
+                        it.copy(transferStripPosition = encoded)
+                    }
+                }
+            },
             showTabPosition = appPreferences.transferShowTabPosition,
             onShowTabPositionChange = { encoded ->
                 paletteScope.launch {

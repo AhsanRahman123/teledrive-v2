@@ -92,6 +92,19 @@ data class UserPreferences(
     val transferStripXFraction: Float = 1f,
     /** Show-tab position as "xFraction,yFraction"; empty = right edge centre. */
     val transferShowTabPosition: String = "",
+    /**
+     * Hidden behind the Show pill (2.1.11): permanent until the
+     * user clicks Show. Persisted across restart; navigation,
+     * uploads/downloads, viewers, settings, search and music
+     * never resurrect the wide bar/bubble by themselves.
+     */
+    val transferWidgetHidden: Boolean = false,
+    /**
+     * Strip free position as "xFraction,yFraction" anywhere in
+     * the window like the bubble (2.1.11); empty = bottom at
+     * [transferStripXFraction].
+     */
+    val transferStripPosition: String = "",
 
     /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,

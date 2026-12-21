@@ -57,6 +57,8 @@ object SettingsResets {
                 transferWidgetPosition = defaults.transferWidgetPosition,
                 transferStripXFraction = defaults.transferStripXFraction,
                 transferShowTabPosition = defaults.transferShowTabPosition,
+                transferWidgetHidden = defaults.transferWidgetHidden,
+                transferStripPosition = defaults.transferStripPosition,
                 showHiddenFiles = defaults.showHiddenFiles,
                 showArchivedFiles = defaults.showArchivedFiles,
                 showRecentFiles = defaults.showRecentFiles,

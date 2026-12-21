@@ -485,17 +485,19 @@ fun decodeFreeWidgetPosition(saved: String): Pair<Float, Float>? {
 }
 
 /**
- * Style switch applies immediately (2.1.10): changing Bottom
- * strip <-> Draggable bubble in Settings while the widget is
- * hidden behind the Show tab un-hides it in the new style at
- * once — no Show tap needed. First composition (no previous
- * style) never un-hides.
+ * Hidden is permanent (2.1.11, Pranto's rule): once hidden
+ * behind the Show pill, NOTHING resurrects the wide bar or
+ * bubble by itself — not new uploads/downloads, navigation,
+ * viewers, settings (incl. style switch), search, music, or
+ * restart. Only the user clicking Show restores it. The
+ * style choice still applies, behind the pill, and Show
+ * reveals the widget in the chosen style.
  */
 fun widgetStyleSwitchUnhides(
     previous: TransferWidgetStyle?,
     current: TransferWidgetStyle,
     hidden: Boolean
-): Boolean = hidden && previous != null && previous != current
+): Boolean = false
 
 /**
  * Bubble text plan (2.1.9): the lines that may paint inside the
@@ -780,33 +782,22 @@ fun TransferWidget(
     onStripXFractionChange: (Float) -> Unit = {},
     showTabPosition: String = "",
     onShowTabPositionChange: (String) -> Unit = {},
+    hidden: Boolean = false,
+    onHiddenChange: (Boolean) -> Unit = {},
+    stripPosition: String = "",
+    onStripPositionChange: (String) -> Unit = {},
     onOpenTransfers: () -> Unit,
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
 ) {
     val data = rememberTransferWidgetData(transferRepository)
     val summary = data.summary
-    // Saveable: leaving to a gated-out route (Preview) and
-    // coming back must not resurrect a widget he hid.
-    var hidden by rememberSaveable { mutableStateOf(false) }
+    // Hidden state is the persisted preference (2.1.11):
+    // permanent across restart, navigation and any app
+    // behaviour until the user clicks Show. No effect in this
+    // widget may clear it — new work included.
     var panelOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    // New work un-hides: hiding for one download must not swallow
-    // the next queued download.
-    var lastActiveTotal by rememberSaveable { mutableStateOf(-1) }
-    LaunchedEffect(summary.activeCount, summary.pausedCount) {
-        val total = summary.activeCount + summary.pausedCount
-        // Only genuinely new work un-hides. The work already
-        // running when he hid the widget stays behind the edge
-        // tab until he taps it back (2.1.6). The first sight
-        // after a remount only sets the baseline: it must not
-        // undo his hide.
-        if (lastActiveTotal >= 0 && total > lastActiveTotal) {
-            hidden = false
-        }
-        lastActiveTotal = total
-    }
 
     // Bubble position lives here, seeded once from the saved
     // fractions, so panel/hide switches never lose it and the
@@ -834,22 +825,15 @@ fun TransferWidget(
     }
     // Live drag offset in px; null = resting at stripFraction.
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
+    var stripDragOffsetYPx by remember { mutableStateOf<Float?>(null) }
     var stripColumnWidthPx by remember { mutableFloatStateOf(0f) }
+    var stripColumnHeightPx by remember { mutableFloatStateOf(0f) }
     // Show-tab free position, hoisted like the bubble's so
     // hide/show restores the exact spot (2.1.10).
     val showTabXPx = remember { mutableFloatStateOf(-1f) }
     val showTabYPx = remember { mutableFloatStateOf(-1f) }
-    // Style switch while hidden applies immediately.
-    var previousStyle by remember {
-        mutableStateOf<TransferWidgetStyle?>(null)
-    }
-    LaunchedEffect(style) {
-        if (widgetStyleSwitchUnhides(previousStyle, style, hidden)) {
-            hidden = false
-            panelOpen = false
-        }
-        previousStyle = style
-    }
+    // Style switch while hidden stays hidden (2.1.11): the
+    // new style waits behind the Show pill.
 
     val compactIdle = widgetIdleCompact(summary, panelOpen)
 
@@ -863,7 +847,7 @@ fun TransferWidget(
                     savedPosition = showTabPosition,
                     offsetXPx = showTabXPx,
                     offsetYPx = showTabYPx,
-                    onRestore = { hidden = false },
+                    onRestore = { onHiddenChange(false) },
                     onPositionChange = onShowTabPositionChange,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -894,7 +878,7 @@ fun TransferWidget(
                         // Panel state stands: Show restores the
                         // exact face he hid, in one tap.
                         if (widgetHideAllowed(summary.activeCount)) {
-                            hidden = true
+                            onHiddenChange(true)
                         }
                     },
                     onOpenTransfers = {
@@ -909,28 +893,35 @@ fun TransferWidget(
             }
 
             WidgetFace.STRIP, WidgetFace.STRIP_WITH_PANEL -> {
-                // Anywhere along the bottom (2.1.9): the column
-                // (panel above strip, one measured width) sits at
-                // the persisted fraction of its travel range,
-                // clamped fully inside the window with margin, no
-                // snap to a side. Dragging updates the live offset
-                // 1:1; release persists the fraction exactly once.
+                // Anywhere in the window like the bubble
+                // (2.1.11): drag/snap/place the strip freely,
+                // clamped fully inside with margin, position
+                // persisted as x/y fractions across restart.
+                // Legacy installs rest at the bottom fraction.
                 val density = LocalDensity.current
                 val marginPx = with(density) { 16.dp.toPx() }
                 val containerWidthPx = constraints.maxWidth.toFloat()
+                val containerHeightPx =
+                    constraints.maxHeight.toFloat()
                 val maxOffsetPx = (containerWidthPx -
                     stripColumnWidthPx - marginPx)
                     .coerceAtLeast(marginPx)
-                // Unseeded (-1f) only until the first emission
-                // lands: rest at the incoming fraction meanwhile,
-                // never flash the left margin.
-                val restingOffsetPx = stripOffsetForFraction(
-                    if (stripFraction < 0f) {
+                val maxOffsetYPx = (containerHeightPx -
+                    stripColumnHeightPx - marginPx)
+                    .coerceAtLeast(marginPx)
+                val savedStrip = decodeFreeWidgetPosition(stripPosition)
+                val restingFractionX = savedStrip?.first
+                    ?: if (stripFraction < 0f) {
                         stripXFraction
                     } else {
                         stripFraction
-                    },
-                    marginPx, maxOffsetPx
+                    }
+                val restingFractionY = savedStrip?.second ?: 1f
+                val restingOffsetPx = stripOffsetForFraction(
+                    restingFractionX, marginPx, maxOffsetPx
+                )
+                val restingOffsetYPx = stripOffsetForFraction(
+                    restingFractionY, marginPx, maxOffsetYPx
                 )
                 val liveOffsetPx = stripDragOffsetPx?.let {
                     clampStripOffset(
@@ -938,14 +929,24 @@ fun TransferWidget(
                         stripColumnWidthPx
                     )
                 } ?: restingOffsetPx
+                val liveOffsetYPx = stripDragOffsetYPx?.let {
+                    clampStripOffset(
+                        it, marginPx, containerHeightPx,
+                        stripColumnHeightPx
+                    )
+                } ?: restingOffsetYPx
                 Column(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(bottom = 16.dp)
+                        .align(Alignment.TopStart)
                         .onSizeChanged {
                             stripColumnWidthPx = it.width.toFloat()
+                            stripColumnHeightPx =
+                                it.height.toFloat()
                         }
-                        .graphicsLayer { translationX = liveOffsetPx },
+                        .graphicsLayer {
+                            translationX = liveOffsetPx
+                            translationY = liveOffsetYPx
+                        },
                     horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -960,7 +961,7 @@ fun TransferWidget(
                                         summary.activeCount
                                     )
                                 ) {
-                                    hidden = true
+                                    onHiddenChange(true)
                                 }
                             },
                             onOpenTransfers = {
@@ -978,24 +979,38 @@ fun TransferWidget(
                         onTap = { panelOpen = !panelOpen },
                         onHide = {
                             if (widgetHideAllowed(summary.activeCount)) {
-                                hidden = true
+                                onHiddenChange(true)
                             }
                         },
                         currentOffsetPx = liveOffsetPx,
+                        currentOffsetYPx = liveOffsetYPx,
                         marginPx = marginPx,
                         maxOffsetPx = maxOffsetPx,
-                        onDragOffset = { offset ->
-                            stripDragOffsetPx = offset
+                        maxOffsetYPx = maxOffsetYPx,
+                        onDragOffset = { offsetX, offsetY ->
+                            stripDragOffsetPx = offsetX
+                            stripDragOffsetYPx = offsetY
                         },
-                        onDragEnd = { offset ->
-                            val fraction = stripFractionForOffset(
-                                offset, marginPx, maxOffsetPx
+                        onDragEnd = { offsetX, offsetY ->
+                            val fractionX = stripFractionForOffset(
+                                offsetX, marginPx, maxOffsetPx
                             )
-                            stripFraction = fraction
+                            val fractionY = stripFractionForOffset(
+                                offsetY, marginPx, maxOffsetYPx
+                            )
+                            stripFraction = fractionX
                             stripDragOffsetPx = null
-                            onStripXFractionChange(fraction)
+                            stripDragOffsetYPx = null
+                            onStripXFractionChange(fractionX)
+                            onStripPositionChange(
+                                fractionX.toString() + "," +
+                                    fractionY.toString()
+                            )
                         },
-                        onDragCancel = { stripDragOffsetPx = null },
+                        onDragCancel = {
+                            stripDragOffsetPx = null
+                            stripDragOffsetYPx = null
+                        },
                         onPauseAll = {
                             scope.launch { transferRepository.pauseAll() }
                         },
@@ -1535,10 +1550,12 @@ private fun TransferStrip(
     onTap: () -> Unit,
     onHide: () -> Unit,
     currentOffsetPx: Float,
+    currentOffsetYPx: Float,
     marginPx: Float,
     maxOffsetPx: Float,
-    onDragOffset: (Float) -> Unit,
-    onDragEnd: (Float) -> Unit,
+    maxOffsetYPx: Float,
+    onDragOffset: (Float, Float) -> Unit,
+    onDragEnd: (Float, Float) -> Unit,
     onDragCancel: () -> Unit,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
@@ -1548,8 +1565,10 @@ private fun TransferStrip(
     val muted = content.copy(alpha = 0.82f)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOffset by rememberUpdatedState(currentOffsetPx)
+    val currentOffsetY by rememberUpdatedState(currentOffsetYPx)
     val currentMargin by rememberUpdatedState(marginPx)
     val currentMaxOffset by rememberUpdatedState(maxOffsetPx)
+    val currentMaxOffsetY by rememberUpdatedState(maxOffsetYPx)
     val currentOnDragOffset by rememberUpdatedState(onDragOffset)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentOnDragCancel by rememberUpdatedState(onDragCancel)
@@ -1589,7 +1608,9 @@ private fun TransferStrip(
                             down.position.x, down.position.y
                         )
                         val startOffset = currentOffset
+                        val startOffsetY = currentOffsetY
                         var liveOffset = startOffset
+                        var liveOffsetY = startOffsetY
                         var released = false
                         while (!released) {
                             val event = awaitPointerEvent(
@@ -1616,12 +1637,24 @@ private fun TransferStrip(
                                     min = currentMargin,
                                     max = currentMaxOffset
                                 )
-                                currentOnDragOffset(liveOffset)
+                                liveOffsetY = dragOffsetFromLocal(
+                                    start = startOffsetY,
+                                    grabLocal = down.position.y,
+                                    currentLocal = change.position.y,
+                                    currentTranslation = liveOffsetY,
+                                    min = currentMargin,
+                                    max = currentMaxOffsetY
+                                )
+                                currentOnDragOffset(
+                                    liveOffset, liveOffsetY
+                                )
                             }
                         }
                         when (tracker.finish(cancelled = !released)) {
                             WidgetDragOutcome.PERSIST ->
-                                currentOnDragEnd(liveOffset)
+                                currentOnDragEnd(
+                                    liveOffset, liveOffsetY
+                                )
                             WidgetDragOutcome.RESTORE ->
                                 currentOnDragCancel()
                             else -> Unit
