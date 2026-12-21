@@ -239,7 +239,7 @@ fun TrashScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost(snackbarHostState) },
         topBar = {
             val clipboardManager =
                 androidx.compose.ui.platform.LocalClipboardManager.current

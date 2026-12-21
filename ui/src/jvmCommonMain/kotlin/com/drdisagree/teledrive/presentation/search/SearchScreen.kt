@@ -296,7 +296,7 @@ fun SearchScreen(
     )
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost(snackbarHostState) },
         topBar = {
             if (state.selectionMode) {
                 SearchSelectionBar(

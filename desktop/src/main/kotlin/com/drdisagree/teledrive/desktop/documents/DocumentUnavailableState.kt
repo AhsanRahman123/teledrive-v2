@@ -53,8 +53,10 @@ fun DocumentUnavailableState(
             modifier = Modifier.align(Alignment.TopCenter).padding(24.dp)
         )
         if (snackbarHostState == null) {
-            SnackbarHost(
+            com.drdisagree.teledrive.presentation.components
+                .BottomBarSnackbarHost(
                 hostState = host,
+                applyInset = false,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }

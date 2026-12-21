@@ -439,7 +439,7 @@ fun SettingsSectionScreen(
     val lifted by rememberToolbarLift(scrollState)
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost(snackbarHostState) },
         topBar = {
             Column {
             TopAppBar(

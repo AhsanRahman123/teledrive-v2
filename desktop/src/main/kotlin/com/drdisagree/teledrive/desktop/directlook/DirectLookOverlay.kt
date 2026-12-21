@@ -398,9 +398,12 @@ private fun DirectLookOverlay(
                 )
             }
         }
-        SnackbarHost(
+        com.drdisagree.teledrive.presentation.components
+            .BottomBarSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
+            applyInset = false,
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .padding(bottom = 16.dp)
         )
     }
 }

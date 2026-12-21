@@ -126,7 +126,7 @@ fun RecentScreen(
 
     Scaffold(
         snackbarHost = {
-            androidx.compose.material3.SnackbarHost(snackbar)
+            com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost(snackbar)
         },
         topBar = {
             PaneBar(

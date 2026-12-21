@@ -4180,19 +4180,14 @@ private fun PdfToastHost(
     hostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
-    SnackbarHost(
+    // Same swipe/Esc-dismiss pill as every other snackbar
+    // (2.1.10); the 520dp shared cap still wraps short text.
+    com.drdisagree.teledrive.presentation.components
+        .BottomBarSnackbarHost(
         hostState = hostState,
+        applyInset = false,
         modifier = modifier.wrapContentWidth()
-    ) { data ->
-        Snackbar(
-            modifier = Modifier
-                .widthIn(max = PdfToastSpec.MAX_WIDTH_DP.dp)
-                .wrapContentWidth(),
-            shape = RoundedCornerShape(50)
-        ) {
-            Text(data.visuals.message)
-        }
-    }
+    )
 }
 
 /**
