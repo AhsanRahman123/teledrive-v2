@@ -99,7 +99,18 @@ internal class VolumeStartGuard {
         val engineVolume: Int,
         val seamlessAudible: Boolean,
         val earlyVerified: Boolean,
-        val startProven: Boolean = false
+        val startProven: Boolean = false,
+        /**
+         * Highest gain a HOLD may unmute at in one step: 100,
+         * or the gain the hold began at when that was above
+         * 100 unmuted (appearance flip — the old player was
+         * audible there until the flip, so unmuting there is
+         * continuity, not a snap). A target above the ceiling
+         * unmutes at the ceiling and ramps the rest.
+         */
+        val holdUnmuteCeiling: Int = 100,
+        /** A live ramp is climbing (mode NONE); park restores. */
+        val hasActiveRamp: Boolean = false
     )
 
     private val lock = Any()
@@ -110,6 +121,7 @@ internal class VolumeStartGuard {
     private var seamlessAudible: Boolean = false
     private var earlyVerified: Boolean = false
     private var startProven: Boolean = false
+    private var holdUnmuteCeiling: Int = 100
     private var pendingReapply: Boolean = false
     private var rampToken: Long = 0L
     private var activeRampToken: Long = -1L
@@ -134,6 +146,11 @@ internal class VolumeStartGuard {
             seamlessAudible = false
             earlyVerified = false
             startProven = false
+            holdUnmuteCeiling = if (target.muted) {
+                100
+            } else {
+                maxOf(100, target.volume)
+            }
             pendingReapply = false
             cancelRampLocked(direct = false)
             mode
@@ -178,8 +195,15 @@ internal class VolumeStartGuard {
         engineVolume = engineVolume,
         seamlessAudible = seamlessAudible,
         earlyVerified = earlyVerified,
-        startProven = startProven
+        startProven = startProven,
+        holdUnmuteCeiling = holdUnmuteCeiling,
+        hasActiveRamp = activeRampToken >= 0L
     )
+
+    /** True while a live ramp is climbing in mode NONE. */
+    fun hasActiveRamp(): Boolean = synchronized(lock) {
+        activeRampToken >= 0L
+    }
 
     /**
      * The user's latest chosen volume/mute (slider, keys, mute
@@ -438,12 +462,26 @@ internal interface VolumeNativeOps {
     )
 }
 
+/**
+ * Parking for background playback must restore the chosen
+ * volume/mute whenever the guard still owns the gain: a start
+ * mode in flight, or a live ramp still climbing in mode NONE
+ * (parking mid-ramp otherwise leaves background playback at
+ * the partial ramp gain once invalidate cancels the ramp).
+ */
+internal fun shouldRestoreOnPark(
+    snapshot: VolumeStartGuard.Snapshot
+): Boolean =
+    snapshot.mode != VolumeStartGuard.Mode.NONE ||
+        snapshot.hasActiveRamp
+
 internal enum class VolumeStartOutcome {
     SEAMLESS_VERIFIED,
     SEAMLESS_UNVERIFIED,
     OPTION_VERIFIED,
     OPTION_RAMPED,
     OPTION_LOWERED,
+    OPTION_MUTED,
     HOLD_VERIFIED,
     HOLD_MUTED,
     HOLD_RAMPED,
@@ -528,13 +566,29 @@ private fun runOptionStart(
 ): VolumeStartOutcome {
     val snapshot = guard.snapshot(generation)
         ?: return VolumeStartOutcome.STALE
-    val chosen = snapshot.target.volume
     // First readback before any apply: this is the proof of
     // whether the per-media :volume option was honoured.
     val readback = ops.readbackStart(generation)
     ops.logStartReadback(
-        generation, chosen, readback, VolumeStartGuard.Mode.OPTION
+        generation, snapshot.target.volume, readback,
+        VolumeStartGuard.Mode.OPTION
     )
+    // Re-read the latest target after the readback: a mute or
+    // volume change chosen during the start (whose dispatcher
+    // task deferred to this runner) must win here, never be
+    // lost to the target captured at begin.
+    val latest = guard.snapshot(generation)
+        ?: return VolumeStartOutcome.STALE
+    val chosen = latest.target.volume
+    if (latest.target.muted) {
+        if (!ops.applyStart(generation, chosen, true)) {
+            return VolumeStartOutcome.STALE
+        }
+        guard.noteEngine(chosen)
+        guard.finishStart(generation)
+        ops.onApplied(chosen)
+        return VolumeStartOutcome.OPTION_MUTED
+    }
     if (volumeReadbackMatches(readback, chosen)) {
         guard.noteEngine(chosen)
         guard.finishStart(generation)
@@ -542,8 +596,9 @@ private fun runOptionStart(
         return VolumeStartOutcome.OPTION_VERIFIED
     }
     if (readback != null && readback > chosen) {
-        // Louder than chosen (a previous gain persisted):
-        // lowering is direct and instant.
+        // Louder than chosen (a previous gain persisted, or
+        // the user lowered during the start): lowering is
+        // direct and instant.
         if (!ops.applyStart(generation, chosen, false)) {
             return VolumeStartOutcome.STALE
         }
@@ -585,6 +640,29 @@ private fun runHoldStart(
                 VolumeStartGuard.Mode.HOLD
             )
         }
+        if (!target.muted &&
+            target.volume > snapshot.holdUnmuteCeiling
+        ) {
+            // Raised above the ceiling during a hold that began
+            // at/below it: unmuting at the full target would be
+            // the snap from silence this guard exists to kill.
+            // Unmute at the ceiling, then ramp the rest in
+            // bounded steps. Mute-apply the ceiling first when
+            // not already audible, so a persisted louder gain
+            // can never open above the ceiling.
+            val ceiling = snapshot.holdUnmuteCeiling
+            if (!snapshot.earlyVerified &&
+                !ops.applyStart(generation, ceiling, true)
+            ) {
+                return VolumeStartOutcome.STALE
+            }
+            if (!ops.applyStart(generation, ceiling, false)) {
+                return VolumeStartOutcome.STALE
+            }
+            guard.noteEngine(ceiling)
+            ops.onApplied(ceiling)
+            return rampStartGain(guard, generation, ops, sleep, ceiling)
+        }
         if (volumeReadbackMatches(readback, target.volume)) {
             if (target.muted) {
                 guard.noteEngine(target.volume)
@@ -592,11 +670,13 @@ private fun runHoldStart(
                 ops.onApplied(target.volume)
                 return VolumeStartOutcome.HOLD_MUTED
             }
-            // Verified while held muted (or already unmuted by
-            // the early probe): unmute at the chosen gain.
-            if (!snapshot.earlyVerified &&
-                !ops.applyStart(generation, target.volume, false)
-            ) {
+            // Verified: always apply the unmute at the latest
+            // chosen gain, even when the early probe already
+            // unmuted — a dispatcher apply in between may have
+            // re-muted, and skipping here would leave the
+            // player stuck silent. Idempotent and
+            // generation-gated when already unmuted there.
+            if (!ops.applyStart(generation, target.volume, false)) {
                 return VolumeStartOutcome.STALE
             }
             guard.noteEngine(target.volume)
@@ -715,8 +795,13 @@ internal fun runEarlyVolumeProbe(
     repeat(VolumeStartGuard.EARLY_PROBE_ATTEMPTS) {
         val snapshot = guard.snapshot(generation) ?: return false
         if (snapshot.mode != VolumeStartGuard.Mode.HOLD ||
-            snapshot.target.muted || snapshot.startProven
+            snapshot.target.muted || snapshot.startProven ||
+            snapshot.target.volume > snapshot.holdUnmuteCeiling
         ) {
+            // Above the ceiling the probe must not unmute at
+            // the full target (a snap from silence); the
+            // post-STARTED runner unmutes at the ceiling and
+            // ramps the rest.
             return false
         }
         val readback = ops.readbackStart(generation)
@@ -753,13 +838,49 @@ internal fun runAudioApply(
         val snapshot = guard.snapshot()
         when (snapshot.mode) {
             VolumeStartGuard.Mode.HOLD -> {
-                // Apply the latest chosen gain while muted; the
-                // start runner verifies and unmutes.
-                ops.applyStart(
-                    snapshot.generation,
-                    snapshot.target.volume,
-                    true
-                )
+                val target = snapshot.target
+                when {
+                    target.muted -> {
+                        ops.applyStart(
+                            snapshot.generation, target.volume, true
+                        )
+                        guard.noteEngine(target.volume)
+                    }
+                    snapshot.earlyVerified &&
+                        target.volume <= snapshot.holdUnmuteCeiling -> {
+                        // The early probe already unmuted: keep
+                        // the player audible at the latest
+                        // chosen gain. Re-muting here (the old
+                        // behaviour) left it stuck silent when
+                        // the runner then skipped its unmute.
+                        if (ops.applyStart(
+                                snapshot.generation,
+                                target.volume,
+                                false
+                            )
+                        ) {
+                            guard.noteEngine(target.volume)
+                            ops.onApplied(target.volume)
+                        }
+                    }
+                    snapshot.earlyVerified -> {
+                        // Audible below the ceiling, target raised
+                        // above it: applying the full target now
+                        // would snap. Leave the current gain; the
+                        // start runner unmutes at the ceiling and
+                        // ramps the rest.
+                    }
+                    else -> {
+                        // Apply the latest chosen gain while
+                        // muted; the start runner verifies and
+                        // unmutes (at the ceiling, then ramping,
+                        // when the target is above it).
+                        ops.applyStart(
+                            snapshot.generation, target.volume, true
+                        )
+                        guard.noteEngine(target.volume)
+                    }
+                }
                 return
             }
             VolumeStartGuard.Mode.OPTION -> {

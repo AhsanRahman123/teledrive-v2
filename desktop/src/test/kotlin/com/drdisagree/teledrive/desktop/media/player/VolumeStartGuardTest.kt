@@ -25,6 +25,10 @@ class VolumeStartGuardTest {
         val appliedReadouts = mutableListOf<Int>()
         var onReadback: (() -> Unit)? = null
 
+        /** Engine state as the native applies left it. */
+        var engineVolume: Int = -1
+        var engineMuted: Boolean = false
+
         override fun applyStart(
             generation: Long,
             volume: Int,
@@ -35,6 +39,8 @@ class VolumeStartGuardTest {
                 return false
             }
             events += "start-apply:$volume:$muted"
+            engineVolume = volume
+            engineMuted = muted
             return true
         }
 
@@ -53,6 +59,8 @@ class VolumeStartGuardTest {
                 return false
             }
             events += "live-apply:$volume:$muted"
+            engineVolume = volume
+            engineMuted = muted
             return true
         }
 
@@ -66,6 +74,8 @@ class VolumeStartGuardTest {
                 return false
             }
             events += "ramp-apply:$volume:$muted"
+            engineVolume = volume
+            engineMuted = muted
             return true
         }
 
@@ -464,5 +474,164 @@ class VolumeStartGuardTest {
         )
         assertEquals(emptyList<Int>(), volumeRampSteps(100, 100, 10))
         assertEquals(listOf(200), volumeRampSteps(195, 200, 10))
+    }
+
+    // -- Guardian 2.1.10 regressions F1-F4. --
+
+    @Test
+    fun `F1 probe unmute then dispatcher apply does not stick silent`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 50, muted = false)
+        val ops = FakeOps(guard, readback = 50)
+        // Early probe unmutes at the verified 50 while the
+        // bounded start is still proving.
+        assertTrue(runEarlyVolumeProbe(guard, 1L, ops, noSleep()))
+        assertFalse(ops.engineMuted)
+
+        // User touches volume before STARTED: the dispatcher
+        // apply must keep the player audible at the latest
+        // target, not re-mute it.
+        guard.submitTarget(volume = 60, muted = false)
+        runAudioApply(guard, ops, noSleep())
+        assertFalse(ops.engineMuted)
+        assertEquals(60, ops.engineVolume)
+
+        // The runner then verifies and unmutes again
+        // (idempotent) instead of skipping on earlyVerified.
+        ops.readback = 60
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+        assertEquals(VolumeStartOutcome.HOLD_VERIFIED, outcome)
+        assertFalse(ops.engineMuted)
+        assertEquals(60, ops.engineVolume)
+        assertTrue(ops.muteApplies().isEmpty())
+    }
+
+    @Test
+    fun `F2 mute chosen during an option start is not lost`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 200, muted = false)
+        // User mutes before the post-STARTED runner; the
+        // dispatcher task defers to the runner.
+        guard.submitTarget(volume = 200, muted = true)
+        val ops = FakeOps(guard, readback = 200)
+        runAudioApply(guard, ops, noSleep())
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+
+        assertEquals(VolumeStartOutcome.OPTION_MUTED, outcome)
+        assertTrue(ops.engineMuted)
+        assertEquals(listOf("start-apply:200:true"), ops.muteApplies())
+    }
+
+    @Test
+    fun `F2 lowering during an option start applies the latest target`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 200, muted = false)
+        guard.submitTarget(volume = 150, muted = false)
+        val ops = FakeOps(guard, readback = 200)
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+
+        assertEquals(VolumeStartOutcome.OPTION_LOWERED, outcome)
+        assertEquals(listOf(150), ops.unmutedApplies())
+        assertFalse(ops.engineMuted)
+    }
+
+    @Test
+    fun `F3 park during a live ramp restores the chosen volume`() {
+        val guard = playingGuard(engine = 100)
+        guard.submitTarget(volume = 200, muted = false)
+        val token = guard.beginRampIfNeeded()
+        assertTrue(token != null)
+
+        val snapshot = guard.snapshot()
+        assertEquals(VolumeStartGuard.Mode.NONE, snapshot.mode)
+        assertTrue(snapshot.hasActiveRamp)
+        assertTrue(guard.hasActiveRamp())
+        // Park must restore target 200, not leave the partial
+        // ramp gain for background playback.
+        assertTrue(shouldRestoreOnPark(snapshot))
+        assertEquals(200, snapshot.target.volume)
+
+        guard.finishRamp(token!!)
+        assertFalse(shouldRestoreOnPark(guard.snapshot()))
+    }
+
+    @Test
+    fun `F4 raise above 100 during a hold unmutes at 100 and ramps`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 50, muted = false)
+        guard.submitTarget(volume = 200, muted = false)
+        val ops = FakeOps(guard, readback = 50)
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+
+        assertEquals(VolumeStartOutcome.HOLD_RAMPED, outcome)
+        // First audible gain is 100, then bounded steps; never
+        // a single unmute at 200 from silence.
+        assertEquals((100..200 step 10).toList(), ops.unmutedApplies())
+        val mutedCeiling = ops.events.indexOf("start-apply:100:true")
+        val unmuteCeiling = ops.events.indexOf("start-apply:100:false")
+        assertTrue(mutedCeiling in 0 until unmuteCeiling)
+        assertFalse(ops.engineMuted)
+        assertEquals(200, ops.engineVolume)
+    }
+
+    @Test
+    fun `F4 early probe does not unmute above the ceiling`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 50, muted = false)
+        guard.submitTarget(volume = 200, muted = false)
+        // Even a readback matching the raised target must not
+        // unmute at 200 from the probe.
+        val ops = FakeOps(guard, readback = 200)
+
+        assertFalse(runEarlyVolumeProbe(guard, 1L, ops, noSleep()))
+        assertTrue(ops.unmutedApplies().isEmpty())
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+        assertEquals(VolumeStartOutcome.HOLD_RAMPED, outcome)
+        assertEquals((100..200 step 10).toList(), ops.unmutedApplies())
+    }
+
+    @Test
+    fun `F4 raise after early probe defers to the runner ramp`() {
+        val guard = VolumeStartGuard()
+        guard.begin(generation = 1L, volume = 50, muted = false)
+        val ops = FakeOps(guard, readback = 50)
+        assertTrue(runEarlyVolumeProbe(guard, 1L, ops, noSleep()))
+
+        guard.submitTarget(volume = 200, muted = false)
+        val appliesBefore = ops.events.count { it.contains("-apply:") }
+        runAudioApply(guard, ops, noSleep())
+        // Dispatcher must not jump the audible 50 to 200.
+        assertEquals(
+            appliesBefore,
+            ops.events.count { it.contains("-apply:") }
+        )
+        assertFalse(ops.engineMuted)
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+        assertEquals(VolumeStartOutcome.HOLD_RAMPED, outcome)
+        assertEquals(
+            listOf(50) + (100..200 step 10).toList(),
+            ops.unmutedApplies()
+        )
+    }
+
+    @Test
+    fun `F4 appearance flip hold above 100 unmutes at its gain`() {
+        // Flip continuity: the old player was audible at 200
+        // until the flip, so the forced hold unmutes at 200
+        // directly once verified — no ramp, no mute gap added.
+        val guard = VolumeStartGuard()
+        guard.beginHold(generation = 1L, volume = 200, muted = false)
+        val ops = FakeOps(guard, readback = 200)
+
+        val outcome = runVolumeStart(guard, 1L, ops, noSleep())
+
+        assertEquals(VolumeStartOutcome.HOLD_VERIFIED, outcome)
+        assertEquals(listOf(200), ops.unmutedApplies())
+        assertFalse(ops.engineMuted)
     }
 }

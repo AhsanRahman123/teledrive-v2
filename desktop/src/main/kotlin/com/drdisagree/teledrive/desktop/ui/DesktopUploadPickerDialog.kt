@@ -448,6 +448,17 @@ internal fun DesktopUploadPickerDialog(
     val selectionAnchor = rememberSelectionAnchor()
     var shiftAnchorIndex by remember { mutableStateOf<Int?>(null) }
 
+    // Anchor indices refer to the current visible list: any
+    // change that swaps or reorders it (folder navigation,
+    // search, filter, sort, hidden toggle) must forget both
+    // anchors, or the next Shift+click / Shift+arrow ranges
+    // from a stale index into the new list and silently
+    // selects the wrong upload set.
+    fun resetSelectionAnchors() {
+        selectionAnchor.reset()
+        shiftAnchorIndex = null
+    }
+
     fun selectable(file: File): Boolean = pickerSelectable(
         isDirectory = file.isDirectory,
         folderMode = mode == DesktopPickerMode.FOLDER,
@@ -508,6 +519,7 @@ internal fun DesktopUploadPickerDialog(
         currentDir = dir
         search = ""
         focusedIndex = 0
+        resetSelectionAnchors()
         typeAhead = ""
         PickerMemory.remember(dir)
     }
@@ -740,7 +752,10 @@ internal fun DesktopUploadPickerDialog(
                     }
                     TooltipIconButton(
                         tooltip = stringResource(Res.string.picker_show_hidden),
-                        onClick = { showHidden = !showHidden }) {
+                        onClick = {
+                            showHidden = !showHidden
+                            resetSelectionAnchors()
+                        }) {
                         Icon(
                             if (showHidden) {
                                 Icons.Filled.Visibility
@@ -788,6 +803,7 @@ internal fun DesktopUploadPickerDialog(
                                     onClick = {
                                         sort = value
                                         sortExpanded = false
+                                        resetSelectionAnchors()
                                     }
                                 )
                             }
@@ -816,6 +832,7 @@ internal fun DesktopUploadPickerDialog(
                                 onClick = {
                                     sortAscending = !sortAscending
                                     sortExpanded = false
+                                    resetSelectionAnchors()
                                 }
                             )
                         }
@@ -823,7 +840,10 @@ internal fun DesktopUploadPickerDialog(
                 }
                 OutlinedTextField(
                     value = search,
-                    onValueChange = { search = it },
+                    onValueChange = {
+                        search = it
+                        resetSelectionAnchors()
+                    },
                     placeholder = { Text(stringResource(Res.string.picker_search_files)) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
@@ -880,7 +900,10 @@ internal fun DesktopUploadPickerDialog(
                             ).forEach { (value, label) ->
                                 FilterChip(
                                     selected = filter == value,
-                                    onClick = { filter = value },
+                                    onClick = {
+                                        filter = value
+                                        resetSelectionAnchors()
+                                    },
                                     label = {
                                         Text(
                                             stringResource(label) +

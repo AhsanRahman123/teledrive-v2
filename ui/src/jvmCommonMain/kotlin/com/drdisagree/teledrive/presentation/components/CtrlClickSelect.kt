@@ -71,6 +71,17 @@ fun Modifier.ctrlClickSelect(onSelect: () -> Unit): Modifier =
 class SelectionAnchor {
     private var index by mutableIntStateOf(-1)
 
+    /**
+     * Forget the anchor: the next Shift+click toggles instead
+     * of ranging. Callers whose list contents or order change
+     * under the anchor (folder navigation, search/filter/sort)
+     * must reset, or a range would select from a stale index
+     * into the new list.
+     */
+    fun reset() {
+        index = -1
+    }
+
     fun toggle(at: Int, toggleAt: (Int) -> Unit) {
         index = at
         toggleAt(at)

@@ -598,10 +598,11 @@ internal class PlayerSession(
         // A start hold/ramp may still own the gain when the
         // viewer leaves for background playback: restore the
         // chosen volume/mute before parking so the parked
-        // player is never left held muted, and invalidate the
-        // guard so no runner applies to it afterwards.
+        // player is never left held muted or at a live ramp's
+        // partial gain, and invalidate the guard so no runner
+        // applies to it afterwards.
         val snapshot = volumeGuard.snapshot()
-        if (snapshot.mode != VolumeStartGuard.Mode.NONE) {
+        if (shouldRestoreOnPark(snapshot)) {
             PlayerNativeGates.gateFor(player).withNative {
                 runCatching {
                     player.audio().setVolume(snapshot.target.volume)
