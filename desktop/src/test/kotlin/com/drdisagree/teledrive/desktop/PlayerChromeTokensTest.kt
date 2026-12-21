@@ -55,7 +55,7 @@ class PlayerChromeTokensTest {
         PlayerTheme.TRANSPARENT ->
             if (backing == PlayerBackingStrength.STRONG) 0.25f else 0.12f
         else ->
-            if (backing == PlayerBackingStrength.STRONG) 0.92f else 0.72f
+            if (backing == PlayerBackingStrength.STRONG) 0.92f else 0.85f
     }
 
     @Test
@@ -115,9 +115,9 @@ class PlayerChromeTokensTest {
                         assertEquals(
                             where,
                             if (backing == PlayerBackingStrength.STRONG) {
-                                0.65f
+                                0.95f
                             } else {
-                                0.45f
+                                0.9f
                             },
                             tokens.haloAlpha, 0.0001f
                         )
@@ -212,9 +212,15 @@ class PlayerChromeTokensTest {
                                 textRatio >= 3.0
                             )
                             // Glyph reads via tint or its halo edge.
+                            val haloEdge = compositeArgbOver(
+                                ((tokens.haloAlpha * 255).toLong()
+                                    shl 24) or
+                                    (tokens.haloArgb and 0xFFFFFFL),
+                                behind
+                            )
                             val glyphRatio = maxOf(
                                 argbContrastRatio(tokens.tintArgb, behind),
-                                argbContrastRatio(tokens.haloArgb, behind)
+                                argbContrastRatio(haloEdge, behind)
                             )
                             assertTrue(
                                 "$where glyph scene=$scene ratio=$glyphRatio",

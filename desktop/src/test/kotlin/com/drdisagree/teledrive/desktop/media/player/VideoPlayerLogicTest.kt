@@ -27,7 +27,7 @@ class VideoPlayerLogicTest {
                 showPlayerControls = false,
                 hideDelayMillis = 5_000L,
                 rememberVolume = false,
-                volume = 180
+                volume = 140
             )
             PlayerControlPreferencesStore.save(node, value)
             assertEquals(value, PlayerControlPreferencesStore.load(node, null))

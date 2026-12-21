@@ -285,7 +285,7 @@ fun playerChromeTokens(
     val strong = backing == PlayerBackingStrength.STRONG
     val backingAlpha = when (theme) {
         PlayerTheme.TRANSPARENT -> if (strong) 0.25f else 0.12f
-        else -> if (strong) 0.92f else 0.72f
+        else -> if (strong) 0.92f else 0.85f
     }
     val tintArgb = customIconArgb ?: when (iconColor) {
         PlayerIconColor.BLACK -> ARGB_BLACK
@@ -305,10 +305,10 @@ fun playerChromeTokens(
         // Halo pole contrasts the tint itself: black halo for
         // light tints, white halo for dark tints.
         haloArgb = readableGlyphArgb(tintArgb),
-        haloAlpha = if (strong) 0.65f else 0.45f,
+        haloAlpha = if (strong) 0.95f else 0.9f,
         scrimArgb = backingArgb,
         scrimAlpha = if (theme == PlayerTheme.TRANSPARENT) {
-            if (strong) 0.65f else 0.45f
+            if (strong) 0.9f else 0.8f
         } else {
             0f
         }

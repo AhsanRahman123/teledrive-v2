@@ -223,7 +223,19 @@ internal fun quiesceAudioExecutor(
     boundMs: Long = PlayerTeardown.AUDIO_QUIESCE_BOUND_MS,
     log: (String) -> Unit = { SafeLog.w("PlayerTeardown", it) }
 ): Boolean {
-    (audioExecutor as? ThreadPoolExecutor)?.queue?.clear()
+    // Drop queued tasks without interrupting the in-flight
+    // runner. Executors.newSingleThreadExecutor wraps the pool
+    // in a delegated executor, so unwrap it reflectively; a
+    // plain shutdown() would let queued volume tasks run
+    // during the drain, into the teardown.
+    val pool = audioExecutor as? ThreadPoolExecutor
+        ?: runCatching {
+            val field = audioExecutor.javaClass
+                .getDeclaredField("e")
+            field.isAccessible = true
+            field.get(audioExecutor) as? ThreadPoolExecutor
+        }.getOrNull()
+    pool?.queue?.clear()
     audioExecutor.shutdown()
     val drained = runCatching {
         audioExecutor.awaitTermination(boundMs, TimeUnit.MILLISECONDS)

@@ -24,12 +24,12 @@ class PlayerVolumeStateTest {
         dispatcher.submit(35, false)
         dispatcher.submit(70, false)
         dispatcher.submit(125, false)
-        dispatcher.submit(180, false)
+        dispatcher.submit(140, false)
 
         assertEquals(1, queued.size)
         queued.removeAt(0).invoke()
 
-        assertEquals(listOf(180 to false), applied)
+        assertEquals(listOf(140 to false), applied)
     }
 
     @Test

@@ -955,6 +955,11 @@ private fun directApplyLatest(
     val snapshot = guard.snapshot()
     if (snapshot.mode != VolumeStartGuard.Mode.NONE) return false
     val target = snapshot.target
+    // Already at the chosen gain (keys pressed past the cap
+    // clamp back to it): no redundant native apply.
+    if (!target.muted && snapshot.engineVolume == target.volume) {
+        return true
+    }
     val applyVolume = when {
         target.volume == 0 -> 0
         target.muted && snapshot.engineVolume >= 0 ->
