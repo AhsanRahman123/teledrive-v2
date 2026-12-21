@@ -225,8 +225,15 @@ fun transferWidgetVisible(
     route: Route?,
     enabled: Boolean,
     miniPlayerActive: Boolean,
-    fullscreen: Boolean
+    fullscreen: Boolean,
+    preferencesLoaded: Boolean
 ): Boolean {
+    // Cold start (guardian F6): render nothing until the
+    // persisted preferences have loaded. Default preferences
+    // say hidden=false at the bottom, so a first frame from
+    // defaults flashed the wide strip before jumping to the
+    // saved Show pill / position. No frame beats a wrong frame.
+    if (!preferencesLoaded) return false
     if (!enabled || miniPlayerActive || fullscreen) return false
     return when (route) {
         // Never Gallery either (2.1.5 verdict): the widget lives

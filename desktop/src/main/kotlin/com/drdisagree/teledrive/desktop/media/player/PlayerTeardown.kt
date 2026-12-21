@@ -86,7 +86,7 @@ internal object PlayerTeardown {
      * earlier with a ramp still active.
      */
     internal const val AUDIO_QUIET_WINDOW_MS = 200L
-    private const val AUDIO_QUIET_MAX_WAIT_MS = 1_000L
+    internal const val AUDIO_QUIET_MAX_WAIT_MS = 1_000L
 
     /** Bounded join for the audio executor before retire. */
     internal const val AUDIO_QUIESCE_BOUND_MS = 2_000L
@@ -206,6 +206,46 @@ internal fun runRetireSequence(
 ): Boolean {
     quiesce()
     return teardown()
+}
+
+/**
+ * In-viewer stop ordering (guardian F2), extracted for unit
+ * tests: cancel the ramp + quiesce applies FIRST, join the
+ * audio runner (bounded; a survivor's applies are already
+ * generation/token/quiesce-invalid), wait the quiet window
+ * after the last audio native call, re-check validity, and
+ * only then stop(). [endQuiesce] always runs, even when the
+ * stop is skipped as superseded. True when stop() ran.
+ */
+internal fun runStopSequence(
+    beginQuiesce: () -> Unit,
+    joinRunner: () -> Boolean,
+    awaitQuiet: () -> Boolean,
+    stillValid: () -> Boolean,
+    stop: () -> Unit,
+    endQuiesce: () -> Unit,
+    log: (String) -> Unit = { SafeLog.w("PlayerTeardown", it) }
+): Boolean {
+    beginQuiesce()
+    try {
+        if (!joinRunner()) {
+            log(
+                "audio runner did not join before in-viewer " +
+                    "stop; its applies are quiesce-invalid"
+            )
+        }
+        if (!awaitQuiet()) {
+            log(
+                "audio quiet window not reached before " +
+                    "in-viewer stop; stopping anyway after bound"
+            )
+        }
+        if (!stillValid()) return false
+        stop()
+        return true
+    } finally {
+        endQuiesce()
+    }
 }
 
 /**

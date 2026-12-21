@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.ui.image
 
 import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
+import com.drdisagree.teledrive.desktop.ui.selectImageBitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -299,6 +300,14 @@ fun ImageViewer(
     // on W/E. shownForId/gifForId say which file it belongs to.
     var gifBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var gifForId by remember { mutableStateOf<String?>(null) }
+    var shownBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var shownForId by remember { mutableStateOf<String?>(null) }
+    var sharpening by remember(file.id) { mutableStateOf(false) }
+    // Vector decodes (SVG) have no bitmap to hold; they render through
+    // AsyncImage and scale losslessly at any zoom.
+    var vectorFallback by remember(file.id) { mutableStateOf(false) }
+    var dimsFromBitmap by remember(file.id) { mutableStateOf(false) }
+    var decodeBound by remember(file.id) { mutableIntStateOf(0) }
     LaunchedEffect(file.id, model, isGif, retryTick) {
         if (!isGif) return@LaunchedEffect
         withContext(Dispatchers.Default) {
@@ -325,6 +334,12 @@ fun ImageViewer(
                     }
                     gifBitmap = frame.image.toComposeImageBitmap()
                     gifForId = file.id
+                    // Ready GIF replaces a prior still outright
+                    // (F1): drop the stale retained bitmap.
+                    if (shownForId != file.id) {
+                        shownBitmap = null
+                        shownForId = null
+                    }
                     loadState = loadState.onSuccess()
                     delay(frame.delayMs)
                 }
@@ -356,14 +371,6 @@ fun ImageViewer(
     // bitmap replaces the old only once decoded — zooming never flashes
     // blank or crossfades. The sharp bitmap is held by this viewer only
     // (outside Coil's capped memory cache) and dropped on switch/exit.
-    var shownBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var shownForId by remember { mutableStateOf<String?>(null) }
-    var sharpening by remember(file.id) { mutableStateOf(false) }
-    // Vector decodes (SVG) have no bitmap to hold; they render through
-    // AsyncImage and scale losslessly at any zoom.
-    var vectorFallback by remember(file.id) { mutableStateOf(false) }
-    var dimsFromBitmap by remember(file.id) { mutableStateOf(false) }
-    var decodeBound by remember(file.id) { mutableIntStateOf(0) }
     val wantedBound = run {
         val size = dims
         val percent = if (size != null && viewport.width > 0f) {
@@ -490,6 +497,12 @@ fun ImageViewer(
             loadState = loadState.onSuccess()
             shownBitmap = image.bitmap.asComposeImageBitmap()
             shownForId = file.id
+            // Ready still replaces a prior GIF outright (F1):
+            // the old GIF frame must never paint over it.
+            if (gifForId != file.id) {
+                gifBitmap = null
+                gifForId = null
+            }
             if (dims == null && image.width > 0 && image.height > 0) {
                 // Header never answered (AVIF/RAW-class): the decoded
                 // size still gives true aspect, so every control works;
@@ -500,6 +513,15 @@ fun ImageViewer(
         } else if (image != null) {
             loadState = loadState.onSuccess()
             vectorFallback = true
+            // Ready SVG replaces any prior bitmap (F1).
+            if (gifForId != file.id) {
+                gifBitmap = null
+                gifForId = null
+            }
+            if (shownForId != file.id) {
+                shownBitmap = null
+                shownForId = null
+            }
         } else if (shownForId != file.id) {
             // Bounded, honest, retryable — never "Loading picture…"
             // forever (the state machine has no such transition).
@@ -515,8 +537,9 @@ fun ImageViewer(
         }
     }
     // No dispose-clear on switch: the retained bitmap is the
-    // keep-prior picture. It is dropped when this viewer leaves
-    // composition entirely (remember state dies with it).
+    // keep-prior picture until the next file is ready, when the
+    // ready path clears the stale one (F1). It is dropped when
+    // this viewer leaves composition entirely.
     // Dimensions landing late must pull any pre-dimension pan/zoom
     // back inside the real framing.
     LaunchedEffect(dims) {
@@ -564,6 +587,18 @@ fun ImageViewer(
         onDispose { unregister?.invoke() }
     }
     val density = LocalDensity.current
+    // F1: ready bitmap by matching file id; prior bitmap only
+    // while the next is not ready/failed (selectImageBitmap).
+    val displayedBitmap = selectImageBitmap(
+        currentFileId = file.id,
+        gifForId = gifForId,
+        gifBitmap = gifBitmap,
+        shownForId = shownForId,
+        shownBitmap = shownBitmap,
+        vectorReady = vectorFallback,
+        failed = failedLoad != null,
+        filmstripBitmap = filmstripBitmaps[file.id]
+    )
 
     Box(
         modifier = modifier
@@ -755,7 +790,7 @@ fun ImageViewer(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    val bitmap = gifBitmap ?: shownBitmap
+                    val bitmap = displayedBitmap
                     val imageModifier = Modifier.fillMaxSize().graphicsLayer {
                         scaleX = transform.zoom *
                             if (transform.flippedHorizontally) -1f else 1f
@@ -882,8 +917,7 @@ fun ImageViewer(
                                 scaleX = if (transform.flippedHorizontally) -1f else 1f
                                 scaleY = if (transform.flippedVertically) -1f else 1f
                             }
-                        val bitmap = gifBitmap ?: shownBitmap
-                            ?: filmstripBitmaps[file.id]
+                        val bitmap = displayedBitmap
                         if (bitmap != null) {
                             // Animated GIF frame or the held decode,
                             // swapped in place: zoom/pan/rotate keep

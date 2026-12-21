@@ -31,7 +31,8 @@ class TransferWidgetGateTest {
             assertTrue(
                 "expected visible on $route",
                 transferWidgetVisible(route, enabled = true,
-                    miniPlayerActive = false, fullscreen = false)
+                    miniPlayerActive = false, fullscreen = false,
+                    preferencesLoaded = true)
             )
         }
         val never = listOf<Route?>(
@@ -44,7 +45,8 @@ class TransferWidgetGateTest {
             assertFalse(
                 "expected hidden on $route",
                 transferWidgetVisible(route, enabled = true,
-                    miniPlayerActive = false, fullscreen = false)
+                    miniPlayerActive = false, fullscreen = false,
+                    preferencesLoaded = true)
             )
         }
     }
@@ -83,15 +85,18 @@ class TransferWidgetGateTest {
     fun `mini player, fullscreen and the setting each hide the widget`() {
         assertFalse(
             transferWidgetVisible(Route.Files(), enabled = true,
-                miniPlayerActive = true, fullscreen = false)
+                miniPlayerActive = true, fullscreen = false,
+                preferencesLoaded = true)
         )
         assertFalse(
             transferWidgetVisible(Route.Files(), enabled = true,
-                miniPlayerActive = false, fullscreen = true)
+                miniPlayerActive = false, fullscreen = true,
+                preferencesLoaded = true)
         )
         assertFalse(
             transferWidgetVisible(Route.Files(), enabled = false,
-                miniPlayerActive = false, fullscreen = false)
+                miniPlayerActive = false, fullscreen = false,
+                    preferencesLoaded = true)
         )
     }
 
@@ -367,6 +372,32 @@ class TransferWidgetGateTest {
                     before, widgetFace(style, hidden = false, panelOpen)
                 )
             }
+        }
+    }
+
+    @Test
+    fun `cold start renders no widget until preferences load`() {
+        // Guardian F6: default preferences (hidden=false,
+        // bottom strip) must never paint a first frame; the
+        // widget appears only once the saved hidden/position
+        // values are the ones rendering.
+        for (route in listOf(Route.Home, Route.Files(), Route.Settings)) {
+            assertFalse(
+                "no widget before prefs load on $route",
+                transferWidgetVisible(
+                    route, enabled = true,
+                    miniPlayerActive = false, fullscreen = false,
+                    preferencesLoaded = false
+                )
+            )
+            assertTrue(
+                "widget after prefs load on $route",
+                transferWidgetVisible(
+                    route, enabled = true,
+                    miniPlayerActive = false, fullscreen = false,
+                    preferencesLoaded = true
+                )
+            )
         }
     }
 }

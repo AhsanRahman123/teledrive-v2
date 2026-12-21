@@ -141,4 +141,42 @@ class BackgroundPlaybackDecisionTest {
             )
         )
     }
+
+    @Test
+    fun `toggle then close immediately reads the new value`() {
+        // Guardian F5: persisted write is async; the leave
+        // decision must read the synchronous local toggle.
+        val state = BackgroundToggleState(persistedInitial = false)
+        assertFalse(state.effective)
+        state.onToggle(true)
+        // Close immediately, before any persisted emission:
+        assertTrue(state.effective)
+        assertEquals(
+            BackgroundLeaveAction.KEEP_PLAYING,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = state.effective,
+                hasSession = true, finished = false
+            )
+        )
+        // Stale persisted echo does not mask the toggle.
+        state.onPersisted(false)
+        assertTrue(state.effective)
+        // Agreement clears the override; persisted owns it.
+        state.onPersisted(true)
+        assertTrue(state.effective)
+        // Toggle OFF then close immediately stops.
+        state.onToggle(false)
+        assertFalse(state.effective)
+        assertEquals(
+            BackgroundLeaveAction.STOP,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = state.effective,
+                hasSession = true, finished = false
+            )
+        )
+        state.onPersisted(true)
+        assertFalse(state.effective)
+        state.onPersisted(false)
+        assertFalse(state.effective)
+    }
 }

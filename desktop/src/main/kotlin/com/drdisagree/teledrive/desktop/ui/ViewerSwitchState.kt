@@ -32,3 +32,35 @@ internal fun shouldKeepPriorViewer(
         nextContent is PreviewContent.DownloadProgress) &&
         priorFileId != null &&
         priorFileId != nextFileId
+
+/**
+ * Which retained bitmap the image viewer paints (guardian F1,
+ * 2.1.11 fix round): a READY bitmap for the current file always
+ * wins by matching id — GIF frame first, then the still decode.
+ * A prior file's bitmap is keep-prior only while the next file
+ * is neither ready nor failed: GIF->still must not keep painting
+ * the old GIF once the still lands, still/GIF->SVG must hand
+ * over to the vector render, and a failed next file replaces
+ * the prior picture with the honest failure, never hides behind
+ * it. Rapid W/E is the same rule per switch: ids that do not
+ * match the current file are prior, never current.
+ */
+internal fun <T> selectImageBitmap(
+    currentFileId: String,
+    gifForId: String?,
+    gifBitmap: T?,
+    shownForId: String?,
+    shownBitmap: T?,
+    vectorReady: Boolean,
+    failed: Boolean,
+    filmstripBitmap: T?
+): T? {
+    if (gifForId == currentFileId && gifBitmap != null) {
+        return gifBitmap
+    }
+    if (shownForId == currentFileId && shownBitmap != null) {
+        return shownBitmap
+    }
+    if (vectorReady || failed) return null
+    return gifBitmap ?: shownBitmap ?: filmstripBitmap
+}

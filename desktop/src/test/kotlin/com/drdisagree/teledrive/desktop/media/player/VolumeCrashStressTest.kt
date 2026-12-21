@@ -39,9 +39,11 @@ class VolumeCrashStressTest {
         @Volatile var engineVolume: Int = -1
         @Volatile var engineMuted: Boolean = false
         @Volatile var appliedAfterDisposing: Boolean = false
+        @Volatile var appliedAfterQuiesce: Boolean = false
 
         private fun record(kind: String, volume: Int, muted: Boolean) {
             if (guard.isDisposing()) appliedAfterDisposing = true
+            if (guard.isStopQuiesced()) appliedAfterQuiesce = true
             events += "$kind:$volume:$muted"
             engineVolume = volume
             engineMuted = muted
@@ -59,7 +61,10 @@ class VolumeCrashStressTest {
             if (guard.isCurrent(generation)) readback else null
 
         override fun applyLive(volume: Int, muted: Boolean): Boolean {
-            if (guard.snapshot().mode != VolumeStartGuard.Mode.NONE) {
+            // Mirrors production gatedApply validity (F2).
+            if (guard.isDisposing() || guard.isStopQuiesced() ||
+                guard.snapshot().mode != VolumeStartGuard.Mode.NONE
+            ) {
                 return false
             }
             record("live", volume, muted)
@@ -282,5 +287,157 @@ class VolumeCrashStressTest {
         assertTrue(interrupted.get())
         assertTrue("elapsed $elapsed", elapsed < 5_000L)
         audio.awaitTermination(5, TimeUnit.SECONDS)
+    }
+
+    @Test
+    fun `in-viewer switch during ramp joins and quiets before stop`() {
+        // Guardian F2: the same-viewer switch stop() path, not
+        // only dispose. Ramp climbing on the audio executor;
+        // switch begins the new generation, then the stop
+        // sequence must cancel, join, quiet, re-check, stop —
+        // in that order, with no gain landing after quiesce.
+        val guard = VolumeStartGuard()
+        guard.begin(1L, 100, false)
+        guard.finishStart(1L)
+        guard.noteEngine(100)
+        guard.submitTarget(MAX_PLAYER_VOLUME, false)
+        val ops = FakeOps(guard, readback = 100)
+        val audio = ThreadPoolExecutor(
+            1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()
+        )
+        val runnerDone = AtomicBoolean(false)
+        audio.execute {
+            runAudioApply(guard, ops) { Thread.sleep(5) }
+            runnerDone.set(true)
+        }
+        Thread.sleep(30)
+        // Switch: new generation owns the guard (cancels ramp).
+        guard.begin(2L, MAX_PLAYER_VOLUME, false)
+        var nowMs = 50_000L
+        val gate = PlayerNativeGate(
+            clockMs = { nowMs },
+            sleeper = { nowMs += it }
+        )
+        gate.withNative { gate.markAudioNativeCall() }
+        nowMs += 40L // last gain change 40 ms ago
+        val order = Collections.synchronizedList(
+            mutableListOf<String>()
+        )
+        var stopAtMs = -1L
+        val stopped = runStopSequence(
+            beginQuiesce = {
+                order += "cancel-quiesce"
+                guard.beginStopQuiesce()
+            },
+            joinRunner = {
+                val latch =
+                    java.util.concurrent.CountDownLatch(1)
+                audio.execute { latch.countDown() }
+                val joined = latch.await(2, TimeUnit.SECONDS)
+                order += "joined"
+                joined
+            },
+            awaitQuiet = {
+                val quiet = gate.awaitAudioQuietWindow(
+                    PlayerTeardown.AUDIO_QUIET_WINDOW_MS, 1_000L
+                )
+                order += "quiet"
+                quiet
+            },
+            stillValid = { order += "recheck"; true },
+            stop = { order += "stop"; stopAtMs = nowMs },
+            endQuiesce = {
+                order += "end-quiesce"
+                guard.endStopQuiesce()
+            },
+            log = {}
+        )
+        assertTrue(stopped)
+        assertTrue("runner joined before stop", runnerDone.get())
+        assertEquals(
+            listOf(
+                "cancel-quiesce", "joined", "quiet",
+                "recheck", "stop", "end-quiesce"
+            ),
+            order.toList()
+        )
+        // Stop waited the full quiet window after the last
+        // audio native call (50_000 + 200).
+        assertEquals(50_200L, stopAtMs)
+        assertFalse(ops.appliedAfterQuiesce)
+        assertFalse(guard.isStopQuiesced())
+        audio.shutdownNow()
+    }
+
+    @Test
+    fun `stop button during ramp quiesces and superseded stop skips`() {
+        val guard = VolumeStartGuard()
+        guard.begin(1L, 100, false)
+        guard.finishStart(1L)
+        guard.noteEngine(100)
+        guard.submitTarget(MAX_PLAYER_VOLUME, false)
+        val ops = FakeOps(guard, readback = -1)
+        // Quiesced: a queued audio apply lands nothing.
+        guard.beginStopQuiesce()
+        runAudioApply(guard, ops) {}
+        assertTrue(ops.events.isEmpty())
+        assertFalse(ops.applyLive(120, false))
+        guard.endStopQuiesce()
+        // Disposing: same, even in mode NONE.
+        guard.invalidate()
+        runAudioApply(guard, ops) {}
+        assertTrue(ops.events.isEmpty())
+        // Superseded (generation moved on during join/quiet):
+        // stop is skipped, quiesce still ends.
+        val guard2 = VolumeStartGuard()
+        var stopRan = false
+        val stopped = runStopSequence(
+            beginQuiesce = { guard2.beginStopQuiesce() },
+            joinRunner = { true },
+            awaitQuiet = { true },
+            stillValid = { false },
+            stop = { stopRan = true },
+            endQuiesce = { guard2.endStopQuiesce() },
+            log = {}
+        )
+        assertFalse(stopped)
+        assertFalse(stopRan)
+        assertFalse(guard2.isStopQuiesced())
+        // Join past bound: loud log, quiet + stop still run
+        // (survivor applies are quiesce-invalid).
+        val logs = mutableListOf<String>()
+        val stopped2 = runStopSequence(
+            beginQuiesce = { guard2.beginStopQuiesce() },
+            joinRunner = { false },
+            awaitQuiet = { false },
+            stillValid = { true },
+            stop = { stopRan = true },
+            endQuiesce = { guard2.endStopQuiesce() },
+            log = { logs += it }
+        )
+        assertTrue(stopped2)
+        assertTrue(stopRan)
+        assertEquals(2, logs.size)
+    }
+
+    @Test
+    fun `park invalidate first then restore is last gain change`() {
+        // Guardian F2 park ordering: after invalidate, no
+        // runner step can land, so the restore that follows
+        // parks at the chosen gain, never partial ramp gain.
+        val guard = VolumeStartGuard()
+        guard.begin(1L, 100, false)
+        guard.finishStart(1L)
+        guard.noteEngine(110)
+        guard.submitTarget(MAX_PLAYER_VOLUME, false)
+        val snapshot = guard.snapshot()
+        assertTrue(shouldRestoreOnPark(
+            snapshot.copy(hasActiveRamp = true)
+        ))
+        guard.invalidate()
+        val ops = FakeOps(guard, readback = -1)
+        runAudioApply(guard, ops) {}
+        assertTrue("no apply after invalidate", ops.events.isEmpty())
+        assertFalse(ops.appliedAfterDisposing)
     }
 }

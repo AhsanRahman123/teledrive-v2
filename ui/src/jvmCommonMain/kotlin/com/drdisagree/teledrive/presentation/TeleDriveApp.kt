@@ -779,8 +779,13 @@ private fun MainScaffold(
     // here because this is where the NavController and the queue live.
     var showPalette by remember { mutableStateOf(false) }
     val settingsRepository = koinInject<SettingsRepository>()
-    val appPreferences by settingsRepository.preferences
-        .collectAsState(UserPreferences())
+    // Null until the persisted preferences land (guardian F6):
+    // the transfer widget renders nothing before that, so a
+    // hidden Show pill never flashes the wide strip on cold
+    // start. Other shell readers keep the default meanwhile.
+    val loadedPreferences by settingsRepository.preferences
+        .collectAsState(initial = null)
+    val appPreferences = loadedPreferences ?: UserPreferences()
     val customCommands = remember(appPreferences.customCommands) {
         CustomCommands.decode(appPreferences.customCommands)
     }
@@ -1225,7 +1230,8 @@ private fun MainScaffold(
                 miniPlayerActive = com.drdisagree.teledrive.presentation
                     .platform.LocalMiniPlayerActive.current,
                 fullscreen = com.drdisagree.teledrive.presentation
-                    .platform.LocalWindowFullscreen.current
+                    .platform.LocalWindowFullscreen.current,
+                preferencesLoaded = loadedPreferences != null
             )
     ) {
         com.drdisagree.teledrive.presentation.transfers.TransferWidget(

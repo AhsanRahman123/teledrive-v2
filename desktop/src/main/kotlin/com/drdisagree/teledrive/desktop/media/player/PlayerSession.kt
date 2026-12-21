@@ -289,6 +289,64 @@ internal class PlayerSession(
         }
     }
 
+    /**
+     * Bounded join of the audio executor's in-flight runner
+     * (guardian F2): a barrier task behind everything queued
+     * so far — when it runs, every prior volume runner/apply
+     * has finished. The executor itself stays alive for the
+     * next media (unlike dispose quiesce). True when joined.
+     * Never call from the audio thread itself.
+     */
+    fun awaitAudioRunnerIdle(
+        boundMs: Long = PlayerTeardown.AUDIO_QUIESCE_BOUND_MS
+    ): Boolean {
+        if (released) return true
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val queued = runCatching {
+            audioExecutor.execute { latch.countDown() }
+        }.isSuccess
+        if (!queued) return false
+        return runCatching {
+            latch.await(boundMs, TimeUnit.MILLISECONDS)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * In-viewer stop with the dispose path's discipline
+     * (guardian F2): cancel ramp + quiesce applies, join the
+     * audio runner, wait the 200 ms quiet window after the
+     * last setVolume/mute, re-check [stillValid] (generation /
+     * identity), then stop() inside the native gate. Used by
+     * media switch, stale-start cleanup and the stop button —
+     * a bare controls().stop() could land <200 ms after a
+     * ramp step re-gained the audio output. Runs on the
+     * caller's thread (commands FIFO); the join/quiet waits
+     * happen outside the gate so gated calls are never held.
+     */
+    fun stopCurrentQuietly(
+        stillValid: () -> Boolean = { true }
+    ): Boolean {
+        val player = current ?: return false
+        val gate = PlayerNativeGates.gateFor(player)
+        return runStopSequence(
+            beginQuiesce = { volumeGuard.beginStopQuiesce() },
+            joinRunner = { awaitAudioRunnerIdle() },
+            awaitQuiet = {
+                gate.awaitAudioQuietWindow(
+                    PlayerTeardown.AUDIO_QUIET_WINDOW_MS,
+                    PlayerTeardown.AUDIO_QUIET_MAX_WAIT_MS
+                )
+            },
+            stillValid = { current === player && stillValid() },
+            stop = {
+                withNativeCurrent {
+                    runCatching { it.controls().stop() }
+                }
+            },
+            endQuiesce = { volumeGuard.endStopQuiesce() }
+        )
+    }
+
     fun controls() = live().controls()
 
     fun audio() = live().audio()
@@ -624,6 +682,11 @@ internal class PlayerSession(
         // partial gain, and invalidate the guard so no runner
         // applies to it afterwards.
         val snapshot = volumeGuard.snapshot()
+        // Invalidate FIRST (guardian F2): a runner step landing
+        // between restore and invalidate would park the player
+        // at partial ramp gain. After invalidate every runner
+        // aborts, so the restore below is the last gain change.
+        volumeGuard.invalidate()
         if (shouldRestoreOnPark(snapshot)) {
             PlayerNativeGates.gateFor(player).withNative {
                 PlayerNativeGates.gateFor(player).markAudioNativeCall()
@@ -633,7 +696,6 @@ internal class PlayerSession(
                 }
             }
         }
-        volumeGuard.invalidate()
         val dedicated = currentDedicatedFactory
         current = null
         currentDedicatedFactory = null

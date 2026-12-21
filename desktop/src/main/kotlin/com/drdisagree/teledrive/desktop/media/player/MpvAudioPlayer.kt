@@ -284,7 +284,19 @@ internal fun MpvAudioPlayer(
     topReserveDp: Int = AudioFaceLayout.HEADER_DP
 ) {
     val service = AudioPlaybackService.instance
-    val latestBackgroundPlayback = rememberUpdatedState(backgroundPlayback)
+    // F5: toggle writes local state synchronously; the leave
+    // decision below reads it, never the async persisted echo.
+    val backgroundToggle = rememberBackgroundToggleState(
+        backgroundPlayback
+    )
+    val effectiveBackgroundPlayback = backgroundToggle.effective
+    val latestBackgroundPlayback = rememberUpdatedState(
+        effectiveBackgroundPlayback
+    )
+    val onBackgroundToggle: (Boolean) -> Unit = { enabled ->
+        backgroundToggle.onToggle(enabled)
+        onBackgroundPlaybackChange(enabled)
+    }
     // While this full face is on screen the shell mini pill
     // stands down (one control set at one place, problem 20).
     // Leaving (back/close) with background playback off stops
@@ -1385,9 +1397,10 @@ internal fun MpvAudioPlayer(
                                 onSeekBy = { service.seekBy(it) },
                                 seekStepMs = seekStepMs,
                                 onVolume = { setVolume(it) },
-                                backgroundPlayback = backgroundPlayback,
+                                backgroundPlayback =
+                                    effectiveBackgroundPlayback,
                                 onBackgroundPlaybackChange =
-                                    onBackgroundPlaybackChange,
+                                    onBackgroundToggle,
                                 showCoverRetry =
                                     coverStatus == CoverStatus.NONE,
                                 onCoverRetry = {

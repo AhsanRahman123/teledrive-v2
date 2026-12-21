@@ -110,6 +110,16 @@ internal class VolumeStartGuard {
 
     @Volatile
     private var disposing: Boolean = false
+
+    /**
+     * In-viewer stop in progress (guardian F2): between the
+     * cancel and the stop() landing, no runner/apply may make
+     * an audio native call, so the quiet window before stop()
+     * is real. Cleared when the stop completes; a later play
+     * (or the next media's begin) applies normally again.
+     */
+    @Volatile
+    private var stopQuiesced: Boolean = false
     private var holdUnmuteCeiling: Int = 100
     private var pendingReapply: Boolean = false
     private var rampToken: Long = 0L
@@ -127,6 +137,7 @@ internal class VolumeStartGuard {
             this.generation = generation
             target = normalize(volume, muted)
             disposing = false
+            stopQuiesced = false
             mode = when {
                 target.muted || target.volume < 100 -> Mode.HOLD
                 target.volume == 100 -> Mode.SEAMLESS
@@ -173,6 +184,29 @@ internal class VolumeStartGuard {
 
     /** True once the viewer is disposing; runners abort. */
     fun isDisposing(): Boolean = disposing
+
+    /** True while an in-viewer stop is quiescing audio (F2). */
+    fun isStopQuiesced(): Boolean = stopQuiesced
+
+    /**
+     * An in-viewer stop (media switch, stale cleanup, stop
+     * button) is about to happen: cancel any live ramp and
+     * quiesce audio applies until [endStopQuiesce], so no
+     * setVolume/mute can land inside the quiet window before
+     * stop() — the dispose path's discipline, without
+     * disposing the viewer. The start mode is left alone: a
+     * switch's begin() already owns the new generation, and
+     * the stop button's next play re-begins.
+     */
+    fun beginStopQuiesce() {
+        stopQuiesced = true
+        synchronized(lock) { cancelRampLocked(direct = false) }
+    }
+
+    /** The stop() has landed; audio applies may resume. */
+    fun endStopQuiesce() {
+        stopQuiesced = false
+    }
 
     /** Record a gain actually applied to the engine. */
     fun noteEngine(volume: Int) {
@@ -891,6 +925,9 @@ internal fun runAudioApply(
     ops: VolumeNativeOps,
     sleep: (Long) -> Unit
 ) {
+    // Disposing or stop-quiescing (F2): no audio native call
+    // may land while teardown/stop is unwinding the output.
+    if (guard.isDisposing() || guard.isStopQuiesced()) return
     repeat(3) {
         val snapshot = guard.snapshot()
         when (snapshot.mode) {
@@ -952,6 +989,7 @@ private fun directApplyLatest(
     guard: VolumeStartGuard,
     ops: VolumeNativeOps
 ): Boolean {
+    if (guard.isDisposing() || guard.isStopQuiesced()) return true
     val snapshot = guard.snapshot()
     if (snapshot.mode != VolumeStartGuard.Mode.NONE) return false
     val target = snapshot.target

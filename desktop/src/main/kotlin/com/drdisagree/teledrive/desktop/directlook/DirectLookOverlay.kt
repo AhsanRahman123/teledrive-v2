@@ -124,6 +124,7 @@ import com.drdisagree.teledrive.desktop.documents.PdfViewer
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.desktop.media.MediaStreamServer
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
+import com.drdisagree.teledrive.desktop.media.player.rememberBackgroundToggleState
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
@@ -568,7 +569,23 @@ private fun DirectLookPane(
         }
     val settingsRepository = koinInject<SettingsRepository>()
     val preferences by settingsRepository.preferences.collectAsState(initial = null)
-    val backgroundPlayback = preferences?.backgroundPlayback ?: false
+    // F5: synchronous local toggle state; leave/stream-keep
+    // decisions read effective, persistence catches up behind.
+    val backgroundToggle = rememberBackgroundToggleState(
+        preferences?.backgroundPlayback ?: false
+    )
+    val backgroundPlayback = backgroundToggle.effective
+    val latestBackgroundPlayback =
+        androidx.compose.runtime.rememberUpdatedState(backgroundPlayback)
+    val paneScope = rememberCoroutineScope()
+    val onBackgroundToggle: (Boolean) -> Unit = { enabled ->
+        backgroundToggle.onToggle(enabled)
+        paneScope.launch {
+            settingsRepository.update {
+                it.copy(backgroundPlayback = enabled)
+            }
+        }
+    }
     val pdfEngine = preferences?.pdfEngine ?: PdfEngine.BUILT_IN
     val urlOpener = LocalUrlOpener.current
     val transferRepository = koinInject<TransferRepository>()
@@ -835,14 +852,24 @@ private fun DirectLookPane(
                 // the release step cannot be missed. Background audio
                 // playback is the one exception, as in the full preview:
                 // a song the audio service is playing keeps its stream.
-                val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
-                        AudioPlaybackService.instance.isPlayingFile(file.id)
-                // Background video (parity 141) likewise keeps its
-                // stream: the background session reloads the same
-                // served address when this pane leaves.
-                val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
-                if (!keepAudioStream && !keepVideoStream) {
-                    acquired.onRelease { streamServer.shutdownStream(effectiveFile.id) }
+                // Decide at RELEASE time from the latest
+                // synchronous toggle value (F5), not the
+                // acquire-time capture.
+                val releaseKind = kind
+                val releaseFileId = file.id
+                val releaseEffectiveId = effectiveFile.id
+                acquired.onRelease {
+                    val keepAudioStream =
+                        releaseKind == ViewerKind.AUDIO &&
+                            latestBackgroundPlayback.value &&
+                            AudioPlaybackService.instance
+                                .isPlayingFile(releaseFileId)
+                    val keepVideoStream =
+                        releaseKind == ViewerKind.VIDEO &&
+                            latestBackgroundPlayback.value
+                    if (!keepAudioStream && !keepVideoStream) {
+                        streamServer.shutdownStream(releaseEffectiveId)
+                    }
                 }
             }
             session = acquired
@@ -1094,7 +1121,9 @@ private fun DirectLookPane(
                         localVideoPaths.indexOf(current.path).coerceAtLeast(0)
                     } else {
                         0
-                    }
+                    },
+                    backgroundPlayback = backgroundPlayback,
+                    onBackgroundPlaybackChange = onBackgroundToggle
                 )
             } else {
                 OpenExternallyState(
@@ -1115,7 +1144,9 @@ private fun DirectLookPane(
                         emptyList()
                     },
                     startIndex = audioStartIndex,
-                    mrlResolver = if (current.isAudio) audioResolver else null
+                    mrlResolver = if (current.isAudio) audioResolver else null,
+                    backgroundPlayback = backgroundPlayback,
+                    onBackgroundPlaybackChange = onBackgroundToggle
                 )
             } else {
                 StreamState(
@@ -1536,25 +1567,16 @@ private fun TrackLanguagePlayer(
     startIndex: Int = 0,
     mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
     videoPlaylist: List<String> = emptyList(),
-    videoStartIndex: Int = 0
+    videoStartIndex: Int = 0,
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {}
 ) {
     val languages = rememberTrackLanguages()
-    val settingsRepository = koinInject<SettingsRepository>()
-    val scope = rememberCoroutineScope()
-    val backgroundPlayback by remember {
-        settingsRepository.preferences.map { it.backgroundPlayback }
-    }.collectAsState(initial = false)
     DesktopMediaPlayer(
         mrl = mrl,
         isAudio = isAudio,
         backgroundPlayback = backgroundPlayback,
-        onBackgroundPlaybackChange = { enabled ->
-            scope.launch {
-                settingsRepository.update {
-                    it.copy(backgroundPlayback = enabled)
-                }
-            }
-        },
+        onBackgroundPlaybackChange = onBackgroundPlaybackChange,
         title = title,
         preferredAudioLanguage = languages.audio,
         preferredSubtitleLanguage = languages.subtitle,
@@ -1576,10 +1598,14 @@ private fun TrackLanguageStreamPlayer(
     content: PreviewContent.StreamedMedia,
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
-    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null
+    mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
+    backgroundPlayback: Boolean = false,
+    onBackgroundPlaybackChange: (Boolean) -> Unit = {}
 ) {
     val languages = rememberTrackLanguages()
     InlineStreamPlayer(
+        backgroundPlayback = backgroundPlayback,
+        onBackgroundPlaybackChange = onBackgroundPlaybackChange,
         file = file,
         content = content,
         preferredAudioLanguage = languages.audio,

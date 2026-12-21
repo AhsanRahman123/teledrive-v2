@@ -379,7 +379,19 @@ internal fun RestoredVideoPlayer(
     val latestSleepAtTrackEnd = rememberUpdatedState(sleepAtTrackEnd)
     val latestOnPlaybackFinished = rememberUpdatedState(onPlaybackFinished)
     val latestOnControlsVisibilityChange = rememberUpdatedState(onControlsVisibilityChange)
-    val latestBackgroundPlayback = rememberUpdatedState(backgroundPlayback)
+    // F5: synchronous local toggle state; park/stop on leave
+    // reads this, not the async persisted echo.
+    val backgroundToggle = rememberBackgroundToggleState(
+        backgroundPlayback
+    )
+    val effectiveBackgroundPlayback = backgroundToggle.effective
+    val latestBackgroundPlayback = rememberUpdatedState(
+        effectiveBackgroundPlayback
+    )
+    val onBackgroundToggle: (Boolean) -> Unit = { enabled ->
+        backgroundToggle.onToggle(enabled)
+        onBackgroundPlaybackChange(enabled)
+    }
     val latestPlaying = rememberUpdatedState(playing)
     val latestDurationMs = rememberUpdatedState(durationMs)
     val latestBuffering = rememberUpdatedState(buffering)
@@ -694,8 +706,12 @@ internal fun RestoredVideoPlayer(
                 volume: Int,
                 muted: Boolean
             ): Boolean = gatedApply(volume, muted) {
+                // F2: never land a gain while disposing or
+                // while an in-viewer stop is quiescing audio.
                 val snapshot = volumeGuard.snapshot()
-                snapshot.mode == VolumeStartGuard.Mode.NONE &&
+                !volumeGuard.isDisposing() &&
+                    !volumeGuard.isStopQuiesced() &&
+                    snapshot.mode == VolumeStartGuard.Mode.NONE &&
                     snapshot.target.muted == muted &&
                     (muted || snapshot.target.volume == volume)
             }
@@ -939,9 +955,14 @@ internal fun RestoredVideoPlayer(
             if (eventGate.generation() == mediaGeneration) {
                 val nativePlayer = player.currentPlayerOrNull()
                 if (nativePlayer != null) {
-                    // Stop the outgoing source before attaching another item.
-                    player.withNativeCurrent {
-                        runCatching { nativePlayer.controls().stop() }
+                    // Stop the outgoing source before attaching
+                    // another item — with the dispose discipline
+                    // (F2): cancel ramp, join the audio runner,
+                    // quiet window after the last gain change,
+                    // generation re-checked, then stop(). A bare
+                    // stop could land <200 ms after a ramp step.
+                    player.stopCurrentQuietly {
+                        eventGate.generation() == mediaGeneration
                     }
                 }
                 if (eventGate.generation() == mediaGeneration && nativePlayer != null) {
@@ -1047,8 +1068,10 @@ internal fun RestoredVideoPlayer(
                             eventGate.closeEvents()
                             eventGate.setAcceptsFrames(false)
                             eventGate.clearExpected(mediaGeneration)
-                            player.withNativeCurrent {
-                                runCatching { nativePlayer.controls().stop() }
+                            // Same quiet stop (F2); identity
+                            // re-checked inside the session.
+                            player.stopCurrentQuietly {
+                                eventGate.isCurrent(nativePlayer)
                             }
                         }
                         restoreVolumeAfterStart()
@@ -2028,7 +2051,14 @@ internal fun RestoredVideoPlayer(
                     key == Key.MediaStop || (key == Key.S && !shift && !ctrl && !alt) -> {
                         eventGate.closeEvents()
                         eventGate.setAcceptsFrames(false)
-                        player.submit { runCatching { player.controls().stop() } }
+                        // Quiet stop (F2) on the ungated
+                        // commands FIFO: submit() would hold the
+                        // native gate across the runner join and
+                        // quiet window, stalling the runner it
+                        // waits for.
+                        player.submitStart {
+                            player.stopCurrentQuietly()
+                        }
                         playing = false
                         finished = true
                         timeMs = 0L
@@ -2611,8 +2641,8 @@ internal fun RestoredVideoPlayer(
                 sleepTimerLabel = sleepTimerLabel,
                 trackTick = trackTick,
                 scaling = scaling,
-                backgroundPlayback = backgroundPlayback,
-                onBackgroundPlaybackChange = onBackgroundPlaybackChange,
+                backgroundPlayback = effectiveBackgroundPlayback,
+                onBackgroundPlaybackChange = onBackgroundToggle,
                 onPrevious = onPrevious,
                 onNext = onNext,
                 hasPrevious = hasPrevious,

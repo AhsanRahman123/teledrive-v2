@@ -1801,6 +1801,8 @@ private fun PreviewPane(
     val preferredAudioLanguage by viewModel.preferredAudioLanguage.collectAsState()
     val preferredSubtitleLanguage by viewModel.preferredSubtitleLanguage.collectAsState()
     val backgroundPlayback by viewModel.backgroundPlayback.collectAsState()
+    val latestBackgroundPlayback =
+        androidx.compose.runtime.rememberUpdatedState(backgroundPlayback)
     val pdfEngine by viewModel.pdfEngine.collectAsState()
     val textScale by viewModel.textScale.collectAsState()
 
@@ -2173,14 +2175,29 @@ private fun PreviewPane(
                 // settled preference): when the audio service is playing
                 // this file and the preference is on, the song keeps its
                 // stream — the service, not this pane, owns it now.
-                val keepAudioStream = kind == ViewerKind.AUDIO && backgroundPlayback &&
-                        AudioPlaybackService.instance.isPlayingFile(file.id)
-                // Background video (parity 141) likewise keeps its
-                // stream: the background session reloads the same
-                // served address when this pane leaves.
-                val keepVideoStream = kind == ViewerKind.VIDEO && backgroundPlayback
-                if (!keepAudioStream && !keepVideoStream) {
-                    acquired.onRelease { streamServer.shutdownStream(effectiveFile.id) }
+                // Decide at RELEASE time from the latest toggle
+                // value (guardian F5): capturing it at acquire
+                // meant toggle-ON after opening still shut the
+                // stream down on leave. The toggle state itself
+                // is synchronous (PreviewViewModel override).
+                val releaseKind = kind
+                val releaseFileId = file.id
+                val releaseEffectiveId = effectiveFile.id
+                acquired.onRelease {
+                    val keepAudioStream =
+                        releaseKind == ViewerKind.AUDIO &&
+                            latestBackgroundPlayback.value &&
+                            AudioPlaybackService.instance
+                                .isPlayingFile(releaseFileId)
+                    // Background video (parity 141) likewise
+                    // keeps its stream: the parked player keeps
+                    // playing the same served address.
+                    val keepVideoStream =
+                        releaseKind == ViewerKind.VIDEO &&
+                            latestBackgroundPlayback.value
+                    if (!keepAudioStream && !keepVideoStream) {
+                        streamServer.shutdownStream(releaseEffectiveId)
+                    }
                 }
             }
             session = acquired

@@ -123,6 +123,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val settingsRepository = koinInject<SettingsRepository>()
     val lookPrefs by settingsRepository.preferences
         .collectAsState(initial = null)
+    // F5: expanded-from-mini toggle reads/writes local state
+    // synchronously; closing immediately cannot read stale OFF.
+    val backgroundToggle = rememberBackgroundToggleState(
+        lookPrefs?.backgroundPlayback ?: false
+    )
     val appDark = MaterialTheme.colorScheme.background.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.5f
     }
@@ -326,8 +331,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     // only closing the bar itself (or OFF +
                     // close) stops.
                     backgroundPlayback =
-                        lookPrefs?.backgroundPlayback ?: false,
+                        backgroundToggle.effective,
                     onBackgroundPlaybackChange = { enabled ->
+                        // F5: local state first, synchronously.
+                        backgroundToggle.onToggle(enabled)
                         kotlinx.coroutines.CoroutineScope(
                             kotlinx.coroutines.Dispatchers.IO
                         ).launch {

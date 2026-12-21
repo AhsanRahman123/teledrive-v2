@@ -196,9 +196,24 @@ class PreviewViewModel(
                 PreviewBackgroundMode.THEME
             )
 
-    val backgroundPlayback: StateFlow<Boolean> = settingsRepository.preferences
-        .map { it.backgroundPlayback }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    // Synchronous read-your-write (guardian F5): the toggle
+    // lands in the override at once, so toggle-then-close
+    // immediately reads the new value; the persisted write
+    // catches up behind it and clears the override on agreement.
+    private val backgroundPlaybackOverride =
+        MutableStateFlow<Boolean?>(null)
+    val backgroundPlayback: StateFlow<Boolean> = combine(
+        settingsRepository.preferences.map { it.backgroundPlayback },
+        backgroundPlaybackOverride
+    ) { persisted, override ->
+        if (override != null && override == persisted) {
+            // Agreement: persisted owns it again (cleared in
+            // the collector below; value is the same either way).
+            persisted
+        } else {
+            override ?: persisted
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val preferredAudioLanguage: StateFlow<String> = settingsRepository.preferences
         .map { it.preferredAudioLanguage }
@@ -214,8 +229,18 @@ class PreviewViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PdfEngine.BUILT_IN)
 
     fun setBackgroundPlayback(enabled: Boolean) {
+        // Synchronous first (F5), persist behind it.
+        backgroundPlaybackOverride.value = enabled
         viewModelScope.launch {
             settingsRepository.update { it.copy(backgroundPlayback = enabled) }
+            // Clear only once the persisted flow agrees, so
+            // the value never flickers back to the stale one.
+            settingsRepository.preferences
+                .map { it.backgroundPlayback }
+                .first { it == enabled }
+            if (backgroundPlaybackOverride.value == enabled) {
+                backgroundPlaybackOverride.value = null
+            }
         }
     }
 
