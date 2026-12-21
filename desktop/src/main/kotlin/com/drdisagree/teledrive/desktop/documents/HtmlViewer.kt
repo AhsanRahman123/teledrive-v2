@@ -141,6 +141,13 @@ fun HtmlViewer(
     // switching works at every zoom, not only after clicking a
     // toolbar button moved focus back to Compose (2.1.2 verdict).
     onSwitchFile: (Int) -> Unit = {},
+    // DirectLook hosts its own switching (its overlay suspends
+    // the preview route); there the bridge calls onSwitchFile
+    // directly. In the full preview the bridge goes through
+    // the one PreviewSwitchKeys dispatch, so typing/overlay
+    // guards and outcome logging apply to page-focus W/E
+    // exactly as to AWT/Compose presses (viewer overhaul).
+    switchKeysLocal: Boolean = false,
     // Any overlay is open above the viewer: overflow menu,
     // snackbar, file info, rename, trash, copy/move, entry info.
     // The WebView is a heavyweight AWT surface and paints over
@@ -635,7 +642,18 @@ fun HtmlViewer(
                                 },
                                 onFindRequest = { findOpen = true },
                                 onSwitchFile = { direction ->
-                                    currentOnSwitchFile(direction)
+                                    if (switchKeysLocal) {
+                                        currentOnSwitchFile(direction)
+                                    } else {
+                                        val outcome =
+                                            com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
+                                                .dispatch(direction, "html-bridge")
+                                        if (outcome ==
+                                            com.drdisagree.teledrive.desktop.window.SwitchKeyOutcome.NO_HANDLER
+                                        ) {
+                                            currentOnSwitchFile(direction)
+                                        }
+                                    }
                                 },
                                 // No fullscreen host API in the
                                 // embedding library: the page's

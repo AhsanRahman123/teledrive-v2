@@ -292,9 +292,12 @@ private fun DirectLookOverlay(
     val file = state.current
     // W/E never switches the preview behind this overlay
     // (slice 5): suspend the window switch route while open.
+    val switchKeySuspender = remember {
+        com.drdisagree.teledrive.desktop.window.SwitchKeySuspender()
+    }
     DisposableEffect(Unit) {
-        PreviewSwitchKeys.suspend()
-        onDispose { PreviewSwitchKeys.resume() }
+        switchKeySuspender.setOpen(true)
+        onDispose { switchKeySuspender.close() }
     }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -330,6 +333,13 @@ private fun DirectLookOverlay(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (event.key == Key.Escape) return@onPreviewKeyEvent false
+                // Typing in search/find/rename inside the overlay
+                // keeps its letters (W/E included).
+                if (com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
+                        .isTextInputFocused
+                ) {
+                    return@onPreviewKeyEvent false
+                }
                 when (val action = DirectLookKeys.decide(
                         event.toDirectLookEvent(), seekPage = seekPage
                     )) {
@@ -379,7 +389,11 @@ private fun DirectLookOverlay(
                         snackbarHostState = snackbarHostState,
                         folderFiles = files,
                         onClose = onClose,
-                        onSeekPageChange = { seekPage = it }
+                        onSeekPageChange = { seekPage = it },
+                        onSwitchFile = { direction ->
+                            if (direction < 0) state.previous()
+                            else state.next()
+                        }
                     )
                 }
             }
@@ -482,7 +496,8 @@ private fun DirectLookPane(
     folderFiles: List<DriveFile> = emptyList(),
     // Esc forwarded from inside the HTML page (WebView owns the key).
     onClose: () -> Unit = {},
-    onSeekPageChange: (Boolean) -> Unit = {}
+    onSeekPageChange: (Boolean) -> Unit = {},
+    onSwitchFile: (Int) -> Unit = {}
 ) {
     val audioQueueFiles = remember(folderFiles) {
         folderFiles.filter { MimeTypes.isAudio(it.mimeType) }
@@ -1168,6 +1183,15 @@ private fun DirectLookPane(
                 // heavyweight HTML surface down while it is up.
                 overlayOpen =
                     snackbarHostState.currentSnackbarData != null,
+                switchKeysLocal = true,
+                onSwitchFile = { direction ->
+                    val owner = entryOwner
+                    if (entryStack.isNotEmpty() && owner != null) {
+                        switchEntry(owner.siblingEntry(direction))
+                    } else {
+                        onSwitchFile(direction)
+                    }
+                },
                 onEscape = {
                     if (entryStack.isNotEmpty()) {
                         entryStack = entryStack.dropLast(1)
@@ -1201,6 +1225,15 @@ private fun DirectLookPane(
                         modifier = Modifier.fillMaxSize(),
                         overlayOpen =
                             snackbarHostState.currentSnackbarData != null,
+                        switchKeysLocal = true,
+                        onSwitchFile = { direction ->
+                            val owner = entryOwner
+                            if (entryStack.isNotEmpty() && owner != null) {
+                                switchEntry(owner.siblingEntry(direction))
+                            } else {
+                                onSwitchFile(direction)
+                            }
+                        },
                         onEscape = {
                             if (entryStack.isNotEmpty()) {
                                 entryStack = entryStack.dropLast(1)
@@ -1588,6 +1621,8 @@ private fun KeyEvent.toDirectLookEvent(): DirectLookKeyEvent = DirectLookKeyEven
         Key.Escape -> DirectLookKey.ESCAPE
         Key.DirectionLeft -> DirectLookKey.LEFT
         Key.DirectionRight -> DirectLookKey.RIGHT
+        Key.W -> DirectLookKey.W
+        Key.E -> DirectLookKey.E
         Key.Enter, Key.NumPadEnter -> DirectLookKey.ENTER
         Key.Equals -> DirectLookKey.EQUALS
         Key.Minus -> DirectLookKey.MINUS

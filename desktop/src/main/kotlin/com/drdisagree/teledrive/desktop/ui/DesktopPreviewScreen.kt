@@ -99,6 +99,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -186,6 +189,7 @@ import com.drdisagree.teledrive.desktop.window.PreviewArrowAction
 import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
 import com.drdisagree.teledrive.desktop.window.previewArrowAction
 import com.drdisagree.teledrive.desktop.window.SwitchKeyOutcome
+import com.drdisagree.teledrive.desktop.window.switchKeyConsumed
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_actions
 import com.drdisagree.teledrive.resources.common_back
@@ -530,6 +534,11 @@ fun DesktopPreviewScreen(
         val handler: (Int) -> SwitchKeyOutcome = { direction ->
             switchKeyHandler(direction)
         }
+        // Fresh preview session: no field of this session is
+        // focused yet, so any text-input token still held was
+        // leaked by a previous session/viewer and must not
+        // keep W/E guard-blocked here (viewer overhaul).
+        ViewerTextInputFocus.guard.reset()
         PreviewSwitchKeys.register(handler)
         onDispose { PreviewSwitchKeys.unregister(handler) }
     }
@@ -995,6 +1004,28 @@ fun DesktopPreviewScreen(
                     // the text cursor, never switch files.
                     if (ViewerTextInputFocus.isTextInputFocused) {
                         return@onPreviewKeyEvent false
+                    }
+                    // W/E Compose fallback (viewer overhaul): the
+                    // AWT dispatcher is the first route and a
+                    // claimed press never reaches Compose, so this
+                    // cannot double-switch. It catches presses the
+                    // AWT route never saw (focus owner is a native
+                    // child / belongs-check rejected) after the
+                    // user clicked the page, list or canvas in
+                    // image/PDF/MD/TXT/archive viewers — video
+                    // worked, the others did not. Same one
+                    // dispatch, same guards: typing/overlay
+                    // outcomes are not consumed, the letter
+                    // proceeds to its field/menu.
+                    if (!event.isCtrlPressed && !event.isAltPressed &&
+                        !event.isMetaPressed &&
+                        (event.key == Key.W || event.key == Key.E)
+                    ) {
+                        val outcome = PreviewSwitchKeys.dispatch(
+                            if (event.key == Key.W) -1 else 1,
+                            "compose"
+                        )
+                        return@onPreviewKeyEvent switchKeyConsumed(outcome)
                     }
                     // On audio/video pages (archive-entry media
                     // included) Left/Right are the player's seek
@@ -2155,7 +2186,24 @@ private fun PreviewPane(
     val siblingIndex = ownerState?.openedSiblingIndex() ?: -1
     val siblingCount = ownerState?.openedSiblings?.size ?: 0
     val entryClipboard = LocalClipboardManager.current
+    val entryNavPublishKey = listOf(
+        isCurrent, entryFile?.id, siblingIndex, siblingCount,
+        ownerState?.openingEntry, ownerState?.openedEntryPath,
+        entryStack.size
+    )
+    val lastEntryNavKey = remember { arrayOfNulls<List<Any?>>(1) }
     androidx.compose.runtime.SideEffect {
+        // Publish only on a real change (viewer overhaul): a
+        // fresh EntryNavigation with fresh lambdas every
+        // recomposition is never equal, so publishing in a
+        // SideEffect re-triggered the parent forever while an
+        // entry was open — churn that starved the entry
+        // viewer and could leave stale navigation swallowing
+        // W/E. The key carries everything the lambdas read.
+        if (lastEntryNavKey[0] == entryNavPublishKey) {
+            return@SideEffect
+        }
+        lastEntryNavKey[0] = entryNavPublishKey
         // Only the current pane publishes entry navigation. The
         // outgoing pane stays composed during the switch
         // transition, and its SideEffect used to run after the

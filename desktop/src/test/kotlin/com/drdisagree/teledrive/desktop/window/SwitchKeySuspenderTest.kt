@@ -122,4 +122,39 @@ class SwitchKeySuspenderTest {
             PreviewSwitchKeys.unregister(handler)
         }
     }
+
+    @Test
+    fun `owner leases block only while a live owner holds one`() {
+        val handler: (Int) -> SwitchKeyOutcome =
+            { SwitchKeyOutcome.SWITCHED }
+        PreviewSwitchKeys.register(handler)
+        val directLook = SwitchKeySuspender()
+        val audio = SwitchKeySuspender()
+        try {
+            directLook.setOpen(true)
+            audio.setOpen(true)
+            assertEquals(2, PreviewSwitchKeys.suspensionCount())
+            assertEquals(
+                SwitchKeyOutcome.OVERLAY_OPEN,
+                PreviewSwitchKeys.dispatch(1, "test")
+            )
+            // One owner disposing releases only its own lease.
+            directLook.close()
+            assertEquals(1, PreviewSwitchKeys.suspensionCount())
+            audio.setOpen(false)
+            assertEquals(0, PreviewSwitchKeys.suspensionCount())
+            assertEquals(
+                SwitchKeyOutcome.SWITCHED,
+                PreviewSwitchKeys.dispatch(-1, "compose")
+            )
+            assertEquals(
+                SwitchKeyOutcome.SWITCHED,
+                PreviewSwitchKeys.dispatch(1, "html-bridge")
+            )
+        } finally {
+            directLook.close()
+            audio.close()
+            PreviewSwitchKeys.unregister(handler)
+        }
+    }
 }

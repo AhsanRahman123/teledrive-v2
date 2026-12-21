@@ -102,6 +102,8 @@ enum class DirectLookKey {
     ESCAPE,
     LEFT,
     RIGHT,
+    W,
+    E,
     ENTER,
     EQUALS,
     MINUS,
@@ -158,6 +160,13 @@ object DirectLookKeys {
                 event.key == DirectLookKey.RIGHT) -> DirectLookAction.NONE
             event.key == DirectLookKey.LEFT && plain && !event.shift -> DirectLookAction.PREVIOUS
             event.key == DirectLookKey.RIGHT && plain && !event.shift -> DirectLookAction.NEXT
+            // W/E walk files/entries here too (viewer overhaul):
+            // the preview route is suspended behind this overlay,
+            // so the overlay owns W/E itself; Shift (capital)
+            // still switches, Ctrl/Alt/Meta never do. Typing is
+            // guarded by the host before decide() is consulted.
+            event.key == DirectLookKey.W && plain -> DirectLookAction.PREVIOUS
+            event.key == DirectLookKey.E && plain -> DirectLookAction.NEXT
             event.key == DirectLookKey.ENTER && plain && !event.shift -> DirectLookAction.OPEN_FULL
             event.ctrl && !event.alt && !event.meta && event.key == DirectLookKey.EQUALS ->
                 DirectLookAction.ZOOM_IN

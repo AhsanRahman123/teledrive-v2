@@ -24,16 +24,38 @@ import androidx.compose.ui.focus.onFocusChanged
  * fields handing focus to each other from dropping the guard.
  */
 class TextInputFocusGuard {
+    // Owner tokens, not a bare counter (viewer overhaul
+    // 2026-12-21): a field disposed while focused, or a focus
+    // event lost across a native surface, leaked the count and
+    // W/E stayed GUARD_BLOCKED in every later viewer. Each
+    // field holds one token and releases exactly that token;
+    // reset() on a fresh preview session clears any token a
+    // previous session leaked (no field of the new session can
+    // be focused before it composes).
+    private val owners = mutableSetOf<Long>()
+    private var nextToken = 0L
     private var focusedCount by mutableIntStateOf(0)
 
     val isTextInputFocused: Boolean get() = focusedCount > 0
+    val focusedFieldCount: Int get() = focusedCount
 
-    fun acquire() {
-        focusedCount++
+    @Synchronized
+    fun acquire(): Long {
+        val token = ++nextToken
+        owners += token
+        focusedCount = owners.size
+        return token
     }
 
-    fun release() {
-        if (focusedCount > 0) focusedCount--
+    @Synchronized
+    fun release(token: Long) {
+        if (owners.remove(token)) focusedCount = owners.size
+    }
+
+    @Synchronized
+    fun reset() {
+        owners.clear()
+        focusedCount = 0
     }
 }
 
@@ -47,22 +69,21 @@ object ViewerTextInputFocus {
 /** Reports this field's focus to [ViewerTextInputFocus] while composed. */
 @Composable
 fun Modifier.reportTextInputFocus(): Modifier {
-    val held = remember { booleanArrayOf(false) }
+    val held = remember { longArrayOf(0L) }
     DisposableEffect(Unit) {
         onDispose {
-            if (held[0]) {
-                held[0] = false
-                ViewerTextInputFocus.guard.release()
+            if (held[0] != 0L) {
+                ViewerTextInputFocus.guard.release(held[0])
+                held[0] = 0L
             }
         }
     }
     return onFocusChanged { state ->
-        if (state.isFocused && !held[0]) {
-            held[0] = true
-            ViewerTextInputFocus.guard.acquire()
-        } else if (!state.isFocused && held[0]) {
-            held[0] = false
-            ViewerTextInputFocus.guard.release()
+        if (state.isFocused && held[0] == 0L) {
+            held[0] = ViewerTextInputFocus.guard.acquire()
+        } else if (!state.isFocused && held[0] != 0L) {
+            ViewerTextInputFocus.guard.release(held[0])
+            held[0] = 0L
         }
     }
 }

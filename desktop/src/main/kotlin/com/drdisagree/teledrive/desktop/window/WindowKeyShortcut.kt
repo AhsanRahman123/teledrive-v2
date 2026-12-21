@@ -173,7 +173,19 @@ internal fun switchKeyConsumed(outcome: SwitchKeyOutcome): Boolean =
 internal object PreviewSwitchKeys {
     @Volatile
     private var handler: ((Int) -> SwitchKeyOutcome)? = null
-    private var suspensions = 0
+
+    // Owner leases, not a bare counter (viewer overhaul
+    // 2026-12-21): a counter leaked by one modal (menu/dialog
+    // close reading a stale flag) killed W/E in every viewer
+    // until restart, while video — tested before the leak —
+    // still worked. A lease is held by an owner object and
+    // released by that same owner on dispose; dispatch is
+    // blocked only while a live owner holds one. The legacy
+    // suspend/resume counter remains for callers without an
+    // owner, and every dispatch logs source + outcome +
+    // suspension count so a dead press is never silent.
+    private val leaseOwners = mutableSetOf<Any>()
+    private var legacySuspensions = 0
 
     fun register(handler: (Int) -> SwitchKeyOutcome) {
         this.handler = handler
@@ -184,21 +196,42 @@ internal object PreviewSwitchKeys {
     }
 
     @Synchronized
+    fun setLeaseHeld(owner: Any, held: Boolean) {
+        if (held) leaseOwners += owner else leaseOwners -= owner
+    }
+
+    @Synchronized
     fun suspend() {
-        suspensions++
+        legacySuspensions++
     }
 
     @Synchronized
     fun resume() {
-        if (suspensions > 0) suspensions--
+        if (legacySuspensions > 0) legacySuspensions--
     }
 
-    fun dispatch(direction: Int): SwitchKeyOutcome {
-        val current = handler ?: return SwitchKeyOutcome.NO_HANDLER
-        synchronized(this) {
-            if (suspensions > 0) return SwitchKeyOutcome.OVERLAY_OPEN
+    @Synchronized
+    fun suspensionCount(): Int = leaseOwners.size + legacySuspensions
+
+    fun hasHandler(): Boolean = handler != null
+
+    fun dispatch(direction: Int): SwitchKeyOutcome =
+        dispatch(direction, "unknown")
+
+    fun dispatch(direction: Int, source: String): SwitchKeyOutcome {
+        val current = handler
+        val outcome = when {
+            current == null -> SwitchKeyOutcome.NO_HANDLER
+            suspensionCount() > 0 -> SwitchKeyOutcome.OVERLAY_OPEN
+            else -> current(direction)
         }
-        return current(direction)
+        SafeLog.d(
+            "DesktopWindow",
+            "Switch key ${if (direction < 0) "W" else "E"} " +
+                "source=$source outcome=$outcome " +
+                "suspensions=${suspensionCount()}"
+        )
+        return outcome
     }
 }
 
@@ -219,8 +252,8 @@ internal object PreviewSwitchKeys {
  * the open/close cycle is pinned by tests.
  */
 internal class SwitchKeySuspender(
-    private val suspend: () -> Unit = { PreviewSwitchKeys.suspend() },
-    private val resume: () -> Unit = { PreviewSwitchKeys.resume() }
+    private val suspend: (() -> Unit)? = null,
+    private val resume: (() -> Unit)? = null
 ) {
     private var held = false
     private var closed = false
@@ -229,7 +262,11 @@ internal class SwitchKeySuspender(
     fun setOpen(open: Boolean) {
         if (closed || open == held) return
         held = open
-        if (open) suspend() else resume()
+        if (suspend != null && resume != null) {
+            if (open) suspend() else resume()
+        } else {
+            PreviewSwitchKeys.setLeaseHeld(this, open)
+        }
     }
 
     /** Owner leaving composition: release if still held, once. */
@@ -239,7 +276,11 @@ internal class SwitchKeySuspender(
         closed = true
         if (held) {
             held = false
-            resume()
+            if (suspend != null && resume != null) {
+                resume()
+            } else {
+                PreviewSwitchKeys.setLeaseHeld(this, false)
+            }
         }
     }
 }
@@ -354,22 +395,10 @@ internal class WindowKeyShortcut(
                 return false
             }
             val outcome = runCatching {
-                PreviewSwitchKeys.dispatch(direction)
+                PreviewSwitchKeys.dispatch(direction, "awt")
             }.getOrElse { failure ->
                 SafeLog.w("DesktopWindow", "Switch key failed", failure)
                 SwitchKeyOutcome.NO_HANDLER
-            }
-            // Claimed and guard outcomes are debug; a queue end
-            // or an overlay swallow is field evidence at warn.
-            // Guard-blocked stays debug: it fires per letter
-            // while typing in a guarded field.
-            val line = "Switch key " +
-                "${if (direction < 0) "W" else "E"} outcome=$outcome"
-            when (outcome) {
-                SwitchKeyOutcome.QUEUE_END,
-                SwitchKeyOutcome.OVERLAY_OPEN ->
-                    SafeLog.w("DesktopWindow", line)
-                else -> SafeLog.d("DesktopWindow", line)
             }
             return switchKeyConsumed(outcome)
         }
