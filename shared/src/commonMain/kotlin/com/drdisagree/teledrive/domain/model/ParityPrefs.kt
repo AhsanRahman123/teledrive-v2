@@ -307,6 +307,34 @@ fun playerChromeTokens(
     val themeDefault = customIconArgb == null &&
         iconColor == PlayerIconColor.THEME_DEFAULT
     val accentArgb = if (themeDefault) textArgb else tintArgb
+    // Edge/halo pole (F3): a mid tint on a mid-grey effective
+    // panel (Soft 0.72 dark over bright scene) reads with
+    // neither itself nor a tint-contrasting black halo. Pick
+    // the pole maximising the worst of (edge vs glyph) and
+    // (glyph-or-edge vs panel over bright/dark scenes).
+    fun edgePole(glyph: Long): Long {
+        val behinds = listOf(ARGB_WHITE, ARGB_BLACK).map { scene ->
+            compositeArgbOver(
+                ((backingAlpha * 255).toLong() shl 24) or
+                    (backingArgb and 0xFFFFFFL),
+                scene
+            )
+        }
+        fun score(pole: Long): Double = minOf(
+            argbContrastRatio(pole, glyph),
+            behinds.minOf { behind ->
+                maxOf(
+                    argbContrastRatio(glyph, behind),
+                    argbContrastRatio(pole, behind)
+                )
+            }
+        )
+        return if (score(ARGB_BLACK) >= score(ARGB_WHITE)) {
+            ARGB_BLACK
+        } else {
+            ARGB_WHITE
+        }
+    }
     return PlayerChromeTokens(
         backingArgb = backingArgb,
         backingAlpha = backingAlpha,
@@ -314,7 +342,7 @@ fun playerChromeTokens(
         textArgb = textArgb,
         accentArgb = accentArgb,
         onAccentArgb = readableGlyphArgb(accentArgb),
-        accentEdgeArgb = readableGlyphArgb(accentArgb),
+        accentEdgeArgb = edgePole(accentArgb),
         accentTextArgb = if (
             argbContrastRatio(accentArgb, backingArgb) >= 3.0
         ) {
@@ -324,7 +352,7 @@ fun playerChromeTokens(
         },
         // Halo pole contrasts the tint itself: black halo for
         // light tints, white halo for dark tints.
-        haloArgb = readableGlyphArgb(tintArgb),
+        haloArgb = edgePole(tintArgb),
         // Full-strength halo: at 0.9 the edge over a
         // mid-grey effective panel fell below 3:1.
         haloAlpha = 1f,
