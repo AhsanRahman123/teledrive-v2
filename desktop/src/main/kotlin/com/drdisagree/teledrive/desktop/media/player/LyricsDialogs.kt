@@ -209,11 +209,14 @@ internal fun LyricsRematchDialog(
             Text(stringResource(Res.string.player_wrong_song), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text(stringResource(Res.string.player_search_hint_lyrics)) },
-                    singleLine = true,
+                    placeholder = stringResource(
+                        Res.string.player_search_hint_lyrics
+                    ),
+                    label = stringResource(Res.string.player_search_hint_lyrics),
                     modifier = Modifier.weight(1f).reportTextInputFocus()
                 )
                 Spacer(Modifier.width(8.dp))

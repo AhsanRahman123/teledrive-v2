@@ -1016,10 +1016,11 @@ fun GalleryScreen(
                 )
         ) {
             if (!selectionMode && !state.headerCollapsed) {
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = state.filters.searchQuery,
                     onValueChange = viewModel::setSearchQuery,
-                    placeholder = { Text(stringResource(Res.string.gallery_search_hint)) },
+                    placeholder = stringResource(Res.string.gallery_search_hint),
                     leadingIcon = {
                         Icon(
                             Icons.Filled.Search,
@@ -1041,7 +1042,6 @@ fun GalleryScreen(
                     } else {
                         null
                     },
-                    singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp)

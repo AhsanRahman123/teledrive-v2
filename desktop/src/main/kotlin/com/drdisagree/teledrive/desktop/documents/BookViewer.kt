@@ -304,11 +304,11 @@ fun BookViewer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = findQuery,
                     onValueChange = { findQuery = it },
-                    singleLine = true,
-                    placeholder = { Text(stringResource(DesktopRes.string.book_find_hint)) },
+                    placeholder = stringResource(DesktopRes.string.book_find_hint),
                     modifier = Modifier.width(280.dp).reportTextInputFocus()
                 )
                 Text(

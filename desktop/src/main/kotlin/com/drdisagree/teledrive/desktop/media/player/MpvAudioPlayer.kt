@@ -2697,14 +2697,15 @@ private fun QueuePanel(
                 modifier = Modifier.fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = searchQuery,
                     onValueChange = {
                         searchQuery = it
                         following = false
                     },
-                    label = { Text("Search songs and playlists") },
-                    singleLine = true,
+                    placeholder = "Search songs and playlists",
+                    label = "Search songs and playlists",
                     // Typing W/E/Space here must never switch songs.
                     modifier = Modifier.weight(1f).reportTextInputFocus()
                 )

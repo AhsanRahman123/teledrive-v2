@@ -2268,11 +2268,11 @@ private fun KeyboardShortcutsSection(state: SettingsUiState, viewModel: Settings
     }
 
     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-        OutlinedTextField(
+        com.drdisagree.teledrive.presentation.components
+            .AppSearchField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text(stringResource(Res.string.keyboard_search_hint)) },
-            singleLine = true,
+            placeholder = stringResource(Res.string.keyboard_search_hint),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))

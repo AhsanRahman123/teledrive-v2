@@ -310,11 +310,13 @@ fun SearchScreen(
                 TopAppBar(
                     colors = liftedTopAppBarColors(lifted),
                     title = {
-                        OutlinedTextField(
+                        com.drdisagree.teledrive.presentation
+                            .components.AppSearchField(
                             value = state.query,
                             onValueChange = viewModel::setQuery,
-                            placeholder = { Text(stringResource(Res.string.app_search_files)) },
-                            singleLine = true,
+                            placeholder = stringResource(
+                                Res.string.app_search_files
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                             trailingIcon = {
                                 if (state.query.isNotEmpty()) {

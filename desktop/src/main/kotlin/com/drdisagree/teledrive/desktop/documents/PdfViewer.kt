@@ -2456,13 +2456,13 @@ private fun PdfViewerContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    OutlinedTextField(
+                    com.drdisagree.teledrive.presentation
+                        .components.AppSearchField(
                         value = findQuery,
                         onValueChange = { findQuery = it },
-                        singleLine = true,
-                        placeholder = {
-                            Text(stringResource(DesktopRes.string.pdf_find_hint))
-                        },
+                        placeholder = stringResource(
+                            DesktopRes.string.pdf_find_hint
+                        ),
                         modifier = Modifier
                             .width(280.dp)
                             .focusRequester(findFocusRequester)

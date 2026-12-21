@@ -541,18 +541,13 @@ private fun ArchiveHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = state.query,
                     onValueChange = { state.updateQuery(it) },
-                    placeholder = {
-                        Text(
-                            stringResource(
-                                DesktopRes.string.archive_search_hint
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
+                    placeholder = stringResource(
+                        DesktopRes.string.archive_search_hint
+                    ),
                     leadingIcon = {
                         Icon(Icons.Filled.Search, contentDescription = null)
                     },
@@ -575,9 +570,10 @@ private fun ArchiveHeader(
                     } else {
                         null
                     },
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f).height(44.dp)
+                    // No forced 44dp height: it clipped the
+                    // placeholder vertically (2.1.10). The
+                    // shared field keeps its full 56dp.
+                    modifier = Modifier.weight(1f)
                         .reportTextInputFocus()
                 )
                 ArchiveSortMenu(state)

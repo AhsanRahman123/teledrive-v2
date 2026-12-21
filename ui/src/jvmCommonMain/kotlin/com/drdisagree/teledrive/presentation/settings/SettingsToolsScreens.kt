@@ -191,17 +191,13 @@ internal fun ToolSearchField(
     // field whose own content padding needs 56 — placeholder and
     // typed text were vertically clipped in every manager. Padding
     // goes outside; the field itself keeps its full height.
-    OutlinedTextField(
+    com.drdisagree.teledrive.presentation.components.AppSearchField(
         value = value,
         onValueChange = onValueChange,
-        placeholder = {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        singleLine = true,
+        placeholder = label,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .heightIn(min = 56.dp)
     )
 }
 

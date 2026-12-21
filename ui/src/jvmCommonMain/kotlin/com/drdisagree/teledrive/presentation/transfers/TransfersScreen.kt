@@ -728,14 +728,14 @@ fun TransfersScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
+                        com.drdisagree.teledrive.presentation
+                            .components.AppSearchField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
                             modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = {
-                                Text(stringResource(Res.string.transfers_search_hint))
-                            }
+                            placeholder = stringResource(
+                                Res.string.transfers_search_hint
+                            )
                         )
                         Box {
                             // Labelled sort control (problem 22: the

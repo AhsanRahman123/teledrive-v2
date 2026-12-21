@@ -203,11 +203,11 @@ fun FolderPickerDialog(
             onDismissRequest = { naming = false },
             title = { Text(stringResource(Res.string.files_new_folder)) },
             text = {
-                OutlinedTextField(
+                AppSearchField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(stringResource(Res.string.common_folder_name)) },
-                    singleLine = true,
+                    placeholder = stringResource(Res.string.common_folder_name),
+                    label = stringResource(Res.string.common_folder_name),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { createFolder() }),
                     modifier = Modifier

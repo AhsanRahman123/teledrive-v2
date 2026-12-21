@@ -151,12 +151,12 @@ fun SettingsScreen(
             Spacer(Modifier.height(8.dp))
             // Part 11.1: settings search — find any setting by a word in
             // its name, and jump straight to its page.
-            OutlinedTextField(
+            com.drdisagree.teledrive.presentation.components
+                .AppSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text(stringResource(Res.string.settings_search_hint)) },
+                placeholder = stringResource(Res.string.settings_search_hint),
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)

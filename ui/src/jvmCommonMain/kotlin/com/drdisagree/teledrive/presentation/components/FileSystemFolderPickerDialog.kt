@@ -318,18 +318,18 @@ fun FileSystemFolderPickerDialog(
             title = { Text(stringResource(Res.string.files_new_folder)) },
             text = {
                 Column {
-                    OutlinedTextField(
+                    AppSearchField(
                         value = name,
                         onValueChange = {
                             name = it
                             createError = false
                         },
-                        label = { Text(stringResource(Res.string.common_folder_name)) },
+                        placeholder = stringResource(Res.string.common_folder_name),
+                        label = stringResource(Res.string.common_folder_name),
                         isError = createError,
                         supportingText = if (createError) {
                             { Text(stringResource(Res.string.picker_folder_create_failed)) }
                         } else null,
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

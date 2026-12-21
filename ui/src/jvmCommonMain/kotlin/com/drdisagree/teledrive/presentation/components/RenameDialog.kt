@@ -56,11 +56,11 @@ fun RenameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
+            AppSearchField(
                 value = value,
                 onValueChange = { value = it },
-                singleLine = true,
-                label = { Text(stringResource(Res.string.common_name)) },
+                placeholder = stringResource(Res.string.common_name),
+                label = stringResource(Res.string.common_name),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { confirm() }),
                 modifier = Modifier

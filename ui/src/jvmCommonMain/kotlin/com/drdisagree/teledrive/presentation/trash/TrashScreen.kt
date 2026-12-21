@@ -448,10 +448,11 @@ fun TrashScreen(
             return@Scaffold
         }
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            OutlinedTextField(
+            com.drdisagree.teledrive.presentation.components
+                .AppSearchField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
-                placeholder = { Text(stringResource(Res.string.trash_search_hint)) },
+                placeholder = stringResource(Res.string.trash_search_hint),
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = if (state.query.isNotEmpty()) {
                     {
@@ -467,7 +468,6 @@ fun TrashScreen(
                 } else {
                     null
                 },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
             )
             if (state.rows.isEmpty()) {

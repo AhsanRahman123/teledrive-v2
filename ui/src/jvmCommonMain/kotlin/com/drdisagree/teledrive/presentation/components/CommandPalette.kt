@@ -67,11 +67,10 @@ fun CommandPalette(
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
             Column(modifier = Modifier.widthIn(min = 280.dp, max = 520.dp).padding(12.dp)) {
-                OutlinedTextField(
+                AppSearchField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text(stringResource(Res.string.palette_hint)) },
-                    singleLine = true,
+                    placeholder = stringResource(Res.string.palette_hint),
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focusRequester)

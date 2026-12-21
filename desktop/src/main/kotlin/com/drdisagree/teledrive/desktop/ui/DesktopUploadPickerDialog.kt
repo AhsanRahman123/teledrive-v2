@@ -806,15 +806,15 @@ internal fun DesktopUploadPickerDialog(
                         }
                     }
                 }
-                OutlinedTextField(
+                com.drdisagree.teledrive.presentation.components
+                    .AppSearchField(
                     value = search,
                     onValueChange = {
                         search = it
                         resetSelectionAnchors()
                     },
-                    placeholder = { Text(stringResource(Res.string.picker_search_files)) },
+                    placeholder = stringResource(Res.string.picker_search_files),
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                         .reportTextInputFocus()
                         .onFocusChanged { searchFocused = it.isFocused }
@@ -1580,20 +1580,21 @@ internal fun DesktopUploadPickerDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
+                    com.drdisagree.teledrive.presentation
+                        .components.AppSearchField(
                         value = newFolderName,
                         onValueChange = {
                             newFolderName = it
                             createError = false
                         },
-                        label = { Text(stringResource(Res.string.common_folder_name)) },
+                        placeholder = stringResource(Res.string.common_folder_name),
+                        label = stringResource(Res.string.common_folder_name),
                         isError = createError,
                         supportingText = if (createError) {
                             { Text(stringResource(Res.string.picker_folder_create_failed)) }
                         } else {
                             null
                         },
-                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                             .reportTextInputFocus()
                     )
