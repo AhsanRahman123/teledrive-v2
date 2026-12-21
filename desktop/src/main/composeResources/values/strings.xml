@@ -305,7 +305,6 @@
     <string name="player_background_video">Playing in background</string>
     <string name="player_stop_background">Stop</string>
     <string name="player_minutes_value">%1$dm</string>
-    <string name="player_background_playback">Background playback</string>
     <string name="player_decoder_status">Decoder: %1$s · %2$s</string>
     <string name="player_starting">starting</string>
     <string name="player_stats_overlay">Stats overlay</string>

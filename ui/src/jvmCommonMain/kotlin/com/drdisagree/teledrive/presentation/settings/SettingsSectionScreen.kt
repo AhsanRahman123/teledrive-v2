@@ -162,6 +162,15 @@ import com.drdisagree.teledrive.domain.model.PreviewBackgroundMode
 import com.drdisagree.teledrive.resources.settings_delete_after_upload
 import com.drdisagree.teledrive.resources.settings_delete_after_upload_summary
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.settings_picker_choice
+import com.drdisagree.teledrive.resources.settings_picker_choice_arke
+import com.drdisagree.teledrive.resources.settings_picker_choice_arke_subtitle
+import com.drdisagree.teledrive.resources.settings_picker_choice_ours
+import com.drdisagree.teledrive.resources.settings_picker_choice_ours_subtitle
+import com.drdisagree.teledrive.resources.settings_picker_choice_rustyfiles
+import com.drdisagree.teledrive.resources.settings_picker_choice_rustyfiles_subtitle
+import com.drdisagree.teledrive.resources.settings_picker_choice_windows
+import com.drdisagree.teledrive.resources.settings_picker_choice_windows_subtitle
 import com.drdisagree.teledrive.resources.common_cancel
 import com.drdisagree.teledrive.resources.common_dismiss
 import com.drdisagree.teledrive.resources.settings_report_problem
