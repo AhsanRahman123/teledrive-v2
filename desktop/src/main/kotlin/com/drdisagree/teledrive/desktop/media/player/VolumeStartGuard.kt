@@ -182,10 +182,12 @@ internal class VolumeStartGuard {
     }
 
     /** Seamless 100% start is audible at the chosen gain. */
-    fun noteSeamlessAudible() {
+    fun noteSeamlessAudible(generation: Long) {
         synchronized(lock) {
-            seamlessAudible = true
-            engineVolume = 100
+            if (this.generation == generation) {
+                seamlessAudible = true
+                engineVolume = 100
+            }
         }
     }
 
