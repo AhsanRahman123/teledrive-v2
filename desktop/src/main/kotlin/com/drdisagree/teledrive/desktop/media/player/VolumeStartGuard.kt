@@ -1,0 +1,867 @@
+package com.drdisagree.teledrive.desktop.media.player
+
+import kotlin.math.roundToInt
+
+/**
+ * Volume discipline for the VLC video player (PC 2.1.10).
+ *
+ * The bug, since v1: libVLC volume is per-media / per-audio-output.
+ * On a switch the remembered volume was submitted on the audio
+ * thread BEFORE the start command stopped the outgoing media, so
+ * it landed on the outgoing (or no) output; the incoming media
+ * was born at libVLC's default (~100%) and a delayed re-apply
+ * loop snapped it to the chosen gain seconds later — at 200%
+ * that is an ear-harmful jump. Raising the volume to max during
+ * playback landed the same delayed single jump: the latest-wins
+ * dispatcher coalesces a drag/keys burst into one value, there
+ * was no readback, and the >100% software-gain stage appears to
+ * rebuild late inside libVLC (native part inferred; the
+ * coalescing, missing readback and submitted-value readout are
+ * code-proven). At exactly 100% there was no snap, which fits
+ * the default being 100%.
+ *
+ * The standard is VLC parity on switches: in the VLC app 200%
+ * stays permanently across switches. So the primary mechanism
+ * is persistence at the engine level, not a mute-gap workaround:
+ * every play carries the per-media option `:volume=<scale>`
+ * (aout scale, 256 = 100%), so the new audio output is born at
+ * the chosen gain. Whether Windows libVLC honours the per-media
+ * option is a his-PC proof row — the first readback after start
+ * is logged against the chosen volume so his test proves it.
+ * The guard below is only the fallback for an inert option:
+ *
+ * - Exactly 100% unmuted: seamless. No mute, no ramp; the
+ *   option and the default agree.
+ * - Above 100% unmuted: no pre-mute. If the first readback
+ *   already equals the chosen gain, the option worked and
+ *   nothing else happens (no mute gap). On mismatch the gain
+ *   ramps in small readback-paced steps from the audible level
+ *   — gradual, never one sudden jump, never above chosen.
+ * - Below 100%, zero, or muted chosen: held muted before play
+ *   (never open louder than chosen), unmuted only once the
+ *   readback verifies the chosen gain, with a bounded ramp
+ *   from low if verification never lands.
+ * - Live increase crossing/above 100%: stepped readback-paced
+ *   ramp (VLC itself lags here but does not snap; the ramp
+ *   keeps ours gradual with no sudden jump — it is not claimed
+ *   instant). Lowering, muting and increases at or below 100%
+ *   stay direct and instant as today. The first small step
+ *   triggers any native gain rebuild with only a small change;
+ *   the rest of the ramp follows readback.
+ *
+ * `controls().stop()` before play is KEPT. Removing it might
+ * keep the audio output alive across inputs like VLC's playlist,
+ * but it risks finished-replay (play on a finished player does
+ * not restart without stop), stale-input events and the frame
+ * gate — and with the per-media option the new output is born
+ * at the chosen gain even after a stop, so persistence does not
+ * need the risk. If his-PC proof shows the option inert, the
+ * no-stop route is the next round's test-build question.
+ *
+ * This class is the pure decision state; the runners below take
+ * native operations as [VolumeNativeOps] so the ordering rules
+ * are unit-testable without a native player. Native calls stay
+ * gated by the caller (PlayerNativeGates), sleeps happen
+ * outside the gate, and every apply re-checks generation/token
+ * inside the gate so a stale runner can never unmute or raise a
+ * newer media.
+ */
+internal class VolumeStartGuard {
+
+    enum class Mode {
+        /** No start in flight; live volume logic owns applies. */
+        NONE,
+
+        /** Chosen is exactly 100% unmuted: seamless, no mute. */
+        SEAMLESS,
+
+        /**
+         * Chosen above 100% unmuted: play with the :volume
+         * option and no pre-mute; verify the first readback,
+         * ramp only on mismatch.
+         */
+        OPTION,
+
+        /**
+         * Chosen below 100%, zero, or muted: mute before play,
+         * unmute only after the chosen gain verifies.
+         */
+        HOLD
+    }
+
+    data class Target(val volume: Int, val muted: Boolean)
+
+    data class Snapshot(
+        val generation: Long,
+        val mode: Mode,
+        val target: Target,
+        /** Last gain applied to the engine; -1 when unknown. */
+        val engineVolume: Int,
+        val seamlessAudible: Boolean,
+        val earlyVerified: Boolean
+    )
+
+    private val lock = Any()
+    private var generation: Long = -1L
+    private var mode: Mode = Mode.NONE
+    private var target: Target = Target(100, false)
+    private var engineVolume: Int = -1
+    private var seamlessAudible: Boolean = false
+    private var earlyVerified: Boolean = false
+    private var pendingReapply: Boolean = false
+    private var rampToken: Long = 0L
+    private var activeRampToken: Long = -1L
+    private var rampCancelDirect: Boolean = false
+
+    /**
+     * A media start begins. Cancels any live ramp (a switch owns
+     * the audio state now) and picks the start mode from the
+     * chosen volume. The caller plays with
+     * [volumeMediaOption] for the same volume.
+     */
+    fun begin(generation: Long, volume: Int, muted: Boolean): Mode =
+        synchronized(lock) {
+            this.generation = generation
+            target = normalize(volume, muted)
+            mode = when {
+                target.muted || target.volume < 100 -> Mode.HOLD
+                target.volume == 100 -> Mode.SEAMLESS
+                else -> Mode.OPTION
+            }
+            engineVolume = -1
+            seamlessAudible = false
+            earlyVerified = false
+            pendingReapply = false
+            cancelRampLocked(direct = false)
+            mode
+        }
+
+    /** True when the start sequence must mute before play. */
+    fun needsPreMute(generation: Long): Boolean = synchronized(lock) {
+        this.generation == generation && mode == Mode.HOLD
+    }
+
+    fun isCurrent(generation: Long): Boolean = synchronized(lock) {
+        this.generation == generation && mode != Mode.NONE
+    }
+
+    fun snapshot(): Snapshot = synchronized(lock) { snapshotLocked() }
+
+    fun snapshot(generation: Long): Snapshot? = synchronized(lock) {
+        if (this.generation == generation && mode != Mode.NONE) {
+            snapshotLocked()
+        } else {
+            null
+        }
+    }
+
+    private fun snapshotLocked(): Snapshot = Snapshot(
+        generation = generation,
+        mode = mode,
+        target = target,
+        engineVolume = engineVolume,
+        seamlessAudible = seamlessAudible,
+        earlyVerified = earlyVerified
+    )
+
+    /**
+     * The user's latest chosen volume/mute (slider, keys, mute
+     * toggle). During a start the runner reads it each step, so
+     * a change during the hold/ramp wins. During a live ramp it
+     * retargets the ramp, or cancels it into a direct apply when
+     * the new target is a lowering, a mute, at/below 100%, or a
+     * small final step.
+     */
+    fun submitTarget(volume: Int, muted: Boolean) {
+        synchronized(lock) {
+            target = normalize(volume, muted)
+            when (mode) {
+                Mode.NONE -> {
+                    if (activeRampToken >= 0L &&
+                        !needsLiveRamp(engineVolume, target)
+                    ) {
+                        cancelRampLocked(direct = true)
+                    }
+                }
+                Mode.SEAMLESS -> {
+                    if (target.volume == 100 && !target.muted) {
+                        // Still seamless.
+                    } else if (seamlessAudible) {
+                        // Already audible at 100: live logic owns
+                        // the change (ramp up, direct down/mute).
+                        mode = Mode.NONE
+                        engineVolume = 100
+                    } else {
+                        // Not audible yet: hold so the media can
+                        // never open louder than chosen, and a
+                        // raise cannot snap.
+                        mode = Mode.HOLD
+                    }
+                }
+                Mode.OPTION, Mode.HOLD -> {
+                    // The start runner picks the new target up.
+                }
+            }
+        }
+    }
+
+    /**
+     * The re-apply loop's submission (playing / track / audio
+     * device change). Same target update, plus a flag asking the
+     * apply task to read the engine back first: a device change
+     * can reset the output to the default while our tracked
+     * engine volume still says 200, and re-applying 200 in one
+     * step would snap. With the readback, it ramps instead.
+     */
+    fun submitReapply(volume: Int, muted: Boolean) {
+        submitTarget(volume, muted)
+        synchronized(lock) { pendingReapply = true }
+    }
+
+    fun takePendingReapply(): Boolean = synchronized(lock) {
+        val pending = pendingReapply
+        pendingReapply = false
+        pending
+    }
+
+    fun hasPendingReapply(): Boolean = synchronized(lock) { pendingReapply }
+
+    /** Start finished (verified, ramped, or restored). */
+    fun finishStart(generation: Long): Target? = synchronized(lock) {
+        if (this.generation != generation || mode == Mode.NONE) {
+            null
+        } else {
+            mode = Mode.NONE
+            target
+        }
+    }
+
+    /** Viewer gone / player parked: no runner may apply again. */
+    fun invalidate() {
+        synchronized(lock) {
+            generation = -1L
+            mode = Mode.NONE
+            cancelRampLocked(direct = false)
+        }
+    }
+
+    fun noteEngine(volume: Int) {
+        synchronized(lock) { engineVolume = volume.coerceIn(0, 200) }
+    }
+
+    fun noteSeamlessAudible(generation: Long) {
+        synchronized(lock) {
+            if (this.generation == generation && mode == Mode.SEAMLESS) {
+                seamlessAudible = true
+                engineVolume = 100
+            }
+        }
+    }
+
+    fun noteEarlyVerified(generation: Long) {
+        synchronized(lock) {
+            if (this.generation == generation && mode == Mode.HOLD) {
+                earlyVerified = true
+            }
+        }
+    }
+
+    // -- Live ramp token. --
+
+    fun isRampCurrent(token: Long): Boolean = synchronized(lock) {
+        activeRampToken == token && mode == Mode.NONE
+    }
+
+    /**
+     * Starts a live ramp when the tracked engine gain must climb
+     * more than one small step to a target above 100%. Returns
+     * the ramp token, or null when a direct apply is correct.
+     */
+    fun beginRampIfNeeded(): Long? = synchronized(lock) {
+        if (mode != Mode.NONE || activeRampToken >= 0L) return null
+        if (!needsLiveRamp(engineVolume, target)) return null
+        rampToken++
+        activeRampToken = rampToken
+        rampCancelDirect = false
+        activeRampToken
+    }
+
+    fun finishRamp(token: Long): Boolean = synchronized(lock) {
+        if (activeRampToken != token) {
+            false
+        } else {
+            activeRampToken = -1L
+            true
+        }
+    }
+
+    /**
+     * True once when a ramp was cancelled by a user target that
+     * needs a direct apply (lowering/mute/small step): the ramp
+     * runner applies it immediately instead of leaving it queued
+     * behind itself on the audio executor. A switch cancel
+     * returns false — the new start owns the audio state and a
+     * direct apply could unmute the new media.
+     */
+    fun consumeRampCancelDirect(): Boolean = synchronized(lock) {
+        val direct = rampCancelDirect
+        rampCancelDirect = false
+        direct
+    }
+
+    private fun cancelRampLocked(direct: Boolean) {
+        if (activeRampToken >= 0L) {
+            activeRampToken = -1L
+            rampCancelDirect = direct
+        }
+    }
+
+    private fun normalize(volume: Int, muted: Boolean): Target {
+        val clamped = volume.coerceIn(0, 200)
+        return Target(clamped, muted || clamped == 0)
+    }
+
+    companion object {
+        /** Small live-ramp step above 100%. */
+        const val LIVE_RAMP_STEP = 10
+
+        /** Bounded fallback-ramp step from low after a hold. */
+        const val HOLD_RAMP_STEP = 25
+
+        const val VERIFY_ATTEMPTS = 30
+        const val VERIFY_INTERVAL_MS = 50L
+        const val HOLD_RAMP_INTERVAL_MS = 60L
+        const val LIVE_RAMP_MIN_INTERVAL_MS = 40L
+        const val LIVE_RAMP_POLL_MS = 25L
+        const val LIVE_RAMP_STEP_BOUND_MS = 150L
+        const val EARLY_PROBE_ATTEMPTS = 200
+        const val EARLY_PROBE_INTERVAL_MS = 10L
+
+        /**
+         * A live increase needs the stepped ramp only when it
+         * climbs more than one small step to a target above
+         * 100%. Lowering, muting, at/below-100% increases and
+         * single small steps (one key press) stay direct.
+         */
+        fun needsLiveRamp(engineVolume: Int, target: Target): Boolean =
+            !target.muted &&
+                target.volume > 100 &&
+                engineVolume >= 0 &&
+                target.volume - engineVolume > LIVE_RAMP_STEP
+    }
+}
+
+/** Per-media libVLC option: aout scale, 256 = 100%. */
+internal fun volumeMediaOption(percent: Int): String =
+    ":volume=${volumeOptionScale(percent)}"
+
+internal fun volumeOptionScale(percent: Int): Int =
+    (percent.coerceIn(0, 200) * 256.0 / 100.0).roundToInt()
+
+/**
+ * The percent readback expected when the :volume option was
+ * honoured, allowing for aout-scale quantization (85% is scale
+ * 218, which reads back as 85%). Verification accepts the
+ * chosen percent or this expected value.
+ */
+internal fun expectedVolumeReadback(percent: Int): Int =
+    (volumeOptionScale(percent) * 100.0 / 256.0).roundToInt()
+
+internal fun volumeReadbackMatches(readback: Int?, chosenPercent: Int): Boolean =
+    readback != null &&
+        (readback == chosenPercent ||
+            readback == expectedVolumeReadback(chosenPercent))
+
+/** Bounded monotonic steps from [from] up to [to], capped at [to]. */
+internal fun volumeRampSteps(from: Int, to: Int, maxStep: Int): List<Int> {
+    if (to <= from) return emptyList()
+    val steps = mutableListOf<Int>()
+    var current = from
+    while (current < to) {
+        current = minOf(current + maxStep, to)
+        steps += current
+    }
+    return steps
+}
+
+/**
+ * Native operations for the runners. Implementations gate every
+ * call (PlayerNativeGates) and re-check generation/token inside
+ * the gate; false means stale/released and the runner aborts
+ * without applying anything further.
+ */
+internal interface VolumeNativeOps {
+    fun applyStart(generation: Long, volume: Int, muted: Boolean): Boolean
+    fun readbackStart(generation: Long): Int?
+    fun applyLive(volume: Int, muted: Boolean): Boolean
+    fun applyRamp(token: Long, volume: Int, muted: Boolean): Boolean
+    fun readbackLive(): Int?
+
+    /** Honest applied-volume readout, per applied step. */
+    fun onApplied(volume: Int)
+
+    /** First readback vs chosen, so his-PC proof is in the log. */
+    fun logStartReadback(
+        generation: Long,
+        chosenVolume: Int,
+        readbackVolume: Int?,
+        mode: VolumeStartGuard.Mode
+    )
+}
+
+internal enum class VolumeStartOutcome {
+    SEAMLESS_VERIFIED,
+    SEAMLESS_UNVERIFIED,
+    OPTION_VERIFIED,
+    OPTION_RAMPED,
+    OPTION_LOWERED,
+    HOLD_VERIFIED,
+    HOLD_MUTED,
+    HOLD_RAMPED,
+    USER_DIRECT,
+    STALE
+}
+
+/**
+ * Runs one media start's volume discipline on the audio
+ * executor, after the bounded start reported STARTED. Sleeps
+ * are injected and always happen outside the native gate.
+ */
+internal fun runVolumeStart(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+): VolumeStartOutcome {
+    val initial = guard.snapshot(generation)
+        ?: return VolumeStartOutcome.STALE
+    return when (initial.mode) {
+        VolumeStartGuard.Mode.SEAMLESS ->
+            runSeamlessStart(guard, generation, ops, sleep)
+        VolumeStartGuard.Mode.OPTION ->
+            runOptionStart(guard, generation, ops, sleep)
+        VolumeStartGuard.Mode.HOLD ->
+            runHoldStart(guard, generation, ops, sleep)
+        VolumeStartGuard.Mode.NONE -> VolumeStartOutcome.STALE
+    }
+}
+
+private fun runSeamlessStart(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+): VolumeStartOutcome {
+    var logged = false
+    repeat(VolumeStartGuard.VERIFY_ATTEMPTS) { attempt ->
+        val snapshot = guard.snapshot(generation)
+            ?: return VolumeStartOutcome.STALE
+        if (snapshot.mode != VolumeStartGuard.Mode.SEAMLESS) {
+            // Escalated by a user change before audible: the
+            // hold discipline takes over from here.
+            return runHoldStart(guard, generation, ops, sleep)
+        }
+        if (!ops.applyStart(generation, 100, false)) {
+            return VolumeStartOutcome.STALE
+        }
+        guard.noteSeamlessAudible(generation)
+        val readback = ops.readbackStart(generation)
+        if (!logged) {
+            logged = true
+            ops.logStartReadback(
+                generation, 100, readback,
+                VolumeStartGuard.Mode.SEAMLESS
+            )
+        }
+        if (volumeReadbackMatches(readback, 100)) {
+            guard.noteEngine(100)
+            guard.finishStart(generation)
+            ops.onApplied(100)
+            return VolumeStartOutcome.SEAMLESS_VERIFIED
+        }
+        if (attempt < VolumeStartGuard.VERIFY_ATTEMPTS - 1) {
+            sleep(VolumeStartGuard.VERIFY_INTERVAL_MS)
+        }
+    }
+    // Exactly 100 was applied repeatedly and the default is
+    // 100: finish without mute or ramp whatever readback says.
+    guard.noteEngine(100)
+    guard.finishStart(generation)
+    ops.onApplied(100)
+    return VolumeStartOutcome.SEAMLESS_UNVERIFIED
+}
+
+private fun runOptionStart(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+): VolumeStartOutcome {
+    val snapshot = guard.snapshot(generation)
+        ?: return VolumeStartOutcome.STALE
+    val chosen = snapshot.target.volume
+    // First readback before any apply: this is the proof of
+    // whether the per-media :volume option was honoured.
+    val readback = ops.readbackStart(generation)
+    ops.logStartReadback(
+        generation, chosen, readback, VolumeStartGuard.Mode.OPTION
+    )
+    if (volumeReadbackMatches(readback, chosen)) {
+        guard.noteEngine(chosen)
+        guard.finishStart(generation)
+        ops.onApplied(chosen)
+        return VolumeStartOutcome.OPTION_VERIFIED
+    }
+    if (readback != null && readback > chosen) {
+        // Louder than chosen (a previous gain persisted):
+        // lowering is direct and instant.
+        if (!ops.applyStart(generation, chosen, false)) {
+            return VolumeStartOutcome.STALE
+        }
+        guard.noteEngine(chosen)
+        guard.finishStart(generation)
+        ops.onApplied(chosen)
+        return VolumeStartOutcome.OPTION_LOWERED
+    }
+    // Option inert: audible at the default (or unknown). Ramp
+    // gradually from there — no mute gap, no sudden jump.
+    val from = (readback ?: 100).coerceIn(0, chosen)
+    guard.noteEngine(from)
+    return rampStartGain(guard, generation, ops, sleep, from)
+        .let { outcome ->
+            if (outcome == VolumeStartOutcome.HOLD_RAMPED) {
+                VolumeStartOutcome.OPTION_RAMPED
+            } else {
+                outcome
+            }
+        }
+}
+
+private fun runHoldStart(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+): VolumeStartOutcome {
+    var logged = false
+    repeat(VolumeStartGuard.VERIFY_ATTEMPTS) { attempt ->
+        val snapshot = guard.snapshot(generation)
+            ?: return VolumeStartOutcome.STALE
+        val target = snapshot.target
+        val readback = ops.readbackStart(generation)
+        if (!logged) {
+            logged = true
+            ops.logStartReadback(
+                generation, target.volume, readback,
+                VolumeStartGuard.Mode.HOLD
+            )
+        }
+        if (volumeReadbackMatches(readback, target.volume)) {
+            if (target.muted) {
+                guard.noteEngine(target.volume)
+                guard.finishStart(generation)
+                ops.onApplied(target.volume)
+                return VolumeStartOutcome.HOLD_MUTED
+            }
+            // Verified while held muted (or already unmuted by
+            // the early probe): unmute at the chosen gain.
+            if (!snapshot.earlyVerified &&
+                !ops.applyStart(generation, target.volume, false)
+            ) {
+                return VolumeStartOutcome.STALE
+            }
+            guard.noteEngine(target.volume)
+            guard.finishStart(generation)
+            ops.onApplied(target.volume)
+            return VolumeStartOutcome.HOLD_VERIFIED
+        }
+        // Not verified yet: apply the chosen gain while muted
+        // and read back again. Mute first in the native apply.
+        if (!ops.applyStart(generation, target.volume, true)) {
+            return VolumeStartOutcome.STALE
+        }
+        if (attempt < VolumeStartGuard.VERIFY_ATTEMPTS - 1) {
+            sleep(VolumeStartGuard.VERIFY_INTERVAL_MS)
+        }
+    }
+    val snapshot = guard.snapshot(generation)
+        ?: return VolumeStartOutcome.STALE
+    if (snapshot.target.muted || snapshot.target.volume == 0) {
+        guard.noteEngine(snapshot.target.volume)
+        guard.finishStart(generation)
+        ops.onApplied(snapshot.target.volume)
+        return VolumeStartOutcome.HOLD_MUTED
+    }
+    // Verification never landed: unmute at zero and ramp from
+    // low in bounded steps, never above chosen.
+    if (!ops.applyStart(generation, 0, false)) {
+        return VolumeStartOutcome.STALE
+    }
+    guard.noteEngine(0)
+    ops.onApplied(0)
+    return rampStartGain(
+        guard, generation, ops, sleep, from = 0,
+        maxStep = VolumeStartGuard.HOLD_RAMP_STEP,
+        intervalMs = VolumeStartGuard.HOLD_RAMP_INTERVAL_MS
+    )
+}
+
+/**
+ * Stepped gain climb inside a start (OPTION mismatch or HOLD
+ * fallback). Reads the latest target each step: a user lowering,
+ * mute, or drop to/below the current step applies directly and
+ * ends the ramp; a raise retargets it. Steps are readback-paced
+ * with a short bound so a lying/stuck readback cannot stall it.
+ */
+private fun rampStartGain(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit,
+    from: Int,
+    maxStep: Int = VolumeStartGuard.LIVE_RAMP_STEP,
+    intervalMs: Long = VolumeStartGuard.LIVE_RAMP_MIN_INTERVAL_MS
+): VolumeStartOutcome {
+    var current = from
+    while (true) {
+        val snapshot = guard.snapshot(generation)
+            ?: return VolumeStartOutcome.STALE
+        val target = snapshot.target
+        if (target.muted || target.volume <= current) {
+            val applyVolume = if (target.muted) {
+                minOf(current, target.volume)
+            } else {
+                target.volume
+            }
+            if (!ops.applyStart(generation, applyVolume, target.muted)) {
+                return VolumeStartOutcome.STALE
+            }
+            guard.noteEngine(applyVolume)
+            guard.finishStart(generation)
+            ops.onApplied(applyVolume)
+            return VolumeStartOutcome.USER_DIRECT
+        }
+        if (current >= target.volume) {
+            guard.noteEngine(target.volume)
+            guard.finishStart(generation)
+            ops.onApplied(target.volume)
+            return VolumeStartOutcome.HOLD_RAMPED
+        }
+        val step = minOf(current + maxStep, target.volume)
+        if (!ops.applyStart(generation, step, false)) {
+            return VolumeStartOutcome.STALE
+        }
+        current = step
+        guard.noteEngine(step)
+        ops.onApplied(step)
+        if (step >= target.volume &&
+            guard.snapshot(generation)?.target == target
+        ) {
+            guard.finishStart(generation)
+            return VolumeStartOutcome.HOLD_RAMPED
+        }
+        paceStep(ops, sleep, step, intervalMs) {
+            ops.readbackStart(generation)
+        }
+        if (guard.snapshot(generation) == null) {
+            return VolumeStartOutcome.STALE
+        }
+    }
+}
+
+/**
+ * Early probe for a HOLD start, scheduled on the audio executor
+ * the moment play() is issued: if the :volume option was
+ * honoured, the readback matches the chosen gain before the
+ * media is audible and the hold can unmute immediately, so the
+ * mute gap shrinks to nothing in the honoured case. Bounded;
+ * the post-STARTED runner remains the authority.
+ */
+internal fun runEarlyVolumeProbe(
+    guard: VolumeStartGuard,
+    generation: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+): Boolean {
+    repeat(VolumeStartGuard.EARLY_PROBE_ATTEMPTS) {
+        val snapshot = guard.snapshot(generation) ?: return false
+        if (snapshot.mode != VolumeStartGuard.Mode.HOLD ||
+            snapshot.target.muted
+        ) {
+            return false
+        }
+        val readback = ops.readbackStart(generation)
+        if (volumeReadbackMatches(readback, snapshot.target.volume)) {
+            if (!ops.applyStart(
+                    generation, snapshot.target.volume, false
+                )
+            ) {
+                return false
+            }
+            guard.noteEarlyVerified(generation)
+            guard.noteEngine(snapshot.target.volume)
+            ops.onApplied(snapshot.target.volume)
+            return true
+        }
+        sleep(VolumeStartGuard.EARLY_PROBE_INTERVAL_MS)
+    }
+    return false
+}
+
+/**
+ * One audio-apply task (dispatcher drain on the audio executor).
+ * Decides from the guard's latest state at execution time, so a
+ * coalesced burst or a queued stale task can never apply an old
+ * value: direct apply, live ramp, muted hold apply, or defer to
+ * the start runner.
+ */
+internal fun runAudioApply(
+    guard: VolumeStartGuard,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+) {
+    repeat(3) {
+        val snapshot = guard.snapshot()
+        when (snapshot.mode) {
+            VolumeStartGuard.Mode.HOLD -> {
+                // Apply the latest chosen gain while muted; the
+                // start runner verifies and unmutes.
+                ops.applyStart(
+                    snapshot.generation,
+                    snapshot.target.volume,
+                    true
+                )
+                return
+            }
+            VolumeStartGuard.Mode.OPTION -> {
+                // The start runner verifies/ramps to the latest
+                // target; a direct apply here could snap.
+                return
+            }
+            VolumeStartGuard.Mode.SEAMLESS -> {
+                if (ops.applyStart(snapshot.generation, 100, false)) {
+                    guard.noteSeamlessAudible(snapshot.generation)
+                    ops.onApplied(100)
+                }
+                return
+            }
+            VolumeStartGuard.Mode.NONE -> {
+                if (guard.hasPendingReapply()) {
+                    guard.takePendingReapply()
+                    val actual = ops.readbackLive()
+                    if (actual != null && actual in 0..200) {
+                        guard.noteEngine(actual)
+                    }
+                }
+                val token = guard.beginRampIfNeeded()
+                if (token != null) {
+                    runLiveRamp(guard, token, ops, sleep)
+                    return
+                }
+                if (directApplyLatest(guard, ops)) return
+                // State changed under the gated apply; re-decide.
+            }
+        }
+    }
+}
+
+/**
+ * Direct apply of the latest target: lowering, mute, at/below
+ * 100%, or a single small step above 100%. A mute keeps the
+ * engine gain where it is (capped at the chosen volume) so a
+ * later unmute resumes the ramp instead of jumping.
+ */
+private fun directApplyLatest(
+    guard: VolumeStartGuard,
+    ops: VolumeNativeOps
+): Boolean {
+    val snapshot = guard.snapshot()
+    if (snapshot.mode != VolumeStartGuard.Mode.NONE) return false
+    val target = snapshot.target
+    val applyVolume = when {
+        target.volume == 0 -> 0
+        target.muted && snapshot.engineVolume >= 0 ->
+            minOf(snapshot.engineVolume, target.volume)
+        else -> target.volume
+    }
+    if (!ops.applyLive(applyVolume, target.muted)) return false
+    guard.noteEngine(applyVolume)
+    ops.onApplied(applyVolume)
+    return true
+}
+
+/**
+ * Live stepped ramp above 100%: small steps, next step only
+ * after the readback confirms the previous one or a short bound
+ * passes, latest target wins, never above target. Gradual with
+ * no sudden jump; not claimed instant.
+ */
+internal fun runLiveRamp(
+    guard: VolumeStartGuard,
+    token: Long,
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit
+) {
+    while (true) {
+        if (!guard.isRampCurrent(token)) {
+            if (guard.consumeRampCancelDirect()) {
+                directApplyLatest(guard, ops)
+            }
+            return
+        }
+        val snapshot = guard.snapshot()
+        val target = snapshot.target
+        val engine = snapshot.engineVolume
+        if (engine < 0 || target.muted || target.volume <= engine) {
+            guard.finishRamp(token)
+            directApplyLatest(guard, ops)
+            return
+        }
+        val step = minOf(
+            engine + VolumeStartGuard.LIVE_RAMP_STEP,
+            target.volume
+        )
+        if (!ops.applyRamp(token, step, false)) {
+            if (guard.consumeRampCancelDirect()) {
+                directApplyLatest(guard, ops)
+            }
+            return
+        }
+        guard.noteEngine(step)
+        ops.onApplied(step)
+        if (step >= target.volume &&
+            guard.snapshot().target == target
+        ) {
+            guard.finishRamp(token)
+            return
+        }
+        paceStep(
+            ops, sleep, step,
+            VolumeStartGuard.LIVE_RAMP_MIN_INTERVAL_MS
+        ) { ops.readbackLive() }
+    }
+}
+
+/**
+ * Waits between ramp steps: at least [minIntervalMs], until the
+ * readback confirms [step], at most the step bound. A readback
+ * that never confirms (or lies) cannot stall the ramp.
+ */
+private fun paceStep(
+    ops: VolumeNativeOps,
+    sleep: (Long) -> Unit,
+    step: Int,
+    minIntervalMs: Long,
+    readback: () -> Int?
+) {
+    var waited = 0L
+    while (waited < VolumeStartGuard.LIVE_RAMP_STEP_BOUND_MS) {
+        sleep(VolumeStartGuard.LIVE_RAMP_POLL_MS)
+        waited += VolumeStartGuard.LIVE_RAMP_POLL_MS
+        if (waited >= minIntervalMs &&
+            volumeReadbackMatches(readback(), step)
+        ) {
+            return
+        }
+    }
+}
