@@ -52,6 +52,7 @@ import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.desktop.media.player.audio.CoverArtStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.desktop.media.player.audio.audioGlyphPlaying
 import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,6 +70,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val service = AudioPlaybackService.instance
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
+    val intendedPaused by service.intendedPaused.collectAsState()
     // Queue-end / first-song word in the subtitle slot (slice
     // 5): a dead next press here says why, same as the face.
     val audioNotice by service.notice.collectAsState()
@@ -216,7 +218,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 Icon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous))
             }
             PlayCircleButton(
-                playing = engineState.playing,
+                playing = audioGlyphPlaying(
+                        paused = engineState.paused,
+                        idle = engineState.idle,
+                        intendedPaused = intendedPaused,
+                        finished = session.finished
+                    ),
                 loading = !session.finished &&
                     (!(session.engineConfirmed &&
                         session.engineFileId == current.fileId) ||

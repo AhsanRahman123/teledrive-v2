@@ -120,6 +120,7 @@ import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.desktop.media.EmbeddedCoverArt
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioEffectPreset
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
+import com.drdisagree.teledrive.desktop.media.player.audio.audioGlyphPlaying
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaylistStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPresetStore
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
@@ -274,6 +275,7 @@ internal fun MpvAudioPlayer(
     }
     val session by service.session.collectAsState()
     val engineState by service.engineState.collectAsState()
+    val intendedPaused by service.intendedPaused.collectAsState()
     // Queue-end / first-song word (slice 5): shown as a pill
     // above the bar for a few seconds, then gone. Seq-keyed so
     // a repeat press re-shows it.
@@ -1328,7 +1330,12 @@ internal fun MpvAudioPlayer(
                                 )
                             }
                             PlayCircleButton(
-                                playing = engineState.playing,
+                                playing = audioGlyphPlaying(
+                                    paused = engineState.paused,
+                                    idle = engineState.idle,
+                                    intendedPaused = intendedPaused,
+                                    finished = session.finished
+                                ),
                                 loading = !session.finished &&
                                     (!engineOwnsSong ||
                                         engineState.pausedForCache),

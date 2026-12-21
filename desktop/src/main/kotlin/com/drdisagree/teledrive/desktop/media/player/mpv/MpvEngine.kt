@@ -74,6 +74,16 @@ internal data class MpvPlaybackState(
     val ready: Boolean = false,
     val failed: Boolean = false,
     val playing: Boolean = false,
+    /** mpv's real `pause` property (2.1.9): [playing] is derived
+     *  (position known, not EOF) and reads false while buffering,
+     *  seeking or wedged — the play/pause toggle must flip from
+     *  this, never from the derived flag. */
+    val paused: Boolean = false,
+    /** mpv has nothing loaded (`idle-active`, or no playlist
+     *  position): a failed loadfile lands here silently, so the
+     *  audio service's load watchdog and toggle read this to
+     *  skip/reload instead of no-opping on an empty engine. */
+    val idle: Boolean = true,
     val pausedForCache: Boolean = false,
     val seeking: Boolean = false,
     val positionMs: Long = 0L,
@@ -174,6 +184,11 @@ internal class MpvEngine(
     private var pendingStartMs: Long = 0L
     private var pendingAutoplay: Boolean = true
     private var currentMrl: String? = null
+    /** Addresses of the mpv playlist entries, in playlist order, so
+     *  [currentMrl] can follow a gapless/`playlist-pos` advance
+     *  (2.1.9: it used to stay on the previous track, and watchdog
+     *  recovery after a gapless advance reopened that track). */
+    private var playlistMrls: List<String> = emptyList()
     private var wasEnded = false
     private var lastPollAtMs = 0L
     private var presentedAccum = 0.0
@@ -303,6 +318,7 @@ internal class MpvEngine(
     private fun loadNow(mrl: String, startMs: Long, autoplay: Boolean) {
         val context = ctx ?: return
         currentMrl = mrl
+        playlistMrls = listOf(mrl)
         wasEnded = false
         presentedAccum = 0.0
         cachedChapterCount = -1
@@ -371,6 +387,7 @@ internal class MpvEngine(
                 return@execute
             }
             if (mrls.isEmpty()) return@execute
+            playlistMrls = mrls
             currentMrl = mrls.getOrElse(startPos) { mrls.first() }
             wasEnded = false
             presentedAccum = 0.0
@@ -388,17 +405,24 @@ internal class MpvEngine(
 
     /** Appends one entry to the playlist tail (the gapless refill). */
     fun playlistAppend(mrl: String) = submit { context ->
+        playlistMrls = playlistMrls + mrl
         command(context, "loadfile", mrl, "append")
     }
 
     /** Removes the playlist entry at [index] (the finished head entry,
      *  after a gapless advance shifted the window forward). */
     fun playlistRemove(index: Int) = submit { context ->
+        if (index in playlistMrls.indices) {
+            playlistMrls = playlistMrls.filterIndexed { i, _ -> i != index }
+        }
         command(context, "playlist-remove", index.toString())
     }
 
     /** Jumps to the playlist entry at [index] and plays it. */
     fun playlistPlayIndex(index: Int) = submit { context ->
+        // The address follows the jump at once, not at the next
+        // poll, so a recovery in between reopens this track.
+        playlistMrls.getOrNull(index)?.let { currentMrl = it }
         setProperty(context, "playlist-pos", index.toString())
         setProperty(context, "pause", "no")
     }
@@ -406,6 +430,8 @@ internal class MpvEngine(
     /** Stops playback and clears the playlist (explicit close from the
      *  mini player — the engine itself stays alive for the next song). */
     fun stopPlayback() = submit { context ->
+        playlistMrls = emptyList()
+        currentMrl = null
         command(context, "stop")
     }
 
@@ -580,7 +606,14 @@ internal class MpvEngine(
         val cacheSeconds = property(context, "demuxer-cache-duration")?.toDoubleOrNull() ?: 0.0
         val hwdec = property(context, "hwdec-current").orEmpty()
 
-        val playing = !paused && !eof && positionSec != null
+        val playlistPos = property(context, "playlist-pos")?.toIntOrNull() ?: -1
+        val idle = property(context, "idle-active") == "yes" ||
+            (playlistPos == -1 && positionSec == null)
+        // currentMrl follows the playlist position (gapless advance
+        // included), so watchdog recovery reopens the track that is
+        // actually playing.
+        playlistMrls.getOrNull(playlistPos)?.let { currentMrl = it }
+        val playing = !paused && !eof && !idle && positionSec != null
         if (playing && fps > 0 && lastPollAtMs > 0) {
             presentedAccum += fps * ((now - lastPollAtMs) / 1000.0)
         }
@@ -606,6 +639,8 @@ internal class MpvEngine(
             ready = true,
             failed = false,
             playing = playing,
+            paused = paused,
+            idle = idle,
             pausedForCache = pausedForCache,
             seeking = seeking,
             positionMs = positionMs,
@@ -629,7 +664,7 @@ internal class MpvEngine(
             chapters = readChapters(context),
             ended = eof,
             recoveries = watchdog.recoveriesUsed(),
-            playlistPos = property(context, "playlist-pos")?.toIntOrNull() ?: -1,
+            playlistPos = playlistPos,
             playlistCount = property(context, "playlist-count")?.toIntOrNull() ?: 0,
             mediaTitle = property(context, "metadata/title").orEmpty(),
             mediaArtist = property(context, "metadata/artist").orEmpty(),
@@ -704,11 +739,24 @@ internal class MpvEngine(
     }
 
     private fun command(context: Pointer, vararg args: String) {
-        lib.mpv_command(context, mpvArgs(*args))
+        // A failed loadfile used to vanish here (return code
+        // discarded, no event loop): the track simply never
+        // played and nothing said why. Log the command name and
+        // code; the audio load watchdog acts on the idle state.
+        val result = lib.mpv_command(context, mpvArgs(*args))
+        if (result != 0) {
+            SafeLog.w(
+                TAG,
+                "mpv_command ${args.firstOrNull()} failed rc=$result"
+            )
+        }
     }
 
     private fun setProperty(context: Pointer, name: String, value: String) {
-        lib.mpv_set_property_string(context, name, value)
+        val result = lib.mpv_set_property_string(context, name, value)
+        if (result != 0) {
+            SafeLog.w(TAG, "mpv_set_property $name failed rc=$result")
+        }
     }
 
     private fun property(context: Pointer, name: String): String? {

@@ -106,4 +106,85 @@ class PlaybackOrderTest {
         order.repeatMode = RepeatMode.ALL
         assertEquals(0, order.onEnded(0))
     }
+
+    @Test
+    fun `ended peek does not consume - preload then advance plays peeked`() {
+        // 2.1.9 streamed shape: preload peeks A, resolver answers
+        // null, track ends and advances: A must play, not B.
+        val order = PlaybackOrder(size = 5, random = Random(11))
+        order.shuffle = true
+        val peeked = order.peekEnded(0)
+        assertEquals(peeked, order.peekEnded(0))
+        assertEquals(peeked, order.peekEnded(0))
+        assertEquals(peeked, order.onEnded(0))
+    }
+
+    @Test
+    fun `repeated peeks from refresh paths burn no permutation entries`() {
+        val order = PlaybackOrder(size = 6, random = Random(13))
+        order.shuffle = true
+        val seen = mutableSetOf(0)
+        var current = 0
+        repeat(5) {
+            // Queue edit / shuffle toggle / repeat change refreshes.
+            repeat(3) { order.peekEnded(current) }
+            val next = order.onNext(current)
+            assertTrue(next != null && seen.add(next))
+            current = next!!
+        }
+        assertEquals((0 until 6).toSet(), seen)
+        assertNull(order.onEnded(current))
+    }
+
+    @Test
+    fun `commit advance consumes exactly the peeked track once`() {
+        val order = PlaybackOrder(size = 5, random = Random(17))
+        order.shuffle = true
+        val peeked = order.peekEnded(0)!!
+        order.commitAdvance(0, peeked)
+        // Next peek is a different, still-unplayed track.
+        val after = order.peekEnded(peeked)
+        assertTrue(after != null && after != peeked && after != 0)
+        assertEquals(after, order.onEnded(peeked))
+    }
+
+    @Test
+    fun `repeat all boundary peek is deterministic and commit plays it`() {
+        val order = PlaybackOrder(size = 4, random = Random(19))
+        order.shuffle = true
+        order.repeatMode = RepeatMode.ALL
+        var current = 0
+        val cycle = mutableSetOf(0)
+        repeat(3) {
+            val next = order.onEnded(current)!!
+            assertTrue(cycle.add(next))
+            current = next
+        }
+        // Exhausted: peek twice, same candidate, no reshuffle yet;
+        // committing plays exactly that candidate, then the rest
+        // of the new cycle is still a full permutation.
+        val candidate = order.peekEnded(current)!!
+        assertEquals(candidate, order.peekEnded(current))
+        assertTrue(candidate != current)
+        order.commitAdvance(current, candidate)
+        val rest = mutableSetOf(candidate)
+        var at = candidate
+        repeat(2) {
+            val next = order.onEnded(at)!!
+            assertTrue(rest.add(next))
+            assertTrue(next != current || rest.size == 3)
+            at = next
+        }
+        assertEquals(3, rest.size)
+    }
+
+    @Test
+    fun `peek ended honours repeat one and sequential order`() {
+        val order = PlaybackOrder(size = 3, random = Random(1))
+        assertEquals(1, order.peekEnded(0))
+        assertEquals(1, order.peekEnded(0))
+        order.repeatMode = RepeatMode.ONE
+        assertEquals(1, order.peekEnded(1))
+        assertEquals(2, order.onNextPeek(1))
+    }
 }

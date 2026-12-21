@@ -65,21 +65,42 @@ internal class PlaybackOrder(
         return listOf(currentIndex) + shuffleQueue.toList()
     }
 
-    fun onEnded(currentIndex: Int): Int? {
+    /**
+     * What would play when [currentIndex] ends, WITHOUT consuming it
+     * (2.1.9): preload/refresh paths call this repeatedly and must be
+     * idempotent — consuming here silently removed tracks from the
+     * shuffle cycle that then never played (streamed songs preload
+     * to null, so the consumed head was simply lost). The one real
+     * advance commits via [commitAdvance] (or [onEnded]/[onNext],
+     * which peek+commit together). At an exhausted repeat-all
+     * boundary the peek returns a deterministic candidate and does
+     * NOT reshuffle; the reshuffle happens on commit, around that
+     * candidate, so the peeked track is the one that plays.
+     */
+    fun peekEnded(currentIndex: Int): Int? {
         if (size <= 0) return null
         if (repeatMode == RepeatMode.ONE) return currentIndex
+        return peekNextInternal(currentIndex)
+    }
+
+    /** What manual next would play, without consuming it. Repeat-one
+     *  does not trap a manual next. */
+    fun onNextPeek(currentIndex: Int): Int? {
+        if (size <= 0) return null
+        return peekNextInternal(currentIndex)
+    }
+
+    private fun peekNextInternal(currentIndex: Int): Int? {
         if (shuffle) {
             if (size == 1) {
                 return if (repeatMode == RepeatMode.ALL) currentIndex else null
             }
             ensureShuffleQueue(currentIndex)
-            if (shuffleQueue.isNotEmpty()) return shuffleQueue.removeFirst()
+            if (shuffleQueue.isNotEmpty()) return shuffleQueue.first()
             if (repeatMode != RepeatMode.ALL) return null
-            // Exhausted under repeat-all: reshuffle around the track
-            // that just finished, so it cannot immediately repeat.
-            shuffleAnchor = -1
-            ensureShuffleQueue(currentIndex)
-            return shuffleQueue.removeFirstOrNull()
+            // Exhausted + repeat-all: deterministic candidate, no
+            // reshuffle on peek.
+            return (0 until size).firstOrNull { it != currentIndex }
         }
         val next = currentIndex + 1
         return when {
@@ -87,47 +108,42 @@ internal class PlaybackOrder(
             repeatMode == RepeatMode.ALL -> 0
             else -> null
         }
+    }
+
+    /**
+     * The one consuming step: the advance to [targetIndex] from
+     * [currentIndex] is really happening (gapless advance, manual
+     * next into the preloaded entry, end-of-track load, failed-load
+     * skip). Removes the target from the permutation exactly once;
+     * at a repeat-all boundary it first builds the new cycle around
+     * the finishing track, then removes the peeked candidate from
+     * it, so the rest of the new cycle stays a full permutation.
+     * Sequential/repeat-one advances have nothing to consume.
+     */
+    fun commitAdvance(currentIndex: Int, targetIndex: Int) {
+        if (!shuffle || size <= 1) return
+        if (targetIndex == currentIndex) return
+        ensureShuffleQueue(currentIndex)
+        if (shuffleQueue.remove(targetIndex)) return
+        if (shuffleQueue.isEmpty() && repeatMode == RepeatMode.ALL) {
+            shuffleAnchor = -1
+            ensureShuffleQueue(currentIndex)
+            shuffleQueue.remove(targetIndex)
+        }
+    }
+
+    fun onEnded(currentIndex: Int): Int? {
+        val target = peekEnded(currentIndex) ?: return null
+        commitAdvance(currentIndex, target)
+        return target
     }
 
     /** Manual next (user pressed next): repeat-one does not trap it, and
      *  shuffle follows the same permutation the panel shows. */
     fun onNext(currentIndex: Int): Int? {
-        if (size <= 0) return null
-        if (shuffle && size > 1) {
-            ensureShuffleQueue(currentIndex)
-            if (shuffleQueue.isNotEmpty()) return shuffleQueue.removeFirst()
-            if (repeatMode != RepeatMode.ALL) return null
-            shuffleAnchor = -1
-            ensureShuffleQueue(currentIndex)
-            return shuffleQueue.removeFirstOrNull()
-        }
-        val next = currentIndex + 1
-        return when {
-            next < size -> next
-            repeatMode == RepeatMode.ALL -> 0
-            else -> null
-        }
-    }
-
-    /** What [onNext] would return, without consuming it — for button
-     *  enabled states. */
-    fun onNextPeek(currentIndex: Int): Int? {
-        if (size <= 0) return null
-        if (shuffle && size > 1) {
-            ensureShuffleQueue(currentIndex)
-            if (shuffleQueue.isNotEmpty()) return shuffleQueue.first()
-            return if (repeatMode == RepeatMode.ALL) {
-                (0 until size).firstOrNull { it != currentIndex }
-            } else {
-                null
-            }
-        }
-        val next = currentIndex + 1
-        return when {
-            next < size -> next
-            repeatMode == RepeatMode.ALL -> 0
-            else -> null
-        }
+        val target = onNextPeek(currentIndex) ?: return null
+        commitAdvance(currentIndex, target)
+        return target
     }
 
     fun onPrevious(currentIndex: Int): Int? {
