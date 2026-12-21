@@ -145,7 +145,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         )
     )
 
-    if (session.hasSession && current != null && fullPlayerSurfaces == 0) {
+    if (session.hasSession && current != null &&
+        fullPlayerSurfaces == 0 && !expanded
+    ) {
         Row(
             modifier = modifier
                 .fillMaxWidth()
@@ -241,7 +243,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_previous),
                 onClick = { service.previous() }) {
-                ChromeIcon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous, tint = tokens.icon, halo = tokens.halo))
+                ChromeIcon(Icons.Filled.SkipPrevious, contentDescription = stringResource(Res.string.player_previous), tint = tokens.icon, halo = tokens.halo)
             }
             PlayCircleButton(
                 playing = audioGlyphPlaying(
@@ -262,7 +264,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_next),
                 onClick = { service.next() }) {
-                ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next, tint = tokens.icon, halo = tokens.halo))
+                ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
             }
             Slider(
                 value = volumeUi.toFloat(),
@@ -289,12 +291,12 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {
-                ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player, tint = tokens.icon, halo = tokens.halo))
+                ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_stop_playback),
                 onClick = { service.stop() }) {
-                ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback, tint = tokens.icon, halo = tokens.halo))
+                ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback), tint = tokens.icon, halo = tokens.halo)
             }
         }
     }
@@ -305,8 +307,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Box(
-                modifier = Modifier.fillMaxWidth(0.92f).height(640.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                modifier = Modifier.fillMaxSize()
                     .background(MaterialTheme.colorScheme.surface)
             ) {
                 MpvAudioPlayer(
@@ -324,7 +325,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     onClick = { expanded = false },
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                 ) {
-                    ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_close_player, tint = tokens.icon, halo = tokens.halo))
+                    ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_close_player), tint = tokens.icon, halo = tokens.halo)
                 }
             }
         }
