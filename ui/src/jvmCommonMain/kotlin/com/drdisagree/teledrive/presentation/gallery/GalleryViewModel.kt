@@ -179,6 +179,36 @@ class GalleryViewModel(
     private val _infoTarget = MutableStateFlow<DriveFile?>(null)
     val infoTarget: StateFlow<DriveFile?> = _infoTarget.asStateFlow()
 
+    private val _propertiesOpen = MutableStateFlow(false)
+    val propertiesOpen: StateFlow<Boolean> = _propertiesOpen.asStateFlow()
+
+    private val _selectionProperties =
+        MutableStateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?>(null)
+    val selectionProperties:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?> =
+        _selectionProperties.asStateFlow()
+
+    fun showSelectionProperties() {
+        val fileIds = selection.value.toList()
+        val folderIds = emptyList<String>()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        _propertiesOpen.value = true
+        _selectionProperties.value = null
+        viewModelScope.launch {
+            _selectionProperties.value = runCatching {
+                fileRepository.selectionProperties(fileIds, folderIds)
+            }.getOrElse {
+                com.drdisagree.teledrive.domain.model.SelectionProperties()
+            }
+        }
+        clearSelection()
+    }
+
+    fun dismissProperties() {
+        _propertiesOpen.value = false
+        _selectionProperties.value = null
+    }
+
     /**
      * Albums are one row per folder, shown flat with no parent context, so two
      * different folders that share a name are indistinguishable in the list.
@@ -913,6 +943,10 @@ class GalleryViewModel(
     }
 
     fun showInfoForSelection() {
+        if (selection.value.size > 1) {
+            showSelectionProperties()
+            return
+        }
         val fileId = selection.value.singleOrNull() ?: return
         viewModelScope.launch {
             _infoTarget.value = fileRepository.getFile(fileId)

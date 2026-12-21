@@ -48,6 +48,7 @@ import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
+import com.drdisagree.teledrive.presentation.components.SelectionPropertiesSheet
 import com.drdisagree.teledrive.presentation.components.LocalAndroidLayout
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
@@ -77,6 +78,7 @@ import com.drdisagree.teledrive.resources.files_delete_local_copies
 import com.drdisagree.teledrive.resources.files_move_to
 import com.drdisagree.teledrive.resources.files_only_files_verified_telegram
 import com.drdisagree.teledrive.resources.info_details
+import com.drdisagree.teledrive.resources.properties_title
 import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.files_move_here
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
@@ -514,6 +516,15 @@ fun GalleryScreen(
         )
     }
 
+    val propertiesOpen by viewModel.propertiesOpen.collectAsStateWithLifecycle()
+    val selectionProperties by viewModel.selectionProperties.collectAsStateWithLifecycle()
+    if (propertiesOpen) {
+        SelectionPropertiesSheet(
+            properties = selectionProperties,
+            onDismiss = viewModel::dismissProperties
+        )
+    }
+
     infoTarget?.let { file ->
         FileInfoSheet(
             file = file,
@@ -709,6 +720,14 @@ fun GalleryScreen(
                             }
                         }
                     )
+                    if (state.selection.size > 1) {
+                        add(
+                            MenuAction(
+                                label = stringResource(Res.string.properties_title),
+                                icon = Icons.Outlined.Info
+                            ) { viewModel.showInfoForSelection() }
+                        )
+                    }
                     if (state.selection.size == 1) {
                         add(
                             MenuAction(
@@ -754,10 +773,19 @@ fun GalleryScreen(
                 }
                 SideEffect { selectionMenuActions = actions }
                 PaneBar(
-                    title = stringResource(
-                        Res.string.common_selection_count,
-                        state.selection.size
-                    ),
+                    title = com.drdisagree.teledrive.presentation.components
+                        .selectionHeaderText(
+                            com.drdisagree.teledrive.presentation.components
+                                .selectionHeaderParts(
+                                    folderCount = 0,
+                                    totals = com.drdisagree.teledrive.domain.model
+                                        .SelectionTotals(
+                                            fileCount = state.selection.size,
+                                            totalBytes = state.capabilities.selectedBytes
+                                        )
+                                ),
+                            selectedItems = state.selection.size
+                        ),
                     navigationIcon = {
                         TooltipIconButton(
                             tooltip = stringResource(Res.string.common_clear_selection),

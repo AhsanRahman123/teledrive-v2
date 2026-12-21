@@ -20,6 +20,9 @@ import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.core.files.fileKindCounts
 import com.drdisagree.teledrive.domain.model.ChannelKindUsage
 import com.drdisagree.teledrive.domain.model.SelectionTotals
+import com.drdisagree.teledrive.domain.model.SelectionProperties
+import com.drdisagree.teledrive.domain.model.SelectionPropertyFile
+import com.drdisagree.teledrive.domain.model.selectionPropertiesOf
 import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.model.selectionTotalsOf
 import kotlinx.coroutines.flow.emitAll
@@ -192,6 +195,27 @@ interface FileRepository {
                 )
             }
         }
+
+    /**
+     * Universal Properties for a selection, from the index: deep
+     * counts, exact bytes, content/file-type breakdowns, top 20.
+     * The default unions folder trees; the real implementation reads
+     * projected rows only.
+     */
+    suspend fun selectionProperties(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): SelectionProperties {
+        val ids = (fileIds + folderIds.flatMap { fileIdsInTree(it) }).distinct()
+        val files = if (ids.isEmpty()) emptyList() else getFiles(ids)
+            .filter { it.trashedAt == null }
+        return selectionPropertiesOf(
+            files.map {
+                SelectionPropertyFile(it.name, it.sizeBytes, it.category, it.mimeType)
+            },
+            folderCount = folderIds.distinct().size
+        )
+    }
 
     /**
      * Local copies across ALL drives (slice 9, D36), never just the

@@ -1545,6 +1545,15 @@
     <string name="transfer_stage_thumbnail">Making thumbnail</string>
     <string name="transfer_stage_waiting_telegram">Waiting for Telegram</string>
     <string name="transfer_stage_waiting_disk">Waiting for disk space</string>
+    <string name="properties_title">Properties</string>
+    <string name="properties_counting">Counting…</string>
+    <string name="properties_files">Files</string>
+    <string name="properties_folders">Folders</string>
+    <string name="properties_total_size">Total size</string>
+    <string name="properties_exact_bytes">Exact bytes</string>
+    <string name="properties_by_content">By content</string>
+    <string name="properties_by_type">By file type</string>
+    <string name="properties_largest">Largest files</string>
     <string name="transfer_stage_retrying">Waiting to retry</string>
     <string name="shell_close_split">Close split pane</string>
     <string name="shell_split_pane">Split pane</string>

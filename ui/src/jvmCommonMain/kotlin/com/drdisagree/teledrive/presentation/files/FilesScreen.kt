@@ -185,6 +185,7 @@ import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.FolderGridItem
 import com.drdisagree.teledrive.presentation.components.FolderInfoSheet
+import com.drdisagree.teledrive.presentation.components.SelectionPropertiesSheet
 import com.drdisagree.teledrive.presentation.components.FolderPickerDialog
 import com.drdisagree.teledrive.presentation.components.FolderRow
 import com.drdisagree.teledrive.presentation.components.MenuAction
@@ -299,6 +300,7 @@ import com.drdisagree.teledrive.resources.files_view_details
 import com.drdisagree.teledrive.resources.files_view_grid
 import com.drdisagree.teledrive.resources.files_view_list
 import com.drdisagree.teledrive.resources.info_details
+import com.drdisagree.teledrive.resources.properties_title
 import com.drdisagree.teledrive.resources.note_edit_action
 import com.drdisagree.teledrive.resources.nav_files
 import com.drdisagree.teledrive.resources.note_new
@@ -901,10 +903,16 @@ fun FilesScreen(
                                     ) { viewModel.editSelectedNote() }
                                 )
                             }
-                            if (state.selectionCount == 1) {
+                            if (state.selectionCount >= 1) {
                                 add(
                                     MenuAction(
-                                        label = stringResource(Res.string.info_details),
+                                        label = stringResource(
+                                            if (state.selectionCount > 1) {
+                                                Res.string.properties_title
+                                            } else {
+                                                Res.string.info_details
+                                            }
+                                        ),
                                     id = ContextMenuConfig.DETAILS,
                                         icon = Icons.Outlined.Info
                                     ) { viewModel.showInfoForSelection() }
@@ -1638,6 +1646,15 @@ fun FilesScreen(
             createFolder = viewModel::createFolderIn,
             onConfirm = { target -> viewModel.acceptShare(sharedUris, target) },
             onDismiss = viewModel::dismissShare
+        )
+    }
+
+    val propertiesOpen by viewModel.propertiesOpen.collectAsStateWithLifecycle()
+    val selectionProperties by viewModel.selectionProperties.collectAsStateWithLifecycle()
+    if (propertiesOpen) {
+        SelectionPropertiesSheet(
+            properties = selectionProperties,
+            onDismiss = viewModel::dismissProperties
         )
     }
 

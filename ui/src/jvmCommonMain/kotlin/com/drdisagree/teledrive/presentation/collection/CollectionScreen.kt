@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Deselect
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Link
@@ -73,6 +74,7 @@ import com.drdisagree.teledrive.presentation.components.FileListItem
 import com.drdisagree.teledrive.presentation.components.FolderGridItem
 import com.drdisagree.teledrive.presentation.components.FolderRow
 import com.drdisagree.teledrive.presentation.components.RenameDialog
+import com.drdisagree.teledrive.presentation.components.SelectionPropertiesSheet
 import com.drdisagree.teledrive.presentation.components.keyboardCollection
 import com.drdisagree.teledrive.presentation.components.onDesktopContextClickAt
 import com.drdisagree.teledrive.presentation.components.CursorAnchoredActionMenu
@@ -134,6 +136,7 @@ import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_move_trash
+import com.drdisagree.teledrive.resources.properties_title
 import com.drdisagree.teledrive.resources.common_rename
 import com.drdisagree.teledrive.resources.common_rename_file
 import com.drdisagree.teledrive.resources.files_rename_folder
@@ -212,6 +215,15 @@ fun CollectionScreen(
             confirmLabel = stringResource(Res.string.common_rename),
             onConfirm = viewModel::confirmRename,
             onDismiss = viewModel::dismissRename
+        )
+    }
+
+    val propertiesOpen by viewModel.propertiesOpen.collectAsStateWithLifecycle()
+    val selectionProperties by viewModel.selectionProperties.collectAsStateWithLifecycle()
+    if (propertiesOpen) {
+        SelectionPropertiesSheet(
+            properties = selectionProperties,
+            onDismiss = viewModel::dismissProperties
         )
     }
 
@@ -332,6 +344,12 @@ fun CollectionScreen(
                             ) { viewModel.removeFromCollection() }
                         )
                     }
+                    add(
+                        MenuAction(
+                            label = stringResource(Res.string.properties_title),
+                            icon = Icons.Outlined.Info
+                        ) { viewModel.showSelectionProperties() }
+                    )
                     add(
                         MenuAction(
                             label = stringResource(Res.string.common_move_trash),

@@ -2198,6 +2198,15 @@ class FilesViewModel(
     private val _folderBreakdown = MutableStateFlow<FolderSpaceBreakdown?>(null)
     val folderBreakdown: StateFlow<FolderSpaceBreakdown?> = _folderBreakdown.asStateFlow()
 
+    private val _propertiesOpen = MutableStateFlow(false)
+    val propertiesOpen: StateFlow<Boolean> = _propertiesOpen.asStateFlow()
+
+    private val _selectionProperties =
+        MutableStateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?>(null)
+    val selectionProperties:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?> =
+        _selectionProperties.asStateFlow()
+
     fun showInfo(file: DriveFile) {
         _infoTarget.update { file }
         _computedHash.value = null
@@ -2205,8 +2214,27 @@ class FilesViewModel(
     }
 
     fun showInfoForSelection() {
-        val fileId = selection.value.singleOrNull()
-        val folderId = folderSelection.value.singleOrNull()
+        val fileIds = selection.value
+        val folderIds = folderSelection.value
+        if (fileIds.size + folderIds.size > 1) {
+            // Universal Properties for a multi-selection, counted
+            // from the index; single items keep their info sheet.
+            _propertiesOpen.value = true
+            _selectionProperties.value = null
+            viewModelScope.launch {
+                _selectionProperties.value = runCatching {
+                    fileRepository.selectionProperties(
+                        fileIds.toList(), folderIds.toList()
+                    )
+                }.getOrElse {
+                    com.drdisagree.teledrive.domain.model.SelectionProperties()
+                }
+            }
+            clearSelection()
+            return
+        }
+        val fileId = fileIds.singleOrNull()
+        val folderId = folderIds.singleOrNull()
         viewModelScope.launch {
             when {
                 fileId != null ->
@@ -2234,6 +2262,11 @@ class FilesViewModel(
                 Hashing.sha256(File(path))
             }
         }
+    }
+
+    fun dismissProperties() {
+        _propertiesOpen.value = false
+        _selectionProperties.value = null
     }
 
     fun dismissFolderInfo() {

@@ -48,6 +48,9 @@ import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
 import com.drdisagree.teledrive.domain.model.LinkMetadata
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SelectionTotals
+import com.drdisagree.teledrive.domain.model.SelectionProperties
+import com.drdisagree.teledrive.domain.model.SelectionPropertyFile
+import com.drdisagree.teledrive.domain.model.selectionPropertiesOf
 import com.drdisagree.teledrive.domain.model.SortDirection
 import com.drdisagree.teledrive.domain.model.StorageSlice
 import com.drdisagree.teledrive.domain.repository.FileRepository
@@ -761,6 +764,30 @@ class FileRepositoryImpl(
                 folderIds.ifEmpty { listOf("") }
             ).map { SelectionTotals(it.fileCount, it.totalBytes) }
         }
+
+    override suspend fun selectionProperties(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): SelectionProperties {
+        if (fileIds.isEmpty() && folderIds.isEmpty()) {
+            return SelectionProperties()
+        }
+        val rows = fileDao.selectionPropertyFiles(
+            fileIds.ifEmpty { listOf("") },
+            folderIds.ifEmpty { listOf("") }
+        )
+        val folderCount = if (folderIds.isEmpty()) {
+            0
+        } else {
+            fileDao.selectionPropertyFolderCount(folderIds)
+        }
+        return selectionPropertiesOf(
+            rows.map {
+                SelectionPropertyFile(it.name, it.sizeBytes, it.category, it.mimeType)
+            },
+            folderCount = folderCount
+        )
+    }
 
     override fun observeLocalCopiesAllDrives(): Flow<List<DriveFile>> =
         fileDao.observeLocalCopiesAllDrives()

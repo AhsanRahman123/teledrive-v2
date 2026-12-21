@@ -96,6 +96,36 @@ class SearchViewModel(
 
     private val selection = MutableStateFlow<Set<String>>(emptySet())
 
+    private val _propertiesOpen = MutableStateFlow(false)
+    val propertiesOpen: StateFlow<Boolean> = _propertiesOpen.asStateFlow()
+
+    private val _selectionProperties =
+        MutableStateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?>(null)
+    val selectionProperties:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?> =
+        _selectionProperties.asStateFlow()
+
+    fun showSelectionProperties() {
+        val fileIds = selection.value.toList()
+        val folderIds = emptyList<String>()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        _propertiesOpen.value = true
+        _selectionProperties.value = null
+        viewModelScope.launch {
+            _selectionProperties.value = runCatching {
+                fileRepository.selectionProperties(fileIds, folderIds)
+            }.getOrElse {
+                com.drdisagree.teledrive.domain.model.SelectionProperties()
+            }
+        }
+        clearSelection()
+    }
+
+    fun dismissProperties() {
+        _propertiesOpen.value = false
+        _selectionProperties.value = null
+    }
+
     private val query = MutableStateFlow("")
 
     init {

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
@@ -81,6 +82,7 @@ import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.MenuAction
+import com.drdisagree.teledrive.presentation.components.SelectionPropertiesSheet
 import com.drdisagree.teledrive.presentation.components.label
 import com.drdisagree.teledrive.presentation.components.liftedTopAppBarColors
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
@@ -103,6 +105,7 @@ import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_clear
 import com.drdisagree.teledrive.resources.common_selection_count
+import com.drdisagree.teledrive.resources.properties_title
 import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.preview_share_chooser_title
 import com.drdisagree.teledrive.resources.preview_remove_favorites
@@ -206,6 +209,15 @@ fun SearchScreen(
             confirmLabel = stringResource(Res.string.common_rename),
             onConfirm = viewModel::confirmRename,
             onDismiss = viewModel::dismissRename
+        )
+    }
+
+    val propertiesOpen by viewModel.propertiesOpen.collectAsStateWithLifecycle()
+    val selectionProperties by viewModel.selectionProperties.collectAsStateWithLifecycle()
+    if (propertiesOpen) {
+        SelectionPropertiesSheet(
+            properties = selectionProperties,
+            onDismiss = viewModel::dismissProperties
         )
     }
 
@@ -757,6 +769,12 @@ private fun SearchSelectionBar(
         )
         add(
             MenuAction(
+                label = stringResource(Res.string.properties_title),
+                icon = Icons.Outlined.Info
+            ) { viewModel.showSelectionProperties() }
+        )
+        add(
+            MenuAction(
                 label = stringResource(Res.string.common_move_trash),
                 icon = Icons.Filled.DeleteOutline
             ) { onTrash() }
@@ -764,10 +782,19 @@ private fun SearchSelectionBar(
     }
     SideEffect { onActions(actions) }
     PaneBar(
-        title = stringResource(
-            Res.string.common_selection_count,
-            state.selection.size
-        ),
+        title = com.drdisagree.teledrive.presentation.components
+            .selectionHeaderText(
+                com.drdisagree.teledrive.presentation.components
+                    .selectionHeaderParts(
+                        folderCount = 0,
+                        totals = com.drdisagree.teledrive.domain.model
+                            .SelectionTotals(
+                                fileCount = state.selection.size,
+                                totalBytes = state.capabilities.selectedBytes
+                            )
+                    ),
+                selectedItems = state.selection.size
+            ),
         navigationIcon = {
             TooltipIconButton(
                 tooltip = stringResource(Res.string.common_clear),

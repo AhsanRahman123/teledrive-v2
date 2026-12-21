@@ -116,6 +116,37 @@ class CollectionViewModel(
                 com.drdisagree.teledrive.domain.model.SelectionTotals()
             )
 
+
+    private val _propertiesOpen = MutableStateFlow(false)
+    val propertiesOpen: StateFlow<Boolean> = _propertiesOpen.asStateFlow()
+
+    private val _selectionProperties =
+        MutableStateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?>(null)
+    val selectionProperties:
+        StateFlow<com.drdisagree.teledrive.domain.model.SelectionProperties?> =
+        _selectionProperties.asStateFlow()
+
+    fun showSelectionProperties() {
+        val fileIds = _selection.value.toList()
+        val folderIds = _folderSelection.value.toList()
+        if (fileIds.isEmpty() && folderIds.isEmpty()) return
+        _propertiesOpen.value = true
+        _selectionProperties.value = null
+        viewModelScope.launch {
+            _selectionProperties.value = runCatching {
+                fileRepository.selectionProperties(fileIds, folderIds)
+            }.getOrElse {
+                com.drdisagree.teledrive.domain.model.SelectionProperties()
+            }
+        }
+        clearSelection()
+    }
+
+    fun dismissProperties() {
+        _propertiesOpen.value = false
+        _selectionProperties.value = null
+    }
+
     /** Favourite display aliases (Part 10.2), for the Favourites section's folder rows. */
     val favoriteAliases: StateFlow<Map<String, String>> =
         if (type == CollectionType.FAVORITES) {

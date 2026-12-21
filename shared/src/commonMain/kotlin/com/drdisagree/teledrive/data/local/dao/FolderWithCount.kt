@@ -20,3 +20,11 @@ data class SelectionTotalsRow(
     val fileCount: Int,
     val totalBytes: Long
 )
+
+/** Projected row for universal Properties counting (no fat columns). */
+data class SelectionPropertyFileRow(
+    val name: String,
+    val sizeBytes: Long,
+    val category: com.drdisagree.teledrive.domain.model.FileCategory,
+    val mimeType: String
+)

@@ -188,6 +188,44 @@ interface FileDao {
     ): Flow<SelectionTotalsRow>
 
     /**
+     * Universal Properties rows: distinct live files the selection
+     * covers, projected to name/size/category/type only — the fat
+     * manifest/baseline columns never enter this read.
+     */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders WHERE id IN (:folderIds)
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.parentId = tree.id
+               WHERE child.trashedAt IS NULL
+           )
+           SELECT name, sizeBytes, category, mimeType
+             FROM files
+            WHERE trashedAt IS NULL
+              AND (id IN (:fileIds)
+                   OR folderId IN (SELECT id FROM tree))"""
+    )
+    suspend fun selectionPropertyFiles(
+        fileIds: List<String>,
+        folderIds: List<String>
+    ): List<SelectionPropertyFileRow>
+
+    /** Deep folder count: selected folders plus live descendants, once. */
+    @Query(
+        """WITH RECURSIVE tree(id) AS (
+               SELECT id FROM folders
+                WHERE id IN (:folderIds) AND trashedAt IS NULL
+               UNION
+               SELECT child.id FROM folders AS child
+               JOIN tree ON child.parentId = tree.id
+               WHERE child.trashedAt IS NULL
+           )
+           SELECT COUNT(*) FROM tree"""
+    )
+    suspend fun selectionPropertyFolderCount(folderIds: List<String>): Int
+
+    /**
      * Local copies on EVERY drive (slice 9, D36): a copy whose
      * Telegram original exists, whichever channel owns it. The
      * active-drive scope hid other drives' copies entirely.
