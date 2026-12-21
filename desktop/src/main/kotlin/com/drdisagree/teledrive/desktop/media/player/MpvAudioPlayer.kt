@@ -57,7 +57,10 @@ import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -87,6 +90,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -131,6 +135,8 @@ import com.drdisagree.teledrive.desktop.media.player.audio.EngineIdentity
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocumentMerge
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchDecision
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSearchPolicy
+import com.drdisagree.teledrive.desktop.media.player.audio.filterPlaylistNames
+import com.drdisagree.teledrive.desktop.media.player.audio.filterQueueIndices
 import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import com.drdisagree.teledrive.desktop.media.player.audio.SongToken
@@ -2484,23 +2490,201 @@ private fun QueuePanel(
         mutableStateOf<Pair<String, List<AudioQueueItem>>?>(null)
     }
     val queueListState = rememberLazyListState()
+    val queueScope = rememberCoroutineScope()
+    // Search + following (2.1.9): filtering carries ORIGINAL queue
+    // indices (rows jump/move/remove by index); auto-scroll only
+    // follows the playing song while `following` holds — a manual
+    // scroll, go-top/bottom or a search clears it, the now-playing
+    // button (or reopening the panel) restores it. Lyrics are a
+    // sibling panel and are untouched by any of this.
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var following by remember { mutableStateOf(true) }
+    var programmaticScroll by remember { mutableStateOf(false) }
+    val visibleIndices = remember(session.queue, searchQuery) {
+        filterQueueIndices(session.queue.map { it.title }, searchQuery)
+    }
+    val visiblePlaylistNames = remember(playlistNames, searchQuery) {
+        filterPlaylistNames(playlistNames, searchQuery)
+    }
+    LaunchedEffect(queueListState) {
+        snapshotFlow { queueListState.isScrollInProgress }
+            .collect { scrolling ->
+                if (scrolling && !programmaticScroll) following = false
+            }
+    }
     // Open scrolled to the song actually playing; the highlight
     // and the title are the same identity by construction.
-    LaunchedEffect(session.currentIndex, session.queue.size) {
-        if (session.currentIndex > 0 &&
+    LaunchedEffect(
+        session.currentIndex, session.queue.size, following, searchQuery
+    ) {
+        if (following && searchQuery.isBlank() &&
+            session.currentIndex > 0 &&
             !queueListState.isScrollInProgress
         ) {
-            queueListState.scrollToItem(session.currentIndex)
+            programmaticScroll = true
+            try {
+                queueListState.scrollToItem(session.currentIndex)
+            } finally {
+                programmaticScroll = false
+            }
+        }
+    }
+    fun scrollQueueTo(position: Int) {
+        if (visibleIndices.isEmpty()) return
+        queueScope.launch {
+            programmaticScroll = true
+            try {
+                queueListState.scrollToItem(
+                    position.coerceIn(0, visibleIndices.lastIndex)
+                )
+            } finally {
+                programmaticScroll = false
+            }
         }
     }
     Column(modifier = modifier.padding(horizontal = 4.dp)) {
-        Text(
-            text = stringResource(
-                Res.string.player_up_next_count, session.queue.size
-            ),
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
+        // Header row in-flow (never a floating overlay over rows):
+        // title, search toggle, go-top/bottom, now-playing restore.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = stringResource(
+                    Res.string.player_up_next_count, session.queue.size
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            if (!following) {
+                SlimIconButton(
+                    tooltip = "Go to playing song",
+                    onClick = {
+                        following = true
+                        searchQuery = ""
+                        searchOpen = false
+                        if (session.currentIndex > 0) {
+                            queueScope.launch {
+                                programmaticScroll = true
+                                try {
+                                    queueListState.scrollToItem(
+                                        session.currentIndex
+                                    )
+                                } finally {
+                                    programmaticScroll = false
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Filled.MusicNote,
+                        contentDescription = "Go to playing song",
+                        tint = accent
+                    )
+                }
+            }
+            SlimIconButton(
+                tooltip = "Search queue",
+                active = searchOpen,
+                activeColor = accent,
+                onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) {
+                        searchQuery = ""
+                    } else {
+                        following = false
+                    }
+                }
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = "Search queue",
+                    tint = if (searchOpen) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            SlimIconButton(
+                tooltip = "Go to top",
+                enabled = visibleIndices.isNotEmpty(),
+                onClick = {
+                    following = false
+                    scrollQueueTo(0)
+                }
+            ) {
+                Icon(
+                    Icons.Filled.VerticalAlignTop,
+                    contentDescription = "Go to top",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SlimIconButton(
+                tooltip = "Go to bottom",
+                enabled = visibleIndices.isNotEmpty(),
+                onClick = {
+                    following = false
+                    scrollQueueTo(visibleIndices.lastIndex)
+                }
+            ) {
+                Icon(
+                    Icons.Filled.VerticalAlignBottom,
+                    contentDescription = "Go to bottom",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (searchOpen) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        following = false
+                    },
+                    label = { Text("Search songs and playlists") },
+                    singleLine = true,
+                    // Typing W/E/Space here must never switch songs.
+                    modifier = Modifier.weight(1f).reportTextInputFocus()
+                )
+                if (searchQuery.isNotEmpty()) {
+                    SlimIconButton(
+                        tooltip = "Clear search",
+                        onClick = {
+                            searchQuery = ""
+                            following = true
+                        }
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme
+                                .onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            if (visibleIndices.isEmpty()) {
+                Text(
+                    text = "No songs match \"$searchQuery\"",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        horizontal = 8.dp, vertical = 4.dp
+                    )
+                )
+            }
+        }
         LazyColumn(
             state = queueListState,
             modifier = Modifier.fillMaxWidth().weight(1f)
@@ -2509,9 +2693,12 @@ private fun QueuePanel(
             // scrolling painted one song's row over another's
             // (the queue ghosting in the 2.1.3 recording).
             itemsIndexed(
-                session.queue,
-                key = { index, item -> "$index-${item.fileId}" }
-            ) { index, item ->
+                visibleIndices,
+                key = { _, index ->
+                    "$index-${session.queue[index].fileId}"
+                }
+            ) { _, index ->
+                val item = session.queue[index]
                 val isCurrent = index == session.currentIndex &&
                     item.fileId == session.currentItem?.fileId
                 val rowInteraction = remember {
@@ -2730,7 +2917,7 @@ private fun QueuePanel(
                 .heightIn(max = 180.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            playlistNames.forEach { name ->
+            visiblePlaylistNames.forEach { name ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
