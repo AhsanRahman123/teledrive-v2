@@ -55,28 +55,12 @@ fun TransferThumbnail(
                 onError = { failed = true }
             )
         } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement =
-                    androidx.compose.foundation.layout.Arrangement
-                        .spacedBy(1.dp)
-            ) {
-                Icon(
-                    imageVector = iconForFile(transfer.displayName, category),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = fileIconColor(transfer.displayName, category)
-                )
-                com.drdisagree.teledrive.presentation.components
-                    .FileTypeLabelBadge(
-                        label = com.drdisagree.teledrive.core.files
-                            .fileTypeLabel(
-                                transfer.displayName,
-                                MimeTypes.fromFileName(transfer.displayName)
-                            ),
-                        tileDp = 44f
-                    )
-            }
+            com.drdisagree.teledrive.presentation.components.FileTypeIcon(
+                name = transfer.displayName,
+                mimeType = MimeTypes.fromFileName(transfer.displayName),
+                category = category,
+                tileDp = 44f
+            )
         }
     }
 }

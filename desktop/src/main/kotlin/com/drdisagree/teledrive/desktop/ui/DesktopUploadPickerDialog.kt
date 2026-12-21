@@ -206,77 +206,45 @@ internal fun pickerFilterOf(file: File): DesktopPickerFilter {
     }
 }
 
-private fun pickerEntryIcon(file: File): ImageVector = when (pickerFilterOf(file)) {
-    DesktopPickerFilter.FOLDERS -> Icons.Filled.Folder
-    DesktopPickerFilter.IMAGES -> Icons.Outlined.Image
-    DesktopPickerFilter.VIDEOS -> Icons.Filled.Movie
-    DesktopPickerFilter.AUDIO -> Icons.Filled.Audiotrack
-    DesktopPickerFilter.DOCUMENTS -> Icons.Outlined.Description
-    DesktopPickerFilter.ARCHIVES -> Icons.Filled.Archive
-    else -> Icons.AutoMirrored.Filled.InsertDriveFile
-}
+private fun pickerEntryIcon(file: File): ImageVector =
+    if (file.isDirectory) {
+        Icons.Filled.Folder
+    } else {
+        com.drdisagree.teledrive.presentation.components.iconForFamily(
+            com.drdisagree.teledrive.core.files.fileIconFamily(
+                file.name,
+                com.drdisagree.teledrive.core.files.MimeTypes
+                    .fromFileName(file.name),
+                com.drdisagree.teledrive.domain.model.FileCategory
+                    .fromMimeType(
+                        com.drdisagree.teledrive.core.files.MimeTypes
+                            .fromFileName(file.name)
+                    )
+            )
+        )
+    }
 
 /**
- * Colour per kind (field test problem 23, Arke-style): the same
- * palette the file list uses, so a kind reads the same everywhere.
+ * Colour per type family: the same distinct palette every
+ * surface uses, so a type reads the same everywhere.
  */
 internal fun pickerEntryColor(file: File): androidx.compose.ui.graphics.Color =
-    when (pickerFilterOf(file)) {
-        DesktopPickerFilter.FOLDERS -> androidx.compose.ui.graphics.Color(0xFFF4A62A)
-        DesktopPickerFilter.IMAGES -> androidx.compose.ui.graphics.Color(0xFF4F86F7)
-        DesktopPickerFilter.VIDEOS -> androidx.compose.ui.graphics.Color(0xFF9B5DE5)
-        DesktopPickerFilter.AUDIO -> androidx.compose.ui.graphics.Color(0xFF00A896)
-        DesktopPickerFilter.DOCUMENTS -> androidx.compose.ui.graphics.Color(0xFFD97706)
-        DesktopPickerFilter.ARCHIVES -> androidx.compose.ui.graphics.Color(0xFFF2617A)
-        else -> androidx.compose.ui.graphics.Color(0xFF8A93A6)
+    if (file.isDirectory) {
+        com.drdisagree.teledrive.presentation.components.FolderIconColor
+    } else {
+        com.drdisagree.teledrive.presentation.components.colorForFamily(
+            com.drdisagree.teledrive.core.files.fileIconFamily(
+                file.name,
+                com.drdisagree.teledrive.core.files.MimeTypes
+                    .fromFileName(file.name),
+                com.drdisagree.teledrive.domain.model.FileCategory
+                    .fromMimeType(
+                        com.drdisagree.teledrive.core.files.MimeTypes
+                            .fromFileName(file.name)
+                    )
+            )
+        )
     }
-
-/**
- * What the picker list shows for one folder. A type chip
- * (Images/Videos/...) puts matching FILES first and keeps folders
- * below for navigation — folders-first sorting buried the matching
- * files under every subfolder, so the chips looked like they only
- * showed folders (field test problem 10).
- */
-internal fun pickerVisibleEntries(
-    entries: List<File>,
-    search: String,
-    filter: DesktopPickerFilter,
-    sort: DesktopPickerSort,
-    sortAscending: Boolean
-): List<File> {
-    val base = entries.filter { file ->
-        (search.isBlank() || file.name.contains(search, ignoreCase = true)) &&
-            when (filter) {
-                DesktopPickerFilter.ALL -> true
-                DesktopPickerFilter.FILES -> file.isFile
-                DesktopPickerFilter.FOLDERS -> file.isDirectory
-                else -> file.isDirectory || pickerFilterOf(file) == filter
-            }
-    }
-    val comparator = when (sort) {
-        DesktopPickerSort.NAME -> compareBy<File> { it.name.lowercase() }
-        DesktopPickerSort.SIZE -> compareBy<File> { if (it.isDirectory) -1L else it.length() }
-        DesktopPickerSort.MODIFIED -> compareBy<File> { it.lastModified() }
-        DesktopPickerSort.TYPE -> compareBy<File> {
-            if (it.isDirectory) "" else it.extension.lowercase()
-        }.thenBy { it.name.lowercase() }
-    }
-    val ordered = if (sortAscending) comparator else comparator.reversed()
-    val typeChipActive = filter !in setOf(
-        DesktopPickerFilter.ALL,
-        DesktopPickerFilter.FILES,
-        DesktopPickerFilter.FOLDERS
-    )
-    return base.sortedWith(
-        if (typeChipActive) {
-            // Matching files first, folders after for navigation.
-            compareBy<File> { it.isDirectory }.then(ordered)
-        } else {
-            compareByDescending<File> { it.isDirectory }.then(ordered)
-        }
-    )
-}
 
 /** Honest per-chip counts for the open folder (files of that kind). */
 internal fun pickerFilterCounts(entries: List<File>): Map<DesktopPickerFilter, Int> {

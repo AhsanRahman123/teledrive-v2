@@ -149,6 +149,7 @@ import java.util.Date
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollContainer
+import com.drdisagree.teledrive.presentation.components.FileTypeIcon
 import com.drdisagree.teledrive.presentation.components.LocalShowThumbnailPills
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
@@ -950,6 +951,21 @@ private fun ArchivePill(text: String) {
     )
 }
 
+/** Distinct type icon + label for one archive entry (2.1.10). */
+@Composable
+private fun ArchiveEntryIcon(entryPath: String, tileDp: Float) {
+    val name = entryPath.substringAfterLast('/')
+    val mime = com.drdisagree.teledrive.core.files.MimeTypes
+        .fromFileName(name)
+    FileTypeIcon(
+        name = name,
+        mimeType = mime,
+        category = com.drdisagree.teledrive.domain.model
+            .FileCategory.fromMimeType(mime),
+        tileDp = tileDp
+    )
+}
+
 /** Kind word for the pill: the extension, or FILE when there is none. */
 internal fun archiveKindWord(entryPath: String): String =
     com.drdisagree.teledrive.core.files.fileTypeLabel(
@@ -998,12 +1014,12 @@ private fun ArchiveEntryRow(
                 modifier = Modifier.size(slotDp.dp)
             )
         } else {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Box(
+                modifier = Modifier.size(44.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ArchiveEntryIcon(entry.path, tileDp = 44f)
+            }
         }
         Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
             ArchivePills(
@@ -1454,15 +1470,15 @@ private fun ArchiveGridCell(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+            } else if (row is ArchiveRow.Entry) {
+                ArchiveEntryIcon(row.info.path, tileDp = 72f)
             } else {
                 Icon(
-                    imageVector = when (row) {
-                        is ArchiveRow.Folder -> Icons.Filled.Folder
-                        is ArchiveRow.Entry -> Icons.AutoMirrored.Filled.InsertDriveFile
-                    },
+                    imageVector = Icons.Filled.Folder,
                     contentDescription = null,
-                    modifier = Modifier.size(28.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    modifier = Modifier.size(36.dp),
+                    tint = com.drdisagree.teledrive.presentation
+                        .components.FolderIconColor
                 )
             }
             // Android thumbnail pills, inside archives too
@@ -1576,12 +1592,7 @@ private fun ArchiveDetailsRow(
                     modifier = Modifier.size(36.dp)
                 )
             } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                ArchiveEntryIcon(entry.path, tileDp = 36f)
             }
         }
         Box(modifier = Modifier.width(112.dp).padding(start = 8.dp)) {

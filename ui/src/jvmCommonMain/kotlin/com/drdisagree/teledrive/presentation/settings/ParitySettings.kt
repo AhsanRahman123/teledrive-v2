@@ -102,7 +102,11 @@ private fun defaultIconColor(kind: FileIconKind): Color = when (kind) {
     FileIconKind.PHOTO -> FileCategory.IMAGE.iconColor()
     FileIconKind.VIDEO -> FileCategory.VIDEO.iconColor()
     FileIconKind.AUDIO -> FileCategory.AUDIO.iconColor()
-    FileIconKind.PDF, FileIconKind.DOCUMENT -> FileCategory.DOCUMENT.iconColor()
+    FileIconKind.PDF -> com.drdisagree.teledrive.presentation
+        .components.colorForFamily(
+            com.drdisagree.teledrive.core.files.FileIconFamily.PDF
+        )
+    FileIconKind.DOCUMENT -> FileCategory.DOCUMENT.iconColor()
     FileIconKind.ARCHIVE -> FileCategory.ARCHIVE.iconColor()
     FileIconKind.APK -> ApkIconColor
     FileIconKind.PROGRAM -> ProgramIconColor
@@ -114,9 +118,21 @@ private fun iconForKind(kind: FileIconKind) = when (kind) {
     FileIconKind.PHOTO -> iconFor(FileCategory.IMAGE)
     FileIconKind.VIDEO -> iconFor(FileCategory.VIDEO)
     FileIconKind.AUDIO -> iconFor(FileCategory.AUDIO)
-    FileIconKind.PDF, FileIconKind.DOCUMENT -> iconFor(FileCategory.DOCUMENT)
+    FileIconKind.PDF -> com.drdisagree.teledrive.presentation
+        .components.iconForFamily(
+            com.drdisagree.teledrive.core.files.FileIconFamily.PDF
+        )
+    FileIconKind.DOCUMENT -> iconFor(FileCategory.DOCUMENT)
     FileIconKind.ARCHIVE -> iconFor(FileCategory.ARCHIVE)
-    FileIconKind.APK, FileIconKind.PROGRAM, FileIconKind.OTHER -> iconFor(FileCategory.OTHER)
+    FileIconKind.APK -> com.drdisagree.teledrive.presentation
+        .components.iconForFamily(
+            com.drdisagree.teledrive.core.files.FileIconFamily.APK
+        )
+    FileIconKind.PROGRAM -> com.drdisagree.teledrive.presentation
+        .components.iconForFamily(
+            com.drdisagree.teledrive.core.files.FileIconFamily.PROGRAM
+        )
+    FileIconKind.OTHER -> iconFor(FileCategory.OTHER)
     FileIconKind.FOLDER -> Icons.Filled.Folder
 }
 

@@ -1254,16 +1254,29 @@ private fun DirectLookPane(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (entry.isDirectory) {
-                                Icons.Filled.Folder
-                            } else {
-                                Icons.AutoMirrored.Filled.InsertDriveFile
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (entry.isDirectory) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                tint = com.drdisagree.teledrive
+                                    .presentation.components
+                                    .FolderIconColor
+                            )
+                        } else {
+                            val mime = com.drdisagree.teledrive
+                                .core.files.MimeTypes
+                                .fromFileName(entry.name)
+                            com.drdisagree.teledrive.presentation
+                                .components.FileTypeIcon(
+                                    name = entry.name,
+                                    mimeType = mime,
+                                    category = com.drdisagree.teledrive
+                                        .domain.model.FileCategory
+                                        .fromMimeType(mime),
+                                    tileDp = 44f
+                                )
+                        }
                         Text(
                             text = entry.name,
                             style = MaterialTheme.typography.bodyMedium,

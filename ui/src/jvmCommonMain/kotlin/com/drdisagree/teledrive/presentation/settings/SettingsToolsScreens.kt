@@ -1288,16 +1288,29 @@ fun StorageExplorerSection() {
                                 }
                             )
                         }
-                        Icon(
-                            if (entry.isDirectory) {
-                                Icons.Filled.Folder
-                            } else {
-                                Icons.AutoMirrored.Filled.InsertDriveFile
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        if (entry.isDirectory) {
+                            Icon(
+                                Icons.Filled.Folder,
+                                contentDescription = null,
+                                tint = com.drdisagree.teledrive
+                                    .presentation.components
+                                    .FolderIconColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        } else {
+                            val mime = com.drdisagree.teledrive
+                                .core.files.MimeTypes
+                                .fromFileName(entry.name)
+                            com.drdisagree.teledrive.presentation
+                                .components.FileTypeIcon(
+                                    name = entry.name,
+                                    mimeType = mime,
+                                    category = com.drdisagree.teledrive
+                                        .domain.model.FileCategory
+                                        .fromMimeType(mime),
+                                    tileDp = 44f
+                                )
+                        }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

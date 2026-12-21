@@ -348,12 +348,34 @@ fun EmptyItemsScreen(
                                     else selectedKeys - item.key
                                 }
                             )
-                            Icon(
-                                imageVector = if (item.isFolder) Icons.Filled.Folder else Icons.Filled.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp).size(22.dp)
-                            )
+                            if (item.isFolder) {
+                                Icon(
+                                    imageVector = Icons.Filled.Folder,
+                                    contentDescription = null,
+                                    tint = com.drdisagree.teledrive
+                                        .presentation.components
+                                        .FolderIconColor,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp)
+                                        .size(24.dp)
+                                )
+                            } else {
+                                val mime = com.drdisagree.teledrive
+                                    .core.files.MimeTypes
+                                    .fromFileName(item.name)
+                                com.drdisagree.teledrive.presentation
+                                    .components.FileTypeIcon(
+                                        name = item.name,
+                                        mimeType = mime,
+                                        category = com.drdisagree
+                                            .teledrive.domain.model
+                                            .FileCategory
+                                            .fromMimeType(mime),
+                                        tileDp = 44f,
+                                        modifier = Modifier
+                                            .padding(horizontal = 2.dp)
+                                    )
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     item.name,

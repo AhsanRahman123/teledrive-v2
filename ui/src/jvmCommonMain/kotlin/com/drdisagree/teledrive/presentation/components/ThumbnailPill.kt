@@ -127,7 +127,10 @@ fun FileTypeLabelBadge(
     tileDp: Float,
     modifier: Modifier = Modifier
 ) {
-    val fontSize = (tileDp * 0.16f).coerceIn(7f, 11f)
+    // Fit the whole label inside the tile (long types like
+    // TORRENT at small sizes shrink, never clip/ellipsis).
+    val fontSize = com.drdisagree.teledrive.core.files
+        .fileTypeLabelFontSizeSp(label, tileDp)
     val shape = RoundedCornerShape(4.dp)
     Text(
         text = label,

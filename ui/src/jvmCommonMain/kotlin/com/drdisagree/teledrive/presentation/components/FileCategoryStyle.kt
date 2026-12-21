@@ -62,15 +62,20 @@ val FolderIconColor: Color = Color(0xFFF4A62A)
 val ApkIconColor: Color = Color(0xFF3FA34D)
 val ProgramIconColor: Color = Color(0xFF5B7FA6)
 
-/** Icon colour for one file, splitting APKs/programs out of OTHER. */
-fun fileIconColor(name: String, category: FileCategory): Color {
-    val ext = name.substringAfterLast('.', "").lowercase()
-    return when (ext) {
-        "apk", "xapk", "apks" -> ApkIconColor
-        "exe", "msi", "bat", "cmd", "com", "scr" -> ProgramIconColor
-        else -> category.iconColor()
-    }
-}
+/**
+ * Icon colour for one file: distinct per type family
+ * (PDF red, spreadsheet green, HTML orange…), matching
+ * [colorForFamily] everywhere.
+ */
+fun fileIconColor(name: String, category: FileCategory): Color =
+    colorForFamily(
+        com.drdisagree.teledrive.core.files.fileIconFamily(
+            name,
+            com.drdisagree.teledrive.core.files.MimeTypes
+                .fromFileName(name),
+            category
+        )
+    )
 
 /** Per-file-type icon colours chosen in Settings (empty = built-in palette). */
 val LocalFileIconColors = compositionLocalOf<Map<FileIconKind, Long>> { emptyMap() }
