@@ -325,7 +325,9 @@ fun playerChromeTokens(
         // Halo pole contrasts the tint itself: black halo for
         // light tints, white halo for dark tints.
         haloArgb = readableGlyphArgb(tintArgb),
-        haloAlpha = if (strong) 0.95f else 0.9f,
+        // Full-strength halo: at 0.9 the edge over a
+        // mid-grey effective panel fell below 3:1.
+        haloAlpha = 1f,
         scrimArgb = backingArgb,
         // No second layer (F3): Transparent's backingAlpha IS
         // the effective alpha; a scrim under it double-counted.

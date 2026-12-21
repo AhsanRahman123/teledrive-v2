@@ -116,11 +116,7 @@ class PlayerChromeTokensTest {
                         )
                         assertEquals(
                             where,
-                            if (backing == PlayerBackingStrength.STRONG) {
-                                0.95f
-                            } else {
-                                0.9f
-                            },
+1f,
                             tokens.haloAlpha, 0.0001f
                         )
                         // No double scrim (F3): effective alpha
