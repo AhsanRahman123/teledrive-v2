@@ -381,12 +381,14 @@ internal fun ArchiveBrowserPane(
                                     val info = listState.layoutInfo
                                     val last = info.totalItemsCount - 1
                                     if (last >= 0) {
+                                        // List item size is its
+                                        // main-axis height in px.
                                         val itemHeight = info
                                             .visibleItemsInfo
                                             .firstOrNull { it.index == last }
-                                            ?.size?.height
+                                            ?.size
                                             ?: info.visibleItemsInfo
-                                                .firstOrNull()?.size?.height
+                                                .firstOrNull()?.size
                                             ?: 0
                                         listState.animateScrollToItem(
                                             last,

@@ -1233,7 +1233,9 @@ private fun PdfViewerContent(
                 // Space held = drag-pan (2.1.9); a space tap with
                 // no drag still pages, on release.
                 if (event.key == Key.Spacebar &&
-                    !findFieldFocused && !pageFieldFocused
+                    ((!findFieldFocused && !pageFieldFocused) ||
+                        (spaceHeld &&
+                            event.type == KeyEventType.KeyUp))
                 ) {
                     if (event.type == KeyEventType.KeyDown) {
                         if (!spaceHeld) {
