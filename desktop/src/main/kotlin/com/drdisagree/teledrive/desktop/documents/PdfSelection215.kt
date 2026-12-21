@@ -51,11 +51,12 @@ data class PdfTileGeometry(
 /**
  * Double-buffered page tiles. While a new geometry's visible tiles
  * render, the previous tile set is exposed as ONE underlay (drawn
- * uniformly scaled, FillBounds top-left, clipped to the page box);
- * when the visible set is complete the page swaps in one step.
- * [drawnTiles] only ever returns tiles whose geometry equals the
- * current geometry — a stale tile arriving late is rejected, which
- * is the ghosting fix stated as a data rule.
+ * uniformly scaled, FillBounds top-left, clipped to the page box)
+ * and each exact tile shows progressively over it as it lands
+ * (viewer overhaul); when the visible set is complete the underlay
+ * retires. [drawnTiles] only ever returns tiles whose geometry
+ * equals the current geometry — a stale tile arriving late is
+ * rejected, which is the ghosting fix stated as a data rule.
  */
 class PdfPageSwap<T> {
 
@@ -143,13 +144,16 @@ class PdfPageSwap<T> {
             shownGeometry = current
         }
         shown[tile] = value
-        return if (completeVisible(visible)) {
-            underlay.clear()
-            underlayGeo = null
-            Offer.SWAPPED
-        } else {
-            Offer.SHOWN
-        }
+        if (!completeVisible(visible)) return Offer.SHOWN
+        // SWAPPED means this offer completed the visible set and
+        // retired the underlay. A scroll tile merging into an
+        // already-exact set (no underlay left) is SHOWN, as
+        // before the overhaul — not a fresh swap on every
+        // completing tile.
+        val hadUnderlay = underlay.isNotEmpty()
+        underlay.clear()
+        underlayGeo = null
+        return if (hadUnderlay) Offer.SWAPPED else Offer.SHOWN
     }
 
     /** A tile that failed to render must not block the swap forever;
@@ -168,13 +172,13 @@ class PdfPageSwap<T> {
             pending.clear()
             shownGeometry = current
         }
-        return if (completeVisible(visible)) {
-            underlay.clear()
-            underlayGeo = null
-            Offer.SWAPPED
-        } else {
-            Offer.SHOWN
-        }
+        if (!completeVisible(visible)) return Offer.SHOWN
+        // Same contract as offer(): SWAPPED only when completing
+        // the visible set retires an underlay.
+        val hadUnderlay = underlay.isNotEmpty()
+        underlay.clear()
+        underlayGeo = null
+        return if (hadUnderlay) Offer.SWAPPED else Offer.SHOWN
     }
 
     /** Swap now if every visible tile is ready or failed (the visible

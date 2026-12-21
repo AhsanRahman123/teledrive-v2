@@ -146,9 +146,11 @@ internal fun archiveOpenProgressText(
  * arriving while thumbnail or prefetch work holds the reader aborts
  * that work through its [ArchiveGuard] (readers check it on every
  * write), so the open waits for at most one write chunk, not a whole
- * remote thumbnail fetch. The one exception: prefetch extracting
- * exactly the entry being opened is left to finish — the open takes
- * its cache hit instead of throwing the work away.
+ * remote thumbnail fetch. No same-entry exception (viewer overhaul):
+ * even a prefetch extracting exactly the entry being opened is
+ * preempted — waiting for it stalled the open behind the whole
+ * queue; if the prefetch already landed, the cache hit is taken
+ * inside the open instead.
  *
  * [block] runs on the caller's thread (call from IO); it is the
  * blocking reader work itself.

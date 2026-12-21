@@ -106,28 +106,45 @@ class ArchiveQueueSlice8Test {
     }
 
     @Test
-    fun `open for the entry a prefetch is extracting does not abort it`(): Unit = runBlocking {
+    fun `open preempts a prefetch extracting the same entry`(): Unit = runBlocking {
+        // Viewer overhaul: the same-label exception is gone. An
+        // open that waited for a same-entry prefetch never reached
+        // the gate, so the background holder was never aborted and
+        // the open stalled behind the whole queue. The open now
+        // preempts even its own entry's prefetch; if that prefetch
+        // already landed, the cache hit is taken inside the open.
         val gate = ArchiveReaderGate()
         val prefetchGuard = ArchiveGuard()
         val holderStarted = CountDownLatch(1)
-        val releaseHolder = CountDownLatch(1)
         val scope = CoroutineScope(Dispatchers.IO + Job())
         val holder = scope.async {
-            gate.withReader(
-                ArchiveReaderWork.PREFETCH, "wanted.png", prefetchGuard
-            ) {
-                holderStarted.countDown()
-                releaseHolder.await(5, TimeUnit.SECONDS)
+            runCatching {
+                gate.withReader(
+                    ArchiveReaderWork.PREFETCH, "wanted.png", prefetchGuard
+                ) {
+                    holderStarted.countDown()
+                    // A long remote prefetch fetch: writes check
+                    // the guard, so the abort lands at the next
+                    // write, exactly as in extraction.
+                    repeat(200) {
+                        prefetchGuard.check()
+                        Thread.sleep(25)
+                    }
+                }
             }
         }
         assertTrue(holderStarted.await(5, TimeUnit.SECONDS))
-        val open = scope.async {
+        val startedAt = System.currentTimeMillis()
+        withTimeout(5_000) {
             gate.withReader(ArchiveReaderWork.USER_OPEN, "wanted.png") { }
         }
-        delay(200)
-        assertTrue(!prefetchGuard.cancelled)
-        releaseHolder.countDown()
-        withTimeout(5_000) { holder.await(); open.await() }
+        val waitedMs = System.currentTimeMillis() - startedAt
+        assertTrue(
+            "open waited ${waitedMs}ms behind same-entry prefetch",
+            waitedMs < 2_000
+        )
+        assertTrue(prefetchGuard.cancelled)
+        holder.await()
     }
 
     @Test
