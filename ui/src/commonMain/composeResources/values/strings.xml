@@ -946,6 +946,7 @@
     <string name="settings_use_native_file_picker_subtitle">Off: pick files with the built-in picker, like the Android app</string>
     <string name="picker_files_mode_title">Choose files or folders to upload</string>
     <string name="picker_folder_mode_title">Choose folder</string>
+    <string name="picker_folders_mode_title">Choose folders to upload</string>
     <string name="picker_search_files">Search files and folders</string>
     <string name="picker_show_hidden">Show hidden</string>
     <string name="picker_select_all">Select all</string>
@@ -967,6 +968,15 @@
     <string name="picker_filter_archives">Archives</string>
     <string name="picker_filter_other">Other</string>
     <string name="picker_selected_count">%1$d selected</string>
+    <string name="picker_clear_selection">Clear</string>
+    <string name="picker_upload_folders">Upload folders</string>
+    <string name="picker_counting">Counting… %1$d files · %2$s · %3$d folders</string>
+    <string name="picker_preview">%1$d files · %2$s · %3$d folders</string>
+    <string name="picker_preview_empty">%1$d empty files will be skipped</string>
+    <string name="picker_preview_unreadable">%1$d unreadable items will be skipped</string>
+    <string name="picker_stop_counting">Stop counting</string>
+    <string name="picker_counting_stopped">Counting stopped</string>
+    <string name="picker_tick_folders_hint">Tick folders to upload several at once, or use this folder</string>
     <string name="picker_choose_files">Upload selected</string>
     <string name="picker_select_current_folder">Use this folder</string>
     <string name="picker_no_items">No items in this location</string>

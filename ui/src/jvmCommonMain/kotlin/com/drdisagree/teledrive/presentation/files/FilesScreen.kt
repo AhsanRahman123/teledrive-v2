@@ -214,6 +214,9 @@ import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalInAppFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalNativeFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalMultiFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
@@ -391,17 +394,29 @@ fun FilesScreen(
         }
     }
     val folderUploadPicker = LocalFolderPicker.current
+    val multiFolderUploadPicker = LocalMultiFolderPicker.current
     val onPickUploadFolder = {
-        folderUploadPicker.pick { result ->
-            if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
+        val multi = multiFolderUploadPicker
+        if (multi != null) {
+            multi.pickMultiple { references ->
+                if (references.isNotEmpty()) viewModel.importAndUpload(references)
+            }
+        } else {
+            folderUploadPicker.pick { result ->
+                if (result is PickResult.Picked) {
+                    viewModel.importAndUpload(listOf(result.path))
+                }
+            }
         }
     }
     // Explicit picker variants (parity item 30): desktop offers the
     // built-in picker and the Windows native picker as separate actions.
     val inAppUploadPicker = LocalInAppMultiFilePicker.current
     val inAppFolderUploadPicker = LocalInAppFolderPicker.current
+    val inAppMultiFolderUploadPicker = LocalInAppMultiFolderPicker.current
     val nativeUploadPicker = LocalNativeMultiFilePicker.current
     val nativeFolderUploadPicker = LocalNativeFolderPicker.current
+    val nativeMultiFolderUploadPicker = LocalNativeMultiFolderPicker.current
     val showPickerChoice = LocalPlatformCapabilities.current.supportsExplicitPickerChoice &&
         inAppUploadPicker != null && inAppFolderUploadPicker != null &&
         nativeUploadPicker != null && nativeFolderUploadPicker != null
@@ -411,8 +426,17 @@ fun FilesScreen(
         }
     }
     val onPickUploadFolderInApp = {
-        inAppFolderUploadPicker?.pick { result ->
-            if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
+        val multi = inAppMultiFolderUploadPicker
+        if (multi != null) {
+            multi.pickMultiple { references ->
+                if (references.isNotEmpty()) viewModel.importAndUpload(references)
+            }
+        } else {
+            inAppFolderUploadPicker?.pick { result ->
+                if (result is PickResult.Picked) {
+                    viewModel.importAndUpload(listOf(result.path))
+                }
+            }
         }
     }
     val onPickUploadsNative = {
@@ -421,8 +445,17 @@ fun FilesScreen(
         }
     }
     val onPickUploadFolderNative = {
-        nativeFolderUploadPicker?.pick { result ->
-            if (result is PickResult.Picked) viewModel.importAndUpload(listOf(result.path))
+        val multi = nativeMultiFolderUploadPicker
+        if (multi != null) {
+            multi.pickMultiple { references ->
+                if (references.isNotEmpty()) viewModel.importAndUpload(references)
+            }
+        } else {
+            nativeFolderUploadPicker?.pick { result ->
+                if (result is PickResult.Picked) {
+                    viewModel.importAndUpload(listOf(result.path))
+                }
+            }
         }
     }
 

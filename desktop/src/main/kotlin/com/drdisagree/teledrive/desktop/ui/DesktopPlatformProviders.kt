@@ -30,6 +30,10 @@ import com.drdisagree.teledrive.presentation.platform.LocalFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalInAppFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalNativeFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalMultiFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalInAppMultiFolderPicker
+import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFolderPicker
+import com.drdisagree.teledrive.presentation.platform.MultiFolderPicker
 import com.drdisagree.teledrive.presentation.platform.LocalNativeMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalMultiFilePicker
 import com.drdisagree.teledrive.presentation.platform.LocalPermissionRequester
@@ -71,6 +75,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
     var pendingSinglePick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
     var pendingMultiPick by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
     var pendingFolderPick by remember { mutableStateOf<((PickResult) -> Unit)?>(null) }
+    var pendingMultiFolderPick by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
     // A new pick request while one is open answers the old caller
     // with Canceled instead of silently replacing its callback
     // (that caller waited forever and its surface looked dead).
@@ -90,6 +95,12 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         FolderPicker { onPicked ->
             pendingFolderPick?.invoke(PickResult.Canceled)
             pendingFolderPick = onPicked
+        }
+    }
+    val inAppMultiFolderPicker = remember {
+        MultiFolderPicker { onPicked ->
+            pendingMultiFolderPick?.invoke(emptyList())
+            pendingMultiFolderPick = onPicked
         }
     }
     val urlOpener = remember {
@@ -121,6 +132,25 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             }
         }
     }
+    val nativeMultiFolderPicker = remember {
+        MultiFolderPicker { onPicked ->
+            showNativeDialogOnce {
+                val chooser = JFileChooser().apply {
+                    fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                    isMultiSelectionEnabled = true
+                }
+                val result = if (
+                    chooser.showOpenDialog(showingAppWindow()) ==
+                    JFileChooser.APPROVE_OPTION
+                ) {
+                    chooser.selectedFiles.map { it.absolutePath }
+                } else {
+                    emptyList()
+                }
+                onPicked(result)
+            }
+        }
+    }
     val nativeFilePicker = remember {
         FilePicker { onPicked ->
             showNativeDialogOnce {
@@ -147,6 +177,7 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         }
     }
     val folderPicker = if (useNativePicker) nativeFolderPicker else inAppFolderPicker
+    val multiFolderPicker = if (useNativePicker) nativeMultiFolderPicker else inAppMultiFolderPicker
     val filePicker = if (useNativePicker) nativeFilePicker else inAppFilePicker
     val multiFilePicker = if (useNativePicker) nativeMultiFilePicker else inAppMultiFilePicker
     // Share copies the files to the clipboard as a file list, ready to
@@ -197,6 +228,9 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
         LocalInAppFolderPicker provides inAppFolderPicker,
         LocalNativeMultiFilePicker provides nativeMultiFilePicker,
         LocalNativeFolderPicker provides nativeFolderPicker,
+        LocalMultiFolderPicker provides multiFolderPicker,
+        LocalInAppMultiFolderPicker provides inAppMultiFolderPicker,
+        LocalNativeMultiFolderPicker provides nativeMultiFolderPicker,
         LocalFileSharer provides fileSharer,
         LocalUpdateNotifier provides updateNotifier,
         LocalDeleteConsentLauncher provides deleteConsentLauncher,
@@ -262,6 +296,21 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
             onCancel = {
                 pendingFolderPick = null
                 onPicked(PickResult.Canceled)
+            }
+        )
+    }
+    pendingMultiFolderPick?.let { onPicked ->
+        DesktopUploadPickerDialog(
+            mode = DesktopPickerMode.FOLDER,
+            multiSelect = true,
+            initialDirectory = pickerStartDirectory(),
+            onPicked = { folders ->
+                pendingMultiFolderPick = null
+                onPicked(folders.map { it.absolutePath })
+            },
+            onCancel = {
+                pendingMultiFolderPick = null
+                onPicked(emptyList())
             }
         )
     }

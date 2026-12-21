@@ -111,6 +111,16 @@ import com.drdisagree.teledrive.resources.picker_no_matching_files
 import com.drdisagree.teledrive.resources.picker_scroll_chips_left
 import com.drdisagree.teledrive.resources.picker_scroll_chips_right
 import com.drdisagree.teledrive.resources.picker_choose_files
+import com.drdisagree.teledrive.resources.picker_tick_folders_hint
+import com.drdisagree.teledrive.resources.picker_counting_stopped
+import com.drdisagree.teledrive.resources.picker_stop_counting
+import com.drdisagree.teledrive.resources.picker_preview_unreadable
+import com.drdisagree.teledrive.resources.picker_preview_empty
+import com.drdisagree.teledrive.resources.picker_preview
+import com.drdisagree.teledrive.resources.picker_counting
+import com.drdisagree.teledrive.resources.picker_upload_folders
+import com.drdisagree.teledrive.resources.picker_clear_selection
+import com.drdisagree.teledrive.resources.picker_folders_mode_title
 import com.drdisagree.teledrive.resources.picker_deselect_all
 import com.drdisagree.teledrive.resources.picker_files_mode_title
 import com.drdisagree.teledrive.resources.picker_filter_all
@@ -142,6 +152,10 @@ import com.drdisagree.teledrive.resources.picker_up
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import com.drdisagree.teledrive.core.files.FolderSelectionCount
+import com.drdisagree.teledrive.core.files.countFolderSelection
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -308,6 +322,14 @@ internal fun DesktopUploadPickerDialog(
         mutableStateOf(PickerMemory.lastDirectory() ?: initialDirectory)
     }
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // vc254 preview: counting runs off the UI thread over the ticked
+    // folders, token-guarded so a changed selection never shows a stale
+    // count; Stop cancels the count, not the selection.
+    var previewCount by remember { mutableStateOf<FolderSelectionCount?>(null) }
+    var countingPreview by remember { mutableStateOf(false) }
+    var countingStopped by remember { mutableStateOf(false) }
+    var countJob by remember { mutableStateOf<Job?>(null) }
+    val folderModeMulti = mode == DesktopPickerMode.FOLDER && multiSelect
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(DesktopPickerFilter.ALL) }
     var sort by remember { mutableStateOf(DesktopPickerSort.NAME) }
@@ -327,6 +349,33 @@ internal fun DesktopUploadPickerDialog(
     val gridState = rememberLazyGridState()
     val listFocusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(selected, folderModeMulti) {
+        countJob?.cancel()
+        countingStopped = false
+        if (!folderModeMulti || selected.isEmpty()) {
+            previewCount = null
+            countingPreview = false
+            return@LaunchedEffect
+        }
+        countingPreview = true
+        val snapshot = selected.toList()
+        val job = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                countFolderSelection(
+                    snapshot,
+                    isCancelled = { !isActive },
+                    onProgress = { progress ->
+                        scope.launch { if (selected.toList() == snapshot) previewCount = progress }
+                    }
+                )
+            }
+            if (selected.toList() == snapshot) {
+                if (result != null) previewCount = result
+                countingPreview = false
+            }
+        }
+        countJob = job
+    }
     LaunchedEffect(Unit) { listFocusRequester.requestFocus() }
 
     suspend fun loadEntries(dir: File): List<File> = withContext(Dispatchers.IO) {
@@ -370,6 +419,9 @@ internal fun DesktopUploadPickerDialog(
     val visibleFiles = visible.filter { it.isFile }
     val allVisibleSelected = visibleFiles.isNotEmpty() &&
         visibleFiles.all { it.absolutePath in selected }
+    val visibleFolders = visible.filter { it.isDirectory }
+    val allVisibleFoldersSelected = visibleFolders.isNotEmpty() &&
+        visibleFolders.all { it.absolutePath in selected }
 
     fun toggle(file: File) {
         selected = if (file.absolutePath in selected) {
@@ -454,7 +506,9 @@ internal fun DesktopUploadPickerDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(
-                        if (mode == DesktopPickerMode.FOLDER) {
+                        if (folderModeMulti) {
+                            Res.string.picker_folders_mode_title
+                        } else if (mode == DesktopPickerMode.FOLDER) {
                             Res.string.picker_folder_mode_title
                         } else {
                             Res.string.picker_files_mode_title
@@ -553,6 +607,44 @@ internal fun DesktopUploadPickerDialog(
                                     }
                                 )
                             )
+                        }
+                    }
+                    if (folderModeMulti) {
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                if (allVisibleFoldersSelected) {
+                                    Res.string.picker_deselect_all
+                                } else {
+                                    Res.string.picker_select_all
+                                }
+                            ),
+                            onClick = {
+                                selected = if (allVisibleFoldersSelected) {
+                                    selected - visibleFolders.map { it.absolutePath }.toSet()
+                                } else {
+                                    selected + visibleFolders.map { it.absolutePath }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                if (allVisibleFoldersSelected) {
+                                    Icons.Filled.Deselect
+                                } else {
+                                    Icons.Filled.SelectAll
+                                },
+                                contentDescription = stringResource(
+                                    if (allVisibleFoldersSelected) {
+                                        Res.string.picker_deselect_all
+                                    } else {
+                                        Res.string.picker_select_all
+                                    }
+                                )
+                            )
+                        }
+                        if (selected.isNotEmpty()) {
+                            TextButton(onClick = { selected = emptySet() }) {
+                                Text(stringResource(Res.string.picker_clear_selection))
+                            }
                         }
                     }
                     TooltipIconButton(
@@ -777,8 +869,12 @@ internal fun DesktopUploadPickerDialog(
                                 Key.MoveEnd -> { moveFocus(visible.size); true }
                                 Key.Enter, Key.NumPadEnter -> { activateFocused(); true }
                                 Key.Spacebar -> {
-                                    if (mode == DesktopPickerMode.FILES) {
-                                        visible.getOrNull(focusedIndex)?.let { toggle(it) }
+                                    if (mode == DesktopPickerMode.FILES ||
+                                        folderModeMulti
+                                    ) {
+                                        visible.getOrNull(focusedIndex)
+                                            ?.takeIf { it.isFile || folderModeMulti }
+                                            ?.let { toggle(it) }
                                     }
                                     true
                                 }
@@ -938,8 +1034,9 @@ internal fun DesktopUploadPickerDialog(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (mode == DesktopPickerMode.FILES &&
-                                        (file.isFile || multiSelect)
+                                    if ((mode == DesktopPickerMode.FILES &&
+                                            (file.isFile || multiSelect)) ||
+                                        (folderModeMulti && file.isDirectory)
                                     ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
@@ -983,8 +1080,9 @@ internal fun DesktopUploadPickerDialog(
                                         .padding(horizontal = 4.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (mode == DesktopPickerMode.FILES &&
-                                        (file.isFile || multiSelect)
+                                    if ((mode == DesktopPickerMode.FILES &&
+                                            (file.isFile || multiSelect)) ||
+                                        (folderModeMulti && file.isDirectory)
                                     ) {
                                         Checkbox(
                                             checked = file.absolutePath in selected,
@@ -1099,7 +1197,80 @@ internal fun DesktopUploadPickerDialog(
                     }
                 }
                 }
-                if (mode == DesktopPickerMode.FILES && selected.isNotEmpty()) {
+                if (folderModeMulti) {
+                    Spacer(Modifier.height(6.dp))
+                    if (selected.isEmpty()) {
+                        Text(
+                            stringResource(Res.string.picker_tick_folders_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(
+                                        Res.string.picker_selected_count, selected.size
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                previewCount?.let { count ->
+                                    Text(
+                                        stringResource(
+                                            if (countingPreview) {
+                                                Res.string.picker_counting
+                                            } else {
+                                                Res.string.picker_preview
+                                            },
+                                            count.files,
+                                            Formatters.bytes(count.bytes),
+                                            count.folders
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (count.emptyFiles > 0) {
+                                        Text(
+                                            stringResource(
+                                                Res.string.picker_preview_empty,
+                                                count.emptyFiles
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (count.unreadable > 0) {
+                                        Text(
+                                            stringResource(
+                                                Res.string.picker_preview_unreadable,
+                                                count.unreadable
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (countingStopped) {
+                                    Text(
+                                        stringResource(Res.string.picker_counting_stopped),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (countingPreview) {
+                                TextButton(onClick = {
+                                    countJob?.cancel()
+                                    countingPreview = false
+                                    countingStopped = true
+                                }) {
+                                    Text(stringResource(Res.string.picker_stop_counting))
+                                }
+                            }
+                        }
+                    }
+                } else if (mode == DesktopPickerMode.FILES && selected.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                     Text(
                         stringResource(Res.string.picker_selected_count, selected.size),
@@ -1114,7 +1285,9 @@ internal fun DesktopUploadPickerDialog(
                 enabled = mode == DesktopPickerMode.FOLDER || selected.isNotEmpty(),
                 onClick = {
                     PickerMemory.remember(currentDir)
-                    if (mode == DesktopPickerMode.FOLDER) {
+                    if (folderModeMulti && selected.isNotEmpty()) {
+                        onPicked(selected.map { File(it) })
+                    } else if (mode == DesktopPickerMode.FOLDER) {
                         onPicked(listOf(currentDir))
                     } else {
                         onPicked(selected.map { File(it) })
@@ -1123,7 +1296,9 @@ internal fun DesktopUploadPickerDialog(
             ) {
                 Text(
                     stringResource(
-                        if (mode == DesktopPickerMode.FOLDER) {
+                        if (folderModeMulti && selected.isNotEmpty()) {
+                            Res.string.picker_upload_folders
+                        } else if (mode == DesktopPickerMode.FOLDER) {
                             Res.string.picker_select_current_folder
                         } else {
                             Res.string.picker_choose_files

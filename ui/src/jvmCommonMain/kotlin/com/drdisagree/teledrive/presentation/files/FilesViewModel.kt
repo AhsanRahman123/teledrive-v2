@@ -12,6 +12,8 @@ import com.drdisagree.teledrive.core.files.Hashing
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.core.files.ImportSource
+import com.drdisagree.teledrive.core.files.minimalFolderRoots
+import com.drdisagree.teledrive.core.files.planImportSources
 import com.drdisagree.teledrive.core.files.FileKind
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.telegram.TelegramMessageLink
@@ -1601,7 +1603,17 @@ class FilesViewModel(
     fun importAndUpload(uris: List<String>, target: String? = folderId) {
         if (uris.isEmpty()) return
         importScope.launch {
-            val sources = uris.flatMap { uri -> fileImporter.expand(uri) }
+            // vc254: parent + child ticked together uploads once
+            // (minimal roots); same-named batch folders are planned
+            // apart (Alpha, Alpha (2)) before any clash check.
+            val directoryUris = uris.filter { File(it).isDirectory }
+            val minimal = minimalFolderRoots(directoryUris).toSet()
+            val effectiveUris = uris.filter { uri ->
+                !File(uri).isDirectory || uri in minimal
+            }
+            val sources = planImportSources(
+                effectiveUris.flatMap { uri -> fileImporter.expand(uri) }
+            )
             val existing = fileRepository.folderNamesIn(target)
             val clashes = sources
                 .mapNotNull { it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty) }
@@ -1611,7 +1623,15 @@ class FilesViewModel(
                 beginImport(sources, target)
                 return@launch
             }
-            val taken = existing.mapTo(mutableSetOf()) { it.lowercase() }
+            // Keep-both seeding includes this batch's own planned top
+            // names, so Alpha + Alpha (2) in one batch with an existing
+            // Alpha renames to Alpha (3), never merging into Alpha (2).
+            val batchTops = sources
+                .mapNotNull {
+                    it.relativeFolder.substringBefore('/').takeIf(String::isNotEmpty)
+                }
+            val taken = (existing + batchTops)
+                .mapTo(mutableSetOf()) { it.lowercase() }
             val renamed = clashes.associateWith { name ->
                 generateSequence(2) { it + 1 }
                     .map { "$name ($it)" }
@@ -1652,6 +1672,7 @@ class FilesViewModel(
         val conflicts = mutableListOf<ConflictingItem>()
         val namesByDestination = mutableMapOf<String?, List<String>>()
         sources.forEachIndexed { index, source ->
+            if (source.folderOnly || source.emptyFile) return@forEachIndexed
             val destination = existingImportDestination(source.relativeFolder, target)
                 ?: return@forEachIndexed
             val names = namesByDestination.getOrPut(destination.folderId) {
@@ -1718,6 +1739,8 @@ class FilesViewModel(
         var restored = 0
         var duplicates = 0
         var copied = 0
+        var emptySkipped = 0
+        var foldersCreated = 0
         val failedNames = mutableListOf<String>()
         // Names taken per destination, including this batch's own
         // arrivals, so Keep both renames against everything present.
@@ -1731,11 +1754,26 @@ class FilesViewModel(
         sources.forEachIndexed { index, source ->
             val choice = choices[importConflictId(index)]
             if (choice == ConflictChoice.SKIP) return@forEachIndexed
+            if (source.emptyFile) {
+                emptySkipped++
+                return@forEachIndexed
+            }
+            if (source.folderOnly) {
+                // vc254: empty folders are created, structure mirrored.
+                fileRepository.resolveImportFolder(source.relativeFolder, target)
+                foldersCreated++
+                return@forEachIndexed
+            }
             val destination = fileRepository.resolveImportFolder(
                 source.relativeFolder,
                 target
             )
             val file = fileImporter.import(source.reference)
+            if (file != null && file.sizeBytes == 0L) {
+                emptySkipped++
+                fileImporter.discard(file)
+                return@forEachIndexed
+            }
             if (file == null) {
                 failedNames += importSourceName(source)
                 return@forEachIndexed
@@ -1806,7 +1844,10 @@ class FilesViewModel(
             }
         }
         _messages.tryEmit(
-            importSummary(imported, restored, duplicates, copied, failedNames)
+            importSummary(
+                imported, restored, duplicates, copied, failedNames,
+                emptySkipped, foldersCreated
+            )
         )
     }
 
@@ -1819,7 +1860,9 @@ class FilesViewModel(
         restored: Int,
         duplicates: Int,
         copied: Int,
-        failedNames: List<String>
+        failedNames: List<String>,
+        emptySkipped: Int = 0,
+        foldersCreated: Int = 0
     ): UiText {
         val failed = failedNames.size
         val base = when {
@@ -1847,20 +1890,33 @@ class FilesViewModel(
             failed == 0 -> UiText.Resource(Res.string.files_import_uploading, imported)
             else -> UiText.Resource(Res.string.files_import_uploading_failed, imported, failed)
         }
-        if (failedNames.isEmpty()) return base
+        val withCounts = when {
+            emptySkipped > 0 && imported == 0 && restored == 0 &&
+                duplicates == 0 && copied == 0 && failedNames.isEmpty() ->
+                UiText.Plain(
+                    "Skipped $emptySkipped empty file" +
+                        if (emptySkipped == 1) "" else "s"
+                )
+            emptySkipped > 0 -> UiText.Plain(
+                base.load() + ". Skipped $emptySkipped empty file" +
+                    if (emptySkipped == 1) "" else "s"
+            )
+            else -> base
+        }
+        if (failedNames.isEmpty()) return withCounts
         val shown = failedNames.take(MAX_NAMED_IMPORT_FAILURES).joinToString(", ")
         val remaining = failedNames.size - MAX_NAMED_IMPORT_FAILURES
         return if (remaining > 0) {
             UiText.Resource(
                 Res.string.files_import_summary_with_more_failures,
-                base.load(),
+                withCounts.load(),
                 shown,
                 remaining
             )
         } else {
             UiText.Resource(
                 Res.string.files_import_summary_with_failures,
-                base.load(),
+                withCounts.load(),
                 shown
             )
         }
