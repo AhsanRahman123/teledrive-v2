@@ -1343,6 +1343,105 @@ internal fun RestoredVideoPlayer(
             }
         }
     }
+    // Dexter check (2.1.9): subtitle selection is sequenced with a
+    // readback instead of fire-and-forget. The pre-disable stays (it
+    // stops VLC's auto track doubling the chosen one), but disable and
+    // set in one submit can race inside VLC's async SPU handling: if
+    // the disable lands last, the chosen track reads back unselected.
+    // So: log the track list + request, disable-then-set, wait, read
+    // back; if the chosen id is not selected, set it once more with NO
+    // pre-disable and read back again. Every step is logged so the
+    // next field report settles file-vs-app from evidence. This is a
+    // check row, not a claimed fix, until it is seen on his PC.
+    fun describeTextTracks(tracks: List<VlcTrack>): String =
+        tracks.joinToString(", ") {
+            "id=${it.id} lang=${it.language} selected=${it.selected}"
+        }.ifEmpty { "(none)" }
+    fun selectSubtitleTrackSequenced(trackId: Int, source: String) {
+        SafeLog.d(
+            "SubtitleSelect",
+            "request source=$source trackId=$trackId media=$mediaTitle"
+        )
+        player.submit {
+            val before = runCatching {
+                player.textTracks(trackWord)
+            }.getOrDefault(emptyList())
+            SafeLog.d(
+                "SubtitleSelect",
+                "before source=$source tracks=[${describeTextTracks(before)}]"
+            )
+            if (trackId != VLC_TRACK_DISABLED) {
+                runCatching {
+                    player.subpictures().setTrack(VLC_TRACK_DISABLED)
+                }.onFailure {
+                    SafeLog.d("SubtitleSelect", "pre-disable failed: $it")
+                }
+            }
+            runCatching {
+                player.subpictures().setTrack(trackId)
+            }.onFailure {
+                SafeLog.d("SubtitleSelect", "setTrack($trackId) failed: $it")
+            }
+        }
+        playerScope.launch {
+            delay(500)
+            val first = CompletableDeferred<List<VlcTrack>>()
+            player.submit {
+                first.complete(
+                    runCatching { player.textTracks(trackWord) }
+                        .getOrDefault(emptyList())
+                )
+            }
+            val readback = withTimeoutOrNull(PLAYER_NATIVE_CALL_TIMEOUT_MS) {
+                first.await()
+            }
+            val selectedId = readback?.firstOrNull { it.selected }?.id
+            SafeLog.d(
+                "SubtitleSelect",
+                "readback source=$source wanted=$trackId " +
+                    "selected=$selectedId tracks=[" +
+                    describeTextTracks(readback.orEmpty()) + "]"
+            )
+            if (trackId != VLC_TRACK_DISABLED && selectedId != trackId) {
+                SafeLog.d(
+                    "SubtitleSelect",
+                    "readback mismatch source=$source: re-setting " +
+                        "$trackId without pre-disable"
+                )
+                player.submit {
+                    runCatching {
+                        player.subpictures().setTrack(trackId)
+                    }.onFailure {
+                        SafeLog.d(
+                            "SubtitleSelect",
+                            "retry setTrack($trackId) failed: $it"
+                        )
+                    }
+                }
+                delay(500)
+                val second = CompletableDeferred<List<VlcTrack>>()
+                player.submit {
+                    second.complete(
+                        runCatching { player.textTracks(trackWord) }
+                            .getOrDefault(emptyList())
+                    )
+                }
+                val retryReadback =
+                    withTimeoutOrNull(PLAYER_NATIVE_CALL_TIMEOUT_MS) {
+                        second.await()
+                    }
+                SafeLog.d(
+                    "SubtitleSelect",
+                    "retry readback source=$source wanted=$trackId " +
+                        "selected=" +
+                        "${retryReadback?.firstOrNull { it.selected }?.id} " +
+                        "tracks=[" +
+                        describeTextTracks(retryReadback.orEmpty()) + "]"
+                )
+            }
+            trackTick++
+        }
+    }
     fun cycleAudioTrack() {
         player.submit {
             val tracks = runCatching { player.audioTracks(trackWord) }.getOrDefault(emptyList())
@@ -1368,10 +1467,9 @@ internal fun RestoredVideoPlayer(
                     (selected + 1) % tracks.size
                 }
                 val next = tracks[nextIndex]
-                runCatching { player.subpictures().setTrack(next.id) }
                 playerScope.launch {
                     onPreferredSubtitleLanguage(next.language)
-                    trackTick++
+                    selectSubtitleTrackSequenced(next.id, "cycle")
                 }
             }
         }
@@ -1382,14 +1480,19 @@ internal fun RestoredVideoPlayer(
             if (tracks.isNotEmpty()) {
                 val selected = tracks.firstOrNull { it.selected }
                 if (selected != null) {
-                    runCatching { player.subpictures().setTrack(VLC_TRACK_DISABLED) }
+                    playerScope.launch {
+                        selectSubtitleTrackSequenced(
+                            VLC_TRACK_DISABLED, "toggle-off"
+                        )
+                    }
                 } else {
                     val next = tracks.firstOrNull { it.language == preferredSubtitleLanguage }
                         ?: tracks.first()
-                    runCatching { player.subpictures().setTrack(next.id) }
-                    playerScope.launch { onPreferredSubtitleLanguage(next.language) }
+                    playerScope.launch {
+                        onPreferredSubtitleLanguage(next.language)
+                        selectSubtitleTrackSequenced(next.id, "toggle-on")
+                    }
                 }
-                playerScope.launch { trackTick++ }
             }
         }
     }
@@ -1412,13 +1515,15 @@ internal fun RestoredVideoPlayer(
                     if (preferredSubtitleLanguage.isNotEmpty()) {
                         text.firstOrNull { it.language == preferredSubtitleLanguage }
                             ?.let { chosen ->
-                                // Clear VLC's auto-selected SPU first, or the
-                                // auto track and the chosen track can render
-                                // together (doubled subtitles).
-                                runCatching {
-                                    player.subpictures().setTrack(VLC_TRACK_DISABLED)
+                                // Sequenced set with readback (Dexter
+                                // check): the helper keeps the
+                                // pre-disable that stops doubled
+                                // subtitles and logs the result.
+                                playerScope.launch {
+                                    selectSubtitleTrackSequenced(
+                                        chosen.id, "preferred"
+                                    )
                                 }
-                                runCatching { player.subpictures().setTrack(chosen.id) }
                             }
                     }
                     applied.complete(true)
@@ -2166,16 +2271,8 @@ internal fun RestoredVideoPlayer(
                 },
                 onSelectTextTrack = { track ->
                     val trackId = track?.id ?: VLC_TRACK_DISABLED
-                    player.submit {
-                        if (trackId != VLC_TRACK_DISABLED) {
-                            runCatching {
-                                player.subpictures().setTrack(VLC_TRACK_DISABLED)
-                            }
-                        }
-                        runCatching { player.subpictures().setTrack(trackId) }
-                    }
+                    selectSubtitleTrackSequenced(trackId, "picker")
                     onPreferredSubtitleLanguage(track?.language.orEmpty())
-                    trackTick++
                 },
                 onInteraction = { interactionTick++ },
                 onPlayPause = togglePlayback,
@@ -2464,6 +2561,14 @@ private fun PlayerControlsBar(
         withTimeoutOrNull(PLAYER_NATIVE_CALL_TIMEOUT_MS) { result.await() }?.let { tracks ->
             audioTracks = tracks.first
             textTracks = tracks.second
+            SafeLog.d(
+                "SubtitleSelect",
+                "track list read tick=$trackTick text=[" +
+                    tracks.second.joinToString(", ") {
+                        "id=${it.id} lang=${it.language} " +
+                            "selected=${it.selected}"
+                    } + "]"
+            )
         }
     }
     val subtitlesOn = textTracks.any { it.selected }
