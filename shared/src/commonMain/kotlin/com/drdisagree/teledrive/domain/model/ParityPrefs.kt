@@ -312,14 +312,16 @@ fun playerChromeTokens(
     // neither itself nor a tint-contrasting black halo. Pick
     // the pole maximising the worst of (edge vs glyph) and
     // (glyph-or-edge vs panel over bright/dark scenes).
-    fun edgePole(glyph: Long): Long {
-        val behinds = listOf(ARGB_WHITE, ARGB_BLACK).map { scene ->
+    val effectiveBehinds =
+        listOf(ARGB_WHITE, ARGB_BLACK).map { scene ->
             compositeArgbOver(
                 ((backingAlpha * 255).toLong() shl 24) or
                     (backingArgb and 0xFFFFFFL),
                 scene
             )
         }
+    fun edgePole(glyph: Long): Long {
+        val behinds = effectiveBehinds
         fun score(pole: Long): Double = minOf(
             argbContrastRatio(pole, glyph),
             behinds.minOf { behind ->
@@ -343,8 +345,13 @@ fun playerChromeTokens(
         accentArgb = accentArgb,
         onAccentArgb = readableGlyphArgb(accentArgb),
         accentEdgeArgb = edgePole(accentArgb),
+        // Accent words must read on the effective panel over
+        // both scenes, not just the panel pole (green on
+        // Transparent-Strong dark over bright: 2.52).
         accentTextArgb = if (
-            argbContrastRatio(accentArgb, backingArgb) >= 3.0
+            effectiveBehinds.all {
+                argbContrastRatio(accentArgb, it) >= 3.0
+            }
         ) {
             accentArgb
         } else {
