@@ -26,6 +26,24 @@ import java.io.File
  * so the caller falls back to our picker with a notice;
  * an empty list means the user cancelled.
  */
+/**
+ * CoInitializeEx balance rule (G9): S_OK and S_FALSE both
+ * require a matching CoUninitialize; failures do not.
+ */
+internal fun comMustUninitialize(initHr: Int): Boolean =
+    initHr == 0 || initHr == 1
+
+/**
+ * Multi-select read outcome (G9): items were selected but
+ * every display-name read failed — that is dialog-unavailable
+ * (null, caller falls back), not a user cancel (empty list).
+ */
+internal fun comResultsOrUnavailable(
+    selectedCount: Int,
+    paths: List<String>
+): List<String>? =
+    if (selectedCount > 0 && paths.isEmpty()) null else paths
+
 internal object WindowsFolderDialog {
 
     // CLSID_FileOpenDialog / IID_IFileOpenDialog.
@@ -84,9 +102,11 @@ internal object WindowsFolderDialog {
         val initHr = Ole32.INSTANCE.CoInitializeEx(
             null, COINIT_APARTMENTTHREADED
         ).toInt()
-        // S_OK (0) or S_FALSE (1): already initialized on this
-        // thread is fine; only balance our own successful init.
-        val mustUninitialize = initHr == 0
+        // S_OK (0) and S_FALSE (1, already initialized) are
+        // both successful inits that must be balanced with
+        // CoUninitialize (G9); balancing only S_OK leaked a
+        // refcount on every folder pick.
+        val mustUninitialize = comMustUninitialize(initHr)
         if (initHr < 0) return null
         var dialog: Pointer? = null
         try {
@@ -188,7 +208,7 @@ internal object WindowsFolderDialog {
                     release(item)
                 }
             }
-            return paths
+            return comResultsOrUnavailable(countRef.value, paths)
         } finally {
             release(array)
         }
