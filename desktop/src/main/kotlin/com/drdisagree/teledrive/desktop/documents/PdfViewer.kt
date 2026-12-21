@@ -4250,8 +4250,8 @@ private fun PdfPage(
         rotationQuarter = rotationQuarter,
         annotations = showAnnotations
     )
-    val swap = remember(pageIndex) { PdfPageSwap<PdfRenderedPage>() }
-    val generation = remember(pageIndex) { PdfRenderGeneration() }
+    val swap = remember(documentKey, pageIndex) { PdfPageSwap<PdfRenderedPage>() }
+    val generation = remember(documentKey, pageIndex) { PdfRenderGeneration() }
     // Geometry moves during composition (guarded, idempotent) so the
     // very first frame at a new zoom already draws the underlay —
     // never one frame of old tiles at new offsets.
@@ -4286,8 +4286,13 @@ private fun PdfPage(
             tiles.toSet()
         } else {
             visibleTiles.intersect(tiles.toSet())
+                // Empty visible set after a zoom (stale tile grid
+                // in visibleTiles, bounds not yet re-reported)
+                // must not strand the page on its underlay
+                // ghost: this page is composed, so render its
+                // tiles (bounded grid) and let exact tiles land.
+                .ifEmpty { tiles.toSet() }
         }
-        if (visible.isEmpty()) return@LaunchedEffect
         for (tile in visible) {
             cache.get(geometry.cacheKey(tile))?.let { cached ->
                 swap.offer(geometry, tile, cached, visible)

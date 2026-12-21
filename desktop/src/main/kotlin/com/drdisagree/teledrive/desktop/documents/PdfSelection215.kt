@@ -76,6 +76,23 @@ class PdfPageSwap<T> {
      * it straight back to exact. */
     fun setGeometry(geometry: PdfTileGeometry) {
         if (geometry == current) return
+        // No underlay across documents/pages (viewer overhaul):
+        // the swap slot is reused on entry/file switch, and the
+        // previous document's page ghosted under the new one.
+        val previous = shownGeometry ?: underlayGeo ?: current
+        if (previous != null &&
+            (previous.documentKey != geometry.documentKey ||
+                previous.pageIndex != geometry.pageIndex)
+        ) {
+            shown.clear()
+            shownGeometry = null
+            underlay.clear()
+            underlayGeo = null
+            pending.clear()
+            failed.clear()
+            current = geometry
+            return
+        }
         if (shownGeometry == geometry) {
             // Already exact (e.g. geometry flip-flop before a swap).
             underlay.clear()
@@ -111,21 +128,28 @@ class PdfPageSwap<T> {
     ): Offer {
         if (geometry != current) return Offer.REJECTED_STALE
         failed.remove(tile)
-        if (shownGeometry != current && underlayGeo == null) {
-            // First load (nothing to underlay): tiles show as they
-            // land over the placeholder instead of waiting for the
-            // whole visible set.
+        // Progressive exact tiles (viewer overhaul, Sumatra
+        // discipline): an exact tile shows as it lands, opaque
+        // over the scaled underlay beneath it. Waiting for the
+        // WHOLE visible set left the whole page as double-glyph
+        // ghost while one slow tile queued behind the PDFium
+        // gate. The underlay remains only where no exact tile
+        // has landed yet, and clears when the visible set is
+        // complete.
+        if (shownGeometry != current) {
             shown.clear()
             shown.putAll(pending)
             pending.clear()
             shownGeometry = current
         }
-        if (shownGeometry == current) {
-            shown[tile] = value
-            return Offer.SHOWN
+        shown[tile] = value
+        return if (completeVisible(visible)) {
+            underlay.clear()
+            underlayGeo = null
+            Offer.SWAPPED
+        } else {
+            Offer.SHOWN
         }
-        pending[tile] = value
-        return if (trySwap(visible)) Offer.SWAPPED else Offer.PENDING
     }
 
     /** A tile that failed to render must not block the swap forever;
@@ -138,29 +162,41 @@ class PdfPageSwap<T> {
         if (geometry != current) return Offer.REJECTED_STALE
         pending.remove(tile)
         failed += tile
-        if (shownGeometry != current && underlayGeo == null) {
+        if (shownGeometry != current) {
             shown.clear()
             shown.putAll(pending)
             pending.clear()
             shownGeometry = current
         }
-        if (shownGeometry == current) return Offer.SHOWN
-        return if (trySwap(visible)) Offer.SWAPPED else Offer.PENDING
+        return if (completeVisible(visible)) {
+            underlay.clear()
+            underlayGeo = null
+            Offer.SWAPPED
+        } else {
+            Offer.SHOWN
+        }
     }
 
     /** Swap now if every visible tile is ready or failed (the visible
      * set can shrink on scroll/resize while renders are in flight). */
+    private fun completeVisible(
+        visible: Set<PdfGeometry.PdfTile>
+    ): Boolean = visible.isNotEmpty() &&
+        visible.all { it in shown || it in pending || it in failed }
+
     fun trySwap(visible: Set<PdfGeometry.PdfTile>): Boolean {
-        if (shownGeometry == current) return false
         if (visible.isEmpty()) return false
-        if (!visible.all { it in pending || it in failed }) return false
-        shown.clear()
-        shown.putAll(pending)
-        shownGeometry = current
-        pending.clear()
+        if (!completeVisible(visible)) return false
+        if (shownGeometry != current) {
+            shown.clear()
+            shown.putAll(pending)
+            shownGeometry = current
+            pending.clear()
+        }
+        val hadUnderlay = underlayGeo != null
         underlay.clear()
         underlayGeo = null
-        return true
+        return hadUnderlay
     }
 
     /** Exact-geometry tiles safe to draw at their tile offsets. */
@@ -170,7 +206,7 @@ class PdfPageSwap<T> {
     /** The previous geometry's tiles, to draw as one scaled layer
      * under the bands while the swap is pending. Null once swapped. */
     fun underlayGeometry(): PdfTileGeometry? =
-        if (shownGeometry == current) null else underlayGeo
+        if (underlay.isEmpty()) null else underlayGeo
 
     fun underlayTiles(): Map<PdfGeometry.PdfTile, T> =
         if (underlayGeometry() == null) emptyMap() else underlay.toMap()

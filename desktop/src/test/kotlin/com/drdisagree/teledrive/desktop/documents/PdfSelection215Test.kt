@@ -248,12 +248,15 @@ class PdfSelection215Test {
         swap.setGeometry(g2)
         val u1 = PdfGeometry.PdfTile(0, 0, 512, 512)
         val u2 = PdfGeometry.PdfTile(512, 0, 512, 512)
-        // Only one of two visible tiles ready: still underlay only.
+        // Progressive (viewer overhaul): the exact tile shows as
+        // it lands over the underlay; no whole-page ghost while
+        // the second tile renders.
         assertEquals(
-            PdfPageSwap.Offer.PENDING,
+            PdfPageSwap.Offer.SHOWN,
             swap.offer(g2, u1, "u1", setOf(u1, u2))
         )
-        assertTrue(swap.drawnTiles().isEmpty())
+        assertEquals(setOf(u1), swap.drawnTiles().keys)
+        assertEquals(g1, swap.underlayGeometry())
         assertEquals(
             PdfPageSwap.Offer.SWAPPED,
             swap.offer(g2, u2, "u2", setOf(u1, u2))
@@ -401,5 +404,24 @@ class PdfSelection215Test {
         assertFalse(
             PdfTextModelKey(3, 1) == PdfTextModelKey(3, 2)
         )
+    }
+
+    @Test
+    fun noUnderlayAcrossDocumentsOrPages() {
+        val swap = PdfPageSwap<String>()
+        val tile = PdfGeometry.PdfTile(0, 0, 816, 1056)
+        val docA = geo(816, 1056)
+        swap.setGeometry(docA)
+        swap.offer(docA, tile, "a", setOf(tile))
+        val docB = docA.copy(documentKey = "other")
+        swap.setGeometry(docB)
+        assertTrue(swap.drawnTiles().isEmpty())
+        assertNull(swap.underlayGeometry())
+        assertTrue(swap.underlayTiles().isEmpty())
+        swap.offer(docB, tile, "b", setOf(tile))
+        val page2 = docB.copy(pageIndex = 1)
+        swap.setGeometry(page2)
+        assertTrue(swap.drawnTiles().isEmpty())
+        assertNull(swap.underlayGeometry())
     }
 }
