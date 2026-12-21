@@ -230,10 +230,17 @@ internal fun quiesceAudioExecutor(
     // during the drain, into the teardown.
     val pool = audioExecutor as? ThreadPoolExecutor
         ?: runCatching {
-            val field = audioExecutor.javaClass
-                .getDeclaredField("e")
-            field.isAccessible = true
-            field.get(audioExecutor) as? ThreadPoolExecutor
+            var cls: Class<*>? = audioExecutor.javaClass
+            var found: ThreadPoolExecutor? = null
+            while (cls != null && found == null) {
+                found = runCatching {
+                    val field = cls!!.getDeclaredField("e")
+                    field.isAccessible = true
+                    field.get(audioExecutor) as? ThreadPoolExecutor
+                }.getOrNull()
+                cls = cls.superclass
+            }
+            found
         }.getOrNull()
     pool?.queue?.clear()
     audioExecutor.shutdown()
