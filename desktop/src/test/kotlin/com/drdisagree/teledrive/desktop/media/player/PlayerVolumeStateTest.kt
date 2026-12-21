@@ -74,7 +74,7 @@ class PlayerVolumeStateTest {
             assertEquals(37, RememberedPlayerVolume.currentVolume())
 
             RememberedPlayerVolume.update(250, persist = false)
-            assertEquals(200, RememberedPlayerVolume.currentVolume())
+            assertEquals(MAX_PLAYER_VOLUME, RememberedPlayerVolume.currentVolume())
 
             RememberedPlayerVolume.update(-5, persist = false)
             assertEquals(0, RememberedPlayerVolume.currentVolume())

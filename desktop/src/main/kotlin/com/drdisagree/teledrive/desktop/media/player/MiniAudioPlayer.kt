@@ -246,7 +246,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     service.setVolume(value.toInt())
                 },
                 onValueChangeFinished = { volumeDragging = false },
-                valueRange = 0f..200f,
+                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                 colors = androidx.compose.material3.SliderDefaults.colors(
                     thumbColor = tokens.seekThumb,
                     activeTrackColor = tokens.accent,

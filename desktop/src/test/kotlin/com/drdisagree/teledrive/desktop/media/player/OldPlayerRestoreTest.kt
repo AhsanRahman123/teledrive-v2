@@ -129,13 +129,13 @@ class OldPlayerRestoreTest {
             assertTrue(firstApplyStarted.await(5, TimeUnit.SECONDS))
             dispatcher.submit(58, muted = false)
             dispatcher.submit(72, muted = false)
-            dispatcher.submit(200, muted = false)
+            dispatcher.submit(200, muted = false) // clamps to the 150 cap
             releaseFirst.countDown()
             val deadline = System.currentTimeMillis() + 5_000L
             while (applied.size < 2 && System.currentTimeMillis() < deadline) {
                 Thread.sleep(10L)
             }
-            assertEquals(listOf(65, 200), applied.toList())
+            assertEquals(listOf(65, MAX_PLAYER_VOLUME), applied.toList())
             assertEquals(2, latencies.size)
             assertTrue(latencies.all { it >= 0L })
         } finally {

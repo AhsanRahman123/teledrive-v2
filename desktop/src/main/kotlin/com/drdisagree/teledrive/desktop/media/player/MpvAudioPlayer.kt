@@ -777,12 +777,12 @@ internal fun MpvAudioPlayer(
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    LaunchedEffect(engineState.volume) { if (!volumeTouched) volumeUi = engineState.volume }
+    LaunchedEffect(engineState.volume) { if (!volumeTouched) volumeUi = engineState.volume.coerceIn(0, MAX_PLAYER_VOLUME) }
 
     val seekStepMs = PlayerSettings.seekIntervalSeconds * 1000L
     val togglePlay = { service.togglePlay() }
     fun setVolume(value: Int) {
-        volumeUi = value.coerceIn(0, 200)
+        volumeUi = value.coerceIn(0, MAX_PLAYER_VOLUME)
         volumeTouched = true
         service.setVolume(volumeUi)
     }
@@ -1565,7 +1565,7 @@ colors = SliderDefaults.colors(
                                     setVolume(value.toInt())
                                 },
                                 onValueChangeFinished = { volumeDragging = false },
-                                valueRange = 0f..200f,
+                                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                                 colors = SliderDefaults.colors(
                                     thumbColor = tokens.seekThumb,
                                     activeTrackColor = tokens.accent,
@@ -2114,7 +2114,7 @@ private fun AudioOverflowMenu(
             Slider(
                 value = volumeUi.toFloat(),
                 onValueChange = { onVolume(it.toInt()) },
-                valueRange = 0f..200f,
+                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                 modifier = Modifier.fillMaxWidth().height(28.dp)
             )
             // Seek step, shuffle/repeat (narrow widths), panels.

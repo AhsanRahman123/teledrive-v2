@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media.player.mpv
 
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.desktop.media.player.MAX_PLAYER_VOLUME
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import java.awt.Canvas
@@ -262,7 +263,7 @@ internal class MpvEngine(
         // 200, not 150: the audio player boosts above 100% (spec
         // §7.1, Pranto's demonstration video). The video UI still
         // caps its own slider at 150.
-        lib.mpv_set_option_string(created, "volume-max", "200")
+        lib.mpv_set_option_string(created, "volume-max", MAX_PLAYER_VOLUME.toString())
         lib.mpv_set_option_string(created, "keep-open", "no")
         if (lib.mpv_initialize(created) != 0) {
             SafeLog.w(TAG, "mpv_initialize failed")
@@ -363,7 +364,7 @@ internal class MpvEngine(
     }
 
     fun setVolume(volume: Int) =
-        submitCoalesced("volume", volume.coerceIn(0, 200).toString())
+        submitCoalesced("volume", volume.coerceIn(0, MAX_PLAYER_VOLUME).toString())
 
     // -- Playlist (audio service): the service keeps [current, next] in
     //    the mpv playlist so the advance between them is gapless, while

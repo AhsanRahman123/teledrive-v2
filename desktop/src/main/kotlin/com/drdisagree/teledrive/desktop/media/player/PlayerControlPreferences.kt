@@ -48,8 +48,20 @@ internal data class PlayerControlPreferences(
     }
 }
 
-/** Volume cap for the video player (old app value; engine allows 200). */
-internal const val MAX_PLAYER_VOLUME = 200
+/**
+ * Volume cap for every player (2.1.11, his order after the
+ * 2.1.10 crash + max-volume delay): 150%, not the engine's
+ * 200%. The live/start ramp climbs in 10-point readback-paced
+ * steps (50 ms/step best case, 150 ms bound), so 100->200 was
+ * 10 steps / 0.5-1.5 s of audible delay at max and the crash
+ * switch ran at the extreme 512 aout scale. 150 is the
+ * highest cap with at most 5 ramp steps (~250 ms typical),
+ * and the switch start applies it synchronously at play time
+ * (see VolumeStartGuard), so switching at cap has no ramp
+ * delay at all. Stored values above the cap clamp to it on
+ * load (normalized()).
+ */
+internal const val MAX_PLAYER_VOLUME = 150
 
 internal object PlayerControlPreferencesStore {
 

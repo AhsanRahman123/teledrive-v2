@@ -34,15 +34,13 @@ internal object RememberedPlayerVolume {
         )
     }
 
-    fun currentVolume(): Int = current.get().coerceIn(0, MAX_VOLUME)
+    fun currentVolume(): Int = current.get().coerceIn(0, MAX_PLAYER_VOLUME)
 
     fun update(value: Int, persist: Boolean) {
-        val normalized = value.coerceIn(0, MAX_VOLUME)
+        val normalized = value.coerceIn(0, MAX_PLAYER_VOLUME)
         current.set(normalized)
         if (persist) writer.schedule(normalized)
     }
-
-    private const val MAX_VOLUME = 200
 }
 
 /**
@@ -104,7 +102,7 @@ internal class LatestAudioStateDispatcher(
     fun submit(volume: Int, muted: Boolean) {
         pending.set(
             AudioState(
-                volume.coerceIn(0, 200),
+                volume.coerceIn(0, MAX_PLAYER_VOLUME),
                 muted || volume <= 0,
                 System.currentTimeMillis()
             )

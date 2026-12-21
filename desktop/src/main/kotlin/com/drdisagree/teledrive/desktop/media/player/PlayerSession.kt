@@ -51,11 +51,13 @@ internal class PlayerSession(
     private val configurePlayer: (EmbeddedMediaPlayer) -> Unit,
     private val onSwapSettled: () -> Unit,
     /**
-     * The viewer's volume guard (2.1.10): an appearance flip is
-     * a media start on a new native player, so it follows the
-     * same gain discipline — :volume option on the candidate
-     * play, readback verified before unmute, hold+ramp fallback
-     * through the guard runner when verification fails.
+     * The viewer's volume guard: an appearance flip is a media
+     * start on a new native player, so it follows the same
+     * gain discipline — candidate muted at the chosen gain,
+     * readback verified before unmute, hold+ramp fallback
+     * through the guard runner when verification fails. (The
+     * per-media :volume option was dropped in 2.1.11: its
+     * first readback was -1 on every start on his PC.)
      */
     private val volumeGuard: VolumeStartGuard = VolumeStartGuard(),
     private val volumeOps: VolumeNativeOps? = null,
@@ -142,18 +144,29 @@ internal class PlayerSession(
         // A new preview replaces any background-playback session parked by
         // a previous preview (see BackgroundPlayback).
         BackgroundPlayback.stopParked()
-        // Tracked teardown (2.1.9 C1): never start a new player
-        // while the previous one's release is still unwinding.
-        // Bounded — past it the old player leaks-not-frees and
-        // this session proceeds.
+        // Tracked teardown (2.1.9 C1, bound lengthened 2.1.11):
+        // never start a new player on the shared factory while
+        // the previous one's teardown (audio quiesce + quiet
+        // window + stop/release) is still unwinding. The bound
+        // covers the worst legitimate teardown (2 s quiesce +
+        // 5 s gate + quiet window); only past it does this
+        // session proceed, loudly — leak-not-free is reserved
+        // for the gate-busy case inside teardown itself, not
+        // for a wedged stop/release.
         val priorDone = PlayerTeardownTracker.awaitPrior(
             PRIOR_TEARDOWN_WAIT_MS
         )
-        SafeLog.d(
-            TAG,
-            "start priorTeardownDone=$priorDone " +
-                "pending=${PlayerTeardownTracker.pendingCount()}"
-        )
+        if (priorDone) {
+            SafeLog.d(TAG, "start priorTeardownDone=true pending=0")
+        } else {
+            SafeLog.w(
+                TAG,
+                "PRIOR TEARDOWN STILL WEDGED after " +
+                    "${PRIOR_TEARDOWN_WAIT_MS}ms " +
+                    "pending=${PlayerTeardownTracker.pendingCount()}; " +
+                    "starting on shared factory anyway"
+            )
+        }
         val targetArgs = initialAppearance.toVlcFactoryArguments()
         var dedicated: MediaPlayerFactory? = null
         var settledArgs = emptyList<String>()
@@ -367,6 +380,7 @@ internal class PlayerSession(
         // The candidate stays silent until it owns the session.
         val candidateGate = PlayerNativeGates.gateFor(candidatePlayer)
         candidateGate.withNative {
+            candidateGate.markAudioNativeCall()
             runCatching { candidatePlayer.audio().isMute = true }
             runCatching { candidatePlayer.audio().setVolume(0) }
         }
@@ -378,14 +392,10 @@ internal class PlayerSession(
             true
         } else {
             val latch = StartLatch()
-            // The per-media :volume option rides along (2.1.10)
-            // so the candidate's audio output is born at the
-            // chosen gain; the flip verifies the readback before
-            // unmuting either way.
-            val optionVolume = latestAudioState?.invoke()?.first
-                ?: capture.volume
-            val options = swapStartOptions(positionMs, capture.wasPlaying) +
-                volumeMediaOption(optionVolume)
+            // No per-media :volume option (dropped 2.1.11,
+            // unproven on his PC): the candidate is muted and
+            // the flip verifies the readback before unmuting.
+            val options = swapStartOptions(positionMs, capture.wasPlaying)
             // Native calls inside the candidate's gate; the
             // latch wait outside it, so transport/audio on the
             // live player never stall behind a swap proof.
@@ -460,13 +470,13 @@ internal class PlayerSession(
                 }
             }
         }
-        // Gain verification before unmute (2.1.10): the candidate
-        // is still muted and the old player still audible, so
-        // bounded retries here cost no silence. Each native call
-        // gates individually; the sleep between attempts holds
-        // no gate. The latest chosen state wins over the
-        // Apply-time capture. First readback is logged as the
-        // :volume-option proof, same as a normal start.
+        // Gain verification before unmute: the candidate is
+        // still muted and the old player still audible, so
+        // bounded retries here cost no silence. Each native
+        // call gates individually; the sleep between attempts
+        // holds no gate. The latest chosen state wins over the
+        // Apply-time capture. First readback is logged, same
+        // as a normal start.
         fun latestTarget(): Pair<Int, Boolean> =
             latestAudioState?.invoke()
                 ?: (capture.volume to capture.muted)
@@ -476,6 +486,7 @@ internal class PlayerSession(
             for (attempt in 0 until FLIP_VERIFY_ATTEMPTS) {
                 val (targetVolume, _) = latestTarget()
                 val readback = candidateGate.withNative {
+                    candidateGate.markAudioNativeCall()
                     runCatching {
                         candidatePlayer.audio().volume()
                     }.getOrNull()
@@ -494,6 +505,7 @@ internal class PlayerSession(
                     break
                 }
                 candidateGate.withNative {
+                    candidateGate.markAudioNativeCall()
                     runCatching {
                         candidatePlayer.audio().isMute = true
                         candidatePlayer.audio().setVolume(targetVolume)
@@ -509,6 +521,7 @@ internal class PlayerSession(
         val (flipVolume, flipMuted) = latestTarget()
         if (gainVerified) {
             candidateGate.withNative {
+                candidateGate.markAudioNativeCall()
                 runCatching {
                     candidatePlayer.audio().setVolume(flipVolume)
                     candidatePlayer.audio().isMute = flipMuted
@@ -518,6 +531,7 @@ internal class PlayerSession(
             // Unverified: flip still muted at zero; the guard
             // hold runner below verifies or ramps from low.
             candidateGate.withNative {
+                candidateGate.markAudioNativeCall()
                 runCatching {
                     candidatePlayer.audio().isMute = true
                     candidatePlayer.audio().setVolume(0)
@@ -604,6 +618,7 @@ internal class PlayerSession(
         val snapshot = volumeGuard.snapshot()
         if (shouldRestoreOnPark(snapshot)) {
             PlayerNativeGates.gateFor(player).withNative {
+                PlayerNativeGates.gateFor(player).markAudioNativeCall()
                 runCatching {
                     player.audio().setVolume(snapshot.target.volume)
                     player.audio().isMute = snapshot.target.muted
@@ -626,6 +641,8 @@ internal class PlayerSession(
      */
     fun disposeViewer() {
         released = true
+        // Disposing flag first: any volume runner aborts at its
+        // next step check (2.1.11 crash fix).
         volumeGuard.invalidate()
         releaseCandidate()
         parkedPlayer?.let { parked ->
@@ -638,12 +655,19 @@ internal class PlayerSession(
         val dedicated = currentDedicatedFactory
         current = null
         currentDedicatedFactory = null
+        // Quiesce before retire (2.1.11 fix 1): the audio
+        // executor is drain-joined on the teardown thread
+        // BEFORE detach/stop/release, never shutdownNow from
+        // here while a volume runner may be mid-native-call,
+        // and retire is never queued ahead of a live ramp.
+        val quiesceAudio = { quiesceAudioExecutor(audioExecutor) }
         if (player != null) {
             eventGate.detach(player)
-            retirePlayer(player, dedicated)
+            PlayerTeardown.retire(player, dedicated, quiesceAudio)
+        } else {
+            PlayerTeardown.quiesceOnly(quiesceAudio)
         }
         runCatching { swapExecutor.shutdownNow() }
-        runCatching { audioExecutor.shutdownNow() }
         runCatching { transportExecutor.shutdownNow() }
         // shutdownNow, not shutdown: a command blocked in a media
         // start must not keep the session (and its stream) alive
@@ -725,8 +749,12 @@ internal class PlayerSession(
         const val FLIP_VERIFY_ATTEMPTS = 10
         const val FLIP_VERIFY_INTERVAL_MS = 50L
 
-        /** Bounded wait for the previous player's teardown. */
-        const val PRIOR_TEARDOWN_WAIT_MS = 3_000L
+        /**
+         * Bounded wait for the previous player's teardown:
+         * covers audio quiesce (2 s) + gate bound (5 s) +
+         * quiet window, with margin (2.1.11 fix 5).
+         */
+        const val PRIOR_TEARDOWN_WAIT_MS = 12_000L
         const val TAG = "PlayerSession"
     }
 }

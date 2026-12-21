@@ -28,12 +28,50 @@ import java.util.concurrent.locks.ReentrantLock
  * If the gate cannot be acquired within the bound, the player
  * is leaked, never freed under live calls.
  */
-internal class PlayerNativeGate {
+internal class PlayerNativeGate(
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val sleeper: (Long) -> Unit = { Thread.sleep(it) }
+) {
     private val lock = ReentrantLock(true)
 
     @Volatile
     var released: Boolean = false
         private set
+
+    /**
+     * Last setVolume/mute/readback native call on this player
+     * (2.1.11 crash fix): teardown waits a quiet window after
+     * it before stop(), so libVLC's audio output is not being
+     * re-gained while stop/release unwinds it.
+     */
+    @Volatile
+    var lastAudioNativeCallMs: Long = 0L
+        private set
+
+    /** Records an audio native call; call inside the gate. */
+    fun markAudioNativeCall() {
+        lastAudioNativeCallMs = clockMs()
+    }
+
+    /**
+     * Waits until no audio native call has landed for
+     * [quietMs], at most [maxWaitMs]. True when the window is
+     * quiet. Called by teardown inside the gate after
+     * released=true, so no new gated call can land meanwhile;
+     * the wait only lets libVLC's own audio threads settle.
+     */
+    fun awaitAudioQuietWindow(quietMs: Long, maxWaitMs: Long): Boolean {
+        var waited = 0L
+        while (true) {
+            val quietFor = clockMs() - lastAudioNativeCallMs
+            if (quietFor >= quietMs) return true
+            if (waited >= maxWaitMs) return false
+            val nap = minOf(quietMs - quietFor, maxWaitMs - waited, 25L)
+                .coerceAtLeast(1L)
+            runCatching { sleeper(nap) }
+            waited += nap
+        }
+    }
 
     /** Runs [block] under the gate; null when already released. */
     fun <T> withNative(block: () -> T): T? {

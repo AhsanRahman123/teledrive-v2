@@ -622,13 +622,14 @@ internal fun RestoredVideoPlayer(
                 val session = sessionRef.get() ?: return false
                 val nativePlayer = session.currentPlayerOrNull()
                     ?: return false
-                return PlayerNativeGates.gateFor(nativePlayer)
-                    .withNative {
+                val gate = PlayerNativeGates.gateFor(nativePlayer)
+                return gate.withNative {
                         if (session.currentPlayerOrNull() !== nativePlayer ||
                             !stillValid()
                         ) {
                             false
                         } else {
+                            gate.markAudioNativeCall()
                             runCatching {
                                 if (muted) {
                                     nativePlayer.audio().isMute = true
@@ -651,13 +652,14 @@ internal fun RestoredVideoPlayer(
                 val session = sessionRef.get() ?: return null
                 val nativePlayer = session.currentPlayerOrNull()
                     ?: return null
-                return PlayerNativeGates.gateFor(nativePlayer)
-                    .withNative {
+                val gate = PlayerNativeGates.gateFor(nativePlayer)
+                return gate.withNative {
                         if (session.currentPlayerOrNull() !== nativePlayer ||
                             !stillValid()
                         ) {
                             null
                         } else {
+                            gate.markAudioNativeCall()
                             runCatching {
                                 nativePlayer.audio().volume()
                             }.getOrNull()
@@ -707,14 +709,13 @@ internal fun RestoredVideoPlayer(
                 mode: VolumeStartGuard.Mode
             ) {
                 // Warn level on purpose: this one line per start
-                // is the his-PC proof of whether the per-media
-                // :volume option was honoured, and it must
+                // is the his-PC proof of the immediate-apply
+                // start (chosen vs first readback), and it must
                 // survive non-verbose logging.
                 SafeLog.w(
                     "VolumeStartGuard",
                     "start gen=$generation mode=$mode " +
                         "chosen=$chosenVolume " +
-                        "option=${volumeMediaOption(chosenVolume)} " +
                         "firstReadback=$readbackVolume"
                 )
             }
@@ -903,18 +904,17 @@ internal fun RestoredVideoPlayer(
             lastObservedTimeMs = 0L
         }
         trackTick++
-        // Engine volume is per-media in libVLC. The old code
-        // submitted the remembered volume on the audio thread
-        // BEFORE this start stopped the outgoing media, so it
-        // landed on the outgoing output and the new media opened
-        // at the ~100% default, snapping to the chosen gain
-        // seconds later (2.1.10). Now the guard begins here, the
-        // play below carries the per-media :volume option so the
-        // new output is born at the chosen gain (VLC switch
-        // persistence), and the guard runner verifies the first
-        // readback on the audio executor after STARTED — mute
-        // only as the below-100%/muted hold, ramp only on
-        // mismatch. Exactly 100% stays seamless.
+        // Engine volume is per-media in libVLC. 2.1.11 start:
+        // mute + setVolume(chosen) gated before play, play with
+        // NO per-media option (dropped: first readback was -1
+        // on every start on his PC, so it only bought a ramp),
+        // then setVolume(chosen) + unmute synchronously the
+        // moment play() returns — before the new media can be
+        // audible, so a switch at the 150 cap starts at cap
+        // immediately with no ramp delay and no snap. The
+        // guard runner after STARTED only verifies; below-100%
+        // /muted holds muted until verified, exactly 100%
+        // stays seamless.
         val rememberedVolume = RememberedPlayerVolume.currentVolume()
         val rememberedMuted = muted
         volumeGuard.begin(mediaGeneration, rememberedVolume, rememberedMuted)
@@ -937,55 +937,69 @@ internal fun RestoredVideoPlayer(
                     // stop() has completed the outgoing native transition; only now allow
                     // this source's render callbacks into the generation-tagged frame channel.
                     eventGate.setAcceptsFrames(true)
-                    // Below-100%/muted chosen: hold muted before
-                    // play so the new media can never open louder
-                    // than chosen. Above 100% and exactly 100% are
-                    // NOT pre-muted — the :volume option is the
-                    // persistence mechanism and the runner only
-                    // ramps on a readback mismatch (no mute gap
-                    // when the option is honoured).
-                    if (volumeGuard.needsPreMute(mediaGeneration)) {
+                    // Mute + set the chosen gain before play
+                    // (every mode except seamless 100), so the
+                    // new media can never open at the ~100
+                    // default and then jump, nor louder than
+                    // chosen below 100.
+                    val startTarget = volumeGuard
+                        .snapshot(mediaGeneration)?.target
+                    if (volumeGuard.needsPreMute(mediaGeneration) &&
+                        startTarget != null
+                    ) {
                         player.withNativeCurrent {
+                            PlayerNativeGates.gateFor(nativePlayer)
+                                .markAudioNativeCall()
                             runCatching {
                                 nativePlayer.audio().isMute = true
-                                nativePlayer.audio().setVolume(0)
+                                nativePlayer.audio()
+                                    .setVolume(startTarget.volume)
                             }
                         }
                     }
-                    // The option carries the guard's LATEST target
-                    // (a user change while this command queued
-                    // wins), falling back to the remembered value.
-                    val optionVolume = volumeGuard
-                        .snapshot(mediaGeneration)?.target?.volume
-                        ?: rememberedVolume
                     // Bounded start (v1 1.6.26 P4, restored): caps
                     // the proof wait so one wedged source cannot
                     // block every later switch/control, and an
                     // error/timeout surfaces within 10 s instead of
-                    // black forever.
+                    // black forever. No media options: the
+                    // :volume option was dropped in 2.1.11.
                     val outcome = startMediaBoundedOutcome(
                         nativePlayer,
                         mrl,
-                        mediaOptions = listOf(
-                            volumeMediaOption(optionVolume)
-                        ),
                         onPlayIssued = {
-                            // HOLD starts probe the readback on
-                            // the audio executor while the proof
-                            // waits: an honoured option unmutes
-                            // before the media is audible.
-                            if (volumeGuard.needsPreMute(
+                            // Immediate apply (2.1.11): the
+                            // moment play() returns, on this
+                            // start thread and before the proof
+                            // wait, set the chosen gain and
+                            // unmute (above-100) — the gain is
+                            // in place before the media is
+                            // audible, so switching at cap has
+                            // no ramp, no lag, no snap. HOLD
+                            // stays muted; its runner unmutes
+                            // after verification. Latest target
+                            // wins over the begin-time capture.
+                            val target = volumeGuard
+                                .snapshot(mediaGeneration)?.target
+                            if (target != null &&
+                                !volumeGuard.isDisposing() &&
+                                volumeGuard.needsPreMute(
                                     mediaGeneration
-                                )
+                                ) &&
+                                !target.muted &&
+                                target.volume > 100
                             ) {
-                                player.submitAudioTask {
-                                    runEarlyVolumeProbe(
-                                        volumeGuard,
-                                        mediaGeneration,
-                                        volumeOps,
-                                        volumeSleep
-                                    )
+                                player.withNativeCurrent {
+                                    PlayerNativeGates
+                                        .gateFor(nativePlayer)
+                                        .markAudioNativeCall()
+                                    runCatching {
+                                        nativePlayer.audio()
+                                            .setVolume(target.volume)
+                                        nativePlayer.audio()
+                                            .isMute = false
+                                    }
                                 }
+                                volumeGuard.noteEngine(target.volume)
                             }
                         }
                     )
@@ -1000,6 +1014,8 @@ internal fun RestoredVideoPlayer(
                             .finishStart(mediaGeneration) ?: return
                         if (eventGate.isCurrent(nativePlayer)) {
                             player.withNativeCurrent {
+                                PlayerNativeGates.gateFor(nativePlayer)
+                                    .markAudioNativeCall()
                                 runCatching {
                                     nativePlayer.audio()
                                         .setVolume(target.volume)
@@ -1066,7 +1082,6 @@ internal fun RestoredVideoPlayer(
                         // immediately; transport keeps its own
                         // thread; a user volume change during the
                         // runner updates the guard target and wins.
-                        volumeGuard.noteStartProven(mediaGeneration)
                         player.submitAudioTask {
                             runVolumeStart(
                                 volumeGuard,
@@ -1437,7 +1452,7 @@ internal fun RestoredVideoPlayer(
     // device hot-plug on Windows can temporarily hold native LibVLC audio locks.
     // Re-apply submissions flag a readback check (2.1.10): an
     // audio-device change can reset the output to the default
-    // while the tracked gain still says 200, and re-applying in
+    // while the tracked gain still says the cap, and re-applying in
     // one step would snap — with the readback it ramps instead.
     // During a start hold/option these submissions only refresh
     // the guard target; the runner owns verification.
@@ -4174,7 +4189,7 @@ private const val MOVE_THRESHOLD_PX = 4f
 private const val SHORT_KEY_SEEK_STEP_MS = 5_000L
 private const val SEEK_FEEDBACK_DURATION_MS = 1_500L
 private const val VOLUME_STEP = 5
-private const val MAX_VOLUME = 200
+private const val MAX_VOLUME = MAX_PLAYER_VOLUME
 private const val MAX_BRIGHTNESS = 100
 private const val BRIGHTNESS_POLL_INTERVAL_MS = 2_500L
 private const val BRIGHTNESS_READ_GUARD_MS = 1_800L

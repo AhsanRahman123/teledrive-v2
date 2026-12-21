@@ -47,11 +47,14 @@ class PlayerControlPreferencesStoreTest {
 
     @Test
     fun `stored volume is clamped to the supported slider range`() = withTemporaryPreferences { node ->
-        node.putInt("last_player_volume", 999)
+        // A stored 200 from before the 2.1.11 cap migrates
+        // to the cap on load.
+        node.putInt("last_player_volume", 200)
 
         val loaded = PlayerControlPreferencesStore.load(node, null)
 
-        assertEquals(200, loaded.volume)
+        assertEquals(MAX_PLAYER_VOLUME, loaded.volume)
+        assertEquals(150, loaded.volume)
     }
 
     @Test
@@ -79,7 +82,7 @@ class PlayerControlPreferencesStoreTest {
     @Test
     fun `saveVolume clamps to the supported slider range`() = withTemporaryPreferences { node ->
         PlayerControlPreferencesStore.saveVolume(node, 999)
-        assertEquals(200, PlayerControlPreferencesStore.load(node, null).volume)
+        assertEquals(MAX_PLAYER_VOLUME, PlayerControlPreferencesStore.load(node, null).volume)
 
         PlayerControlPreferencesStore.saveVolume(node, -3)
         assertEquals(0, PlayerControlPreferencesStore.load(node, null).volume)
