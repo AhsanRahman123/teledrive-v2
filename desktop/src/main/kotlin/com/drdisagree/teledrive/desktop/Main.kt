@@ -317,7 +317,18 @@ fun main() {
                     onToggleFullscreen = {
                         fullscreenController.toggle(FullscreenSource.F11)
                     },
-                    onEscape = { fullscreenController.handleEscape() },
+                    onEscape = {
+                        // Snackbar Esc first (G2), never while
+                        // typing: Esc then belongs to the field
+                        // (find close / clear), not the toast.
+                        if (!com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus.isTextInputFocused &&
+                            com.drdisagree.teledrive.presentation.components.SnackbarEscRegistry.dismissActive()
+                        ) {
+                            true
+                        } else {
+                            fullscreenController.handleEscape()
+                        }
+                    },
                     isFullscreen = { fullscreenHolder.isFullscreen }
                 )
                 keyShortcut.install()

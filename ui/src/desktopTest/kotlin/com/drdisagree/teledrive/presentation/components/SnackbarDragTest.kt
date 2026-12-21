@@ -37,4 +37,20 @@ class SnackbarDragTest {
         assertFalse(snackbarDragDismisses(500f, 0f))
         assertFalse(snackbarDragDismisses(500f, -1f))
     }
+
+    @Test
+    fun `esc registry dismisses only the showing card`() {
+        var dismissed = 0
+        val first: () -> Boolean = { dismissed++; true }
+        val second: () -> Boolean = { dismissed += 10; true }
+        SnackbarEscRegistry.register(first)
+        SnackbarEscRegistry.register(second)
+        // Stale dispose must not unregister the live card.
+        SnackbarEscRegistry.unregister(first)
+        assertTrue(SnackbarEscRegistry.hasActive())
+        assertTrue(SnackbarEscRegistry.dismissActive())
+        assertEquals(10, dismissed)
+        SnackbarEscRegistry.unregister(second)
+        assertFalse(SnackbarEscRegistry.dismissActive())
+    }
 }

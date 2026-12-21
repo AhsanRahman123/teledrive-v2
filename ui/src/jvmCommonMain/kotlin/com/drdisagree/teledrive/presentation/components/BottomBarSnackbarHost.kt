@@ -13,14 +13,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -78,17 +76,28 @@ fun BottomBarSnackbarHost(
         val thresholdPx = with(density) {
             SNACKBAR_DISMISS_THRESHOLD_DP.dp.toPx()
         }
-        val shownX by animateFloatAsState(
+        // Drag tracks the mouse 1:1 (G2); only the snap-back
+        // animates. Animating toward dragX made the card lag.
+        val snapBackX by animateFloatAsState(
             targetValue = if (dragging) dragX else 0f,
             label = "snackbarDrag"
         )
-        val focusRequester = remember(data) { FocusRequester() }
-        LaunchedEffect(data) {
-            // Esc dismisses the showing card. Focus is taken
-            // only by the card itself, never from a text field
-            // the user is typing in (typing guard upstream
-            // keeps its own focus; this request is best-effort).
-            runCatching { focusRequester.requestFocus() }
+        val shownX = if (dragging) dragX else snapBackX
+        // Esc route (G2): the card never takes focus (the old
+        // requestFocus had no focusable target, and if it had
+        // worked it would steal typing/player focus on every
+        // toast). The showing card registers its dismiss here;
+        // the desktop window Esc route consults it first,
+        // guarded by the text-input focus guard, exactly like
+        // W/E. The onPreviewKeyEvent below stays as the
+        // fallback for when the Undo button itself is focused.
+        DisposableEffect(data) {
+            val dismiss: () -> Boolean = {
+                data.dismiss()
+                true
+            }
+            SnackbarEscRegistry.register(dismiss)
+            onDispose { SnackbarEscRegistry.unregister(dismiss) }
         }
         Snackbar(
             modifier = Modifier
@@ -96,7 +105,6 @@ fun BottomBarSnackbarHost(
                 .widthIn(max = SNACKBAR_PILL_MAX_WIDTH_DP.dp)
                 .wrapContentWidth()
                 .offset { IntOffset(shownX.roundToInt(), 0) }
-                .focusRequester(focusRequester)
                 .onPreviewKeyEvent { event ->
                     if (event.type == KeyEventType.KeyDown &&
                         event.key == Key.Escape
@@ -163,3 +171,28 @@ const val SNACKBAR_DISMISS_THRESHOLD_DP = 72
  */
 fun snackbarDragDismisses(dragXPx: Float, thresholdPx: Float): Boolean =
     thresholdPx > 0f && abs(dragXPx) >= thresholdPx
+
+
+/**
+ * The one showing snackbar's Esc dismiss, consulted by the
+ * desktop window key route before fullscreen/viewer Esc.
+ * Registration is identity-checked so a stale card disposing
+ * after the next toast registered cannot unregister it.
+ */
+object SnackbarEscRegistry {
+    @Volatile
+    private var dismiss: (() -> Boolean)? = null
+
+    fun register(dismiss: () -> Boolean) {
+        this.dismiss = dismiss
+    }
+
+    fun unregister(dismiss: () -> Boolean) {
+        if (this.dismiss === dismiss) this.dismiss = null
+    }
+
+    /** True when a showing snackbar was dismissed. */
+    fun dismissActive(): Boolean = dismiss?.invoke() == true
+
+    fun hasActive(): Boolean = dismiss != null
+}
