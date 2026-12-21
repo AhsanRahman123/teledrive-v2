@@ -9,15 +9,11 @@ import com.sun.jna.ptr.IntByReference
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.desktop.documents.PdfNativePriority
-import com.drdisagree.teledrive.desktop.documents.pdfNativeTaskOrder
-import java.util.concurrent.Callable
-import java.util.concurrent.FutureTask
-import java.util.concurrent.PriorityBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -83,10 +79,14 @@ data class PdfRenderedPage(
 /**
  * One open PDF document (Phase 7 engine core, spec Part 8.4).
  *
- * PDFium is not thread-safe per document, so every native call is serialised
- * on one internal single-thread executor. [open] returns null — never throws
- * — when PDFium is unavailable or the file cannot be loaded. A scanned /
- * no-text page is data, not an error: its [PdfTextPage] is simply empty.
+ * PDFium is not thread-safe at all — not per document, globally —
+ * so every native call from every document is serialised on the
+ * one process-wide [PdfiumNativeGate] thread (2.1.9 crash C4:
+ * per-document executors plus open/close on IO threads ran native
+ * calls concurrently across a switch). [open] returns null —
+ * never throws — when PDFium is unavailable or the file cannot
+ * be loaded. A scanned / no-text page is data, not an error: its
+ * [PdfTextPage] is simply empty.
  */
 class PdfiumDocument private constructor(
     private val lib: LibPdfium,
@@ -94,30 +94,11 @@ class PdfiumDocument private constructor(
     val pageCount: Int
 ) : AutoCloseable {
 
-    // One native thread, two lanes (2.1.7): user work (the page on
-    // screen, its text layer) jumps ahead of queued background work
-    // (thumbnails, page-size census, outline) instead of waiting
-    // FIFO behind all of it — that queue was the zoom delay.
-    private val taskSequence = AtomicLong(0)
-
-    private class NativeTask<T>(
-        val priority: PdfNativePriority,
-        val sequence: Long,
-        callable: Callable<T>
-    ) : FutureTask<T>(callable), Comparable<NativeTask<*>> {
-        override fun compareTo(other: NativeTask<*>): Int =
-            pdfNativeTaskOrder(
-                priority, sequence, other.priority, other.sequence
-            )
-    }
-
-    private val executor = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS,
-        PriorityBlockingQueue<Runnable>()
-    ) { runnable ->
-        Thread(runnable, "pdfium-document").apply { isDaemon = true }
-    }
     private val closed = AtomicBoolean(false)
+
+    /** The tracked async close, once [close] has been called. */
+    @Volatile
+    private var closeFuture: Future<*>? = null
 
     private data class TextKey(val index: Int, val rotationQuarter: Int)
 
@@ -131,15 +112,17 @@ class PdfiumDocument private constructor(
 
     private fun <T> onNative(
         priority: PdfNativePriority = PdfNativePriority.USER,
+        kind: PdfiumTaskKind = PdfiumTaskKind.USER_WORK,
         block: () -> T
     ): T? {
         if (closed.get()) return null
         return runCatching {
-            val task = NativeTask(
-                priority, taskSequence.incrementAndGet(),
-                Callable { block() }
-            )
-            executor.execute(task)
+            val task = PdfiumNativeGate.gate.submit(this, priority.rank, kind) {
+                // Checked again inside the gate: a task queued
+                // before close must never touch the document
+                // after the close task has run ahead of it.
+                if (closed.get()) null else block()
+            }
             task.get()
         }.getOrNull()
     }
@@ -148,7 +131,7 @@ class PdfiumDocument private constructor(
 
     /** Unrotated page size in points (the viewer's own rotation not applied). */
     fun pageSizePoints(index: Int): PdfSizeF =
-        onNative(PdfNativePriority.BACKGROUND) {
+        onNative(PdfNativePriority.BACKGROUND, PdfiumTaskKind.BACKGROUND_WORK) {
             val page = lib.FPDF_LoadPage(document, index) ?: return@onNative PdfSizeF(0f, 0f)
             try {
                 PdfSizeF(lib.FPDF_GetPageWidthF(page), lib.FPDF_GetPageHeightF(page))
@@ -171,7 +154,7 @@ class PdfiumDocument private constructor(
         var start = 0
         while (start < pageCount) {
             val end = minOf(start + 24, pageCount)
-            val chunk = onNative(PdfNativePriority.BACKGROUND) {
+            val chunk = onNative(PdfNativePriority.BACKGROUND, PdfiumTaskKind.BACKGROUND_WORK) {
                 (start until end).map { index ->
                     val page = lib.FPDF_LoadPage(document, index)
                     if (page == null) {
@@ -211,13 +194,22 @@ class PdfiumDocument private constructor(
                 PdfNativePriority.BACKGROUND
             } else {
                 PdfNativePriority.USER
-            }
+            },
+            PdfiumTaskKind.RENDER
         ) {
             // A superseded zoom step queued behind other work is
             // dropped here, before any native call, instead of
             // running FIFO to completion ahead of the current zoom.
-            if (isCancelled()) return@onNative null
-            if (request.pixelWidth <= 0 || request.pixelHeight <= 0) return@onNative null
+            if (isCancelled() || closed.get()) return@onNative null
+            if (!pdfiumBitmapAllowed(request.pixelWidth, request.pixelHeight)) {
+                SafeLog.w(
+                    "Pdfium",
+                    "render rejected oversize bitmap " +
+                        "${request.pixelWidth}x${request.pixelHeight} " +
+                        "page=${request.pageIndex}"
+                )
+                return@onNative null
+            }
             val page = lib.FPDF_LoadPage(document, request.pageIndex) ?: return@onNative null
             var bitmap: Pointer? = null
             try {
@@ -228,7 +220,8 @@ class PdfiumDocument private constructor(
                 )
                 val pause = IfsdkPause()
                 pause.NeedToPauseNow = object : IfsdkPauseCallback {
-                    override fun invoke(p: Pointer?): Int = if (isCancelled()) 1 else 0
+                    override fun invoke(p: Pointer?): Int =
+                        if (isCancelled() || closed.get()) 1 else 0
                 }
                 pause.write()
                 val flags = if (request.renderAnnotations) LibPdfium.FLAG_ANNOT else 0
@@ -241,7 +234,7 @@ class PdfiumDocument private constructor(
                 )
                 var abandoned = false
                 while (status == LibPdfium.RENDER_TOBECONTINUED) {
-                    if (isCancelled()) {
+                    if (isCancelled() || closed.get()) {
                         abandoned = true
                         break
                     }
@@ -255,7 +248,12 @@ class PdfiumDocument private constructor(
                 val buffer = lib.FPDFBitmap_GetBuffer(bitmap) ?: return@onNative null
                 val stride = lib.FPDFBitmap_GetStride(bitmap)
                 val rowBytes = request.pixelWidth * 4
-                val bgra = ByteArray(rowBytes * request.pixelHeight)
+                // Long math: the cap above bounds this, but the
+                // multiplication itself must never overflow Int
+                // on the way to the check.
+                val bgra = ByteArray(
+                    (rowBytes.toLong() * request.pixelHeight.toLong()).toInt()
+                )
                 if (stride == rowBytes) {
                     buffer.read(0, bgra, 0, bgra.size)
                 } else {
@@ -273,7 +271,7 @@ class PdfiumDocument private constructor(
     // ---- Text ----
 
     fun hasText(index: Int): Boolean =
-        onNative(PdfNativePriority.BACKGROUND) {
+        onNative(PdfNativePriority.BACKGROUND, PdfiumTaskKind.BACKGROUND_WORK) {
             val page = lib.FPDF_LoadPage(document, index) ?: return@onNative false
             try {
                 val textPage = lib.FPDFText_LoadPage(page) ?: return@onNative false
@@ -418,7 +416,7 @@ class PdfiumDocument private constructor(
     // ---- Outline ----
 
     fun outline(): List<PdfOutlineEntry> =
-        onNative(PdfNativePriority.BACKGROUND) {
+        onNative(PdfNativePriority.BACKGROUND, PdfiumTaskKind.BACKGROUND_WORK) {
             walkBookmarks(parent = null, level = 0, visited = HashSet())
         } ?: emptyList()
 
@@ -600,26 +598,39 @@ class PdfiumDocument private constructor(
 
     // ---- Lifecycle ----
 
+    /**
+     * Async tracked close (2.1.9): marks closed, cancels this
+     * document's queued work, and queues the native close on the
+     * global gate ahead of queued renders — then returns at
+     * once. The old close blocked the composition thread for the
+     * full in-flight render (which did not even know about the
+     * close), widening the cross-document race window. The
+     * running render now abandons through its pause callback,
+     * which checks [closed]. Completion is tracked in
+     * [closeFuture]/[awaitClosed]; because the gate is one
+     * thread, a later open submitted after this close can never
+     * run native code concurrently with it.
+     */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         synchronized(textCache) { textCache.clear() }
-        // The close task is USER priority and jumps the queue;
-        // anything still queued behind it would then run against
-        // a closed document. Cancel queued work first — callers
-        // blocked in onNative get a CancellationException, which
-        // runCatching already turns into the null they expect.
-        val queued = ArrayList<Runnable>()
-        executor.queue.drainTo(queued)
-        queued.forEach { (it as? FutureTask<*>)?.cancel(false) }
-        runCatching {
-            val task = NativeTask(
-                PdfNativePriority.USER, taskSequence.incrementAndGet(),
-                Callable { runCatching { lib.FPDF_CloseDocument(document) } }
-            )
-            executor.execute(task)
-            task.get()
+        PdfiumNativeGate.gate.cancelQueued(this)
+        SafeLog.d("Pdfium", "close queued pages=$pageCount")
+        closeFuture = PdfiumNativeGate.gate.submit(
+            this, CLOSE_RANK, PdfiumTaskKind.CLOSE
+        ) {
+            runCatching { lib.FPDF_CloseDocument(document) }
+            SafeLog.d("Pdfium", "close done pages=$pageCount")
         }
-        executor.shutdown()
+    }
+
+    /** True when the native close has completed within [timeoutMs]. */
+    fun awaitClosed(timeoutMs: Long): Boolean {
+        val future = closeFuture ?: return closed.get()
+        return runCatching {
+            future.get(timeoutMs, TimeUnit.MILLISECONDS)
+            true
+        }.getOrDefault(false)
     }
 
     companion object {
@@ -629,17 +640,32 @@ class PdfiumDocument private constructor(
         /** Device px per point for text extraction fractions. */
         private const val TEXT_DEVICE_SCALE = 16f
 
-        /** Null when PDFium is unavailable or the file cannot be loaded. Never throws. */
+        /** Close grants ahead of every queued lane. */
+        private const val CLOSE_RANK = -1
+
+        /**
+         * Null when PDFium is unavailable or the file cannot be
+         * loaded. Never throws. The load itself runs on the
+         * global gate thread (2.1.9): opening the next PDF while
+         * the previous one still renders was the C4 race. The
+         * caller (IO) blocks on the result, as before.
+         */
         fun open(path: String): PdfiumDocument? {
             val lib = PdfiumLibrary.library() ?: return null
             return runCatching {
-                val document = lib.FPDF_LoadDocument(path, null) ?: return null
-                val count = lib.FPDF_GetPageCount(document)
-                if (count <= 0) {
-                    lib.FPDF_CloseDocument(document)
-                    return null
-                }
-                PdfiumDocument(lib, document, count)
+                PdfiumNativeGate.gate.submit(
+                    null, PdfNativePriority.USER.rank, PdfiumTaskKind.OPEN
+                ) {
+                    val document = lib.FPDF_LoadDocument(path, null)
+                        ?: return@submit null
+                    val count = lib.FPDF_GetPageCount(document)
+                    if (count <= 0) {
+                        lib.FPDF_CloseDocument(document)
+                        return@submit null
+                    }
+                    SafeLog.d("Pdfium", "open done pages=$count")
+                    PdfiumDocument(lib, document, count)
+                }.get()
             }.getOrNull()
         }
     }
