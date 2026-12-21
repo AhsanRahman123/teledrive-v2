@@ -62,6 +62,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Deselect
+import androidx.compose.material.icons.filled.Flip
+import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import com.drdisagree.teledrive.presentation.components.CompactMenuItem
@@ -187,6 +194,12 @@ internal fun ArchiveBrowserPane(
     }
 
     val browserFocus = remember { FocusRequester() }
+    // Hoisted (2.1.9) so the two-row header owns Top/Bottom and
+    // the body keeps its scroll place across layout switches.
+    val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
+    val archiveScope = rememberCoroutineScope()
+    val paneDensity = LocalDensity.current
     LaunchedEffect(state.loadState is ArchiveLoadState.Ready) {
         if (state.loadState is ArchiveLoadState.Ready) {
             runCatching { browserFocus.requestFocus() }
@@ -307,19 +320,88 @@ internal fun ArchiveBrowserPane(
                     },
                     missingThumbnails = state.missingThumbnailCount(),
                     thumbnailsInFlight = state.thumbnailsInFlightCount,
-                    onGenerateThumbnails = { state.generateThumbnails() }
+                    onGenerateThumbnails = { state.generateThumbnails() },
+                    remoteNote = if (state.isRemote) {
+                        state.remoteExplanation
+                    } else {
+                        null
+                    },
+                    onScrollTop = {
+                        archiveScope.launch {
+                            when (state.layout) {
+                                ViewMode.GRID ->
+                                    if (gridState.layoutInfo
+                                            .totalItemsCount > 0
+                                    ) {
+                                        gridState.animateScrollToItem(0)
+                                    }
+                                ViewMode.LIST, ViewMode.DETAILS ->
+                                    if (listState.layoutInfo
+                                            .totalItemsCount > 0
+                                    ) {
+                                        listState.animateScrollToItem(0)
+                                    }
+                            }
+                        }
+                    },
+                    onScrollBottom = {
+                        archiveScope.launch {
+                            // Bottom-align the last entry (2.1.9):
+                            // the helper's negative scrollOffset
+                            // lands its bottom (plus the listing's
+                            // bottom reserve) at the viewport
+                            // bottom, in every layout and at
+                            // layout zoom (density carries it).
+                            val bottomPaddingPx = (24f *
+                                paneDensity.density *
+                                state.layoutZoom).toInt()
+                            when (state.layout) {
+                                ViewMode.GRID -> {
+                                    val info = gridState.layoutInfo
+                                    val last = info.totalItemsCount - 1
+                                    if (last >= 0) {
+                                        val itemHeight = info
+                                            .visibleItemsInfo
+                                            .firstOrNull { it.index == last }
+                                            ?.size?.height
+                                            ?: info.visibleItemsInfo
+                                                .firstOrNull()?.size?.height
+                                            ?: 0
+                                        gridState.animateScrollToItem(
+                                            last,
+                                            archiveBottomScrollOffset(
+                                                info.viewportSize.height,
+                                                itemHeight,
+                                                bottomPaddingPx
+                                            )
+                                        )
+                                    }
+                                }
+                                ViewMode.LIST, ViewMode.DETAILS -> {
+                                    val info = listState.layoutInfo
+                                    val last = info.totalItemsCount - 1
+                                    if (last >= 0) {
+                                        val itemHeight = info
+                                            .visibleItemsInfo
+                                            .firstOrNull { it.index == last }
+                                            ?.size?.height
+                                            ?: info.visibleItemsInfo
+                                                .firstOrNull()?.size?.height
+                                            ?: 0
+                                        listState.animateScrollToItem(
+                                            last,
+                                            archiveBottomScrollOffset(
+                                                info.viewportSize.height,
+                                                itemHeight,
+                                                bottomPaddingPx
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 )
-                if (state.isRemote) {
-                    Text(
-                        text = state.remoteExplanation
-                            ?: stringResource(DesktopRes.string.archive_remote_browsing_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
-                    )
-                }
                 state.openError?.let { message ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -406,50 +488,12 @@ internal fun ArchiveBrowserPane(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
-                // Selection bar (select slice), wired to the ops row
-                // semantics: select-all/invert range over the visible
-                // rows with folders expanded, and picks outside the
-                // current view survive an invert.
-                val visibleRows = state.rows()
-                // Always visible, one slim row: Select all / Invert
-                // must be discoverable before anything is selected
-                // (two-way doors), without eating reading space.
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (state.selection.isEmpty()) {
-                            ""
-                        } else {
-                            stringResource(
-                                UiRes.string.common_selection_count,
-                                state.selection.size
-                            )
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { state.selectAllVisible(visibleRows) }) {
-                        Text(stringResource(UiRes.string.common_select_all))
-                    }
-                    TextButton(onClick = { state.invertVisible(visibleRows) }) {
-                        Text(stringResource(UiRes.string.files_invert_selection))
-                    }
-                    TextButton(
-                        onClick = state::clearSelection,
-                        enabled = state.selection.isNotEmpty()
-                    ) {
-                        Text(stringResource(UiRes.string.common_deselect_all))
-                    }
-                }
                 ArchiveRowsBody(
                     state = state,
                     archiveName = archiveName,
                     onOpenEntryFile = onOpenEntryFile,
+                    gridState = gridState,
+                    listState = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
             }
@@ -472,7 +516,10 @@ private fun ArchiveHeader(
     onDownloadSelected: () -> Unit,
     missingThumbnails: Int = 0,
     thumbnailsInFlight: Int = 0,
-    onGenerateThumbnails: () -> Unit = {}
+    onGenerateThumbnails: () -> Unit = {},
+    remoteNote: String? = null,
+    onScrollTop: () -> Unit = {},
+    onScrollBottom: () -> Unit = {}
 ) {
     // Content first (D18): one 44dp search/action row and one slim
     // counts row. The old header stacked counts, packed summary,
@@ -598,15 +645,53 @@ private fun ArchiveHeader(
                 }
             }
         }
+        // Row 2 of two (2.1.9): breadcrumb (in a folder) and
+        // counts/remote summary share the left, ellipsising;
+        // selection controls, download/extract-selected and
+        // Top/Bottom ride the same row. Nothing the old three
+        // rows + selection bar + Top/Bottom row carried is lost.
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.heightIn(min = 28.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.heightIn(min = 32.dp)
         ) {
+            val crumbs = state.crumbs()
+            if (crumbs.isNotEmpty()) {
+                TextButton(
+                    onClick = { state.navigateToCrumb(-1) },
+                    contentPadding = PaddingValues(
+                        horizontal = 6.dp, vertical = 0.dp
+                    ),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(stringResource(DesktopRes.string.archive_root))
+                }
+                crumbs.forEachIndexed { index, segment ->
+                    Text(
+                        "/",
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant
+                    )
+                    TextButton(
+                        onClick = { state.navigateToCrumb(index) },
+                        contentPadding = PaddingValues(
+                            horizontal = 6.dp, vertical = 0.dp
+                        ),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            segment,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
             Text(
                 text = archiveHeaderSummaryText(
                     entryCount, packedSummary
-                ) { Formatters.bytes(it) },
+                ) { Formatters.bytes(it) } +
+                    (remoteNote?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -614,65 +699,105 @@ private fun ArchiveHeader(
                 modifier = Modifier.weight(1f)
             )
             if (state.selection.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        UiRes.string.common_selection_count,
+                        state.selection.size
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1
+                )
                 TextButton(
                     onClick = onDownloadSelected,
                     contentPadding = PaddingValues(
-                        horizontal = 8.dp, vertical = 0.dp
+                        horizontal = 6.dp, vertical = 0.dp
                     ),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Text(
                         stringResource(
-                            DesktopRes.string.archive_download_selected,
+                            DesktopRes.string
+                                .archive_download_selected,
                             state.selection.size
-                        )
+                        ),
+                        maxLines = 1
                     )
                 }
                 TextButton(
                     onClick = onExtractSelected,
                     contentPadding = PaddingValues(
-                        horizontal = 8.dp, vertical = 0.dp
+                        horizontal = 6.dp, vertical = 0.dp
                     ),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Text(
                         stringResource(
-                            DesktopRes.string.archive_extract_selected,
+                            DesktopRes.string
+                                .archive_extract_selected,
                             state.selection.size
-                        )
+                        ),
+                        maxLines = 1
                     )
                 }
             }
-        }
-        // Breadcrumb: root + one chip per folder segment, only
-        // inside a folder — at the root it is dead header space.
-        if (state.crumbs().isNotEmpty()) Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.height(32.dp)
-        ) {
-            val crumbs = state.crumbs()
+            // Selection doors always visible (two-way doors):
+            // icon form with tooltips so row 2 never clips.
+            TooltipIconButton(
+                tooltip = stringResource(
+                    UiRes.string.common_select_all
+                ),
+                onClick = { state.selectAllVisible(state.rows()) }
+            ) {
+                Icon(
+                    Icons.Filled.SelectAll,
+                    contentDescription = stringResource(
+                        UiRes.string.common_select_all
+                    )
+                )
+            }
+            TooltipIconButton(
+                tooltip = stringResource(
+                    UiRes.string.files_invert_selection
+                ),
+                onClick = { state.invertVisible(state.rows()) }
+            ) {
+                Icon(
+                    Icons.Filled.Flip,
+                    contentDescription = stringResource(
+                        UiRes.string.files_invert_selection
+                    )
+                )
+            }
+            TooltipIconButton(
+                tooltip = stringResource(
+                    UiRes.string.common_deselect_all
+                ),
+                onClick = state::clearSelection,
+                enabled = state.selection.isNotEmpty()
+            ) {
+                Icon(
+                    Icons.Filled.Deselect,
+                    contentDescription = stringResource(
+                        UiRes.string.common_deselect_all
+                    )
+                )
+            }
             TextButton(
-                onClick = { state.navigateToCrumb(-1) },
+                onClick = onScrollTop,
                 contentPadding = PaddingValues(
-                    horizontal = 8.dp, vertical = 0.dp
+                    horizontal = 6.dp, vertical = 0.dp
                 ),
                 modifier = Modifier.height(32.dp)
-            ) {
-                Text(stringResource(DesktopRes.string.archive_root))
-            }
-            crumbs.forEachIndexed { index, segment ->
-                Text("/", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(
-                    onClick = { state.navigateToCrumb(index) },
-                    contentPadding = PaddingValues(
-                        horizontal = 8.dp, vertical = 0.dp
-                    ),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Text(segment, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            ) { Text("Top", maxLines = 1) }
+            TextButton(
+                onClick = onScrollBottom,
+                contentPadding = PaddingValues(
+                    horizontal = 6.dp, vertical = 0.dp
+                ),
+                modifier = Modifier.height(32.dp)
+            ) { Text("Bottom", maxLines = 1) }
         }
     }
 }
@@ -967,16 +1092,42 @@ private fun ArchiveRowsBody(
     state: ArchiveBrowserState,
     archiveName: String,
     onOpenEntryFile: (entry: ArchiveEntryInfo, extracted: File) -> Unit,
+    gridState: LazyGridState,
+    listState: LazyListState,
     modifier: Modifier = Modifier
 ) {
     val folderPicker = LocalFolderPicker.current
     val rows = state.rows()
-    // Hoisted so the Top/Bottom buttons below scroll whichever layout
-    // is showing; each layout also keeps its scroll place when the
-    // user switches away and back.
-    val gridState = rememberLazyGridState()
-    val listState = rememberLazyListState()
-    val archiveScope = rememberCoroutineScope()
+    // Visible-window reporting (2.1.9): thumbnail priority/cap
+    // and stale-open cancellation both key off what is on
+    // screen, reported from layout, never guessed.
+    LaunchedEffect(gridState, listState, state.layout) {
+        snapshotFlow {
+            when (state.layout) {
+                ViewMode.GRID -> gridState.layoutInfo
+                    .visibleItemsInfo.map { it.index }
+                ViewMode.LIST, ViewMode.DETAILS -> listState
+                    .layoutInfo.visibleItemsInfo.map { it.index }
+            }
+        }.collect { indices ->
+            val headerOffset =
+                if (state.layout == ViewMode.DETAILS) 1 else 0
+            val rowIndices = indices.map { it - headerOffset }
+                .filter { it >= 0 }
+            if (rowIndices.isNotEmpty()) {
+                state.reportVisibleRows(
+                    rowIndices.min(), rowIndices.max()
+                )
+                val currentRows = state.rows()
+                state.reportVisibleThumbnails(
+                    rowIndices.sorted().mapNotNull { index ->
+                        (currentRows.getOrNull(index)
+                            as? ArchiveRow.Entry)?.info?.path
+                    }
+                )
+            }
+        }
+    }
     val anchor = rememberSelectionAnchor()
     val bandSelection = rememberLocalBandSelection(state.selection) {
         state.updateSelection(it)
@@ -1054,43 +1205,6 @@ private fun ArchiveRowsBody(
             onZoomOut = { state.zoomLayout(1f / 1.15f) }
         )
     ) {
-    // Top/Bottom in their own slim row above the listing: the
-    // floating pill covered row size/download controls (2.1.7).
-    // totalItemsCount covers the DETAILS header row, so Bottom
-    // lands on the last row there too.
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(end = 16.dp),
-        horizontalArrangement = Arrangement.End
-    ) {
-        TextButton(onClick = {
-            archiveScope.launch {
-                when (state.layout) {
-                    ViewMode.GRID ->
-                        if (gridState.layoutInfo.totalItemsCount > 0) {
-                            gridState.animateScrollToItem(0)
-                        }
-                    ViewMode.LIST, ViewMode.DETAILS ->
-                        if (listState.layoutInfo.totalItemsCount > 0) {
-                            listState.animateScrollToItem(0)
-                        }
-                }
-            }
-        }) { Text("Top") }
-        TextButton(onClick = {
-            archiveScope.launch {
-                when (state.layout) {
-                    ViewMode.GRID -> {
-                        val last = gridState.layoutInfo.totalItemsCount - 1
-                        if (last >= 0) gridState.animateScrollToItem(last)
-                    }
-                    ViewMode.LIST, ViewMode.DETAILS -> {
-                        val last = listState.layoutInfo.totalItemsCount - 1
-                        if (last >= 0) listState.animateScrollToItem(last)
-                    }
-                }
-            }
-        }) { Text("Bottom") }
-    }
     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
     CompositionLocalProvider(
         LocalDensity provides Density(
@@ -1233,6 +1347,15 @@ private fun ArchiveRowsBody(
                             )
 
                             is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
+                                LaunchedEffect(row.info.path) {
+                                    while (state.thumbnailFor(
+                                            row.info
+                                        ) == null
+                                    ) {
+                                        state.requestThumbnail(row.info)
+                                        delay(31_000)
+                                    }
+                                }
                                 ArchiveDetailsRow(
                                     number = index + 1,
                                     entry = row.info,
@@ -1247,6 +1370,15 @@ private fun ArchiveRowsBody(
                                     showModified = showModified
                                 )
                             } else {
+                                LaunchedEffect(row.info.path) {
+                                    while (state.thumbnailFor(
+                                            row.info
+                                        ) == null
+                                    ) {
+                                        state.requestThumbnail(row.info)
+                                        delay(31_000)
+                                    }
+                                }
                                 ArchiveEntryRow(
                                     number = index + 1,
                                     entry = row.info,
@@ -1299,7 +1431,18 @@ private fun ArchiveGridCell(
         // Fixed 4:3 stage whether or not a thumbnail has landed:
         // cells changing height as thumbnails arrive (and on layout
         // switches) was the overlap/ghosting in the grid.
-        val thumbnail = (row as? ArchiveRow.Entry)?.let { state.thumbnailFor(it.info) }
+        // Cache read in composition; queueing from an effect
+        // (2.1.9), re-asked after the failure-retry pause.
+        val entryInfo = (row as? ArchiveRow.Entry)?.info
+        if (entryInfo != null) {
+            LaunchedEffect(entryInfo.path) {
+                while (state.thumbnailFor(entryInfo) == null) {
+                    state.requestThumbnail(entryInfo)
+                    delay(31_000)
+                }
+            }
+        }
+        val thumbnail = entryInfo?.let { state.thumbnailFor(it) }
         Box(
             modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
             contentAlignment = Alignment.Center

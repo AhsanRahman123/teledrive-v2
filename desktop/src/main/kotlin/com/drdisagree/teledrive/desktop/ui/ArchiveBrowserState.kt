@@ -297,6 +297,10 @@ class ArchiveBrowserState(
     }
 
     fun updateQuery(value: String) {
+        if (value == query) return
+        // Searching away cancels a queued open (2.1.9): it must
+        // never land late and auto-push over the new results.
+        cancelOpeningEntry()
         query = value
     }
 
@@ -488,8 +492,13 @@ class ArchiveBrowserState(
      * Also stops a remote extraction batch showing as opening.
      */
     fun cancelOpeningEntry() {
-        if (openingEntry == null && openProgress == null) return
+        // Unconditional (2.1.9): during the password-prompt
+        // re-open path neither openingEntry nor openProgress
+        // is set, and Cancel/Esc must still stop the open
+        // from resurrecting. Generation always advances.
         openGeneration++
+        afterPassword = null
+        passwordPromptVisible = false
         activeOpenGuard?.cancelled = true
         activeOpenGuard = null
         openJob?.cancel()
@@ -777,15 +786,21 @@ class ArchiveBrowserState(
     }
 
     fun openFolder(path: String) {
+        if (path == currentFolder) return
+        // Navigating away cancels a queued open (2.1.9).
+        cancelOpeningEntry()
         currentFolder = path
     }
 
     fun navigateToCrumb(index: Int) {
-        if (index < 0) {
-            currentFolder = ""
+        val target = if (index < 0) {
+            ""
         } else {
-            currentFolder = currentFolder.split('/').take(index + 1).joinToString("/")
+            currentFolder.split('/').take(index + 1).joinToString("/")
         }
+        if (target == currentFolder) return
+        cancelOpeningEntry()
+        currentFolder = target
     }
 
     fun crumbs(): List<String> =
@@ -1389,8 +1404,27 @@ class ArchiveBrowserState(
     /** Walks up one virtual folder; false when already at the root. */
     fun goUpFolder(): Boolean {
         if (currentFolder.isEmpty()) return false
+        cancelOpeningEntry()
         currentFolder = currentFolder.substringBeforeLast('/', "")
         return true
+    }
+
+    /**
+     * The listing's visible row window (2.1.9): a queued open
+     * whose row the user has scrolled far away from cancels
+     * instead of auto-pushing when it lands.
+     */
+    fun reportVisibleRows(firstVisible: Int, lastVisible: Int) {
+        val opening = openingEntry ?: return
+        val openingIndex = rows().indexOfFirst { row ->
+            row is ArchiveRow.Entry && row.info.path == opening
+        }
+        if (archiveOpenStaleOnScroll(
+                openingIndex, firstVisible, lastVisible
+            )
+        ) {
+            cancelOpeningEntry()
+        }
     }
 
     /** Index of the open entry among its siblings, or -1. */
@@ -1424,17 +1458,47 @@ class ArchiveBrowserState(
     // (the reader may simply not have been open yet).
     private val thumbnailFailedAtMs = mutableMapOf<String, Long>()
 
+    // Visible-window priority (2.1.9): the listing reports its
+    // visible entry paths in order; thumbnail rank is distance
+    // into that window, and the queue cap is ~2x visible.
+    // Off-screen queued jobs are cancelled to make room for
+    // visible ones instead of FIFO-blocking them.
+    private var visibleThumbnailPaths: List<String> = emptyList()
+    private val thumbnailJobs =
+        mutableMapOf<String, Pair<Job, ArchiveGuard>>()
+    private var generateThumbnailsJob: Job? = null
+
+    fun reportVisibleThumbnails(paths: List<String>) {
+        visibleThumbnailPaths = paths
+    }
+
+    private fun thumbnailRank(path: String): Int {
+        val index = visibleThumbnailPaths.indexOf(path)
+        return if (index >= 0) index else Int.MAX_VALUE / 2
+    }
+
     /**
      * Generate thumbnails for every image entry that lacks one —
-     * the option inside archives he asked for. Work queues through
-     * the same per-entry path browsing uses, at the lowest gate
-     * priority: an entry open jumps the whole queue and the
-     * thumbnails resume after it, instead of being dropped.
+     * the option inside archives he asked for. A background
+     * sweep (2.1.9), not an unbounded queue dump: it yields
+     * while an entry is opening and while the visible queue
+     * is full, and visible thumbnails always outrank it.
      */
     fun generateThumbnails() {
         val ready = loadState as? ArchiveLoadState.Ready ?: return
-        ready.entries.filter { isArchiveImageEntry(it) }
-            .forEach { thumbnailFor(it) }
+        generateThumbnailsJob?.cancel()
+        val entries = ready.entries.filter { isArchiveImageEntry(it) }
+        generateThumbnailsJob = scope.launch {
+            for (entry in entries) {
+                while (openingEntry != null ||
+                    thumbnailsInFlight.size >=
+                    archiveThumbnailQueueCap(visibleThumbnailPaths.size)
+                ) {
+                    delay(120)
+                }
+                requestThumbnail(entry, backgroundSweep = true)
+            }
+        }
     }
 
     /** Image entries still without a thumbnail job, for the label. */
@@ -1449,26 +1513,55 @@ class ArchiveBrowserState(
     }
 
     /**
-     * A decoded thumbnail for an image entry, fetched (only that
-     * entry's ranges, when remote) and cached on disk + in memory.
-     * Null while loading or when the entry is not a decodable image
-     * of a sane size — the cell keeps its icon then, never a grey lie.
-     * Queues at thumbnail priority even while an entry is opening:
-     * the gate runs it after the open, so the filmstrip/grid fills
-     * in instead of silently abandoning the work.
+     * The decoded thumbnail if it has landed, else null.
+     * Composition-safe read only (2.1.9): queueing work is
+     * [requestThumbnail], called from LaunchedEffect — never
+     * during composition, where every recompose re-queued.
      */
     fun thumbnailFor(entry: ArchiveEntryInfo): ImageBitmap? {
         if (!isArchiveImageEntry(entry)) return null
+        return thumbnailCache[entry.path]
+    }
+
+    /**
+     * Queue one thumbnail at visible priority. Beyond the
+     * ~2x-visible cap, an off-screen request waits (its cell
+     * re-asks when visible; the sweep retries), and a visible
+     * request cancels the farthest off-screen queued job.
+     */
+    fun requestThumbnail(
+        entry: ArchiveEntryInfo,
+        backgroundSweep: Boolean = false
+    ) {
+        if (!isArchiveImageEntry(entry)) return
         if (thumbnailCache.containsKey(entry.path)) {
             val held = thumbnailCache[entry.path]
-            if (held != null) return held
+            if (held != null) return
             val failedAt = thumbnailFailedAtMs[entry.path] ?: 0L
-            if (System.currentTimeMillis() - failedAt < 30_000L) return null
+            if (System.currentTimeMillis() - failedAt < 30_000L) return
             thumbnailCache.remove(entry.path)
         }
-        if (!thumbnailsInFlight.add(entry.path)) return null
+        if (entry.path in thumbnailsInFlight) return
+        val cap = archiveThumbnailQueueCap(visibleThumbnailPaths.size)
+        if (thumbnailsInFlight.size >= cap) {
+            val rank = thumbnailRank(entry.path)
+            if (backgroundSweep || rank >= Int.MAX_VALUE / 2) return
+            // Make room: cancel the farthest off-screen job.
+            val farthest = thumbnailJobs.entries
+                .filter { thumbnailRank(it.key) >= Int.MAX_VALUE / 2 }
+                .maxByOrNull { thumbnailRank(it.key) }
+                ?: return
+            farthest.value.second.cancelled = true
+            farthest.value.first.cancel()
+            thumbnailsInFlight.remove(farthest.key)
+            thumbnailJobs.remove(farthest.key)
+            thumbnailsInFlightCount = thumbnailsInFlight.size
+        }
+        if (!thumbnailsInFlight.add(entry.path)) return
         thumbnailsInFlightCount = thumbnailsInFlight.size
         val guard = ArchiveGuard(THUMBNAIL_TIMEOUT_MS)
+        val rank = thumbnailRank(entry.path) +
+            if (backgroundSweep) 1_000_000 else 0
         val job = scope.launch {
             try {
                 val outcome = withContext(Dispatchers.IO) {
@@ -1479,7 +1572,8 @@ class ArchiveBrowserState(
                         val extracted = readerGate.withReader(
                             ArchiveReaderWork.THUMBNAIL,
                             entry.path,
-                            guard
+                            guard,
+                            rank = rank
                         ) {
                             extractThumbnailFile(entry, guard)
                         }
@@ -1487,10 +1581,12 @@ class ArchiveBrowserState(
                     }
                 }
                 val failure = outcome.exceptionOrNull()
-                if (failure is ArchiveAbortedException) {
-                    // Aborted to let an entry open through: not a
-                    // failure, not cached as one — the next
-                    // composition/generate re-queues it.
+                if (failure is ArchiveAbortedException ||
+                    failure is kotlinx.coroutines.CancellationException
+                ) {
+                    // Aborted for an open / made room for a
+                    // visible thumbnail: not a failure, not
+                    // cached as one — re-asked when visible.
                     return@launch
                 }
                 val bitmap = outcome.getOrNull()
@@ -1510,11 +1606,12 @@ class ArchiveBrowserState(
                 }
             } finally {
                 thumbnailsInFlight.remove(entry.path)
+                thumbnailJobs.remove(entry.path)
                 thumbnailsInFlightCount = thumbnailsInFlight.size
             }
         }
+        thumbnailJobs[entry.path] = job to guard
         trackBackground(job, guard)
-        return null
     }
 
     /**
@@ -1566,10 +1663,36 @@ class ArchiveBrowserState(
         // Skia decode, not ImageIO: ImageIO has no WebP reader, so
         // WebP entries silently never thumbnailed. Skia covers
         // JPEG/PNG/GIF/WebP/BMP the way the image viewer does.
+        // Sampled (2.1.9): the codec decodes straight to
+        // thumbnail size where the format supports it (JPEG
+        // DCT scaling), instead of a full-size decode of a
+        // multi-megapixel entry just to shrink it. Any codec
+        // refusal falls back to the full decode below.
         val encoded = cached.readBytes()
+        val maxSide = 320
+        runCatching {
+            val codec = org.jetbrains.skia.Codec.makeFromData(
+                org.jetbrains.skia.Data.makeFromBytes(encoded)
+            ) ?: return@runCatching null
+            val scale = minOf(
+                1f,
+                maxSide.toFloat() /
+                    maxOf(codec.width, codec.height).coerceAtLeast(1)
+            )
+            val bitmap = org.jetbrains.skia.Bitmap()
+            bitmap.allocPixels(
+                org.jetbrains.skia.ImageInfo(
+                    (codec.width * scale).toInt().coerceAtLeast(1),
+                    (codec.height * scale).toInt().coerceAtLeast(1),
+                    org.jetbrains.skia.ColorType.BGRA_8888,
+                    org.jetbrains.skia.ColorAlphaType.PREMUL
+                )
+            )
+            codec.readPixels(bitmap)
+            bitmap.asComposeImageBitmap()
+        }.getOrNull()?.let { return it }
         val image = org.jetbrains.skia.Image.makeFromEncoded(encoded)
             ?: return null
-        val maxSide = 320
         val scale = minOf(
             1f,
             maxSide.toFloat() / maxOf(image.width, image.height).coerceAtLeast(1)
@@ -1615,6 +1738,8 @@ class ArchiveBrowserState(
         synchronized(backgroundGuards) {
             backgroundGuards.forEach { it.cancelled = true }
         }
+        generateThumbnailsJob?.cancel()
+        generateThumbnailsJob = null
         synchronized(backgroundJobs) {
             backgroundJobs.forEach { it.cancel() }
         }

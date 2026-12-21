@@ -25,11 +25,17 @@ enum class ArchiveReaderWork {
     THUMBNAIL
 }
 
-/** One holder/waiter on the reader. [label] is the entry path. */
+/**
+ * One holder/waiter on the reader. [label] is the entry path.
+ * [rank] orders waiters inside one work kind (2.1.9 thumbnail
+ * visible priority: distance from the viewport, nearest
+ * first); lower grants first, token breaks ties.
+ */
 data class ArchiveReaderWaiter(
     val token: Long,
     val work: ArchiveReaderWork,
-    val label: String
+    val label: String,
+    val rank: Int = 0
 )
 
 /** True state of the reader queue, for named progress. */
@@ -53,7 +59,10 @@ internal fun archiveQueueAhead(
     val waitersAhead = snapshot.waiting.count { other ->
         other.token != token &&
             (other.work.ordinal < self.work.ordinal ||
-                (other.work == self.work && other.token < self.token))
+                (other.work == self.work &&
+                    (other.rank < self.rank ||
+                        (other.rank == self.rank &&
+                            other.token < self.token))))
     }
     return waitersAhead + if (snapshot.holder != null) 1 else 0
 }
@@ -251,13 +260,14 @@ class ArchiveReaderGate {
         label: String,
         guard: ArchiveGuard? = null,
         onQueued: ((token: Long) -> Unit)? = null,
+        rank: Int = 0,
         block: () -> T
     ): T {
         if (isRetired()) {
             throw ArchiveAbortedException("Archive reader closed")
         }
         val waiter = Waiter(
-            ArchiveReaderWaiter(tokens.incrementAndGet(), work, label),
+            ArchiveReaderWaiter(tokens.incrementAndGet(), work, label, rank),
             guard
         )
         acquire(waiter, onQueued)
@@ -376,6 +386,7 @@ class ArchiveReaderGate {
         if (holder != null || waiting.isEmpty()) return null
         val next = waiting.minWithOrNull(
             compareBy<Waiter> { it.info.work.ordinal }
+                .thenBy { it.info.rank }
                 .thenBy { it.info.token }
         ) ?: return null
         waiting.remove(next)
