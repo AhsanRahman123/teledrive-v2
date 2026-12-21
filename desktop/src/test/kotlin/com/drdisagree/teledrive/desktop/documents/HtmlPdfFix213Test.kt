@@ -18,16 +18,16 @@ class HtmlPdfFix213Test {
     fun textInputGuardBlocksSwitchKeysOnlyWhileTyping() {
         val guard = TextInputFocusGuard()
         assertFalse(guard.isTextInputFocused)
-        guard.acquire()
-        guard.acquire()
+        val first = guard.acquire()
+        val second = guard.acquire()
         assertTrue(guard.isTextInputFocused)
-        guard.release()
+        guard.release(first)
         assertTrue(guard.isTextInputFocused)
-        guard.release()
+        guard.release(second)
         assertFalse(guard.isTextInputFocused)
-        // A stray extra release never drives the count negative and
-        // wedges the guard shut for the next field.
-        guard.release()
+        // A stray extra release never wedges the guard shut for
+        // the next field (owner tokens, viewer overhaul).
+        guard.release(second)
         guard.acquire()
         assertTrue(guard.isTextInputFocused)
     }
