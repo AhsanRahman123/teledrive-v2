@@ -2,6 +2,8 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -98,7 +100,7 @@ class VolumeCrashStressTest {
             guard.noteEngine(100)
             guard.submitTarget(MAX_PLAYER_VOLUME, false)
             val ops = FakeOps(guard, readback = -1)
-            val audio = Executors.newSingleThreadExecutor()
+            val audio = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
             val runnerDone = AtomicBoolean(false)
             audio.execute {
                 runAudioApply(guard, ops) { Thread.sleep(1) }
@@ -249,7 +251,7 @@ class VolumeCrashStressTest {
 
     @Test
     fun `quiesce joins in-flight runner and drops queued tasks`() {
-        val audio = Executors.newSingleThreadExecutor()
+        val audio = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
         val order = Collections.synchronizedList(mutableListOf<String>())
         audio.execute {
             Thread.sleep(50)
@@ -264,7 +266,7 @@ class VolumeCrashStressTest {
 
     @Test
     fun `quiesce past bound interrupts then joins`() {
-        val audio = Executors.newSingleThreadExecutor()
+        val audio = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
         val interrupted = AtomicBoolean(false)
         audio.execute {
             try {

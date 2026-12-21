@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.desktop.media.player
 import com.drdisagree.teledrive.core.common.SafeLog
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import uk.co.caprica.vlcj.factory.MediaPlayerFactory
 import uk.co.caprica.vlcj.player.base.MediaPlayer
@@ -104,7 +106,13 @@ internal class PlayerSession(
     // seconds later — four builds of the same complaint. libVLC
     // audio volume is safe to set from this dedicated thread while
     // transport runs on the command thread.
-    private val audioExecutor = Executors.newSingleThreadExecutor { runnable ->
+    // A real ThreadPoolExecutor (not the delegated wrapper):
+    // teardown quiesce must drop queued volume tasks without
+    // interrupting the in-flight native call (2.1.11).
+    private val audioExecutor = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        LinkedBlockingQueue()
+    ) { runnable ->
         Thread(runnable, "PlayerSession-audio").apply { isDaemon = true }
     }
     // Play/pause on their OWN thread (2.1.7), the volume lesson applied
