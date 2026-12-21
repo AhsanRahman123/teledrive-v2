@@ -41,12 +41,16 @@ class BackgroundPlaybackDecisionTest {
     }
 
     @Test
-    fun `finished or no session does nothing either way`() {
+    fun `finished with background on does nothing, off stops and clears`() {
+        assertEquals(
+            BackgroundLeaveAction.NONE,
+            backgroundLeaveAction(true, hasSession = true, finished = true)
+        )
+        assertEquals(
+            BackgroundLeaveAction.STOP,
+            backgroundLeaveAction(false, hasSession = true, finished = true)
+        )
         for (enabled in listOf(true, false)) {
-            assertEquals(
-                BackgroundLeaveAction.NONE,
-                backgroundLeaveAction(enabled, hasSession = true, finished = true)
-            )
             assertEquals(
                 BackgroundLeaveAction.NONE,
                 backgroundLeaveAction(enabled, hasSession = false, finished = false)
@@ -83,5 +87,22 @@ class BackgroundPlaybackDecisionTest {
         assertTrue(on.backgroundPlayback)
         val offAgain = on.copy(backgroundPlayback = false)
         assertFalse(offAgain.backgroundPlayback)
+    }
+
+    @Test
+    fun `paused or buffering video still has a session to park`() {
+        assertTrue(videoHasSession(playing = false, durationMs = 60_000, buffering = false))
+        assertTrue(videoHasSession(playing = false, durationMs = 0, buffering = true))
+        assertTrue(videoHasSession(playing = true, durationMs = 0, buffering = false))
+        assertFalse(videoHasSession(playing = false, durationMs = 0, buffering = false))
+        // Paused + background on parks instead of releasing.
+        assertEquals(
+            BackgroundLeaveAction.KEEP_PLAYING,
+            backgroundLeaveAction(
+                backgroundPlaybackEnabled = true,
+                hasSession = videoHasSession(false, 60_000, false),
+                finished = false
+            )
+        )
     }
 }

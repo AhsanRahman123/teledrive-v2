@@ -35,7 +35,22 @@ internal fun backgroundLeaveAction(
     supersededByNewSurface: Boolean = false
 ): BackgroundLeaveAction = when {
     supersededByNewSurface -> BackgroundLeaveAction.NONE
-    !hasSession || finished -> BackgroundLeaveAction.NONE
-    backgroundPlaybackEnabled -> BackgroundLeaveAction.KEEP_PLAYING
-    else -> BackgroundLeaveAction.STOP
+    !hasSession -> BackgroundLeaveAction.NONE
+    // Off stops/clears even a finished session (G6): leaving
+    // a finished song with background-play off left the mini
+    // player standing.
+    !backgroundPlaybackEnabled -> BackgroundLeaveAction.STOP
+    finished -> BackgroundLeaveAction.NONE
+    else -> BackgroundLeaveAction.KEEP_PLAYING
 }
+
+/**
+ * A video session exists while media is loaded — playing,
+ * paused, or buffering (G6). Gating park on `playing` alone
+ * released a paused/buffering video with background-play on.
+ */
+internal fun videoHasSession(
+    playing: Boolean,
+    durationMs: Long,
+    buffering: Boolean
+): Boolean = playing || durationMs > 0L || buffering

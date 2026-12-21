@@ -369,6 +369,8 @@ internal fun RestoredVideoPlayer(
     val latestOnControlsVisibilityChange = rememberUpdatedState(onControlsVisibilityChange)
     val latestBackgroundPlayback = rememberUpdatedState(backgroundPlayback)
     val latestPlaying = rememberUpdatedState(playing)
+    val latestDurationMs = rememberUpdatedState(durationMs)
+    val latestBuffering = rememberUpdatedState(buffering)
     val latestFinished = rememberUpdatedState(finished)
     val playerScope = rememberCoroutineScope()
     // Which player's events and frames may touch this viewer's state. The gate
@@ -1170,7 +1172,11 @@ internal fun RestoredVideoPlayer(
             val action = backgroundLeaveAction(
                 backgroundPlaybackEnabled =
                     latestBackgroundPlayback.value,
-                hasSession = latestPlaying.value,
+                hasSession = videoHasSession(
+                    playing = latestPlaying.value,
+                    durationMs = latestDurationMs.value,
+                    buffering = latestBuffering.value
+                ),
                 finished = latestFinished.value
             )
             if (action == BackgroundLeaveAction.KEEP_PLAYING) {

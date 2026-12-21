@@ -304,7 +304,7 @@ internal fun MpvAudioPlayer(
                     service.fullPlayerSurfaces.value > 0
             )
             if (action == BackgroundLeaveAction.STOP) {
-                service.stop()
+                service.scheduleStopIfNoSurface()
             }
         }
     }

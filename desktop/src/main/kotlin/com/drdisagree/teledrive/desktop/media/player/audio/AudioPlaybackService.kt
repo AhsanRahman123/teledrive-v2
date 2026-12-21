@@ -462,6 +462,20 @@ internal class AudioPlaybackService internal constructor(
     }
 
     /**
+     * Leave-stop with a handover grace (G6): replace-order
+     * navigation disposes the old surface before the new one
+     * mounts, so an immediate stop killed the song the new
+     * surface was opening. Wait briefly; if a surface is back,
+     * it owns playback and nothing stops.
+     */
+    fun scheduleStopIfNoSurface() {
+        scope.launch {
+            delay(700L)
+            if (_fullPlayerSurfaces.value == 0) stop()
+        }
+    }
+
+    /**
      * The full face's lyrics/queue panel geometry, published by
      * the face so the preview shell can keep its side arrows out
      * of the panel region (2.1.5: the right arrow sat on the
