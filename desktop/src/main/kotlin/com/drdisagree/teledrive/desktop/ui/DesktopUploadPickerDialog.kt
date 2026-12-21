@@ -913,6 +913,25 @@ internal fun DesktopUploadPickerDialog(
                                         modifier = Modifier.size(36.dp),
                                         tint = pickerEntryColor(file)
                                     )
+                                    if (file.isFile) {
+                                        com.drdisagree.teledrive
+                                            .presentation.components
+                                            .FileTypeLabelBadge(
+                                                label = com.drdisagree
+                                                    .teledrive.core.files
+                                                    .fileTypeLabel(
+                                                        file.name,
+                                                        com.drdisagree
+                                                            .teledrive
+                                                            .core.files
+                                                            .MimeTypes
+                                                            .fromFileName(
+                                                                file.name
+                                                            )
+                                                    ),
+                                                tileDp = 56f
+                                            )
+                                    }
                                     Text(
                                         text = file.name,
                                         style = MaterialTheme.typography.bodySmall,
@@ -972,11 +991,37 @@ internal fun DesktopUploadPickerDialog(
                                             onCheckedChange = { toggle(file) }
                                         )
                                     }
-                                    Icon(
-                                        pickerEntryIcon(file),
-                                        contentDescription = null,
-                                        tint = pickerEntryColor(file)
-                                    )
+                                    Column(
+                                        horizontalAlignment =
+                                            Alignment.CenterHorizontally,
+                                        modifier = Modifier.width(48.dp)
+                                    ) {
+                                        Icon(
+                                            pickerEntryIcon(file),
+                                            contentDescription = null,
+                                            tint = pickerEntryColor(file)
+                                        )
+                                        if (file.isFile) {
+                                            com.drdisagree.teledrive
+                                                .presentation.components
+                                                .FileTypeLabelBadge(
+                                                    label = com.drdisagree
+                                                        .teledrive
+                                                        .core.files
+                                                        .fileTypeLabel(
+                                                            file.name,
+                                                            com.drdisagree
+                                                                .teledrive
+                                                                .core.files
+                                                                .MimeTypes
+                                                                .fromFileName(
+                                                                    file.name
+                                                                )
+                                                        ),
+                                                    tileDp = 48f
+                                                )
+                                        }
+                                    }
                                     Spacer(Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(

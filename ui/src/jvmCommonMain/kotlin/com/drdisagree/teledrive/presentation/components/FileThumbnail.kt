@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -112,12 +113,30 @@ fun FileThumbnail(
                     .background(iconColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = iconForFile(file.name, file.category),
-                    contentDescription = contentDescription,
-                    modifier = Modifier.size(28.dp),
-                    tint = iconColor
-                )
+                // Type word on the placeholder icon itself, always
+                // (HTML/PDF/TXT/DOCX…), pills on or off; sized by
+                // the tile so small list thumbs still carry it.
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement =
+                        androidx.compose.foundation.layout.Arrangement
+                            .spacedBy(2.dp),
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = iconForFile(file.name, file.category),
+                        contentDescription = contentDescription,
+                        modifier = Modifier.size(
+                            if (shortestSide < 48.dp) 18.dp else 28.dp
+                        ),
+                        tint = iconColor
+                    )
+                    FileTypeLabelBadge(
+                        label = com.drdisagree.teledrive.core.files
+                            .fileTypeLabel(file.name, file.mimeType),
+                        tileDp = shortestSide.value
+                    )
+                }
             }
         }
 

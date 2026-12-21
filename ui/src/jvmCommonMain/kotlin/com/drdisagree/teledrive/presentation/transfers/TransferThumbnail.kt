@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.presentation.transfers
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -54,12 +55,28 @@ fun TransferThumbnail(
                 onError = { failed = true }
             )
         } else {
-            Icon(
-                imageVector = iconForFile(transfer.displayName, category),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = fileIconColor(transfer.displayName, category)
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement =
+                    androidx.compose.foundation.layout.Arrangement
+                        .spacedBy(1.dp)
+            ) {
+                Icon(
+                    imageVector = iconForFile(transfer.displayName, category),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = fileIconColor(transfer.displayName, category)
+                )
+                com.drdisagree.teledrive.presentation.components
+                    .FileTypeLabelBadge(
+                        label = com.drdisagree.teledrive.core.files
+                            .fileTypeLabel(
+                                transfer.displayName,
+                                MimeTypes.fromFileName(transfer.displayName)
+                            ),
+                        tileDp = 44f
+                    )
+            }
         }
     }
 }

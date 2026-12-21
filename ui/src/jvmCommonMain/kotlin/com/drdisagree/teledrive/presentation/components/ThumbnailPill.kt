@@ -44,13 +44,15 @@ fun thumbnailPillSpec(
     val duration = file.durationMs?.takeIf { it > 0 }?.let { Formatters.duration(it) }
     val showDuration = realThumbnail && duration != null && tileDp >= 96f &&
         (kind == FileKind.VIDEO || kind == FileKind.AUDIO)
-    val text = when {
-        // List/details thumbs are too small for the kind word; the
-        // number alone still renumbers live there.
-        tileDp < 64f -> number.toString()
-        !realThumbnail -> number.toString()
-        showDuration -> "$number ${kind.label} · $duration"
-        else -> "$number ${kind.label}"
+    // Number only (2.1.9): the type word lives on the placeholder
+    // icon itself (fileTypeLabel, always shown, pills on or off),
+    // so the pill repeating the kind said it twice — and for
+    // documents/HTML/TXT the old gate hid the kind exactly where
+    // he asked for it. Duration still rides here on real thumbs.
+    val text = if (showDuration) {
+        "$number · $duration"
+    } else {
+        number.toString()
     }
     // Scales with density: ~13sp on a 2-col tile, ~9sp at 7-col, floored
     // so it stays readable; inset/padding shrink with it, alignment fixed.
@@ -110,5 +112,34 @@ fun folderPillSpec(number: Int, tileDp: Float): ThumbnailPillSpec {
         horizontalPaddingDp = (fontSize * 0.75f).coerceIn(5f, 10f),
         verticalPaddingDp = (fontSize * 0.22f).coerceIn(1.5f, 3f),
         insetDp = if (tileDp >= 96f) 6f else 4f
+    )
+}
+
+/**
+ * The type word on a placeholder icon (HTML/PDF/TXT/DOCX…),
+ * always shown — the pills toggle governs only the number pill.
+ * Sized by the tile, one line, ellipsis, frosted like the number
+ * pill so it reads in both themes on any icon colour wash.
+ */
+@Composable
+fun FileTypeLabelBadge(
+    label: String,
+    tileDp: Float,
+    modifier: Modifier = Modifier
+) {
+    val fontSize = (tileDp * 0.16f).coerceIn(7f, 11f)
+    val shape = RoundedCornerShape(4.dp)
+    Text(
+        text = label,
+        color = Color(0xFF1A1A1A),
+        fontSize = fontSize.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = modifier
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.78f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.65f), shape)
+            .padding(horizontal = 4.dp, vertical = 1.dp)
     )
 }

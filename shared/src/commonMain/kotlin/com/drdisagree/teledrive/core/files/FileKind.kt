@@ -144,3 +144,58 @@ fun thumbnailPlan(
     kind == FileKind.VIDEO || kind == FileKind.AUDIO -> ThumbnailSource.RANGED_REMOTE
     else -> ThumbnailSource.TELEGRAM_THUMBNAIL
 }
+
+/**
+ * The file-type word painted on the placeholder icon everywhere
+ * (2.1.9: "It should say HTML in this icon… also for PDF TXT
+ * word, whatever the file type is"): the uppercase extension
+ * (archive rule, capped at 8 chars), with a mime fallback for
+ * extensionless files, FILE when neither says anything. One
+ * shared function so Files/Gallery/Search/Trash/Home, archive
+ * entries, transfers, preview and the upload picker can never
+ * disagree; the number pill stays toggleable separately and no
+ * longer repeats the kind word.
+ */
+fun fileTypeLabel(name: String, mimeType: String): String {
+    val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
+    val dot = base.lastIndexOf('.')
+    if (dot > 0 && dot < base.lastIndex) {
+        val extension = base.substring(dot + 1)
+            .uppercase()
+            .filter { it.isLetterOrDigit() }
+            .take(8)
+        if (extension.isNotEmpty()) return extension
+    }
+    return when (mimeType.lowercase().substringBefore(';').trim()) {
+        "application/pdf" -> "PDF"
+        "application/vnd.android.package-archive" -> "APK"
+        "text/html" -> "HTML"
+        "text/plain" -> "TXT"
+        "text/markdown" -> "MD"
+        "application/msword" -> "DOC"
+        "application/vnd.openxmlformats-officedocument" +
+            ".wordprocessingml.document" -> "DOCX"
+        "application/vnd.ms-excel" -> "XLS"
+        "application/vnd.openxmlformats-officedocument" +
+            ".spreadsheetml.sheet" -> "XLSX"
+        "application/vnd.ms-powerpoint" -> "PPT"
+        "application/vnd.openxmlformats-officedocument" +
+            ".presentationml.presentation" -> "PPTX"
+        "application/zip" -> "ZIP"
+        "application/x-7z-compressed" -> "7Z"
+        "application/x-rar-compressed", "application/vnd.rar" -> "RAR"
+        "image/jpeg" -> "JPG"
+        "image/png" -> "PNG"
+        "video/mp4" -> "MP4"
+        "video/x-matroska" -> "MKV"
+        "audio/mpeg" -> "MP3"
+        "audio/flac" -> "FLAC"
+        "application/epub+zip" -> "EPUB"
+        "", MimeTypes.GENERIC -> "FILE"
+        else -> mimeType.substringAfter('/', "")
+            .uppercase()
+            .filter { it.isLetterOrDigit() }
+            .take(8)
+            .ifEmpty { "FILE" }
+    }
+}

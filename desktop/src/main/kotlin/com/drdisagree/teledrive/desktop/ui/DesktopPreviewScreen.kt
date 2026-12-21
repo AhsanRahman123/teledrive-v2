@@ -3019,16 +3019,37 @@ private fun PreviewPane(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (entry.isDirectory) {
-                                Icons.Filled.Folder
-                            } else {
-                                Icons.AutoMirrored.Filled.InsertDriveFile
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(
+                            horizontalAlignment =
+                                Alignment.CenterHorizontally,
+                            modifier = Modifier.width(44.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isDirectory) {
+                                    Icons.Filled.Folder
+                                } else {
+                                    Icons.AutoMirrored.Filled
+                                        .InsertDriveFile
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            )
+                            if (!entry.isDirectory) {
+                                com.drdisagree.teledrive.presentation
+                                    .components.FileTypeLabelBadge(
+                                        label = com.drdisagree.teledrive
+                                            .core.files.fileTypeLabel(
+                                                entry.name,
+                                                com.drdisagree.teledrive
+                                                    .core.files.MimeTypes
+                                                    .fromFileName(entry.name)
+                                            ),
+                                        tileDp = 44f
+                                    )
+                            }
+                        }
                         Text(
                             text = entry.name,
                             style = MaterialTheme.typography.bodyMedium,
@@ -3100,6 +3121,13 @@ private fun PreviewPane(
                         tint = com.drdisagree.teledrive.presentation
                             .components.fileIconColorFor(file)
                     )
+                    Spacer(Modifier.height(6.dp))
+                    com.drdisagree.teledrive.presentation.components
+                        .FileTypeLabelBadge(
+                            label = com.drdisagree.teledrive.core.files
+                                .fileTypeLabel(file.name, file.mimeType),
+                            tileDp = 88f
+                        )
                     Spacer(Modifier.height(16.dp))
                     Text(
                         text = kindTitle,
@@ -3237,6 +3265,12 @@ internal fun OpenExternallyState(
             modifier = Modifier.size(56.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        com.drdisagree.teledrive.presentation.components
+            .FileTypeLabelBadge(
+                label = com.drdisagree.teledrive.core.files
+                    .fileTypeLabel(file.name, file.mimeType),
+                tileDp = 64f
+            )
         Text(
             text = Formatters.bytes(file.sizeBytes),
             style = MaterialTheme.typography.bodyMedium,

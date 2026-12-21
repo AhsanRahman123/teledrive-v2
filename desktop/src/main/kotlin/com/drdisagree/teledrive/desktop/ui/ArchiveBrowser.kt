@@ -920,12 +920,15 @@ private fun ArchivePills(
     kind: String,
     modifier: Modifier = Modifier
 ) {
-    if (!LocalShowThumbnailPills.current) return
+    // Type word always (2.1.9); the pills toggle governs only
+    // the number, exactly like the file lists.
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        ArchivePill(number.toString())
+        if (LocalShowThumbnailPills.current) {
+            ArchivePill(number.toString())
+        }
         ArchivePill(kind)
     }
 }
@@ -948,17 +951,12 @@ private fun ArchivePill(text: String) {
 }
 
 /** Kind word for the pill: the extension, or FILE when there is none. */
-internal fun archiveKindWord(entryPath: String): String {
-    val name = entryPath.substringAfterLast('/')
-    if (name.startsWith(".") && name.count { it == '.' } == 1) {
-        return "FILE"
-    }
-    val extension = name.substringAfterLast('.', "")
-        .uppercase()
-        .filter { it.isLetterOrDigit() }
-        .take(8)
-    return extension.ifEmpty { "FILE" }
-}
+internal fun archiveKindWord(entryPath: String): String =
+    com.drdisagree.teledrive.core.files.fileTypeLabel(
+        entryPath.substringAfterLast('/'),
+        com.drdisagree.teledrive.core.files.MimeTypes
+            .fromFileName(entryPath.substringAfterLast('/'))
+    )
 
 @Composable
 private fun ArchiveEntryRow(
