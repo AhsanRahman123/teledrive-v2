@@ -84,7 +84,7 @@ class FileIconFamilyTest {
                 val width = fileTypeLabelWidthDp(label, font)
                 assertTrue(
                     "$label at ${tile}dp: width $width font $font",
-                    width <= tile || font <= 6f
+                    width <= tile
                 )
             }
         }
@@ -94,5 +94,14 @@ class FileIconFamilyTest {
     fun `short labels keep the readable base size`() {
         assertEquals(11f, fileTypeLabelFontSizeSp("PDF", 96f), 0.01f)
         assertTrue(fileTypeLabelFontSizeSp("7Z", 44f) >= 7f)
+    }
+
+    @Test
+    fun `ts is TypeScript code and books are documents`() {
+        assertEquals(FileIconFamily.CODE, family("app.ts"))
+        assertEquals(FileIconFamily.VIDEO, family("stream.m2ts"))
+        assertEquals(FileIconFamily.DOCUMENT, family("book.epub"))
+        assertEquals(FileIconFamily.DOCUMENT, family("comic.cbz"))
+        assertEquals(FileIconFamily.DOCUMENT, family("comic.cbr"))
     }
 }

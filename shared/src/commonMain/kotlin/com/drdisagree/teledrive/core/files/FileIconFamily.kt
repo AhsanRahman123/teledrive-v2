@@ -33,7 +33,7 @@ enum class FileIconFamily {
 
 private val VIDEO_EXTENSIONS = setOf(
     "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v",
-    "mpg", "mpeg", "3gp", "ts", "m2ts", "vob", "ogv", "rmvb"
+    "mpg", "mpeg", "3gp", "m2ts", "vob", "ogv", "rmvb"
 )
 private val AUDIO_EXTENSIONS = setOf(
     "mp3", "flac", "wav", "ogg", "oga", "m4a", "aac", "opus",
@@ -46,14 +46,15 @@ private val IMAGE_EXTENSIONS = setOf(
 private val ARCHIVE_EXTENSIONS = setOf(
     "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst",
     "lz4", "cab", "iso", "img", "dmg", "deb", "rpm", "jar",
-    "war", "epub", "cbz", "cbr"
+    "war"
 )
 private val HTML_EXTENSIONS = setOf("html", "htm", "xhtml", "mhtml", "hta")
 private val TEXT_EXTENSIONS = setOf(
     "txt", "md", "markdown", "log", "rtf", "text", "nfo"
 )
 private val DOCUMENT_EXTENSIONS = setOf(
-    "doc", "docx", "odt", "pages", "wpd", "tex", "djvu", "xps"
+    "doc", "docx", "odt", "pages", "wpd", "tex", "djvu", "xps",
+    "epub", "cbz", "cbr"
 )
 private val SPREADSHEET_EXTENSIONS = setOf(
     "xls", "xlsx", "xlsm", "ods", "numbers", "tsv", "csv"
@@ -142,15 +143,16 @@ fun fileIconFamily(
  * (up to 8 chars) fits inside [tileDp] with padding, never
  * clipped or ellipsised at small sizes. Bold label glyphs
  * average ~0.62em wide; the badge adds 8dp horizontal
- * padding. Floored at 6sp — below that the tile itself is
- * the limit and the label still shows whole.
+ * padding. No font floor (G7): a 6sp floor broke the fit
+ * guarantee for 8-char labels on 28-44dp tiles — the badge
+ * ellipsised. The label shrinks to fit, whole, always.
  */
 fun fileTypeLabelFontSizeSp(label: String, tileDp: Float): Float {
     val base = (tileDp * 0.16f).coerceIn(7f, 11f)
     val chars = label.length.coerceAtLeast(1)
     val available = (tileDp - 10f).coerceAtLeast(12f)
     val fit = available / (chars * 0.62f)
-    return minOf(base, fit).coerceAtLeast(6f)
+    return minOf(base, fit)
 }
 
 /** Estimated badge width for [label] at [fontSizeSp], in dp. */
