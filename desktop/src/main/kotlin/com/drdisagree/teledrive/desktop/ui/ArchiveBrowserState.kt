@@ -134,7 +134,7 @@ internal fun naturalCompare(a: String, b: String): Int {
 }
 
 /** Packed vs unpacked totals for the header summary (parity 187). */
-internal data class ArchivePackedSummary(
+data class ArchivePackedSummary(
     val packedBytes: Long,
     val unpackedBytes: Long,
     /** Percent smaller packed is than unpacked; null when it is not smaller. */
@@ -204,7 +204,7 @@ internal fun archiveMissingThumbnails(
 }
 
 /** Item count + unpacked bytes under a folder row (mobile parity). */
-internal data class ArchiveFolderSummary(val itemCount: Int, val sizeBytes: Long)
+data class ArchiveFolderSummary(val itemCount: Int, val sizeBytes: Long)
 
 internal fun archiveFolderSummary(
     folderPath: String,

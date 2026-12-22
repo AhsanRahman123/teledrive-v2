@@ -22,9 +22,16 @@ class WidgetAnchorSnapTest {
                 400f, 600f, 200f, 60f, 1000f, 700f, 12f
             )
         )
-        // Near right edge; y clamped inside.
+        // Near right edge.
         assertEquals(
-            788f to 12f,
+            788f to 100f,
+            snapWidgetOffsetToNearestEdge(
+                760f, 100f, 200f, 60f, 1000f, 700f, 12f
+            )
+        )
+        // Dragged past the top: top edge wins, x clamped inside.
+        assertEquals(
+            760f to 12f,
             snapWidgetOffsetToNearestEdge(
                 760f, -50f, 200f, 60f, 1000f, 700f, 12f
             )
