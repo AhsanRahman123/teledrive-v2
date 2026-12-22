@@ -1178,10 +1178,18 @@ private fun PdfViewerContent(
 
     // ---- 2.1.13 PDFGear actions ----
 
+    fun stopAutoScroll() {
+        autoScrollRunning = false
+    }
+
     /** Layout switch keeps the reader's page (never page 1). */
     fun applyLayoutChoice(choice: PdfLayoutChoice) {
         val (newContinuous, newSpread, newDouble) =
             PdfGear213.layoutStateFor(choice)
+        // Auto Scroll is continuous-only motion: switching to
+        // a paged layout stops it instead of rolling offsets
+        // behind the paged view.
+        if (!newContinuous) stopAutoScroll()
         continuous = newContinuous
         spreadMode = newSpread
         continuousDouble = newDouble
@@ -1201,10 +1209,6 @@ private fun PdfViewerContent(
 
     fun zoomToPercent(percent: Int) {
         applyZoom(PdfGeometry.scaleForPercent(percent, dpiScale))
-    }
-
-    fun stopAutoScroll() {
-        autoScrollRunning = false
     }
 
     fun startAutoScroll(speed: PdfAutoScrollSpeed) {
