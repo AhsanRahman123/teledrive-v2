@@ -1060,7 +1060,11 @@ private fun PdfViewerContent(
 
     fun goToPage(page: Int) {
         if (pageCount <= 0) return
-        if (screenshotArmed || screenshotReady) cancelScreenshot()
+        if (screenshotArmed || screenshotReady) {
+            screenshotArmed = false
+            screenshotReady = false
+            rectSelection = null
+        }
         val target = page.coerceIn(0, pageCount - 1)
         currentPage = target
         if (continuous) {
@@ -1071,7 +1075,11 @@ private fun PdfViewerContent(
     }
 
     fun stepSpread(delta: Int) {
-        if (screenshotArmed || screenshotReady) cancelScreenshot()
+        if (screenshotArmed || screenshotReady) {
+            screenshotArmed = false
+            screenshotReady = false
+            rectSelection = null
+        }
         if (continuous) {
             val layout = continuousLayoutNow()
             scrollY = layout.clampScrollY(
@@ -1134,7 +1142,7 @@ private fun PdfViewerContent(
 
     /** Toolbar/key zoom: 10-point steps on the percent grid. */
     fun zoomStepDirection(direction: Int, cursor: Offset? = null) {
-        stopAutoScroll()
+        autoScrollRunning = false
         val current = PdfGeometry.zoomPercent(
             scaleForPage(currentPage), dpiScale
         )
@@ -2091,6 +2099,7 @@ private fun PdfViewerContent(
                     hasSave = hasSave
                 )
                 var moreMenuOpen by remember { mutableStateOf(false) }
+                val toolbarWidthDp = maxWidth.value
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2491,7 +2500,7 @@ private fun PdfViewerContent(
                         // Reset hides below 760dp so the core
                         // row fits the 480dp minimum window;
                         // Actual size stays in the % menu.
-                        if (maxWidth.value >= 760f) {
+                        if (toolbarWidthDp >= 760f) {
                             PdfToolbarTextButton(
                                 text = "Reset 100%",
                                 enabled = fitMode !=
