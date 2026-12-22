@@ -274,10 +274,14 @@ fun pdfToolbarPlan(
     // row fits by construction and overflow goes to More,
     // never clipping.
     val inRow = mutableSetOf(
-        PdfToolbarGroup.TOOLS,
         PdfToolbarGroup.PAGE_NAV,
         PdfToolbarGroup.ZOOM
     )
+    // Select/Hand pair joins the row at 560dp; below that it
+    // lives in More so the core row (page nav + zoom + More,
+    // Reset and "/ N" hidden) fits the 480dp minimum window
+    // by construction (guardian HOLD-2, 2.1.13).
+    if (widthDp >= 560) inRow += PdfToolbarGroup.TOOLS
     if (widthDp >= 640) inRow += PdfToolbarGroup.FIND
     if (widthDp >= 700) inRow += PdfToolbarGroup.SCREENSHOT
     if (widthDp >= 940) inRow += PdfToolbarGroup.PANELS

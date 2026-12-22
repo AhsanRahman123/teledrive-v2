@@ -526,6 +526,13 @@ private fun PdfViewerContent(
     var suppressContinuousLand by remember(file.id) {
         mutableStateOf(false)
     }
+    // Same guard for the pan-reset effect: Slide Show exit
+    // restores the saved pan, the effect must not zero it
+    // when page/continuous changed during the show
+    // (guardian HOLD-3, 2.1.13).
+    var suppressPanReset by remember(file.id) {
+        mutableStateOf(false)
+    }
     fun clearTextSelection() {
         selectionRange = null
         selectionSegments = emptyMap()
@@ -1052,8 +1059,10 @@ private fun PdfViewerContent(
     // flips fit to CUSTOM and used to reset the pan the
     // cursor/centre anchor had just computed.
     LaunchedEffect(currentPage, rotationQuarter, continuous) {
-        panX = 0f
-        panY = 0f
+        if (!suppressPanReset) {
+            panX = 0f
+            panY = 0f
+        }
     }
 
     // ---- navigation / zoom actions ----
@@ -1201,6 +1210,12 @@ private fun PdfViewerContent(
 
     /** Layout switch keeps the reader's page (never page 1). */
     fun applyLayoutChoice(choice: PdfLayoutChoice) {
+        if (choice == PdfGear213.layoutChoice(
+                continuous, spreadMode, continuousDouble
+            )
+        ) {
+            return
+        }
         val (newContinuous, newSpread, newDouble) =
             PdfGear213.layoutStateFor(choice)
         // Auto Scroll is continuous-only motion: switching to
@@ -1311,6 +1326,7 @@ private fun PdfViewerContent(
         val saved = slideShowSaved[0]
         slideShowSaved[0] = null
         if (saved != null) {
+            suppressPanReset = true
             currentPage = saved.page
             zoom = saved.zoom
             fitMode = saved.fitMode
@@ -1320,6 +1336,12 @@ private fun PdfViewerContent(
             panX = saved.panX
             panY = saved.panY
             chromeVisible = saved.chromeVisible
+            scope.launch {
+                delay(64)
+                panX = saved.panX
+                panY = saved.panY
+                suppressPanReset = false
+            }
             if (saved.continuous && pageCount > 0) {
                 // Restore after the layout state lands: the
                 // offsets were saved in that exact layout.
@@ -1670,7 +1692,10 @@ private fun PdfViewerContent(
                     true
                 }.getOrDefault(false)
             }
-            if (ok) screenshotReady = false
+            if (ok) {
+                screenshotReady = false
+                rectSelection = null
+            }
             showToast(
                 if (ok) {
                     "Screenshot copied as image"
@@ -1736,7 +1761,10 @@ private fun PdfViewerContent(
                     javax.imageio.ImageIO.write(image, "png", out)
                 }.getOrDefault(false)
             }
-            if (ok) screenshotReady = false
+            if (ok) {
+                screenshotReady = false
+                rectSelection = null
+            }
             showToast(
                 if (ok) {
                     "Screenshot saved as PNG"
@@ -2247,17 +2275,20 @@ private fun PdfViewerContent(
                                 }
                         )
                     }
-                    Text(
-                        text = if (pageCount > 0) {
-                            stringResource(
-                                DesktopRes.string.pdf_page_of, pageCount
-                            )
-                        } else {
-                            ""
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1
-                    )
+                    if (toolbarWidthDp >= 560f) {
+                        Text(
+                            text = if (pageCount > 0) {
+                                stringResource(
+                                    DesktopRes.string.pdf_page_of,
+                                    pageCount
+                                )
+                            } else {
+                                ""
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1
+                        )
+                    }
                     TooltipIconButton(
                         tooltip = stringResource(
                             DesktopRes.string.pdf_next_page
@@ -2509,9 +2540,10 @@ private fun PdfViewerContent(
                         }
                     }
                     // Select | Hand pair (PDFGear, 2.1.13):
-                    // state is the filled segment, reverse path
-                    // is clicking the other segment.
-                    Row(
+                    // tinted segment is the state, reverse path
+                    // is clicking the other segment. Below 560dp
+                    // the pair lives in More (HOLD-2).
+                    if (PdfToolbarGroup.TOOLS in plan.inRow) Row(
                         modifier = Modifier
                             .border(
                                 BorderStroke(
@@ -2872,6 +2904,41 @@ private fun PdfViewerContent(
                                     moreMenuOpen = false
                                 }
                             ) {
+                                if (PdfToolbarGroup.TOOLS in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (!handPanMode) {
+                                                    "Select tool (on)"
+                                                } else {
+                                                    "Select tool"
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            handPanMode = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (handPanMode) {
+                                                    "Hand tool (on)"
+                                                } else {
+                                                    "Hand tool"
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            handPanMode = true
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                }
                                 if (PdfToolbarGroup.PANELS in
                                     plan.inOverflow
                                 ) {

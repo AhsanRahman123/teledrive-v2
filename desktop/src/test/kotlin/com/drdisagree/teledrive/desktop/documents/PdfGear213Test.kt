@@ -307,10 +307,24 @@ class PdfGear213Test {
                 plan.inRow + plan.inOverflow
             )
         }
-        // Select/Hand is core: always in the row.
+        // Select/Hand overflows to More below 560dp so the
+        // core row fits the 480dp minimum window (HOLD-2);
+        // page nav + zoom always stay.
         assertTrue(
             PdfToolbarGroup.TOOLS in
-                pdfToolbarPlan(420, true, true).inRow
+                pdfToolbarPlan(480, true, true).inOverflow
+        )
+        assertTrue(
+            PdfToolbarGroup.TOOLS in
+                pdfToolbarPlan(560, true, true).inRow
+        )
+        assertTrue(
+            PdfToolbarGroup.PAGE_NAV in
+                pdfToolbarPlan(480, true, true).inRow
+        )
+        assertTrue(
+            PdfToolbarGroup.ZOOM in
+                pdfToolbarPlan(480, true, true).inRow
         )
     }
 }
