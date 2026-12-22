@@ -190,6 +190,22 @@ object PdfGear213 {
     }
 
     /**
+     * Tiles to render when the visible set is momentarily empty
+     * after a zoom (bounds not yet re-reported): only the centre
+     * tiles, never the whole grid. At 600% the old fallback
+     * launched every tile of the page (35+ renders) ahead of
+     * the part on screen (2.1.13 speed audit). Exact visible
+     * tiles follow as soon as bounds report.
+     */
+    fun visibleFallbackTiles(
+        tiles: List<PdfGeometry.PdfTile>,
+        pixelW: Int,
+        pixelH: Int,
+        maxTiles: Int = 9
+    ): List<PdfGeometry.PdfTile> =
+        tilesCentreFirst(tiles, pixelW, pixelH).take(maxTiles)
+
+    /**
      * First paint never waits: the 24 ms debounce exists to
      * drop superseded zoom steps, and it only applies when an
      * underlay is already on screen covering the wait. A page

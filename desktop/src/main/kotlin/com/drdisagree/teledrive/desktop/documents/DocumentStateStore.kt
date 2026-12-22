@@ -78,6 +78,8 @@ data class DocumentViewState(
     val zoom: Float = 1f,
     val rotationQuarter: Int = 0,
     val continuous: Boolean = true,
+    /** Double + Continuous rows (2.1.13); older saves default off. */
+    val continuousDouble: Boolean = false,
     /** PdfSpreadMode name; facing/book must survive reopening. */
     val spreadMode: String = PdfSpreadMode.SINGLE.name,
     // Actual size is the default (2.1.2 verdict: Fit caused the

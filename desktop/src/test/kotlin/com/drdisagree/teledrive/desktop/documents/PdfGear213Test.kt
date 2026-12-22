@@ -263,6 +263,17 @@ class PdfGear213Test {
         assertTrue(PdfGear213.tileRenderDelayMs(hasUnderlay = true) > 0L)
     }
 
+    @Test
+    fun visibleFallbackNeverLaunchesWholeGrid() {
+        val tiles = PdfGeometry.tilesFor(5120, 7168)
+        assertTrue(tiles.size > 20)
+        val fallback = PdfGear213.visibleFallbackTiles(
+            tiles, 5120, 7168
+        )
+        assertEquals(9, fallback.size)
+        assertTrue(fallback.all { it in tiles })
+    }
+
     // ---- bottom bar plan ----
 
     @Test

@@ -61,6 +61,15 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.FirstPage
+import androidx.compose.material.icons.filled.LastPage
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -78,6 +87,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -128,6 +138,8 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
@@ -226,6 +238,22 @@ import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 private data class FindHit(val page: Int, val range: IntRange)
 
 private enum class PanelTab { OUTLINE, PAGES, FAVORITES }
+
+/** Framing saved on Slide Show entry, restored exactly on exit. */
+private data class PdfSlideShowSaved(
+    val page: Int,
+    val zoom: Float,
+    val fitMode: PdfFitMode,
+    val continuous: Boolean,
+    val spreadMode: PdfSpreadMode,
+    val continuousDouble: Boolean,
+    val scrollX: Float,
+    val scrollY: Float,
+    val panX: Float,
+    val panY: Float,
+    val chromeVisible: Boolean,
+    val enteredFullscreen: Boolean
+)
 
 /** Hard open timeout: named failure, late open closed unpublished. */
 private const val OPEN_TIMEOUT_MS = 45_000L
@@ -357,6 +385,8 @@ private fun PdfViewerContent(
     modifier: Modifier = Modifier
 ) {
     val stateStore = koinInject<DocumentStateStore>()
+    val fullscreen = com.drdisagree.teledrive.desktop.ui
+        .LocalFullscreenController.current
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val densityObj = LocalDensity.current
@@ -409,6 +439,9 @@ private fun PdfViewerContent(
                 .getOrDefault(PdfSpreadMode.SINGLE)
         )
     }
+    var continuousDouble by remember(file.id) {
+        mutableStateOf(initialState.continuousDouble)
+    }
     var chromeVisible by remember(file.id) { mutableStateOf(true) }
     var invertColours by remember(file.id) { mutableStateOf(initialState.invertColours) }
     var showAnnotations by remember(file.id) { mutableStateOf(true) }
@@ -446,6 +479,8 @@ private fun PdfViewerContent(
     var currentHit by remember(file.id) { mutableIntStateOf(-1) }
     var findSearched by remember(file.id) { mutableStateOf(false) }
     var docHasText by remember(file.id) { mutableStateOf<Boolean?>(null) }
+    var findCaseSensitive by remember(file.id) { mutableStateOf(false) }
+    var findWholeWord by remember(file.id) { mutableStateOf(false) }
     var findFieldFocused by remember { mutableStateOf(false) }
     var pageFieldFocused by remember { mutableStateOf(false) }
     var pageFieldText by remember(file.id) { mutableStateOf("") }
@@ -470,6 +505,21 @@ private fun PdfViewerContent(
     // Ctrl+drag rectangle (scanned pages too): copy-as-image area.
     var rectPage by remember(file.id) { mutableIntStateOf(-1) }
     var rectSelection by remember(file.id) { mutableStateOf<PdfRectF?>(null) }
+    // Screenshot mode (2.1.13): armed = next drag is a rectangle;
+    // ready = rectangle drawn, Copy/Save/Cancel bar is showing.
+    var screenshotArmed by remember(file.id) { mutableStateOf(false) }
+    var screenshotReady by remember(file.id) { mutableStateOf(false) }
+    // Auto Scroll (2.1.13): button-driven, beside middle-mouse.
+    var autoScrollRunning by remember(file.id) { mutableStateOf(false) }
+    var autoScrollSpeed by remember(file.id) {
+        mutableStateOf(PdfAutoScrollSpeed.NORMAL)
+    }
+    // Slide Show (2.1.13): presentation over the same viewer;
+    // the saved framing is restored exactly on exit.
+    var slideShow by remember(file.id) { mutableStateOf(false) }
+    val slideShowSaved = remember(file.id) {
+        arrayOfNulls<PdfSlideShowSaved>(1)
+    }
     fun clearTextSelection() {
         selectionRange = null
         selectionSegments = emptyMap()
@@ -544,7 +594,7 @@ private fun PdfViewerContent(
         // Facing/book: both pages share the viewport width, so the
         // spread fits instead of each page running off both edges.
         val pagesAcross = if (continuous) {
-            1
+            if (continuousDouble) 2 else 1
         } else {
             spreads.firstOrNull { page in it }?.size ?: 1
         }
@@ -576,7 +626,8 @@ private fun PdfViewerContent(
                 PdfPageDisplaySize(pixelW, pixelH)
             },
             viewportWidth = viewport.width,
-            viewportHeight = viewport.height
+            viewportHeight = viewport.height,
+            columns = if (continuousDouble) 2 else 1
         )
 
     /** Paged spread geometry from the CURRENT zoom/fit — the
@@ -666,7 +717,7 @@ private fun PdfViewerContent(
                                 if (extracted.hasTextWithoutGeometry) {
                                     "This page's text has no " +
                                         "selectable positions — " +
-                                        "Ctrl+drag copies an area"
+                                        "Screenshot copies an area"
                                 } else {
                                     "This page has no text layer " +
                                         "(scanned) — Ctrl+drag " +
@@ -708,6 +759,7 @@ private fun PdfViewerContent(
         zoom = zoom,
         rotationQuarter = rotationQuarter,
         continuous = continuous,
+        continuousDouble = continuousDouble,
         spreadMode = spreadMode.name,
         fitMode = fitMode.name,
         invertColours = invertColours,
@@ -719,7 +771,7 @@ private fun PdfViewerContent(
     LaunchedEffect(file.id) {
         snapshotFlow {
             listOf<Any?>(
-                currentPage, zoom, rotationQuarter, continuous, spreadMode.name,
+                currentPage, zoom, rotationQuarter, continuous, continuousDouble, spreadMode.name,
                 fitMode.name,
                 invertColours, favorites, annotations,
                 // Resume offset follows scrolling too (debounced
@@ -1124,6 +1176,173 @@ private fun PdfViewerContent(
         actualSize()
     }
 
+    // ---- 2.1.13 PDFGear actions ----
+
+    /** Layout switch keeps the reader's page (never page 1). */
+    fun applyLayoutChoice(choice: PdfLayoutChoice) {
+        val (newContinuous, newSpread, newDouble) =
+            PdfGear213.layoutStateFor(choice)
+        continuous = newContinuous
+        spreadMode = newSpread
+        continuousDouble = newDouble
+        panX = 0f
+        panY = 0f
+        if (newContinuous && pageCount > 0) {
+            val layout = continuousLayoutNow()
+            scrollY = layout.scrollYForPage(
+                currentPage.coerceIn(0, pageCount - 1)
+            )
+            scrollX = layout.clampScrollX(scrollX)
+        }
+    }
+
+    fun currentLayoutChoice(): PdfLayoutChoice =
+        PdfGear213.layoutChoice(continuous, spreadMode, continuousDouble)
+
+    fun zoomToPercent(percent: Int) {
+        applyZoom(PdfGeometry.scaleForPercent(percent, dpiScale))
+    }
+
+    fun stopAutoScroll() {
+        autoScrollRunning = false
+    }
+
+    fun startAutoScroll(speed: PdfAutoScrollSpeed) {
+        autoScrollSpeed = speed
+        if (!continuous) {
+            // Auto Scroll is a continuous-reading motion; land
+            // on the same page in Continuous, then roll.
+            applyLayoutChoice(
+                if (spreadMode == PdfSpreadMode.FACING) {
+                    PdfLayoutChoice.DOUBLE_CONTINUOUS
+                } else {
+                    PdfLayoutChoice.CONTINUOUS
+                }
+            )
+        }
+        autoScrollRunning = true
+    }
+
+    // Auto Scroll roll: frame-stepped, stops at the document
+    // end. Wheel/drag/page keys pause it (handlers below).
+    LaunchedEffect(autoScrollRunning, autoScrollSpeed) {
+        if (!autoScrollRunning) return@LaunchedEffect
+        var lastMs = System.currentTimeMillis()
+        while (autoScrollRunning) {
+            delay(16)
+            val nowMs = System.currentTimeMillis()
+            val frameMs = (nowMs - lastMs).toFloat()
+                .coerceIn(1f, 100f)
+            lastMs = nowMs
+            val layout = continuousLayoutNow()
+            if (PdfGear213.autoScrollAtEnd(scrollY, layout.maxScrollY)) {
+                autoScrollRunning = false
+                showToast("Auto Scroll finished — end of document")
+                break
+            }
+            scrollY = layout.clampScrollY(
+                scrollY + PdfGear213.autoScrollStepPx(
+                    autoScrollSpeed, frameMs
+                )
+            )
+        }
+    }
+
+    fun startSlideShow() {
+        if (slideShow || pageCount <= 0) return
+        stopAutoScroll()
+        slideShowSaved[0] = PdfSlideShowSaved(
+            page = currentPage,
+            zoom = zoom,
+            fitMode = fitMode,
+            continuous = continuous,
+            spreadMode = spreadMode,
+            continuousDouble = continuousDouble,
+            scrollX = scrollX,
+            scrollY = scrollY,
+            panX = panX,
+            panY = panY,
+            chromeVisible = chromeVisible,
+            enteredFullscreen = fullscreen != null &&
+                !fullscreen.isFullscreen()
+        )
+        slideShow = true
+        chromeVisible = false
+        continuous = false
+        continuousDouble = false
+        spreadMode = PdfSpreadMode.SINGLE
+        fitMode = PdfFitMode.PAGE
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+        if (slideShowSaved[0]?.enteredFullscreen == true) {
+            fullscreen?.toggle(
+                com.drdisagree.teledrive.desktop.ui
+                    .FullscreenSource.BUTTON
+            )
+        }
+    }
+
+    fun exitSlideShow() {
+        if (!slideShow) return
+        slideShow = false
+        val saved = slideShowSaved[0]
+        slideShowSaved[0] = null
+        if (saved != null) {
+            currentPage = saved.page
+            zoom = saved.zoom
+            fitMode = saved.fitMode
+            continuous = saved.continuous
+            spreadMode = saved.spreadMode
+            continuousDouble = saved.continuousDouble
+            panX = saved.panX
+            panY = saved.panY
+            chromeVisible = saved.chromeVisible
+            if (saved.continuous && pageCount > 0) {
+                // Restore after the layout state lands: the
+                // offsets were saved in that exact layout.
+                scope.launch {
+                    delay(32)
+                    val layout = continuousLayoutNow()
+                    scrollX = layout.clampScrollX(saved.scrollX)
+                    scrollY = layout.clampScrollY(saved.scrollY)
+                }
+            }
+            if (saved.enteredFullscreen &&
+                fullscreen?.isFullscreen() == true
+            ) {
+                fullscreen.toggle(
+                    com.drdisagree.teledrive.desktop.ui
+                        .FullscreenSource.BUTTON
+                )
+            }
+        }
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun slideShowStep(delta: Int) {
+        if (pageCount <= 0) return
+        currentPage = (currentPage + delta)
+            .coerceIn(0, pageCount - 1)
+        panX = 0f
+        panY = 0f
+    }
+
+    fun armScreenshot() {
+        screenshotArmed = true
+        screenshotReady = false
+        rectSelection = null
+        clearTextSelection()
+        handPanMode = false
+        showToast("Screenshot: drag a rectangle on the page")
+    }
+
+    fun cancelScreenshot() {
+        screenshotArmed = false
+        screenshotReady = false
+        rectSelection = null
+    }
+
     fun jumpToHit(index: Int) {
         val hit = findHits.getOrNull(index) ?: return
         currentHit = index
@@ -1137,7 +1356,7 @@ private fun PdfViewerContent(
 
     // ---- find ----
 
-    LaunchedEffect(findOpen, findQuery, document, rotationQuarter) {
+    LaunchedEffect(findOpen, findQuery, document, rotationQuarter, findCaseSensitive, findWholeWord) {
         if (!findOpen) return@LaunchedEffect
         val doc = document ?: return@LaunchedEffect
         if (findQuery.isEmpty()) {
@@ -1157,9 +1376,21 @@ private fun PdfViewerContent(
             val extracted = withContext(Dispatchers.Default) {
                 doc.textPage(page, rotationQuarter, background = true)
             } ?: continue
-            textPages[PdfTextModelKey.of(page, rotationQuarter)] = extracted
+            // Bounded like ensureTextPage (2.1.13): a find scan
+            // over a 500-page book must not retain every page's
+            // text model for the life of the viewer.
+            val findKey = PdfTextModelKey.of(page, rotationQuarter)
+            textPages[findKey] = extracted
+            while (textPages.size > 24) {
+                val eldest = textPages.keys.firstOrNull {
+                    it != findKey
+                } ?: break
+                textPages.remove(eldest)
+            }
             if (extracted.text.isNotEmpty()) anyText = true
-            val pageHits = extracted.findAll(findQuery).map { FindHit(page, it) }
+            val pageHits = extracted.findAll(
+                    findQuery, findCaseSensitive, findWholeWord
+                ).map { FindHit(page, it) }
             if (pageHits.isNotEmpty()) {
                 hits += pageHits
                 findHits = hits.toList()
@@ -1326,53 +1557,166 @@ private fun PdfViewerContent(
     fun annotatedCopyName(): String =
         file.name.substringBeforeLast('.', file.name) + " (annotated).pdf"
 
-    fun copyRectAsImage() {
-        val doc = document ?: return
-        val rect = rectSelection ?: return
+    /**
+     * Sharp screenshot render (2.1.13): the page re-renders at
+     * max(current zoom, 200%) bounded, then crops — never a
+     * blurry screen grab, and a fit-zoom crop of a scanned page
+     * stays readable. Null on any failure (named by caller).
+     */
+    suspend fun renderRectImage(): java.awt.image.BufferedImage? {
+        val doc = document ?: return null
+        val rect = rectSelection ?: return null
         val page = rectPage
-        if (page < 0) return
-        val (scale, pixelW, pixelH) = displayFor(page)
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching {
-                    val rendered = doc.render(
-                        PdfRenderRequest(pageIndex = page, pixelWidth = pixelW, pixelHeight = pixelH, rotationQuarter = rotationQuarter, renderAnnotations = true)
-                    ) { false } ?: return@runCatching false
-                    val px = PdfViewerMath.fractionRectToPx(rect, pixelW, pixelH)
-                    val x0 = px.left.toInt().coerceIn(0, pixelW - 1)
-                    val y0 = px.top.toInt().coerceIn(0, pixelH - 1)
-                    val w = px.width.toInt().coerceIn(1, pixelW - x0)
-                    val h = px.height.toInt().coerceIn(1, pixelH - y0)
-                    val image = java.awt.image.BufferedImage(
-                        w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB
+        if (page < 0 || !PdfGear213.isUsableScreenshotRect(rect)) {
+            return null
+        }
+        val size = rotatedSize(page)
+        val renderScale = PdfGear213.screenshotRenderScale(
+            currentScale = scaleForPage(page),
+            dpiScale = dpiScale,
+            pageWidthPoints = size.width,
+            pageHeightPoints = size.height
+        )
+        val pixelW = (size.width * renderScale).toInt()
+            .coerceAtLeast(1)
+        val pixelH = (size.height * renderScale).toInt()
+            .coerceAtLeast(1)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val rendered = doc.render(
+                    PdfRenderRequest(
+                        pageIndex = page,
+                        pixelWidth = pixelW,
+                        pixelHeight = pixelH,
+                        rotationQuarter = rotationQuarter,
+                        renderAnnotations = true
                     )
-                    for (y in 0 until h) {
-                        for (x in 0 until w) {
-                            val at = ((y0 + y) * pixelW + (x0 + x)) * 4
-                            val b = rendered.bgra[at].toInt() and 0xFF
-                            val g = rendered.bgra[at + 1].toInt() and 0xFF
-                            val r = rendered.bgra[at + 2].toInt() and 0xFF
-                            image.setRGB(x, y, (0xFF shl 24) or (r shl 16) or (g shl 8) or b)
-                        }
+                ) { false } ?: return@runCatching null
+                val crop = PdfGear213.screenshotCropPx(
+                    rect, pixelW, pixelH
+                )
+                val image = java.awt.image.BufferedImage(
+                    crop.w, crop.h,
+                    java.awt.image.BufferedImage.TYPE_INT_ARGB
+                )
+                for (y in 0 until crop.h) {
+                    for (x in 0 until crop.w) {
+                        val at = ((crop.y + y) * pixelW +
+                            (crop.x + x)) * 4
+                        val b = rendered.bgra[at].toInt() and 0xFF
+                        val g = rendered.bgra[at + 1].toInt() and 0xFF
+                        val r = rendered.bgra[at + 2].toInt() and 0xFF
+                        image.setRGB(
+                            x, y,
+                            (0xFF shl 24) or (r shl 16) or
+                                (g shl 8) or b
+                        )
                     }
+                }
+                image
+            }.getOrNull()
+        }
+    }
+
+    fun copyRectAsImage() {
+        scope.launch {
+            val image = renderRectImage()
+            val ok = image != null && withContext(Dispatchers.IO) {
+                runCatching {
                     val transferable = object :
                         java.awt.datatransfer.Transferable {
                         override fun getTransferDataFlavors() =
-                            arrayOf(java.awt.datatransfer.DataFlavor.imageFlavor)
+                            arrayOf(
+                                java.awt.datatransfer.DataFlavor
+                                    .imageFlavor
+                            )
                         override fun isDataFlavorSupported(
                             flavor: java.awt.datatransfer.DataFlavor?
-                        ) = flavor == java.awt.datatransfer.DataFlavor.imageFlavor
+                        ) = flavor == java.awt.datatransfer.DataFlavor
+                            .imageFlavor
                         override fun getTransferData(
                             flavor: java.awt.datatransfer.DataFlavor?
                         ): Any = image
                     }
-                    java.awt.Toolkit.getDefaultToolkit().systemClipboard
+                    java.awt.Toolkit.getDefaultToolkit()
+                        .systemClipboard
                         .setContents(transferable, null)
                     true
                 }.getOrDefault(false)
             }
+            if (ok) screenshotReady = false
             showToast(
-                if (ok) "Rectangle copied as image" else "Could not copy that area"
+                if (ok) {
+                    "Screenshot copied as image"
+                } else {
+                    "Could not copy that area"
+                }
+            )
+        }
+    }
+
+    fun saveRectAsPng() {
+        scope.launch {
+            val image = renderRectImage()
+            if (image == null) {
+                showToast("Could not save that area")
+                return@launch
+            }
+            val base = file.name.substringBeforeLast('.', file.name)
+            val suggested = "$base page ${rectPage + 1}.png"
+            val target = withContext(Dispatchers.IO) {
+                val picked = com.drdisagree.teledrive.desktop.ui
+                    .WindowsFolderDialog.saveFile(
+                        owner = null,
+                        extensions = setOf("png"),
+                        startDirectory = null,
+                        suggestedName = suggested
+                    )?.firstOrNull()
+                if (picked != null) {
+                    java.io.File(picked)
+                } else if (System.getProperty("os.name")
+                        .orEmpty().lowercase().contains("win")
+                ) {
+                    null // Windows dialog cancelled: stay cancelled
+                } else {
+                    var chosen: java.io.File? = null
+                    javax.swing.SwingUtilities.invokeAndWait {
+                        val dialog = java.awt.FileDialog(
+                            null as java.awt.Frame?,
+                            "Save screenshot",
+                            java.awt.FileDialog.SAVE
+                        )
+                        dialog.file = suggested
+                        dialog.isVisible = true
+                        val name = dialog.file
+                        if (name != null) {
+                            chosen = java.io.File(dialog.directory, name)
+                        }
+                    }
+                    chosen
+                }
+            } ?: return@launch
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = if (target.name.lowercase()
+                            .endsWith(".png")
+                    ) {
+                        target
+                    } else {
+                        java.io.File(
+                            target.parentFile, target.name + ".png"
+                        )
+                    }
+                    javax.imageio.ImageIO.write(image, "png", out)
+                }.getOrDefault(false)
+            }
+            if (ok) screenshotReady = false
+            showToast(
+                if (ok) {
+                    "Screenshot saved as PNG"
+                } else {
+                    "Could not save that area"
+                }
             )
         }
     }
@@ -1401,40 +1745,44 @@ private fun PdfViewerContent(
 
     // ---- root ----
 
-    val fullscreen = com.drdisagree.teledrive.desktop.ui
-        .LocalFullscreenController.current
-    // Escape ladder layer: find, then selection, then the save
-    // dialog close before fullscreen exits.
-    val pdfEscapeState by rememberUpdatedState(
-        Triple(
-            findOpen,
-            selectionRange != null || rectSelection != null || menuAt != null,
-            saveCopyConfirm
-        )
-    )
+    // Escape ladder (spec order): find -> selection/menu ->
+    // screenshot -> auto-scroll -> slide show -> save dialog,
+    // then fullscreen/back. One function for both the key
+    // handler and the fullscreen host, so they cannot drift.
+    fun handlePdfEscape(): Boolean = when {
+        findOpen -> {
+            closeFind()
+            true
+        }
+        menuAt != null || selectionRange != null -> {
+            menuAt = null
+            clearTextSelection()
+            true
+        }
+        screenshotArmed || screenshotReady ||
+            rectSelection != null -> {
+            cancelScreenshot()
+            true
+        }
+        autoScrollRunning || autoscrollAnchor != null -> {
+            stopAutoScroll()
+            autoscrollAnchor = null
+            true
+        }
+        slideShow -> {
+            exitSlideShow()
+            true
+        }
+        saveCopyConfirm -> {
+            saveCopyConfirm = false
+            true
+        }
+        else -> false
+    }
+    val pdfEscapeHandler by rememberUpdatedState { handlePdfEscape() }
     DisposableEffect(fullscreen) {
         val unregister = fullscreen?.registerEscapeHandler {
-            val (find, selection, save) = pdfEscapeState
-            when {
-                find -> {
-                    closeFind()
-                    true
-                }
-
-                selection -> {
-                    menuAt = null
-                    clearTextSelection()
-                    rectSelection = null
-                    true
-                }
-
-                save -> {
-                    saveCopyConfirm = false
-                    true
-                }
-
-                else -> false
-            }
+            pdfEscapeHandler()
         }
         onDispose { unregister?.invoke() }
     }
@@ -1445,6 +1793,40 @@ private fun PdfViewerContent(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                // Slide Show keys own the keyboard while presenting.
+                if (slideShow && event.type == KeyEventType.KeyDown) {
+                    when {
+                        event.key == Key.Escape -> {
+                            handlePdfEscape()
+                            return@onPreviewKeyEvent true
+                        }
+                        event.key == Key.Spacebar ||
+                            event.key == Key.PageDown ||
+                            event.key == Key.DirectionRight ||
+                            event.key == Key.DirectionDown -> {
+                            slideShowStep(
+                                if (event.isShiftPressed) -1 else 1
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        event.key == Key.PageUp ||
+                            event.key == Key.DirectionLeft ||
+                            event.key == Key.DirectionUp -> {
+                            slideShowStep(-1)
+                            return@onPreviewKeyEvent true
+                        }
+                        event.key == Key.MoveHome -> {
+                            slideShowStep(-pageCount)
+                            return@onPreviewKeyEvent true
+                        }
+                        event.key == Key.MoveEnd -> {
+                            slideShowStep(pageCount)
+                            return@onPreviewKeyEvent true
+                        }
+                        else -> return@onPreviewKeyEvent true
+                    }
+                }
+                if (slideShow) return@onPreviewKeyEvent true
                 // Space held = drag-pan (2.1.9); a space tap with
                 // no drag still pages, on release.
                 if (event.key == Key.Spacebar &&
@@ -1477,17 +1859,19 @@ private fun PdfViewerContent(
                     findOpen = true
                     return@onPreviewKeyEvent true
                 }
-                if (event.key == Key.Escape && findOpen) {
-                    closeFind()
-                    return@onPreviewKeyEvent true
+                if (event.key == Key.Escape) {
+                    if (handlePdfEscape()) {
+                        return@onPreviewKeyEvent true
+                    }
                 }
-                if (event.key == Key.Escape &&
-                    (selectionRange != null || rectSelection != null || menuAt != null)
+                // Page keys pause Auto Scroll (reader took over).
+                if (autoScrollRunning && event.key in setOf(
+                        Key.PageDown, Key.PageUp, Key.DirectionDown,
+                        Key.DirectionUp, Key.DirectionLeft,
+                        Key.DirectionRight, Key.MoveHome, Key.MoveEnd
+                    )
                 ) {
-                    menuAt = null
-                    clearTextSelection()
-                    rectSelection = null
-                    return@onPreviewKeyEvent true
+                    stopAutoScroll()
                 }
                 if (event.key == Key.F3) {
                     cycleHit(if (event.isShiftPressed) -1 else 1)
@@ -1850,91 +2234,123 @@ private fun PdfViewerContent(
                     }
                     Spacer(Modifier.width(4.dp))
                     if (PdfToolbarGroup.LAYOUT in plan.inRow) {
-                        Box {
-                            var layoutMenuOpen by remember {
-                                mutableStateOf(false)
-                            }
-                            PdfToolbarTextButton(
-                                text = stringResource(
-                                    when {
-                                        continuous -> DesktopRes.string
-                                            .pdf_layout_continuous
-                                        spreadMode == PdfSpreadMode.FACING ->
-                                            DesktopRes.string
-                                                .pdf_layout_facing
-                                        spreadMode == PdfSpreadMode.BOOK ->
-                                            DesktopRes.string
-                                                .pdf_layout_book
-                                        else -> DesktopRes.string
-                                            .pdf_layout_single
-                                    }
+                        // PDFGear segments: Single | Double |
+                        // Continuous. Double and Continuous can
+                        // both be on (Double + Continuous rows);
+                        // the small arrow keeps Book reachable.
+                        Row(
+                            modifier = Modifier
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme
+                                            .outlineVariant
+                                    ),
+                                    RoundedCornerShape(8.dp)
                                 )
-                            ) { layoutMenuOpen = true }
-                            DropdownMenu(
-                                expanded = layoutMenuOpen,
-                                onDismissRequest = {
-                                    layoutMenuOpen = false
-                                }
+                                .padding(2.dp),
+                            horizontalArrangement =
+                                Arrangement.spacedBy(2.dp),
+                            verticalAlignment =
+                                Alignment.CenterVertically
+                        ) {
+                            PdfPanelTabButton(
+                                text = "Single",
+                                selected = spreadMode ==
+                                    PdfSpreadMode.SINGLE
                             ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                DesktopRes.string
-                                                    .pdf_layout_continuous
-                                            )
-                                        )
-                                    },
-                                    onClick = {
-                                        continuous = true
-                                        layoutMenuOpen = false
+                                applyLayoutChoice(
+                                    if (continuous) {
+                                        PdfLayoutChoice.CONTINUOUS
+                                    } else {
+                                        PdfLayoutChoice.SINGLE
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                DesktopRes.string
-                                                    .pdf_layout_single
-                                            )
-                                        )
-                                    },
-                                    onClick = {
-                                        continuous = false
-                                        spreadMode = PdfSpreadMode.SINGLE
-                                        layoutMenuOpen = false
+                            }
+                            PdfPanelTabButton(
+                                text = "Double",
+                                selected = spreadMode ==
+                                    PdfSpreadMode.FACING
+                            ) {
+                                applyLayoutChoice(
+                                    if (continuous) {
+                                        PdfLayoutChoice
+                                            .DOUBLE_CONTINUOUS
+                                    } else {
+                                        PdfLayoutChoice.DOUBLE
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                DesktopRes.string
-                                                    .pdf_layout_facing
-                                            )
-                                        )
-                                    },
-                                    onClick = {
-                                        continuous = false
-                                        spreadMode = PdfSpreadMode.FACING
-                                        layoutMenuOpen = false
+                            }
+                            PdfPanelTabButton(
+                                text = "Continuous",
+                                selected = continuous
+                            ) {
+                                applyLayoutChoice(
+                                    when {
+                                        continuous &&
+                                            continuousDouble ->
+                                            PdfLayoutChoice.DOUBLE
+                                        continuous ->
+                                            PdfLayoutChoice.SINGLE
+                                        spreadMode ==
+                                            PdfSpreadMode.FACING ->
+                                            PdfLayoutChoice
+                                                .DOUBLE_CONTINUOUS
+                                        else ->
+                                            PdfLayoutChoice.CONTINUOUS
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                DesktopRes.string
-                                                    .pdf_layout_book
-                                            )
-                                        )
-                                    },
+                            }
+                            Box {
+                                var layoutMenuOpen by remember {
+                                    mutableStateOf(false)
+                                }
+                                TooltipIconButton(
+                                    tooltip = "All layouts",
                                     onClick = {
-                                        continuous = false
-                                        spreadMode = PdfSpreadMode.BOOK
+                                        layoutMenuOpen = true
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ArrowDropDown,
+                                        contentDescription =
+                                            "All layouts"
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = layoutMenuOpen,
+                                    onDismissRequest = {
                                         layoutMenuOpen = false
                                     }
-                                )
+                                ) {
+                                    PdfLayoutChoice.entries
+                                        .forEach { choice ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(choice.label)
+                                                },
+                                                leadingIcon = {
+                                                    if (choice ==
+                                                        currentLayoutChoice()
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled
+                                                                .Check,
+                                                            contentDescription =
+                                                                null
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    applyLayoutChoice(
+                                                        choice
+                                                    )
+                                                    layoutMenuOpen =
+                                                        false
+                                                }
+                                            )
+                                        }
+                                }
                             }
                         }
                     }
@@ -1988,9 +2404,9 @@ private fun PdfViewerContent(
                             }
                         }
                     }
-                    // Zoom cluster: readout is plain text (not a
-                    // hidden button), reset is labelled and always
-                    // reachable.
+                    // Zoom cluster: the % opens PDFGear presets
+                    // + fit choices (2.1.13); reset stays labelled
+                    // and always reachable.
                     Row(
                         modifier = Modifier
                             .border(
@@ -2016,17 +2432,13 @@ private fun PdfViewerContent(
                                 )
                             )
                         }
-                        Text(
-                            text = stringResource(
-                                DesktopRes.string.image_zoom_percent,
-                                PdfGeometry.zoomPercent(
-                                    scaleForPage(currentPage), dpiScale
-                                )
+                        PdfZoomPercentButton(
+                            percent = PdfGeometry.zoomPercent(
+                                scaleForPage(currentPage), dpiScale
                             ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.width(52.dp),
-                            textAlign = TextAlign.Center,
-                            maxLines = 1
+                            fitMode = fitMode,
+                            onPreset = { zoomToPercent(it) },
+                            onFit = { applyFitMode(it) }
                         )
                         TooltipIconButton(
                             tooltip = stringResource(
@@ -2047,29 +2459,165 @@ private fun PdfViewerContent(
                                 zoom != 1f
                         ) { actualSize() }
                     }
-                    // Hand tool (2.1.9): visible drag-pan affordance
-                    // at zoom; space+drag and right-drag pan too.
-                    // Off = selection-first, as before.
-                    TooltipIconButton(
-                        tooltip = if (handPanMode) {
-                            "Hand tool on — drag to pan " +
-                                "(space+drag / right-drag also pan)"
-                        } else {
-                            "Hand tool — drag to pan at zoom " +
-                                "(or hold Space, or right-drag)"
-                        },
-                        onClick = { handPanMode = !handPanMode }
+                    // Select | Hand pair (PDFGear, 2.1.13):
+                    // state is the filled segment, reverse path
+                    // is clicking the other segment.
+                    Row(
+                        modifier = Modifier
+                            .border(
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme
+                                        .outlineVariant
+                                ),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .padding(2.dp),
+                        horizontalArrangement =
+                            Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Filled.PanTool,
-                            contentDescription = "Hand tool",
-                            tint = if (handPanMode) {
-                                MaterialTheme.colorScheme.primary
+                        TooltipIconButton(
+                            tooltip = "Select tool — drag to " +
+                                "select text",
+                            onClick = { handPanMode = false }
+                        ) {
+                            Icon(
+                                Icons.Filled.TextFields,
+                                contentDescription = "Select tool",
+                                tint = if (!handPanMode) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                }
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = if (handPanMode) {
+                                "Hand tool on — drag to pan " +
+                                    "(space+drag / right-drag " +
+                                    "also pan)"
                             } else {
-                                MaterialTheme.colorScheme
-                                    .onSurfaceVariant
+                                "Hand tool — drag to pan at " +
+                                    "zoom (or hold Space, or " +
+                                    "right-drag)"
+                            },
+                            onClick = { handPanMode = true }
+                        ) {
+                            Icon(
+                                Icons.Filled.PanTool,
+                                contentDescription = "Hand tool",
+                                tint = if (handPanMode) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.SCREENSHOT in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = "Screenshot — drag a " +
+                                "rectangle, then copy or save PNG",
+                            onClick = { armScreenshot() }
+                        ) {
+                            Icon(
+                                Icons.Filled.Crop,
+                                contentDescription = "Screenshot",
+                                tint = if (screenshotArmed) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                    if (PdfToolbarGroup.AUTOSCROLL in plan.inRow) {
+                        Box {
+                            var autoScrollMenuOpen by remember {
+                                mutableStateOf(false)
                             }
-                        )
+                            TooltipIconButton(
+                                tooltip = if (autoScrollRunning) {
+                                    "Auto Scroll on — click to stop"
+                                } else {
+                                    "Auto Scroll"
+                                },
+                                onClick = {
+                                    if (autoScrollRunning) {
+                                        stopAutoScroll()
+                                    } else {
+                                        autoScrollMenuOpen = true
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    if (autoScrollRunning) {
+                                        Icons.Filled.Pause
+                                    } else {
+                                        Icons.Filled.SwapVert
+                                    },
+                                    contentDescription = "Auto Scroll",
+                                    tint = if (autoScrollRunning) {
+                                        MaterialTheme.colorScheme
+                                            .primary
+                                    } else {
+                                        MaterialTheme.colorScheme
+                                            .onSurfaceVariant
+                                    }
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = autoScrollMenuOpen,
+                                onDismissRequest = {
+                                    autoScrollMenuOpen = false
+                                }
+                            ) {
+                                PdfAutoScrollSpeed.entries
+                                    .forEach { speed ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "Auto Scroll: " +
+                                                        speed.label
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                if (speed ==
+                                                    autoScrollSpeed
+                                                ) {
+                                                    Icon(
+                                                        Icons.Filled
+                                                            .Check,
+                                                        contentDescription =
+                                                            null
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                autoScrollMenuOpen =
+                                                    false
+                                                startAutoScroll(speed)
+                                            }
+                                        )
+                                    }
+                            }
+                        }
+                    }
+                    if (PdfToolbarGroup.SLIDESHOW in plan.inRow) {
+                        TooltipIconButton(
+                            tooltip = "Slide Show — present " +
+                                "from this page (Esc exits)",
+                            onClick = { startSlideShow() }
+                        ) {
+                            Icon(
+                                Icons.Filled.Slideshow,
+                                contentDescription = "Slide Show"
+                            )
+                        }
                     }
                     if (PdfToolbarGroup.ROTATE in plan.inRow) {
                         TooltipIconButton(
@@ -2345,73 +2893,92 @@ private fun PdfViewerContent(
                                 if (PdfToolbarGroup.LAYOUT in
                                     plan.inOverflow
                                 ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Layout: " +
-                                                    stringResource(
-                                                        DesktopRes.string
-                                                            .pdf_layout_continuous
+                                    PdfLayoutChoice.entries
+                                        .forEach { choice ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "Layout: " +
+                                                            choice.label
                                                     )
-                                            )
-                                        },
-                                        onClick = {
-                                            moreMenuOpen = false
-                                            continuous = true
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Layout: " +
-                                                    stringResource(
-                                                        DesktopRes.string
-                                                            .pdf_layout_single
+                                                },
+                                                leadingIcon = {
+                                                    if (choice ==
+                                                        currentLayoutChoice()
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Filled
+                                                                .Check,
+                                                            contentDescription =
+                                                                null
+                                                        )
+                                                    }
+                                                },
+                                                onClick = {
+                                                    moreMenuOpen = false
+                                                    applyLayoutChoice(
+                                                        choice
                                                     )
+                                                }
                                             )
-                                        },
-                                        onClick = {
-                                            moreMenuOpen = false
-                                            continuous = false
-                                            spreadMode =
-                                                PdfSpreadMode.SINGLE
                                         }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Layout: " +
-                                                    stringResource(
-                                                        DesktopRes.string
-                                                            .pdf_layout_facing
-                                                    )
-                                            )
-                                        },
-                                        onClick = {
-                                            moreMenuOpen = false
-                                            continuous = false
-                                            spreadMode =
-                                                PdfSpreadMode.FACING
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                "Layout: " +
-                                                    stringResource(
-                                                        DesktopRes.string
-                                                            .pdf_layout_book
-                                                    )
-                                            )
-                                        },
-                                        onClick = {
-                                            moreMenuOpen = false
-                                            continuous = false
-                                            spreadMode =
-                                                PdfSpreadMode.BOOK
-                                        }
-                                    )
                                     HorizontalDivider()
+                                }
+                                if (PdfToolbarGroup.SCREENSHOT in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Screenshot") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            armScreenshot()
+                                        }
+                                    )
+                                }
+                                if (PdfToolbarGroup.AUTOSCROLL in
+                                    plan.inOverflow
+                                ) {
+                                    if (autoScrollRunning) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text("Stop Auto Scroll")
+                                            },
+                                            onClick = {
+                                                moreMenuOpen = false
+                                                stopAutoScroll()
+                                            }
+                                        )
+                                    } else {
+                                        PdfAutoScrollSpeed.entries
+                                            .forEach { speed ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            "Auto Scroll: " +
+                                                                speed.label
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        moreMenuOpen =
+                                                            false
+                                                        startAutoScroll(
+                                                            speed
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                    }
+                                }
+                                if (PdfToolbarGroup.SLIDESHOW in
+                                    plan.inOverflow
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Slide Show") },
+                                        onClick = {
+                                            moreMenuOpen = false
+                                            startSlideShow()
+                                        }
+                                    )
                                 }
                                 if (PdfToolbarGroup.FIT in
                                     plan.inOverflow
@@ -2696,13 +3263,34 @@ private fun PdfViewerContent(
                                 }
                             }
                     )
+                    FilterChip(
+                        selected = findCaseSensitive,
+                        onClick = {
+                            findCaseSensitive = !findCaseSensitive
+                        },
+                        label = { Text("Aa") }
+                    )
+                    FilterChip(
+                        selected = findWholeWord,
+                        onClick = {
+                            findWholeWord = !findWholeWord
+                        },
+                        label = { Text("Whole word") }
+                    )
                     if (docHasText == false && findSearched) {
                         Text(
-                            text = stringResource(DesktopRes.string.pdf_no_text_layer),
+                            text = "Scanned PDF: no text layer, " +
+                                "so find cannot search it. " +
+                                "Use Screenshot to copy a part " +
+                                "as an image.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
+                        PdfToolbarTextButton(text = "Screenshot") {
+                            closeFind()
+                            armScreenshot()
+                        }
                     } else {
                         Text(
                             text = when {
@@ -2769,7 +3357,7 @@ private fun PdfViewerContent(
                 Text(
                     text = if (currentText.hasTextWithoutGeometry) {
                         "This page has text, but no selectable " +
-                            "positions — Ctrl+drag copies an area."
+                            "positions — Screenshot copies an area."
                     } else {
                         stringResource(DesktopRes.string.pdf_no_text_layer)
                     },
@@ -2784,7 +3372,8 @@ private fun PdfViewerContent(
             // change — never per scroll frame.
             val continuousLayout = remember(
                 pageCount, pageSizes, zoom, fitMode,
-                rotationQuarter, viewport, continuous
+                rotationQuarter, viewport, continuous,
+                continuousDouble
             ) { continuousLayoutNow() }
             val currentLayout = rememberUpdatedState(continuousLayout)
 
@@ -3099,6 +3688,14 @@ private fun PdfViewerContent(
                         .weight(1f)
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .pointerHoverIcon(
+                            when {
+                                screenshotArmed -> PointerIcon.Crosshair
+                                handPanMode || spaceHeld ->
+                                    PointerIcon.Hand
+                                else -> PointerIcon.Text
+                            }
+                        )
                         .onSizeChanged { viewport = it }
                         .onGloballyPositioned { coordinates ->
                             val rect = coordinates.boundsInWindow()
@@ -3119,6 +3716,9 @@ private fun PdfViewerContent(
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     if (event.type != PointerEventType.Scroll) continue
                                     val change = event.changes.firstOrNull() ?: continue
+                                    if (autoScrollRunning) {
+                                        stopAutoScroll()
+                                    }
                                     if (event.keyboardModifiers.isCtrlPressed) {
                                         change.consume()
                                         val factor = PdfViewerMath
@@ -3328,6 +3928,12 @@ private fun PdfViewerContent(
                                             // consumed after slop,
                                             // while scroll containers
                                             // arbitrated (D17).
+                                            // A press/drag pauses
+                                            // Auto Scroll: the
+                                            // reader took over.
+                                            if (autoScrollRunning) {
+                                                stopAutoScroll()
+                                            }
                                             val page = pageAt(change.position)
                                             val model = page?.let {
                                                 currentTextPage(it)
@@ -3354,7 +3960,9 @@ private fun PdfViewerContent(
                                                             change.position.y >
                                                             size.height - 18,
                                                     handPan = handPanMode,
-                                                    spaceHeld = spaceHeld
+                                                    spaceHeld = spaceHeld,
+                                                    screenshotArmed =
+                                                        screenshotArmed
                                                 )
                                             )
                                             when (decision) {
@@ -3618,6 +4226,21 @@ private fun PdfViewerContent(
                                                     )
                                                 }
                                             }
+                                            // Screenshot rectangle
+                                            // finished: show Copy /
+                                            // Save PNG / Cancel.
+                                            if (!secondary && dragged &&
+                                                dragState.kind ==
+                                                PdfDragKind.RECT &&
+                                                rectSelection != null &&
+                                                PdfGear213
+                                                    .isUsableScreenshotRect(
+                                                        rectSelection!!
+                                                    )
+                                            ) {
+                                                screenshotArmed = false
+                                                screenshotReady = true
+                                            }
                                             // Scanned/no-geometry drag:
                                             // say why it panned instead
                                             // of silent nothing.
@@ -3638,13 +4261,13 @@ private fun PdfViewerContent(
                                                         "This page's text " +
                                                             "has no selectable " +
                                                             "positions — " +
-                                                            "Ctrl+drag copies " +
+                                                            "Screenshot copies " +
                                                             "an area"
                                                     } else {
                                                         "This page has no " +
                                                             "text layer " +
                                                             "(scanned) — " +
-                                                            "Ctrl+drag copies " +
+                                                            "Screenshot copies " +
                                                             "an area"
                                                     }
                                                 )
@@ -4340,6 +4963,275 @@ private fun PdfViewerContent(
                     }
                 }
             }
+            // ---- bottom bar (PDFGear, 2.1.13) ----
+            // first/prev, editable page x/y, next/last, zoom
+            // slider + %. Narrow windows move the slider to
+            // More; nothing overlaps or clips.
+            if (chromeVisible && !slideShow && document != null) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val bottomPlan = PdfGear213.bottomBarPlan(
+                        maxWidth.value.toInt()
+                    )
+                    var bottomMoreOpen by remember {
+                        mutableStateOf(false)
+                    }
+                    val bottomPercent = PdfGeometry.zoomPercent(
+                        scaleForPage(currentPage), dpiScale
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(4.dp)
+                    ) {
+                        TooltipIconButton(
+                            tooltip = "First page",
+                            onClick = { goToPage(0) },
+                            enabled = currentPage > 0
+                        ) {
+                            Icon(
+                                Icons.Filled.FirstPage,
+                                contentDescription = "First page"
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.pdf_previous_page
+                            ),
+                            onClick = { stepSpread(-1) },
+                            enabled = if (continuous) {
+                                currentPage > 0
+                            } else {
+                                spreadIndex > 0
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled
+                                    .KeyboardArrowLeft,
+                                contentDescription = stringResource(
+                                    DesktopRes.string
+                                        .pdf_previous_page
+                                )
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(56.dp)
+                                .height(36.dp)
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme
+                                            .outlineVariant
+                                    ),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BasicTextField(
+                                value = pageFieldText,
+                                onValueChange = {
+                                    pageFieldText = it.filter { ch ->
+                                        ch.isDigit()
+                                    }.take(6)
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography
+                                    .bodyMedium.copy(
+                                        color = MaterialTheme
+                                            .colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
+                                    ),
+                                cursorBrush = SolidColor(
+                                    MaterialTheme.colorScheme.primary
+                                ),
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Go
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onGo = {
+                                        pageFieldText.toIntOrNull()
+                                            ?.let { goToPage(it - 1) }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged {
+                                        pageFieldFocused = it.isFocused
+                                    }
+                                    .reportTextInputFocus()
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type ==
+                                            KeyEventType.KeyDown &&
+                                            (event.key == Key.Enter ||
+                                                event.key ==
+                                                Key.NumPadEnter)
+                                        ) {
+                                            pageFieldText.toIntOrNull()
+                                                ?.let {
+                                                    goToPage(it - 1)
+                                                }
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                            )
+                        }
+                        Text(
+                            text = if (pageCount > 0) {
+                                "/ $pageCount"
+                            } else {
+                                ""
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1
+                        )
+                        TooltipIconButton(
+                            tooltip = stringResource(
+                                DesktopRes.string.pdf_next_page
+                            ),
+                            onClick = { stepSpread(1) },
+                            enabled = if (continuous) {
+                                currentPage < pageCount - 1
+                            } else {
+                                spreadIndex < spreads.lastIndex
+                            }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled
+                                    .KeyboardArrowRight,
+                                contentDescription = stringResource(
+                                    DesktopRes.string.pdf_next_page
+                                )
+                            )
+                        }
+                        TooltipIconButton(
+                            tooltip = "Last page",
+                            onClick = { goToPage(pageCount - 1) },
+                            enabled = currentPage < pageCount - 1
+                        ) {
+                            Icon(
+                                Icons.Filled.LastPage,
+                                contentDescription = "Last page"
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (PdfBottomGroup.ZOOM_SLIDER in
+                            bottomPlan.inRow
+                        ) {
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    DesktopRes.string.image_zoom_out
+                                ),
+                                onClick = { zoomStepDirection(-1) }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Remove,
+                                    contentDescription =
+                                        stringResource(
+                                            DesktopRes.string
+                                                .image_zoom_out
+                                        )
+                                )
+                            }
+                            Slider(
+                                value = PdfGear213
+                                    .zoomSliderFraction(bottomPercent),
+                                onValueChange = { fraction ->
+                                    zoomToPercent(
+                                        PdfGear213
+                                            .zoomPercentForSlider(
+                                                fraction
+                                            )
+                                    )
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.width(180.dp)
+                            )
+                            TooltipIconButton(
+                                tooltip = stringResource(
+                                    DesktopRes.string.image_zoom_in
+                                ),
+                                onClick = { zoomStepDirection(1) }
+                            ) {
+                                Icon(
+                                    Icons.Filled.Add,
+                                    contentDescription =
+                                        stringResource(
+                                            DesktopRes.string
+                                                .image_zoom_in
+                                        )
+                                )
+                            }
+                        }
+                        PdfZoomPercentButton(
+                            percent = bottomPercent,
+                            fitMode = fitMode,
+                            onPreset = { zoomToPercent(it) },
+                            onFit = { applyFitMode(it) }
+                        )
+                        if (bottomPlan.inOverflow.isNotEmpty()) {
+                            Box {
+                                TooltipIconButton(
+                                    tooltip = "More zoom tools",
+                                    onClick = {
+                                        bottomMoreOpen = true
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription =
+                                            "More zoom tools"
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = bottomMoreOpen,
+                                    onDismissRequest = {
+                                        bottomMoreOpen = false
+                                    }
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .width(260.dp)
+                                            .padding(
+                                                horizontal = 16.dp,
+                                                vertical = 8.dp
+                                            )
+                                    ) {
+                                        Text(
+                                            text = "Zoom " +
+                                                "$bottomPercent%",
+                                            style = MaterialTheme
+                                                .typography.bodyMedium
+                                        )
+                                        Slider(
+                                            value = PdfGear213
+                                                .zoomSliderFraction(
+                                                    bottomPercent
+                                                ),
+                                            onValueChange = { fraction ->
+                                                zoomToPercent(
+                                                    PdfGear213
+                                                        .zoomPercentForSlider(
+                                                            fraction
+                                                        )
+                                                )
+                                            },
+                                            valueRange = 0f..1f,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (saveCopyConfirm) {
             AlertDialog(
@@ -4365,7 +5257,121 @@ private fun PdfViewerContent(
                 }
             )
         }
-        if (!chromeVisible) {
+        // Screenshot armed hint + Copy/Save/Cancel bar (2.1.13).
+        if (screenshotArmed) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        RoundedCornerShape(20.dp)
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Screenshot: drag a rectangle on the page",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(onClick = { cancelScreenshot() }) {
+                    Text("Cancel")
+                }
+            }
+        }
+        if (screenshotReady && rectSelection != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 64.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        RoundedCornerShape(20.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Button(onClick = { copyRectAsImage() }) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copy image")
+                }
+                OutlinedButton(onClick = { saveRectAsPng() }) {
+                    Icon(
+                        Icons.Filled.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save PNG")
+                }
+                TextButton(onClick = { cancelScreenshot() }) {
+                    Text("Cancel")
+                }
+            }
+        }
+        // Slide Show overlay (2.1.13): click advances, page
+        // pill shows where he is, Esc exits to saved framing.
+        if (slideShow) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.type ==
+                                    PointerEventType.Press
+                                ) {
+                                    val change = event.changes
+                                        .firstOrNull()
+                                    if (change != null) {
+                                        slideShowStep(
+                                            if (change.position.x <
+                                                size.width / 3f
+                                            ) {
+                                                -1
+                                            } else {
+                                                1
+                                            }
+                                        )
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    }
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                            .copy(alpha = 0.9f),
+                        RoundedCornerShape(20.dp)
+                    )
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Slide Show  ${currentPage + 1} / " +
+                        "$pageCount",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(onClick = { exitSlideShow() }) {
+                    Text("Exit (Esc)")
+                }
+            }
+        }
+        if (!chromeVisible && !slideShow) {
             TooltipIconButton(
                 tooltip = "Show controls (H)",
                 onClick = { chromeVisible = true },
@@ -4540,9 +5546,15 @@ private fun PdfPage(
                 // Empty visible set after a zoom (stale tile grid
                 // in visibleTiles, bounds not yet re-reported)
                 // must not strand the page on its underlay
-                // ghost: this page is composed, so render its
-                // tiles (bounded grid) and let exact tiles land.
-                .ifEmpty { tiles.toSet() }
+                // ghost — but rendering the WHOLE grid at 600%
+                // launched 35+ tiles ahead of the screen
+                // (2.1.13): centre tiles only, exact visible
+                // tiles follow when bounds report.
+                .ifEmpty {
+                    PdfGear213.visibleFallbackTiles(
+                        tiles, pixelWidth, pixelHeight
+                    ).toSet()
+                }
         }
         for (tile in visible) {
             cache.get(geometry.cacheKey(tile))?.let { cached ->
@@ -4551,8 +5563,11 @@ private fun PdfPage(
         }
         swap.trySwap(visible)
         swapVersion++
-        val missing = swap.missingTiles(visible)
-            .filter { geometry.cacheKey(it) !in inFlight }
+        val missing = PdfGear213.tilesCentreFirst(
+            swap.missingTiles(visible)
+                .filter { geometry.cacheKey(it) !in inFlight },
+            pixelWidth, pixelHeight
+        )
         if (missing.isEmpty()) return@LaunchedEffect
         val gen = generation.current()
         for (tile in missing) {
@@ -4560,7 +5575,13 @@ private fun PdfPage(
             inFlight += cacheKey
             scope.launch {
                 try {
-                    delay(24)
+                    // First paint never waits; the debounce only
+                    // covers zoom re-renders behind an underlay.
+                    delay(
+                        PdfGear213.tileRenderDelayMs(
+                            swap.underlayTiles().isNotEmpty()
+                        )
+                    )
                     if (!generation.isCurrent(gen)) return@launch
                     val cached = cache.get(cacheKey)
                     if (cached != null) {
@@ -4979,6 +6000,95 @@ private class PanScrollbarAdapter(
  * One grouped PDF toolbar button (2.1.7): real outlined button,
  * neutral colours, fixed 36dp height so every group aligns.
  */
+/**
+ * Zoom % as a control (PDFGear, 2.1.13): click opens presets
+ * 25-600% plus Fit page / Fit width / Actual size, with the
+ * current choice checked. Used in the top cluster and the
+ * bottom bar so both stay in sync by construction.
+ */
+@Composable
+private fun PdfZoomPercentButton(
+    percent: Int,
+    fitMode: PdfFitMode,
+    onPreset: (Int) -> Unit,
+    onFit: (PdfFitMode) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        PdfToolbarTextButton(text = "$percent%") { menuOpen = true }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false }
+        ) {
+            PdfGear213.ZOOM_PRESETS.forEach { preset ->
+                DropdownMenuItem(
+                    text = { Text("$preset%") },
+                    leadingIcon = {
+                        if (fitMode == PdfFitMode.CUSTOM &&
+                            percent == preset
+                        ) {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onPreset(preset)
+                    }
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Fit page") },
+                leadingIcon = {
+                    if (fitMode == PdfFitMode.PAGE) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null
+                        )
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onFit(PdfFitMode.PAGE)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Fit width") },
+                leadingIcon = {
+                    if (fitMode == PdfFitMode.WIDTH) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null
+                        )
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onFit(PdfFitMode.WIDTH)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Actual size (100%)") },
+                leadingIcon = {
+                    if (fitMode == PdfFitMode.ACTUAL) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null
+                        )
+                    }
+                },
+                onClick = {
+                    menuOpen = false
+                    onFit(PdfFitMode.ACTUAL)
+                }
+            )
+        }
+    }
+}
+
 @Composable
 private fun PdfToolbarTextButton(
     text: String,

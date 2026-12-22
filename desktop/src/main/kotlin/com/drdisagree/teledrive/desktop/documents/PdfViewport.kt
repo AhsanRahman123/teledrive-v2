@@ -351,7 +351,9 @@ data class PdfPressInput(
     /** Hand-tool toggle on: left-drag pans (2.1.9). */
     val handPan: Boolean = false,
     /** Space held: left-drag pans (2.1.9). */
-    val spaceHeld: Boolean = false
+    val spaceHeld: Boolean = false,
+    /** Screenshot armed (2.1.13): left-drag draws the rectangle. */
+    val screenshotArmed: Boolean = false
 )
 
 fun pdfPressDecision(input: PdfPressInput): PdfPressDecision = when {
@@ -360,7 +362,7 @@ fun pdfPressDecision(input: PdfPressInput): PdfPressDecision = when {
     input.secondary -> PdfPressDecision.MENU_OR_DISMISS
     !input.primary -> PdfPressDecision.IGNORE
     !input.onPage -> PdfPressDecision.PAN
-    input.ctrl -> PdfPressDecision.RECT
+    input.ctrl || input.screenshotArmed -> PdfPressDecision.RECT
     // Hand tool / space+drag pans even on a text page at zoom,
     // where the page fills the viewport and there is no surround
     // to grab. Without them a text press still selects first —
