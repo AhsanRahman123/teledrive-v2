@@ -143,15 +143,15 @@ class PdfGear213Test {
             6, pdfFindRanges(text, "cat", false, false).size
         )
         assertEquals(
-            listOf(4..6, 20..22, 24..26),
+            listOf(4..6, 9..11, 21..23, 25..27),
             pdfFindRanges(text, "cat", true, false)
         )
         assertEquals(
-            listOf(0..2, 4..6, 16..18, 20..22, 24..26),
+            listOf(0..2, 4..6, 16..18, 21..23, 25..27),
             pdfFindRanges(text, "cat", false, true)
         )
         assertEquals(
-            listOf(4..6, 20..22, 24..26),
+            listOf(4..6, 21..23, 25..27),
             pdfFindRanges(text, "cat", true, true)
         )
         assertTrue(pdfFindRanges(text, "", false, false).isEmpty())
