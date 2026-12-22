@@ -59,9 +59,20 @@ object ArchiveIndexDiskCache {
                 val parts = line.split('\t')
                 require(parts.size == 6) { "bad index cache line" }
                 ArchiveEntryInfo(
-                    path = normalizeArchiveEntryPath(
-                        URLDecoder.decode(parts[0], Charsets.UTF_8)
-                    ),
+                    path = URLDecoder.decode(parts[0], Charsets.UTF_8)
+                        .let { raw ->
+                            // Keep the directory trailing slash the
+                            // normaliser strips, so a cached listing
+                            // round-trips exactly.
+                            val normalised = normalizeArchiveEntryPath(raw)
+                            if (archiveEntryNameIsDirectory(raw) &&
+                                normalised.isNotEmpty()
+                            ) {
+                                "$normalised/"
+                            } else {
+                                normalised
+                            }
+                        },
                     sizeBytes = parts[1].toLong(),
                     compressedBytes = parts[2].toLong(),
                     isDirectory = parts[3] == "1",
