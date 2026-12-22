@@ -40,21 +40,50 @@ class PdfContinuousLayout(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
     private val gapPx: Int = 12,
-    private val paddingPx: Int = 12
+    private val paddingPx: Int = 12,
+    /** Pages per row: 1 = Continuous, 2 = Double + Continuous
+     * (PDFGear, 2.1.13). Rows pair (0,1), (2,3), …; a lone last
+     * page centres. columns=1 is byte-for-byte the old layout. */
+    private val columns: Int = 1
 ) {
     val pageCount: Int get() = pageSizes.size
 
+    private val cols: Int = columns.coerceIn(1, 2)
+
+    private fun rowOf(page: Int): Int = page / cols
+
+    private fun rowPages(row: Int): IntRange {
+        val from = row * cols
+        val to = minOf(from + cols - 1, pageSizes.lastIndex)
+        return from..to
+    }
+
+    private fun rowWidth(row: Int): Int {
+        if (pageSizes.isEmpty()) return 0
+        val pages = rowPages(row)
+        return pages.sumOf { pageSizes[it].widthPx } +
+            gapPx * (pages.count() - 1).coerceAtLeast(0)
+    }
+
+    private fun rowHeight(row: Int): Int {
+        if (pageSizes.isEmpty()) return 0
+        return rowPages(row).maxOf { pageSizes[it].heightPx }
+    }
+
+    private val rowCount: Int =
+        if (pageSizes.isEmpty()) 0 else (pageSizes.size + cols - 1) / cols
+
     val contentWidth: Int = maxOf(
         viewportWidth,
-        pageSizes.maxOfOrNull { it.widthPx } ?: 0
+        (0 until rowCount).maxOfOrNull { rowWidth(it) } ?: 0
     )
 
     val contentHeight: Int = if (pageSizes.isEmpty()) {
         0
     } else {
         paddingPx * 2 +
-            pageSizes.sumOf { it.heightPx } +
-            gapPx * (pageSizes.size - 1)
+            (0 until rowCount).sumOf { rowHeight(it) } +
+            gapPx * (rowCount - 1)
     }
 
     val maxScrollX: Float =
@@ -64,9 +93,9 @@ class PdfContinuousLayout(
 
     private val tops: IntArray = IntArray(pageSizes.size).also { result ->
         var top = paddingPx
-        pageSizes.forEachIndexed { page, size ->
-            result[page] = top
-            top += size.heightPx + gapPx
+        for (row in 0 until rowCount) {
+            for (page in rowPages(row)) result[page] = top
+            top += rowHeight(row) + gapPx
         }
     }
 
@@ -74,8 +103,21 @@ class PdfContinuousLayout(
         tops.getOrElse(page) { paddingPx }
 
     fun pageLeft(page: Int): Int {
-        val width = pageSizes.getOrNull(page)?.widthPx ?: return 0
-        return ((contentWidth - width) / 2).coerceAtLeast(0)
+        val size = pageSizes.getOrNull(page) ?: return 0
+        if (cols == 1) {
+            return ((contentWidth - size.widthPx) / 2).coerceAtLeast(0)
+        }
+        val row = rowOf(page)
+        val pages = rowPages(row)
+        if (pages.count() == 1) {
+            return ((contentWidth - size.widthPx) / 2).coerceAtLeast(0)
+        }
+        var left = ((contentWidth - rowWidth(row)) / 2).coerceAtLeast(0)
+        for (mate in pages) {
+            if (mate == page) return left
+            left += pageSizes[mate].widthPx + gapPx
+        }
+        return left
     }
 
     fun clampScrollX(scrollX: Float): Float =
@@ -100,12 +142,11 @@ class PdfContinuousLayout(
 
     fun firstVisiblePage(scrollY: Float): Int {
         if (pageSizes.isEmpty()) return -1
-        for (page in pageSizes.indices) {
-            if (tops[page] + pageSizes[page].heightPx > scrollY) {
-                return page
-            }
+        for (row in 0 until rowCount) {
+            val top = tops[row * cols]
+            if (top + rowHeight(row) > scrollY) return row * cols
         }
-        return pageSizes.lastIndex
+        return (rowCount - 1) * cols
     }
 
     /**
@@ -123,8 +164,12 @@ class PdfContinuousLayout(
         ) {
             last++
         }
-        val from = (first - buffer).coerceAtLeast(0)
-        val to = (last + buffer).coerceAtMost(pageSizes.lastIndex)
+        val from = ((first - buffer).coerceAtLeast(0) / cols) * cols
+        val to = minOf(
+            ((last + buffer).coerceAtMost(pageSizes.lastIndex) / cols) *
+                cols + cols - 1,
+            pageSizes.lastIndex
+        )
         return from..to
     }
 
@@ -140,15 +185,13 @@ class PdfContinuousLayout(
         val y = scrollY + pointerY
         for (page in pageSizes.indices) {
             val top = tops[page]
-            if (y < top) return null // gap above this page
+            if (y < top) return null // gap above this row
             val size = pageSizes[page]
             if (y > top + size.heightPx) continue
             val left = pageLeft(page)
-            return if (x >= left && x <= left + size.widthPx) {
-                page
-            } else {
-                null
-            }
+            if (x >= left && x <= left + size.widthPx) return page
+            // Same row, other column may still hold the pointer.
+            if (cols == 1) return null
         }
         return null
     }
@@ -229,20 +272,21 @@ class PdfContinuousLayout(
     fun pageNearestY(scrollY: Float, pointerY: Float): Int {
         if (pageSizes.isEmpty()) return -1
         val y = scrollY + pointerY
-        for (page in pageSizes.indices) {
-            val bottom = tops[page] + pageSizes[page].heightPx
+        for (row in 0 until rowCount) {
+            val top = tops[row * cols]
+            val bottom = top + rowHeight(row)
             if (y <= bottom) {
-                if (page == 0 || y >= tops[page]) return page
+                if (row == 0 || y >= top) return row * cols
                 val previousBottom =
-                    tops[page - 1] + pageSizes[page - 1].heightPx
-                return if (y - previousBottom <= tops[page] - y) {
-                    page - 1
+                    tops[(row - 1) * cols] + rowHeight(row - 1)
+                return if (y - previousBottom <= top - y) {
+                    (row - 1) * cols
                 } else {
-                    page
+                    row * cols
                 }
             }
         }
-        return pageSizes.lastIndex
+        return (rowCount - 1) * cols
     }
 
     /** The page point under the cursor, for zoom anchoring. When

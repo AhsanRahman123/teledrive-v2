@@ -237,8 +237,9 @@ object PdfViewerMath {
 
 /** PDF toolbar groups (2.1.7 overflow plan). */
 enum class PdfToolbarGroup {
-    PANELS, PAGE_NAV, LAYOUT, FIT, ZOOM, ROTATE, INVERT,
-    ANNOTATIONS, UNDO, FIND, HIDE, FULLSCREEN, SAVE
+    PANELS, TOOLS, PAGE_NAV, LAYOUT, FIT, ZOOM, ROTATE, INVERT,
+    ANNOTATIONS, UNDO, FIND, AUTOSCROLL, SLIDESHOW, SCREENSHOT,
+    HIDE, FULLSCREEN, SAVE
 }
 
 data class PdfToolbarPlan(
@@ -264,26 +265,33 @@ fun pdfToolbarPlan(
         (it != PdfToolbarGroup.FULLSCREEN || hasFullscreen) &&
             (it != PdfToolbarGroup.SAVE || hasSave)
     }.toSet()
-    // Core row ≈ page nav 176 + zoom cluster 196 + More 40 +
-    // padding/spacing ≈ 440dp; each breakpoint below adds that
-    // group's real width on top, so the row fits by construction.
+    // Core row ≈ Select/Hand pair 96 + page nav 176 + zoom
+    // cluster 210 + More 40 + padding/spacing ≈ 550dp (2.1.13:
+    // the Hand button was unconditional and uncounted, so More
+    // itself could clip below ~480dp); each breakpoint below
+    // adds that group's real width on top, so the row fits by
+    // construction and overflow goes to More, never clipping.
     val inRow = mutableSetOf(
+        PdfToolbarGroup.TOOLS,
         PdfToolbarGroup.PAGE_NAV,
         PdfToolbarGroup.ZOOM
     )
-    if (widthDp >= 540) inRow += PdfToolbarGroup.FIND
-    if (widthDp >= 820) inRow += PdfToolbarGroup.PANELS
-    if (widthDp >= 930) inRow += PdfToolbarGroup.FIT
-    if (widthDp >= 1050) inRow += PdfToolbarGroup.LAYOUT
-    if (widthDp >= 1140) inRow += PdfToolbarGroup.ROTATE
-    if (widthDp >= 1190) inRow += PdfToolbarGroup.UNDO
-    if (widthDp >= 1280) {
+    if (widthDp >= 640) inRow += PdfToolbarGroup.FIND
+    if (widthDp >= 760) inRow += PdfToolbarGroup.SCREENSHOT
+    if (widthDp >= 920) inRow += PdfToolbarGroup.PANELS
+    if (widthDp >= 1030) inRow += PdfToolbarGroup.FIT
+    if (widthDp >= 1180) inRow += PdfToolbarGroup.LAYOUT
+    if (widthDp >= 1270) inRow += PdfToolbarGroup.ROTATE
+    if (widthDp >= 1320) inRow += PdfToolbarGroup.UNDO
+    if (widthDp >= 1380) inRow += PdfToolbarGroup.AUTOSCROLL
+    if (widthDp >= 1440) inRow += PdfToolbarGroup.SLIDESHOW
+    if (widthDp >= 1500) {
         inRow += PdfToolbarGroup.INVERT
         inRow += PdfToolbarGroup.ANNOTATIONS
     }
-    if (widthDp >= 1460 && hasSave) inRow += PdfToolbarGroup.SAVE
-    if (widthDp >= 1510) inRow += PdfToolbarGroup.HIDE
-    if (widthDp >= 1560 && hasFullscreen) {
+    if (widthDp >= 1560 && hasSave) inRow += PdfToolbarGroup.SAVE
+    if (widthDp >= 1610) inRow += PdfToolbarGroup.HIDE
+    if (widthDp >= 1660 && hasFullscreen) {
         inRow += PdfToolbarGroup.FULLSCREEN
     }
     return PdfToolbarPlan(inRow, all - inRow)

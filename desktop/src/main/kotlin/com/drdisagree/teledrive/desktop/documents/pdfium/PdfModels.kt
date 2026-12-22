@@ -165,18 +165,15 @@ class PdfTextPage private constructor(
     fun lineOf(cellIndex: Int): Int = cellLine[cellIndex]
 
     /** All (possibly overlapping) occurrences of [query] in [text], in order. */
-    fun findAll(query: String, ignoreCase: Boolean = true): List<IntRange> {
-        if (query.isEmpty() || text.isEmpty()) return emptyList()
-        val result = mutableListOf<IntRange>()
-        var from = 0
-        while (from <= text.length - query.length) {
-            val hit = text.indexOf(query, from, ignoreCase)
-            if (hit < 0) break
-            result += hit until hit + query.length
-            from = hit + 1 // advance by one so overlapping matches are found
-        }
-        return result
-    }
+    fun findAll(query: String, ignoreCase: Boolean = true): List<IntRange> =
+        pdfFindRanges(text, query, caseSensitive = !ignoreCase, wholeWord = false)
+
+    /** Find with the PDFGear toggles (2.1.13): case + whole word. */
+    fun findAll(
+        query: String,
+        caseSensitive: Boolean,
+        wholeWord: Boolean
+    ): List<IntRange> = pdfFindRanges(text, query, caseSensitive, wholeWord)
 
     /**
      * The cell a press at page-fraction ([x], [y]) means: the smallest
@@ -568,3 +565,37 @@ data class PdfAnnotationRecord(
     val underline: Boolean,
     val colorArgb: Int
 )
+
+/**
+ * All (possibly overlapping) occurrences of [query] in [text], in
+ * order, with the PDFGear find toggles (2.1.13): [caseSensitive]
+ * and [wholeWord]. A whole word is bounded by non-letter/digit
+ * characters (or the text edges), so Bengali words bound the
+ * same way Latin ones do; combining marks count as word
+ * characters so a conjunct is never split by the boundary test.
+ */
+fun pdfFindRanges(
+    text: String,
+    query: String,
+    caseSensitive: Boolean,
+    wholeWord: Boolean
+): List<IntRange> {
+    if (query.isEmpty() || text.isEmpty()) return emptyList()
+    fun isWordChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() ||
+            Character.getType(ch) == Character.NON_SPACING_MARK.toInt() ||
+            Character.getType(ch) == Character.COMBINING_SPACING_MARK.toInt()
+    val result = mutableListOf<IntRange>()
+    var from = 0
+    while (from <= text.length - query.length) {
+        val hit = text.indexOf(query, from, ignoreCase = !caseSensitive)
+        if (hit < 0) break
+        val end = hit + query.length
+        val bounded = !wholeWord ||
+            ((hit == 0 || !isWordChar(text[hit - 1])) &&
+                (end >= text.length || !isWordChar(text[end])))
+        if (bounded) result += hit until end
+        from = hit + 1 // advance by one so overlapping matches are found
+    }
+    return result
+}
