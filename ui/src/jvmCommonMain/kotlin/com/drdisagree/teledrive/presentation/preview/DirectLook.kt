@@ -30,8 +30,14 @@ class DirectLookRequest(
     val sequence: PreviewSequence? = null,
     val sortField: FileSortField,
     val sortDirection: SortDirection,
-    /** Open [DriveFile] in the full preview destination instead (the overlay closes first). */
-    val onOpenFull: (DriveFile) -> Unit,
+    /**
+     * Open [DriveFile] in the full preview destination instead (the
+     * overlay closes first). Null when the opener has no full-preview
+     * nav target (the background-video return door): the overlay then
+     * hides its open-full button and ignores the Enter key instead of
+     * showing a dead control that only closes the preview.
+     */
+    val onOpenFull: ((DriveFile) -> Unit)?,
     /** Called once when the overlay closes, so the list can take focus back. */
     val onClosed: () -> Unit
 )

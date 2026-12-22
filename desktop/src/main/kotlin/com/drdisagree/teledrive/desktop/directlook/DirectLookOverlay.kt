@@ -327,10 +327,15 @@ private fun DirectLookOverlay(
             held.clear()
         }
     }
-    val openFull: () -> Unit = {
-        val target = state.current
-        onClose()
-        if (target != null) request.onOpenFull(target)
+    // Null when the request has no full-preview nav target
+    // (background-video return): no header button, Enter ignored
+    // below — never a dead control that only closes the overlay.
+    val openFull: (() -> Unit)? = request.onOpenFull?.let { handler ->
+        {
+            val target = state.current
+            onClose()
+            if (target != null) handler(target)
+        }
     }
 
     Box(
@@ -371,8 +376,15 @@ private fun DirectLookOverlay(
                     }
 
                     DirectLookAction.OPEN_FULL -> {
-                        openFull()
-                        true
+                        // No nav target: Enter is not consumed
+                        // here and the overlay stays open.
+                        val open = openFull
+                        if (open != null) {
+                            open()
+                            true
+                        } else {
+                            false
+                        }
                     }
 
                     else -> state.apply(action)
@@ -451,7 +463,7 @@ private fun DirectLookHeader(
     file: DriveFile?,
     position: Int,
     count: Int,
-    onOpenFull: () -> Unit,
+    onOpenFull: (() -> Unit)?,
     onClose: () -> Unit
 ) {
     Row(
@@ -478,13 +490,15 @@ private fun DirectLookHeader(
                 )
             }
         }
-        TooltipIconButton(
-            tooltip = stringResource(DesktopRes.string.directlook_open_full),
-            onClick = onOpenFull) {
-            Icon(
-                Icons.Filled.OpenInFull,
-                contentDescription = stringResource(DesktopRes.string.directlook_open_full)
-            )
+        if (onOpenFull != null) {
+            TooltipIconButton(
+                tooltip = stringResource(DesktopRes.string.directlook_open_full),
+                onClick = onOpenFull) {
+                Icon(
+                    Icons.Filled.OpenInFull,
+                    contentDescription = stringResource(DesktopRes.string.directlook_open_full)
+                )
+            }
         }
         TooltipIconButton(
             tooltip = stringResource(DesktopRes.string.directlook_close),

@@ -444,9 +444,13 @@ fun main() {
             // reload — see PlayerSession.adoptParked). The
             // full-preview nav route lives inside TeleDriveApp's
             // NavHost, unreachable from Main, so the return
-            // opens the DirectLook preview surface Main owns;
-            // its open-full button has no nav target in this
-            // session. Registered for the window's life and
+            // opens the DirectLook preview surface Main owns.
+            // onOpenFull is null (no nav target from here), so
+            // the overlay hides its open-full button and ignores
+            // Enter instead of showing a dead control. The
+            // parked state carries no list sequence/sort, so
+            // W/E walks the file's folder by name. Registered
+            // for the window's life and
             // cleared on dispose so the bar never shows a dead
             // expand button.
             DisposableEffect(directLookHost) {
@@ -464,7 +468,7 @@ fun main() {
                                     sortField = FileSortField.NAME,
                                     sortDirection =
                                         SortDirection.ASCENDING,
-                                    onOpenFull = {},
+                                    onOpenFull = null,
                                     onClosed = {}
                                 )
                             )

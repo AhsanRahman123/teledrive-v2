@@ -230,7 +230,12 @@ private enum class PanelTab { OUTLINE, PAGES, FAVORITES }
 /** Hard open timeout: named failure, late open closed unpublished. */
 private const val OPEN_TIMEOUT_MS = 45_000L
 
-/** Page-size census bound before the opening stage clears. */
+/**
+ * Background page-size census bound. The census no longer gates
+ * the opening stage (guardian F2): this timeout only bounds how
+ * long the sparse placeholder sizes may stand before the census
+ * state settles as incomplete.
+ */
 private const val SIZES_TIMEOUT_MS = 20_000L
 
 private val HIGHLIGHT_COLOR: Int = 0xFFFFFF00.toInt()
@@ -751,6 +756,7 @@ private fun PdfViewerContent(
     LaunchedEffect(file.id, path) {
         focusRequester.requestFocus()
         opening = true
+        sizesSettled = false
         openFailed = false
         openErrorMessage = null
         openStageText = pdfOpeningStageText(file.name, 0L, file.sizeBytes)
@@ -870,6 +876,10 @@ private fun PdfViewerContent(
         }
         document = opened
         currentPage = resumePage
+        // Sparse sizes: the resume page's true size, placeholders
+        // elsewhere. Every layout consumer clamps/coerces over
+        // these (PdfContinuousLayout, displayFor), so resume and
+        // scrolling are safe before the census lands.
         pageSizes = List(opened.pageCount) { index ->
             if (index == resumePage) {
                 resumeSize
@@ -879,31 +889,60 @@ private fun PdfViewerContent(
             }
         }
         ensureTextPage(currentPage)
-        // Full census before opening clears, bounded: on timeout
-        // the sparse sizes stand and layout settles as pages are
-        // visited, instead of pinning the opening stage.
-        val sizes = withTimeoutOrNull(SIZES_TIMEOUT_MS) {
-            withContext(Dispatchers.IO) { opened.pageSizesPoints() }
-        }
-        if (!openGeneration.isCurrent(token)) {
-            return@LaunchedEffect
-        }
-        if (!sizes.isNullOrEmpty()) {
-            pageSizes = sizes
-        } else {
-            SafeLog.w(
-                "PdfViewer",
-                "page size census incomplete pages=" +
-                    "${opened.pageCount} name=${file.name}"
-            )
-        }
-        sizesSettled = true
+        // Opening clears as soon as the resume page's true size
+        // is known and the document is published (guardian F2);
+        // the full census continues in the background instead of
+        // pinning the opening stage for up to SIZES_TIMEOUT_MS.
         opening = false
-        val loadedOutline = withContext(Dispatchers.IO) {
-            opened.outline()
+        scope.launch {
+            val sizes = withTimeoutOrNull(SIZES_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    opened.pageSizesPoints()
+                }
+            }
+            if (!openGeneration.isCurrent(token)) {
+                return@launch
+            }
+            if (!sizes.isNullOrEmpty()) {
+                // Anchor the continuous scroll by page+fraction
+                // across the size swap: the absolute offset was
+                // computed in placeholder space and would land
+                // on a different page once true heights arrive.
+                // Capture and re-apply in one Main-thread block
+                // so no scroll event can interleave.
+                val anchor = if (continuous && resumeApplied &&
+                    document === opened
+                ) {
+                    continuousLayoutNow().resumeSnapshot(scrollY)
+                } else {
+                    null
+                }
+                pageSizes = sizes
+                if (anchor != null) {
+                    scrollY = continuousLayoutNow()
+                        .scrollYForResume(anchor)
+                }
+            } else {
+                // Timeout/empty census: the sparse sizes stand;
+                // only the census state settles, opening already
+                // cleared above.
+                SafeLog.w(
+                    "PdfViewer",
+                    "page size census incomplete pages=" +
+                        "${opened.pageCount} name=${file.name}"
+                )
+            }
+            sizesSettled = true
         }
-        if (!openGeneration.isCurrent(token)) return@LaunchedEffect
-        outline = loadedOutline
+        // Outline loads beside the census, not behind it: a slow
+        // census must not leave the outline panel empty.
+        scope.launch {
+            val loadedOutline = withContext(Dispatchers.IO) {
+                opened.outline()
+            }
+            if (!openGeneration.isCurrent(token)) return@launch
+            outline = loadedOutline
+        }
     }
 
     LaunchedEffect(currentPage) {
@@ -2757,9 +2796,14 @@ private fun PdfViewerContent(
                 scrollY = continuousLayout.clampScrollY(scrollY)
             }
             // Resume once: saved page + in-page offset, applied
-            // only when document, page sizes and viewport are all
-            // known, and only if the reader has not already moved.
-            LaunchedEffect(document, sizesSettled, viewport, continuous) {
+            // when the document and viewport are known, and only
+            // if the reader has not already moved. It does NOT
+            // wait for the page-size census (guardian F2): the
+            // resume page's true size is already published, the
+            // sparse placeholder layout clamps safely, and the
+            // census landing re-anchors by page+fraction so the
+            // reader stays on the resumed page.
+            LaunchedEffect(document, viewport, continuous) {
                 if (resumeApplied || document == null) {
                     return@LaunchedEffect
                 }
@@ -2767,9 +2811,7 @@ private fun PdfViewerContent(
                     resumeApplied = true
                     return@LaunchedEffect
                 }
-                if (!sizesSettled || viewport.width <= 0 ||
-                    viewport.height <= 0
-                ) {
+                if (viewport.width <= 0 || viewport.height <= 0) {
                     return@LaunchedEffect
                 }
                 if (scrollX == 0f && scrollY == 0f) {
