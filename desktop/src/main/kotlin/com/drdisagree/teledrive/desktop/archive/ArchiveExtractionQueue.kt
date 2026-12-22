@@ -13,7 +13,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -68,9 +71,18 @@ class ArchiveExtractionQueue(
     private val _jobs = MutableStateFlow<List<ArchiveJob>>(emptyList())
     val jobs: StateFlow<List<ArchiveJob>> = _jobs.asStateFlow()
 
-    private val runners = mutableMapOf<Long, Job>()
-    private val guards = mutableMapOf<Long, ArchiveGuard>()
-    private val pauseFlags = mutableMapOf<Long, AtomicBoolean>()
+    private val runners = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+    private val guards = java.util.concurrent.ConcurrentHashMap<Long, ArchiveGuard>()
+    private val pauseFlags =
+        java.util.concurrent.ConcurrentHashMap<Long, AtomicBoolean>()
+
+    /**
+     * Jobs run ONE at a time (2.1.12): enqueue used to launch every
+     * job straight onto the IO scope, so two extractions ran
+     * concurrently despite the queue's contract — interleaved
+     * writes, progress and pause/cancel stepping on each other.
+     */
+    private val runMutex = Mutex()
 
     fun enqueue(request: ArchiveExtractionRequest): Long {
         val id = nextId.getAndIncrement()
@@ -117,11 +129,37 @@ class ArchiveExtractionQueue(
     }
 
     private suspend fun runJob(id: Long) {
+        try {
+            runMutex.withLock { runJobSerial(id) }
+        } catch (cancelled: CancellationException) {
+            // Cancelled while queued behind the running job.
+            updateJob(id) {
+                it.copy(state = ArchiveJobState.CANCELLED, currentEntry = null)
+            }
+            throw cancelled
+        }
+    }
+
+    private suspend fun runJobSerial(id: Long) {
         val initial = _jobs.value.firstOrNull { it.id == id } ?: return
         val request = initial.request
         val guard = guards.getValue(id)
         val pauseFlag = pauseFlags.getValue(id)
-        updateJob(id) { it.copy(state = ArchiveJobState.RUNNING) }
+        if (guard.cancelled) {
+            updateJob(id) {
+                it.copy(state = ArchiveJobState.CANCELLED, currentEntry = null)
+            }
+            return
+        }
+        updateJob(id) {
+            it.copy(
+                state = if (pauseFlag.get()) {
+                    ArchiveJobState.PAUSED
+                } else {
+                    ArchiveJobState.RUNNING
+                }
+            )
+        }
         try {
             val reader = withContext(Dispatchers.IO) {
                 ArchiveEngine.open(request.archiveFile, request.password, guard)
@@ -131,7 +169,7 @@ class ArchiveExtractionQueue(
                 val targets = reader.entries.filter { entry ->
                     !entry.isDirectory && (wanted == null || entry.path in wanted)
                 }
-                val totalBytes = targets.sumOf { it.sizeBytes }
+                val totalBytes = targets.sumOf { it.sizeBytes.coerceAtLeast(0L) }
                 updateJob(id) {
                     it.copy(totalBytes = totalBytes, totalEntries = targets.size)
                 }
@@ -163,13 +201,33 @@ class ArchiveExtractionQueue(
                         continue
                     }
                     try {
+                        // .part + size verify + rename: a failed or
+                        // cancelled entry never destroys a copy the
+                        // user already had at dest (2.1.12).
+                        // Progress is throttled: per-chunk StateFlow
+                        // updates churned the whole job list.
+                        val throttle = ArchiveProgressThrottle()
+                        val doneBefore = doneBytes
                         withContext(Dispatchers.IO) {
-                            reader.extract(entry.path, dest, guard) { written, _ ->
-                                updateJob(id) { job -> job.copy(doneBytes = doneBytes + written) }
+                            extractToDestSafely(dest, entry.sizeBytes) { part ->
+                                reader.extract(entry.path, part, guard) {
+                                    written, total ->
+                                    if (throttle.shouldReport(
+                                            written, total,
+                                            System.currentTimeMillis()
+                                        )
+                                    ) {
+                                        updateJob(id) { job ->
+                                            job.copy(
+                                                doneBytes = doneBefore + written
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         completed++
-                        doneBytes += entry.sizeBytes
+                        doneBytes += entry.sizeBytes.coerceAtLeast(0L)
                         updateJob(id) { job ->
                             job.copy(doneBytes = doneBytes, completedEntries = completed)
                         }
@@ -206,11 +264,11 @@ class ArchiveExtractionQueue(
 
     /** For tests and shutdown: wait until no job is queued or running. */
     suspend fun awaitIdle() {
-        runners.values.forEach { it.join() }
+        runners.values.toList().forEach { it.join() }
     }
 
     fun shutdown() {
         guards.values.forEach { it.cancelled = true }
-        scope.launch { runners.values.forEach { it.cancelAndJoin() } }
+        scope.launch { runners.values.toList().forEach { it.cancelAndJoin() } }
     }
 }

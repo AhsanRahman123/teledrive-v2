@@ -87,7 +87,13 @@ data class ArchiveOpenProgress(
     val holderWork: ArchiveReaderWork?,
     val holderLabel: String?,
     val writtenBytes: Long,
-    val totalBytes: Long
+    val totalBytes: Long,
+    /**
+     * Named format cost (2.1.12): rescan formats (tar.gz family,
+     * password 7z) re-read from the start per entry, so a slow
+     * open says why instead of looking stuck.
+     */
+    val costNote: String? = null
 )
 
 /**
@@ -127,15 +133,16 @@ internal fun archiveOpenProgressText(
             val percent = archiveOpenPercent(
                 progress.writtenBytes, progress.totalBytes
             )
+            val cost = progress.costNote?.let { " · $it" }.orEmpty()
             when {
                 progress.writtenBytes > 0L && percent != null ->
                     "Opening $name — ${bytes(progress.writtenBytes)} of " +
-                        "${bytes(progress.totalBytes)} ($percent%)"
+                        "${bytes(progress.totalBytes)} ($percent%)$cost"
                 progress.writtenBytes > 0L ->
-                    "Opening $name — ${bytes(progress.writtenBytes)} so far"
+                    "Opening $name — ${bytes(progress.writtenBytes)} so far$cost"
                 progress.totalBytes > 0L ->
-                    "Opening $name (${bytes(progress.totalBytes)})…"
-                else -> "Opening $name…"
+                    "Opening $name (${bytes(progress.totalBytes)})…$cost"
+                else -> "Opening $name…$cost"
             }
         }
     }

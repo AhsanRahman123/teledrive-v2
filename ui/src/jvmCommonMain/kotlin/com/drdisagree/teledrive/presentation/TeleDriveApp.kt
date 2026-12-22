@@ -1248,20 +1248,10 @@ private fun MainScaffold(
             style = appPreferences.transferWidgetStyle,
             colorIndex = appPreferences.transferWidgetColor,
             customColorArgb = appPreferences.transferWidgetCustomColorArgb,
+            // Legacy per-face positions: migration inputs only.
             position = appPreferences.transferWidgetPosition,
             stripXFraction = appPreferences.transferStripXFraction,
-            onStripXFractionChange = { fraction ->
-                paletteScope.launch {
-                    settingsRepository.update {
-                        it.copy(transferStripXFraction = fraction)
-                    }
-                }
-            },
-            onPositionChange = { encoded ->
-                paletteScope.launch {
-                    settingsRepository.update { it.copy(transferWidgetPosition = encoded) }
-                }
-            },
+            onPositionChange = {},
             hidden = appPreferences.transferWidgetHidden,
             onHiddenChange = { hidden ->
                 paletteScope.launch {
@@ -1271,18 +1261,14 @@ private fun MainScaffold(
                 }
             },
             stripPosition = appPreferences.transferStripPosition,
-            onStripPositionChange = { encoded ->
+            showTabPosition = appPreferences.transferShowTabPosition,
+            // Single persisted anchor key (2.1.12): strip, Show,
+            // bubble and panel share this centre anchor.
+            anchorPosition = appPreferences.transferStripPosition,
+            onAnchorPositionChange = { encoded ->
                 paletteScope.launch {
                     settingsRepository.update {
                         it.copy(transferStripPosition = encoded)
-                    }
-                }
-            },
-            showTabPosition = appPreferences.transferShowTabPosition,
-            onShowTabPositionChange = { encoded ->
-                paletteScope.launch {
-                    settingsRepository.update {
-                        it.copy(transferShowTabPosition = encoded)
                     }
                 }
             },

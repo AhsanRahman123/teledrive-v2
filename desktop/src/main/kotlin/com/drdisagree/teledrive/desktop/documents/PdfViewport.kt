@@ -192,6 +192,35 @@ class PdfContinuousLayout(
     }
 
     /**
+     * Resume snapshot (2.1.12): the FIRST visible page (top of
+     * the viewport) plus how far into it the scroll rests as a
+     * fraction of its height. The old save stored the centre
+     * page as both page and firstVisiblePage with a pixel
+     * offset, so reopening at another zoom/window landed pages
+     * away from where reading stopped. Fraction survives zoom.
+     */
+    fun resumeSnapshot(scrollY: Float): PdfResumeSnapshot {
+        val page = firstVisiblePage(scrollY)
+        if (page < 0) return PdfResumeSnapshot(0, 0f)
+        val height = pageSizes[page].heightPx.coerceAtLeast(1)
+        val fraction = ((scrollY - tops[page]) / height)
+            .coerceIn(0f, 1f)
+        return PdfResumeSnapshot(page, fraction)
+    }
+
+    /** Scroll offset restoring a [resumeSnapshot] in this layout. */
+    fun scrollYForResume(snapshot: PdfResumeSnapshot): Float {
+        if (pageSizes.isEmpty()) return 0f
+        val page = snapshot.firstVisiblePage
+            .coerceIn(0, pageSizes.lastIndex)
+        val height = pageSizes[page].heightPx
+        return clampScrollY(
+            tops[page] +
+                snapshot.offsetFraction.coerceIn(0f, 1f) * height
+        )
+    }
+
+    /**
      * The page nearest a viewport-local Y (2.1.9 cross-page
      * selection): inside a page is that page, a gap belongs to
      * whichever page edge is closer, past either end clamps to
@@ -469,3 +498,9 @@ fun pdfCrossPageSegments(
     }
     return segments
 }
+
+/** Saved reading position: first visible page + in-page fraction. */
+data class PdfResumeSnapshot(
+    val firstVisiblePage: Int,
+    val offsetFraction: Float
+)

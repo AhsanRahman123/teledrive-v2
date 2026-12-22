@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -58,6 +59,15 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.material.icons.filled.ZoomOutMap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +79,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.MaterialTheme
@@ -92,7 +103,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -330,6 +340,7 @@ internal fun RestoredVideoPlayer(
     var seekTargetMs by remember(mrl) { mutableStateOf<Long?>(null) }
     var scaling by remember { mutableStateOf(VideoScaling.FIT) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var pipOpen by remember { mutableStateOf(false) }
     // Items 14/16 player customisation + contrast guard, live from
     // Settings -> Playback. Auto follows the app theme; the tint is
     // guarded to read on white and black scenes alike.
@@ -813,8 +824,54 @@ internal fun RestoredVideoPlayer(
         ).also { session -> sessionRef.set(session) }
     }
     var sessionStarted by remember(player) { mutableStateOf(false) }
+    // Background return adoption (2.1.12): when this viewer
+    // opens the parked video, it adopts the parked player
+    // instead of starting a new one — same stream, same
+    // position, no reload. The media-start effect below
+    // consumes this and seeds time/duration/playing.
+    var adoptedParked by remember(player) {
+        mutableStateOf<ParkedVideo?>(null)
+    }
     LaunchedEffect(player) {
-        withContext(Dispatchers.IO) { player.start(subtitleAppearance) }
+        val parkedState = BackgroundPlayback.state.value
+        val adopted = if (!isAudio && mediaId.isNotBlank() &&
+            parkedState?.mediaId == mediaId
+        ) {
+            val parked = BackgroundPlayback.takeParked()
+            when {
+                parked == null -> null
+                parked.mediaId != mediaId -> {
+                    // Raced a different park: hand it back;
+                    // start() below replaces it, as a new
+                    // preview always has.
+                    BackgroundPlayback.park(
+                        parked.player, parked.factory,
+                        parked.title, parked.mediaId
+                    )
+                    null
+                }
+                else -> withContext(Dispatchers.IO) {
+                    if (player.adoptParked(parked, subtitleAppearance)) {
+                        parked
+                    } else {
+                        BackgroundPlayback.park(
+                            parked.player, parked.factory,
+                            parked.title, parked.mediaId
+                        )
+                        null
+                    }
+                }
+            }
+        } else {
+            null
+        }
+        if (adopted == null) {
+            withContext(Dispatchers.IO) {
+                player.start(subtitleAppearance)
+            }
+        } else {
+            adoptedParked = adopted
+        }
         sessionStarted = true
     }
 
@@ -883,6 +940,33 @@ internal fun RestoredVideoPlayer(
     val fullscreenController = LocalFullscreenController.current
     LaunchedEffect(player, mrl, sessionStarted, restartTick) {
         if (!sessionStarted) return@LaunchedEffect
+        // Adopted parked player (2.1.12): it is already playing
+        // this media at its position — skip the media start and
+        // the resume seek entirely, seed the readouts from the
+        // parked snapshot, and let time/length/frame events
+        // (gate already open) take over. Consumed once: a later
+        // switch back to this MRL starts normally.
+        val adopted = adoptedParked
+        if (adopted != null && adopted.mediaId == mediaId &&
+            restartTick == 0
+        ) {
+            adoptedParked = null
+            playbackIntent.set(adopted.playing)
+            intendedPlaying = adopted.playing
+            playing = adopted.playing
+            finished = false
+            buffering = false
+            bufferCachePercent = null
+            timeMs = adopted.positionMs.coerceAtLeast(0L)
+            durationMs = adopted.durationMs.coerceAtLeast(0L)
+            resumeSavedPosition = null
+            resumeTarget = null
+            resumeSettled = true
+            resumeSeekRetried = false
+            lastObservedTimeMs = timeMs
+            trackTick++
+            return@LaunchedEffect
+        }
         // Reuse the session's current player for every MRL of this viewer.
         // Recreating native VLC and its render/event channels for every MRL
         // caused the previously-fixed flash/black frame when moving to the
@@ -2577,8 +2661,6 @@ internal fun RestoredVideoPlayer(
                                 containerColor = chromeAccent,
                                 contentColor = chromeOnAccent
                             ),
-                        border = androidx.compose.foundation
-                            .BorderStroke(1.dp, chromeAccentEdge)
                     ) {
                         Icon(Icons.Filled.Replay, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -2592,8 +2674,6 @@ internal fun RestoredVideoPlayer(
                                     containerColor = chromeAccent,
                                     contentColor = chromeOnAccent
                                 ),
-                            border = androidx.compose.foundation
-                                .BorderStroke(1.dp, chromeAccentEdge)
                         ) {
                             Icon(Icons.Filled.SkipNext, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
@@ -2602,6 +2682,28 @@ internal fun RestoredVideoPlayer(
                     }
                 }
             }
+        }
+
+        if (pipOpen && !isAudio) {
+            PipWindow(
+                frame = frame,
+                title = mediaTitle,
+                playing = intendedPlaying ?: playing,
+                seekIntervalSeconds = seekIntervalSeconds,
+                onPlayPause = togglePlayback,
+                onSeekBy = { deltaMs ->
+                    val target = (timeMs + deltaMs).coerceIn(
+                        0L, durationMs.coerceAtLeast(0L)
+                    )
+                    timeMs = target
+                    player.submit {
+                        runCatching {
+                            player.controls().setTime(target)
+                        }
+                    }
+                },
+                onCloseReturn = { pipOpen = false }
+            )
         }
 
         // The black overlay/shadow he likes, as a settings option:
@@ -2735,6 +2837,8 @@ internal fun RestoredVideoPlayer(
                 onCycleLoop = cycleLoop,
                 onToggleShuffle = onToggleShuffle,
                 onSelectQueueItem = onSelectQueueItem,
+                pipOpen = pipOpen,
+                onTogglePip = { pipOpen = !pipOpen },
                 onSetSleepTimer = onSetSleepTimer,
                 onSleepAtTrackEnd = onSleepAtTrackEnd,
                 onClearSleepTimer = onClearSleepTimer,
@@ -2882,6 +2986,8 @@ private fun PlayerControlsBar(
     onCycleLoop: () -> Unit,
     onToggleShuffle: () -> Unit,
     onSelectQueueItem: (String) -> Unit,
+    pipOpen: Boolean = false,
+    onTogglePip: () -> Unit = {},
     onSetSleepTimer: (Long) -> Unit,
     onSleepAtTrackEnd: () -> Unit,
     onClearSleepTimer: () -> Unit,
@@ -3314,18 +3420,6 @@ private fun PlayerControlsBar(
                                             .copy(alpha = 0.28f)
                                     } else {
                                         Color.Transparent
-                                    }
-                                )
-                                .then(
-                                    if (isCurrent) {
-                                        Modifier.border(
-                                            1.dp,
-                                            chromeAccentEdge
-                                                .copy(alpha = 0.85f),
-                                            RoundedCornerShape(8.dp)
-                                        )
-                                    } else {
-                                        Modifier
                                     }
                                 )
                                 .clickable {
@@ -4396,6 +4490,25 @@ private fun PlayerControlsBar(
                         tint = chromeTint
                     )
                 }
+                if (!isAudio) {
+                    TooltipIconButton(
+                        tooltip = if (pipOpen) {
+                            "Close picture-in-picture"
+                        } else {
+                            "Picture-in-picture"
+                        },
+                        onClick = { onInteraction(); onTogglePip() },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        ChromeIcon(
+                            imageVector =
+                                Icons.Filled.PictureInPictureAlt,
+                            contentDescription =
+                                "Picture-in-picture",
+                            tint = chromeTint
+                        )
+                    }
+                }
                 fullscreen?.let { controller ->
                     TooltipIconButton(
                         tooltip = stringResource(if (controller.isFullscreen()) Res.string.player_exit_full_screen else Res.string.player_full_screen),
@@ -4619,16 +4732,6 @@ private fun PlayerLookPanel(
                     if (selected) chromeAccent
                     else chromeText.copy(alpha = 0.12f)
                 )
-                // Same-pole selected chip reads by its edge (F3).
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) {
-                        chromeAccentEdge
-                    } else {
-                        chromeText.copy(alpha = 0.35f)
-                    },
-                    shape = RoundedCornerShape(50)
-                )
                 .clickable(onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -4688,21 +4791,26 @@ private fun PlayerLookPanel(
                     customIconArgb == null
             ) { onPlayerIconColorChange(PlayerIconColor.WHITE) }
             PLAYER_LOOK_SWATCHES.forEach { argb ->
+                // Flat (2.1.12): no ring; selected shows a
+                // centre dot fill instead.
                 Box(
                     modifier = Modifier.size(26.dp)
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(Color(argb))
-                        .border(
-                            width = if (customIconArgb == argb) 3.dp else 1.dp,
-                            color = if (customIconArgb == argb) {
-                                chromeAccentEdge
-                            } else {
-                                chromeText.copy(alpha = 0.5f)
-                            },
-                            shape = androidx.compose.foundation.shape.CircleShape
+                        .clickable { onCustomIconColorChange(argb) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (customIconArgb == argb) {
+                        Box(
+                            modifier = Modifier.size(9.dp)
+                                .clip(
+                                    androidx.compose.foundation.shape
+                                        .CircleShape
+                                )
+                                .background(chromeOnAccent)
                         )
-                        .clickable { onCustomIconColorChange(argb) }
-                )
+                    }
+                }
             }
         }
         LookRow("Backing") {
@@ -4714,6 +4822,209 @@ private fun PlayerLookPanel(
                     onClick = { onPlayerBackingChange(strength) }
                 )
             }
+        }
+    }
+}
+
+
+/**
+ * Picture-in-picture (2.1.12): a second always-on-top,
+ * undecorated window rendering the SAME frame state as the
+ * main player — one engine, one stream, main keeps playing.
+ * Hover reveals play/pause, seek -/+ labelled with the
+ * configured interval, and close-return (closes PiP only,
+ * playback continues in the main window). Drag moves it
+ * (clamped on screen); the right-edge strip resizes with
+ * aspect locked; x/y/width persist in [PlayerSettings].
+ */
+@Composable
+private fun PipWindow(
+    frame: ImageBitmap?,
+    title: String,
+    playing: Boolean,
+    seekIntervalSeconds: Int,
+    onPlayPause: () -> Unit,
+    onSeekBy: (Long) -> Unit,
+    onCloseReturn: () -> Unit
+) {
+    val aspect = frame?.let {
+        if (it.height > 0) it.width.toFloat() / it.height else null
+    } ?: (16f / 9f)
+    val initialWidth = remember { PlayerSettings.pipWidth }
+    val windowState = rememberWindowState(
+        width = initialWidth.dp,
+        height = pipHeightForWidth(initialWidth, aspect).dp,
+        position = if (PlayerSettings.pipX >= 0 &&
+            PlayerSettings.pipY >= 0
+        ) {
+            WindowPosition(
+                PlayerSettings.pipX.dp, PlayerSettings.pipY.dp
+            )
+        } else {
+            WindowPosition.PlatformDefault
+        }
+    )
+    // Persist spot/size as they settle.
+    LaunchedEffect(windowState.position, windowState.size) {
+        val pos = windowState.position
+        if (pos is WindowPosition.Absolute) {
+            PlayerSettings.pipX = pos.x.value.toInt()
+            PlayerSettings.pipY = pos.y.value.toInt()
+        }
+        PlayerSettings.pipWidth =
+            windowState.size.width.value.toInt()
+    }
+    Window(
+        onCloseRequest = onCloseReturn,
+        title = title.ifBlank { "Picture-in-picture" },
+        alwaysOnTop = true,
+        undecorated = true,
+        resizable = false,
+        state = windowState
+    ) {
+        val hoverSource = remember { MutableInteractionSource() }
+        val hovered by hoverSource.collectIsHoveredAsState()
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(Color.Black)
+                .hoverable(hoverSource)
+                .pointerInput(Unit) {
+                    // Drag anywhere moves the window, clamped
+                    // fully on screen.
+                    var startX = 0
+                    var startY = 0
+                    var totalX = 0f
+                    var totalY = 0f
+                    detectDragGestures(
+                        onDragStart = {
+                            val pos = windowState.position
+                            startX = if (
+                                pos is WindowPosition.Absolute
+                            ) {
+                                pos.x.value.toInt()
+                            } else {
+                                0
+                            }
+                            startY = if (
+                                pos is WindowPosition.Absolute
+                            ) {
+                                pos.y.value.toInt()
+                            } else {
+                                0
+                            }
+                            totalX = 0f
+                            totalY = 0f
+                        },
+                        onDrag = { change, drag ->
+                            change.consume()
+                            totalX += drag.x / density
+                            totalY += drag.y / density
+                            val screen = Toolkit.getDefaultToolkit()
+                                .screenSize
+                            val clamped = clampPipPosition(
+                                x = startX + totalX.toInt(),
+                                y = startY + totalY.toInt(),
+                                width = windowState.size.width
+                                    .value.toInt(),
+                                height = windowState.size.height
+                                    .value.toInt(),
+                                screenWidth = screen.width,
+                                screenHeight = screen.height
+                            )
+                            windowState.position = WindowPosition(
+                                clamped.first.dp, clamped.second.dp
+                            )
+                        }
+                    )
+                }
+        ) {
+            frame?.let { current ->
+                Image(
+                    bitmap = current,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit
+                )
+            }
+            if (hovered) {
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(onClick = {
+                        onSeekBy(-seekIntervalSeconds * 1000L)
+                    }) {
+                        Text(
+                            "-${seekIntervalSeconds}s",
+                            color = Color.White
+                        )
+                    }
+                    IconButton(onClick = onPlayPause) {
+                        Icon(
+                            imageVector = if (playing) {
+                                Icons.Filled.Pause
+                            } else {
+                                Icons.Filled.PlayArrow
+                            },
+                            contentDescription = "Play or pause",
+                            tint = Color.White
+                        )
+                    }
+                    TextButton(onClick = {
+                        onSeekBy(seekIntervalSeconds * 1000L)
+                    }) {
+                        Text(
+                            "+${seekIntervalSeconds}s",
+                            color = Color.White
+                        )
+                    }
+                    IconButton(onClick = onCloseReturn) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription =
+                                "Close picture-in-picture, " +
+                                    "return to player",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+            // Right-edge resize strip: horizontal drag,
+            // aspect locked, width clamped + persisted.
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .width(14.dp)
+                    .fillMaxHeight()
+                    .pointerInput(aspect) {
+                        var startWidth = 0
+                        var totalX = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                startWidth = windowState.size.width
+                                    .value.toInt()
+                                totalX = 0f
+                            },
+                            onDrag = { change, drag ->
+                                change.consume()
+                                totalX += drag.x / density
+                                val newWidth = pipResizeWidth(
+                                    startWidth, totalX.toInt()
+                                )
+                                windowState.size =
+                                    androidx.compose.ui.unit.DpSize(
+                                        newWidth.dp,
+                                        pipHeightForWidth(
+                                            newWidth, aspect
+                                        ).dp
+                                    )
+                            }
+                        )
+                    }
+            )
         }
     }
 }

@@ -37,6 +37,111 @@ interface ArchiveReader : Closeable {
 }
 
 /**
+ * Extract-once cache for the rescan formats (2.1.12): tar.gz and
+ * friends and password 7z re-read from the start for every entry,
+ * so opening the same entry twice — or thumbnailing it, then
+ * opening it — paid the whole scan/fetch twice. The first extract
+ * lands in a bounded temp cache; later extracts of the same entry
+ * copy from there. Capped per entry and in total (LRU eviction
+ * deletes the file); a failed extract caches nothing. The cache
+ * dies with its reader ([close] deletes the folder), so a parked
+ * reader keeps it and a closed one leaves nothing behind.
+ */
+internal class ArchiveExtractOnceCache(
+    private val maxEntryBytes: Long = 128L * 1024 * 1024,
+    private val maxTotalBytes: Long = 256L * 1024 * 1024
+) : java.io.Closeable {
+
+    private val lock = Any()
+    private var dir: File? = null
+    // Access-ordered: eldest is the eviction victim.
+    private val cached = LinkedHashMap<String, File>(16, 0.75f, true)
+    private var totalBytes: Long = 0L
+
+    /**
+     * Extract [entryPath] (listed size [expectedSizeBytes]) to
+     * [dest] via [producer], which writes the entry to the file it
+     * is handed. Returns false when the entry is too large to
+     * cache and the caller should extract straight to [dest].
+     */
+    fun extract(
+        entryPath: String,
+        expectedSizeBytes: Long,
+        dest: File,
+        guard: ArchiveGuard,
+        onProgress: (written: Long, total: Long) -> Unit,
+        producer: (part: File) -> Unit
+    ): Boolean {
+        if (expectedSizeBytes < 0L || expectedSizeBytes > maxEntryBytes) {
+            return false
+        }
+        val key = entryPath + "|" + expectedSizeBytes
+        val hit = synchronized(lock) {
+            cached[key]?.takeIf {
+                it.isFile && it.length() == expectedSizeBytes
+            }
+        }
+        if (hit != null) {
+            copyToDestSafely(hit, dest, guard, onProgress)
+            return true
+        }
+        val cacheFile = synchronized(lock) {
+            val root = dir ?: java.nio.file.Files
+                .createTempDirectory("archive-extract-once")
+                .toFile().also { dir = it }
+            File(root, cacheFileName(key))
+        }
+        // Produce into the cache through the .part discipline: a
+        // partial/aborted scan never becomes a cache hit.
+        extractToDestSafely(cacheFile, expectedSizeBytes, producer)
+        synchronized(lock) {
+            cached.remove(key)?.let { totalBytes -= it.length() }
+            cached[key] = cacheFile
+            totalBytes += cacheFile.length()
+            while (totalBytes > maxTotalBytes && cached.size > 1) {
+                val eldest = cached.entries.first()
+                if (eldest.key == key) break
+                cached.remove(eldest.key)
+                totalBytes -= eldest.value.length()
+                eldest.value.delete()
+            }
+        }
+        // Producer progress already reported the true scan bytes;
+        // the copy to dest must not report them again from zero.
+        copyToDestSafely(cacheFile, dest, guard) { _, _ -> }
+        onProgress(expectedSizeBytes, expectedSizeBytes)
+        return true
+    }
+
+    private fun cacheFileName(key: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(key.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+        val extension = key.substringBeforeLast('|')
+            .substringAfterLast('/', "")
+            .substringAfterLast('.', "")
+            .lowercase()
+            .filter { it.isLetterOrDigit() }
+            .take(10)
+        return if (extension.isEmpty()) {
+            "entry-$digest"
+        } else {
+            "entry-$digest.$extension"
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            cached.clear()
+            totalBytes = 0L
+            dir?.deleteRecursively()
+            dir = null
+        }
+    }
+}
+
+/**
  * Opens archives with the P7-proven routing (see [ArchiveTypes]). Every
  * failure is one of the typed exceptions in that file — a broken or hostile
  * archive fails this one operation with a named reason, never a hang, never

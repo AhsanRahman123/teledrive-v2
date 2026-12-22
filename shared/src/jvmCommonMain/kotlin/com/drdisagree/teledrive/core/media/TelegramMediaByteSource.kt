@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.core.media
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramFileInfo
 import com.drdisagree.teledrive.core.telegram.TelegramException
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -56,12 +57,19 @@ class TelegramMediaByteSource(
 
     private val resolveLock = Mutex()
 
+    /** This source's latest download-request generation for
+     *  [fileId] (see companion): close only cancels while it
+     *  is still the newest requester of that file. */
+    @Volatile
+    private var primeGeneration: Long = 0L
+
     override suspend fun size(): Long {
         resolve()
         return totalSize
     }
 
     override suspend fun progress(): StreamProgress? {
+        if (closed) return null
         if (totalSize <= 0L) return null
         if (fileId == 0) {
             return StreamProgress(0L, totalSize, 0L, downloading = false, completed = false)
@@ -84,6 +92,7 @@ class TelegramMediaByteSource(
     override suspend fun read(position: Long, count: Int): ByteArray {
         if (closed) return ByteArray(0)
         resolve()
+        if (closed) return ByteArray(0)
         val toRead = minOf(count.toLong(), totalSize - position)
         if (toRead <= 0) return ByteArray(0)
         // v1 read loop: exactly the requested bytes or a typed
@@ -113,14 +122,71 @@ class TelegramMediaByteSource(
     }
 
     private suspend fun resolve() {
-        if (totalSize >= 0) return
+        if (totalSize >= 0 || closed) return
         resolveLock.withLock {
-            if (totalSize >= 0) return
+            if (totalSize >= 0 || closed) return
             val info = telegramClient.resolveFile(remoteFileId)
             fileId = info.fileId
             totalSize = info.sizeBytes
+            // Close-vs-prime race (2.1.12): close() may have run
+            // while resolveFile was in flight, when fileId was
+            // still 0 and its cancel had nothing to cancel.
+            // Priming now would resurrect a download nobody
+            // owns; instead cancel what resolve may have
+            // started (generation-guarded, so a replacement
+            // source that already primed this file keeps its
+            // download) and prime nothing.
+            if (closed) {
+                cancelIfLatestRequester()
+                return
+            }
             if (primeFromStart && !info.isDownloadingCompleted) {
-                telegramClient.requestFileRange(fileId, 0, 0)
+                requestRange(0, 0)
+            }
+        }
+    }
+
+    /**
+     * One download request, generation-registered (2.1.12).
+     * Registering under the per-file lock serializes against
+     * another source's close-cancel for the same TDLib file:
+     * either the cancel completes first and this request then
+     * starts the download afresh, or this generation is
+     * already registered and the stale close skips its cancel
+     * entirely. A close that lands while the request itself
+     * is in flight is caught by the re-check after it.
+     */
+    private suspend fun requestRange(offset: Long, limit: Long) {
+        val id = fileId
+        if (id == 0 || closed) return
+        synchronized(fileLock(id)) {
+            if (closed) return
+            val generation = (primeGenerations[id] ?: 0L) + 1L
+            primeGenerations[id] = generation
+            primeGeneration = generation
+        }
+        telegramClient.requestFileRange(id, offset, limit)
+        if (closed) cancelIfLatestRequester()
+    }
+
+    /**
+     * Cancels this file's download only while this source is
+     * still its newest requester. A force-fresh replacement
+     * source primes the same TDLib fileId; the outgoing
+     * source's late close must not cancel the replacement's
+     * download out from under it.
+     */
+    private fun cancelIfLatestRequester() {
+        val id = fileId
+        if (id == 0) return
+        synchronized(fileLock(id)) {
+            val latest = primeGenerations[id]
+            val mine = primeGeneration != 0L && latest == primeGeneration ||
+                primeGeneration == 0L && latest == null
+            if (mine) {
+                runCatching {
+                    runBlocking { telegramClient.cancelFileDownload(id) }
+                }
             }
         }
     }
@@ -162,11 +228,11 @@ class TelegramMediaByteSource(
                         readPosition > prefixEnd + count
                 if (forced || windowCannotReach) {
                     if (closed) return@withTimeoutOrNull false
-                    telegramClient.requestFileRange(
-                        fileId,
+                    requestRange(
                         readPosition,
                         if (primeFromStart) 0 else count
                     )
+                    if (closed) return@withTimeoutOrNull false
                     forced = false
                 }
                 try {
@@ -201,12 +267,26 @@ class TelegramMediaByteSource(
 
     override fun close() {
         closed = true
-        if (fileId != 0) {
-            runCatching { runBlocking { telegramClient.cancelFileDownload(fileId) } }
-        }
+        cancelIfLatestRequester()
     }
 
     private companion object {
+        /**
+         * Per-TDLib-file request generations, shared across
+         * source instances (2.1.12): an outgoing and a
+         * force-fresh incoming source address the same fileId,
+         * and cancel-vs-prime between them is serialized on
+         * the per-file lock with the generation deciding who
+         * may cancel. Entries are two small map slots per
+         * streamed file for the process lifetime — removing
+         * them would reopen the race they close.
+         */
+        val primeGenerations = ConcurrentHashMap<Int, Long>()
+        private val fileLocks = ConcurrentHashMap<Int, Any>()
+
+        fun fileLock(fileId: Int): Any =
+            fileLocks.computeIfAbsent(fileId) { Any() }
+
         const val BUFFER_TIMEOUT_MS = 30_000L
         const val RECHECK_INTERVAL_MS = 500L
         const val MAX_READ_ATTEMPTS = 3

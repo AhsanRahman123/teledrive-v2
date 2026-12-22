@@ -22,9 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.List
@@ -36,6 +34,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.drdisagree.teledrive.presentation.components.onDesktopContextClick
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.Image
@@ -199,10 +203,13 @@ internal fun ArchiveBrowserPane(
     }
 
     val browserFocus = remember { FocusRequester() }
-    // Hoisted (2.1.9) so the two-row header owns Top/Bottom and
-    // the body keeps its scroll place across layout switches.
-    val gridState = rememberLazyGridState()
-    val listState = rememberLazyListState()
+    // Scroll state lives in ArchiveBrowserState (2.1.12), not in
+    // this composition: opening an entry uncomposes the browser
+    // and a remember-ed state died with it, so Back landed at
+    // the top. The cached state object carries scroll + selection
+    // across entry open/back and layout switches.
+    val gridState = state.gridScrollState
+    val listState = state.listScrollState
     val archiveScope = rememberCoroutineScope()
     val paneDensity = LocalDensity.current
     LaunchedEffect(state.loadState is ArchiveLoadState.Ready) {
@@ -301,8 +308,8 @@ internal fun ArchiveBrowserPane(
                     archiveName = archiveName,
                     state = state,
                     onExitArchive = onExitArchive,
-                    entryCount = load.entries.count { !it.isDirectory },
-                    packedSummary = archivePackedSummary(load.entries),
+                    entryCount = state.fileEntryCount(),
+                    packedSummary = state.packedSummary(),
                     onExtractAll = {
                         folderPicker.pick { result ->
                             if (result is PickResult.Picked) {
@@ -435,6 +442,25 @@ internal fun ArchiveBrowserPane(
                                     )
                                 )
                             }
+                        }
+                    }
+                }
+                state.browserNote?.let { note ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(
+                            horizontal = 16.dp, vertical = 2.dp
+                        )
+                    ) {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme
+                                .colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        TextButton(onClick = { state.browserNote = null }) {
+                            Text("Dismiss")
                         }
                     }
                 }
@@ -897,7 +923,8 @@ private fun ArchiveFolderRow(
     onClick: () -> Unit,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
-    summary: ArchiveFolderSummary? = null
+    summary: ArchiveFolderSummary? = null,
+    onMore: () -> Unit = {}
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(56.dp)
@@ -934,6 +961,12 @@ private fun ArchiveFolderRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+        TooltipIconButton(tooltip = "Folder actions", onClick = onMore) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = "Folder actions"
+            )
         }
     }
 }
@@ -1012,7 +1045,8 @@ private fun ArchiveEntryRow(
     onToggleSelection: () -> Unit,
     onOpen: () -> Unit,
     onExtract: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMore: () -> Unit = {}
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(68.dp).clipToBounds()
@@ -1091,6 +1125,12 @@ private fun ArchiveEntryRow(
             Icon(
                 imageVector = Icons.Filled.Download,
                 contentDescription = stringResource(DesktopRes.string.archive_extract_entry)
+            )
+        }
+        TooltipIconButton(tooltip = "Entry actions", onClick = onMore) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = "Entry actions"
             )
         }
     }
@@ -1240,6 +1280,99 @@ private fun ArchiveRowsBody(
         }
     }
 
+    // Single-entry / single-folder doors in every layout
+    // (2.1.12): extract, download, copy file/name/path were
+    // list-row-only or missing; the context menu (right-click or
+    // the row's More button) carries them everywhere.
+    val clipboard = LocalClipboardManager.current
+    val fileSharer = LocalFileSharer.current
+
+    fun extractRow(row: ArchiveRow) {
+        val paths = state.rowEntryPaths(row)
+        if (paths.isEmpty()) return
+        folderPicker.pick { result ->
+            if (result is PickResult.Picked) {
+                state.extract(paths, File(result.path), archiveName)
+            }
+        }
+    }
+
+    fun downloadRow(row: ArchiveRow) {
+        val paths = state.rowEntryPaths(row)
+        if (paths.isEmpty()) return
+        val downloads = File(System.getProperty("user.home"), "Downloads")
+        state.extract(paths, downloads, archiveName)
+        if (state.passwordPromptVisible) return
+        state.browserNote = "Downloading " + when (row) {
+            is ArchiveRow.Folder -> row.name
+            is ArchiveRow.Entry -> row.info.path.substringAfterLast('/')
+        } + " to Downloads"
+    }
+
+    fun copyEntryFile(entry: ArchiveEntryInfo) {
+        state.entryFileForSharing(entry) { file ->
+            val result = fileSharer.share(
+                listOf(file.absolutePath),
+                com.drdisagree.teledrive.core.files.MimeTypes
+                    .fromFileName(file.name),
+                file.name
+            )
+            state.browserNote = when (result) {
+                is com.drdisagree.teledrive.presentation.platform
+                    .FileShareResult.Copied ->
+                    "Copied " + file.name + " — paste it anywhere"
+                com.drdisagree.teledrive.presentation.platform
+                    .FileShareResult.Empty ->
+                    "Nothing to copy for " + file.name
+                com.drdisagree.teledrive.presentation.platform
+                    .FileShareResult.Failed ->
+                    "Couldn't copy " + file.name
+            }
+        }
+    }
+
+    @Composable
+    fun rowContextMenu(
+        row: ArchiveRow,
+        expanded: Boolean,
+        onDismiss: () -> Unit
+    ) {
+        ArchiveRowContextMenu(
+            expanded = expanded,
+            onDismiss = onDismiss,
+            isFolder = row is ArchiveRow.Folder,
+            selected = state.isRowSelected(row),
+            onOpen = { openRow(row) },
+            onExtract = { extractRow(row) },
+            onDownload = { downloadRow(row) },
+            onCopyFile = (row as? ArchiveRow.Entry)?.let { entryRow ->
+                { copyEntryFile(entryRow.info) }
+            },
+            onCopyName = {
+                clipboard.setText(
+                    AnnotatedString(
+                        when (row) {
+                            is ArchiveRow.Folder -> row.name
+                            is ArchiveRow.Entry ->
+                                row.info.path.substringAfterLast('/')
+                        }
+                    )
+                )
+            },
+            onCopyPath = {
+                clipboard.setText(
+                    AnnotatedString(
+                        when (row) {
+                            is ArchiveRow.Folder -> row.path
+                            is ArchiveRow.Entry -> row.info.path
+                        }
+                    )
+                )
+            },
+            onToggleSelect = { state.toggleRowSelection(row) }
+        )
+    }
+
     // Ctrl+scroll layout zoom, like Gallery/Files: the whole
     // listing scales (grid tiles, list rows, details columns).
     val baseDensity = LocalDensity.current
@@ -1304,14 +1437,27 @@ private fun ArchiveRowsBody(
                                 is ArchiveRow.Entry -> "entry:${row.info.path}"
                             }
                         }) { index, row ->
-                            ArchiveGridCell(
-                                number = index + 1,
-                                row = row,
-                                state = state,
-                                selected = state.isRowSelected(row),
-                                onClick = { openRow(row) },
-                                modifier = rowModifier(index, keyboard, index)
-                            )
+                            var menuOpen by remember(row) {
+                                mutableStateOf(false)
+                            }
+                            Box {
+                                ArchiveGridCell(
+                                    number = index + 1,
+                                    row = row,
+                                    state = state,
+                                    selected = state.isRowSelected(row),
+                                    onClick = { openRow(row) },
+                                    onMore = { menuOpen = true },
+                                    modifier = rowModifier(
+                                        index, keyboard, index
+                                    ).onDesktopContextClick {
+                                        menuOpen = true
+                                    }
+                                )
+                                rowContextMenu(row, menuOpen) {
+                                    menuOpen = false
+                                }
+                            }
                         }
                     }
                 }
@@ -1375,24 +1521,28 @@ private fun ArchiveRowsBody(
                             is ArchiveRow.Entry -> "entry:${row.info.path}"
                         }
                     }) { index, row ->
+                        var menuOpen by remember(row) {
+                            mutableStateOf(false)
+                        }
                         val rowMod = rowModifier(
                             index, keyboard, index + headerOffset
-                        )
+                        ).onDesktopContextClick { menuOpen = true }
+                        Box {
                         when (row) {
                             is ArchiveRow.Folder -> ArchiveFolderRow(
                                 name = row.name,
                                 onClick = { state.openFolder(row.path) },
                                 selected = state.isRowSelected(row),
                                 modifier = rowMod,
-                                summary = (state.loadState as?
-                                    ArchiveLoadState.Ready)?.let {
-                                    archiveFolderSummary(row.path, it.entries)
-                                }
+                                summary = state.folderSummary(row.path),
+                                onMore = { menuOpen = true }
                             )
 
                             is ArchiveRow.Entry -> if (state.layout == ViewMode.DETAILS) {
                                 LaunchedEffect(row.info.path, state.thumbnailEpoch) {
-                                    while (state.thumbnailFor(
+                                    while (state.thumbnailAutoWanted(
+                                            row.info
+                                        ) && state.thumbnailFor(
                                             row.info
                                         ) == null
                                     ) {
@@ -1409,13 +1559,17 @@ private fun ArchiveRowsBody(
                                         state.toggleSelection(row.info.path)
                                     },
                                     onOpen = { openRow(row) },
+                                    onExtract = { extractEntry(row.info) },
+                                    onMore = { menuOpen = true },
                                     modifier = rowMod,
                                     showPacked = showPacked,
                                     showModified = showModified
                                 )
                             } else {
                                 LaunchedEffect(row.info.path, state.thumbnailEpoch) {
-                                    while (state.thumbnailFor(
+                                    while (state.thumbnailAutoWanted(
+                                            row.info
+                                        ) && state.thumbnailFor(
                                             row.info
                                         ) == null
                                     ) {
@@ -1434,9 +1588,12 @@ private fun ArchiveRowsBody(
                                     },
                                     onOpen = { openRow(row) },
                                     onExtract = { extractEntry(row.info) },
+                                    onMore = { menuOpen = true },
                                     modifier = rowMod
                                 )
                             }
+                        }
+                        rowContextMenu(row, menuOpen) { menuOpen = false }
                         }
                     }
                 }
@@ -1456,7 +1613,8 @@ private fun ArchiveGridCell(
     state: ArchiveBrowserState,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onMore: () -> Unit = {}
 ) {
     Column(
         modifier = modifier
@@ -1480,7 +1638,9 @@ private fun ArchiveGridCell(
         val entryInfo = (row as? ArchiveRow.Entry)?.info
         if (entryInfo != null) {
             LaunchedEffect(entryInfo.path, state.thumbnailEpoch) {
-                while (state.thumbnailFor(entryInfo) == null) {
+                while (state.thumbnailAutoWanted(entryInfo) &&
+                    state.thumbnailFor(entryInfo) == null
+                ) {
                     state.requestThumbnail(entryInfo)
                     delay(31_000)
                 }
@@ -1521,6 +1681,18 @@ private fun ArchiveGridCell(
                 modifier = Modifier.align(Alignment.TopStart)
                     .padding(4.dp)
             )
+            // Single-entry doors in grid too (2.1.12): the More
+            // button sits opposite the pills, never over them.
+            TooltipIconButton(
+                tooltip = "Entry actions",
+                onClick = onMore,
+                modifier = Modifier.align(Alignment.TopEnd)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "Entry actions"
+                )
+            }
         }
         Text(
             text = when (row) {
@@ -1575,6 +1747,9 @@ private fun ArchiveDetailsHeader(showPacked: Boolean = true, showModified: Boole
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.weight(0.8f)
         )
+        // Reserve the extract + More buttons' width so the
+        // Modified column stays over its values (2.1.12).
+        Spacer(Modifier.width(96.dp))
     }
 }
 
@@ -1588,7 +1763,9 @@ private fun ArchiveDetailsRow(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
     showPacked: Boolean = true,
-    showModified: Boolean = true
+    showModified: Boolean = true,
+    onExtract: () -> Unit = {},
+    onMore: () -> Unit = {}
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(52.dp).clipToBounds()
@@ -1666,6 +1843,122 @@ private fun ArchiveDetailsRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             modifier = Modifier.weight(0.8f)
+        )
+        // Single-entry extract + actions in Details too (2.1.12),
+        // after the columns so nothing shifts.
+        TooltipIconButton(
+            tooltip = stringResource(
+                DesktopRes.string.archive_extract_entry
+            ),
+            onClick = onExtract
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Download,
+                contentDescription = stringResource(
+                    DesktopRes.string.archive_extract_entry
+                )
+            )
+        }
+        TooltipIconButton(tooltip = "Entry actions", onClick = onMore) {
+            Icon(
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = "Entry actions"
+            )
+        }
+    }
+}
+
+/** Right-click / More menu for one archive row, every layout. */
+@Composable
+private fun ArchiveRowContextMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    isFolder: Boolean,
+    selected: Boolean,
+    onOpen: () -> Unit,
+    onExtract: () -> Unit,
+    onDownload: () -> Unit,
+    onCopyFile: (() -> Unit)?,
+    onCopyName: () -> Unit,
+    onCopyPath: () -> Unit,
+    onToggleSelect: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(min = 220.dp, max = 320.dp)
+    ) {
+        CompactMenuItem(
+            text = { Text(if (isFolder) "Open folder" else "Open") },
+            icon = if (isFolder) {
+                Icons.Filled.Folder
+            } else {
+                Icons.AutoMirrored.Filled.InsertDriveFile
+            },
+            onClick = {
+                onDismiss()
+                onOpen()
+            }
+        )
+        CompactMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        DesktopRes.string.archive_extract_entry
+                    ) + "…"
+                )
+            },
+            icon = Icons.Filled.Download,
+            onClick = {
+                onDismiss()
+                onExtract()
+            }
+        )
+        CompactMenuItem(
+            text = { Text("Download to Downloads") },
+            icon = Icons.Filled.Download,
+            onClick = {
+                onDismiss()
+                onDownload()
+            }
+        )
+        if (onCopyFile != null) {
+            CompactMenuItem(
+                text = { Text("Copy file") },
+                icon = Icons.Filled.ContentCopy,
+                onClick = {
+                    onDismiss()
+                    onCopyFile()
+                }
+            )
+        }
+        CompactMenuItem(
+            text = { Text("Copy name") },
+            icon = Icons.Filled.ContentCopy,
+            onClick = {
+                onDismiss()
+                onCopyName()
+            }
+        )
+        CompactMenuItem(
+            text = { Text("Copy path in archive") },
+            icon = Icons.Filled.ContentCopy,
+            onClick = {
+                onDismiss()
+                onCopyPath()
+            }
+        )
+        CompactMenuItem(
+            text = { Text(if (selected) "Deselect" else "Select") },
+            icon = if (selected) {
+                Icons.Filled.Deselect
+            } else {
+                Icons.Filled.Check
+            },
+            onClick = {
+                onDismiss()
+                onToggleSelect()
+            }
         )
     }
 }

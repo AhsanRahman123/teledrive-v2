@@ -30,7 +30,15 @@ enum class ArchiveFormat(val label: String) {
     SPLIT("Split archive")
 }
 
-/** One entry of an archive listing. [path] always uses '/' separators. */
+/**
+ * One entry of an archive listing. [path] is normalised by
+ * [normalizeArchiveEntryPath]: '/' separators, no leading '/' or
+ * './', no trailing slash, no empty or '.' segments.
+ * [compressedBytes] is -1 when the reader does not know a true
+ * per-entry packed size (tar, Commons Compress 7z, solid blocks):
+ * unknown is shown as unknown, never fabricated from the unpacked
+ * size.
+ */
 data class ArchiveEntryInfo(
     val path: String,
     val sizeBytes: Long,
@@ -39,6 +47,26 @@ data class ArchiveEntryInfo(
     val modifiedAtMillis: Long?,
     val encrypted: Boolean
 )
+
+/**
+ * Normalise a raw entry name from any engine to the one listing
+ * shape every surface keys on. Backslashes become '/', leading
+ * '/' and './' go, trailing slashes go, empty and '.' segments
+ * collapse — so `.\a\b.txt`, `/a//b.txt` and `./a/b.txt` are the
+ * same entry everywhere (rows, selection, cache, extract).
+ * '..' segments are KEPT: a hostile path must stay recognisable
+ * so the extract zip-slip guard can refuse it by name instead of
+ * silently landing it somewhere the user did not choose.
+ */
+fun normalizeArchiveEntryPath(raw: String): String =
+    raw.replace('\\', '/')
+        .split('/')
+        .filter { it.isNotEmpty() && it != "." }
+        .joinToString("/")
+
+/** True when a raw entry name denotes a folder by its trailing slash. */
+fun archiveEntryNameIsDirectory(raw: String): Boolean =
+    raw.endsWith("/") || raw.endsWith("\\")
 
 /** The archive could not be read at all: corrupt, truncated, or not an archive. */
 class CorruptArchiveException(message: String, cause: Throwable? = null) :
@@ -201,5 +229,125 @@ object ArchiveFormats {
                 String(head, 257, 5, Charsets.US_ASCII) == "ustar" -> ArchiveFormat.TAR
             else -> null
         }
+    }
+}
+
+/**
+ * Extract safety (2.1.12): [write] fills a `.part` sibling of
+ * [dest]; only a complete, size-verified part replaces [dest].
+ * Any failure — abort, corruption, wrong size — deletes the part
+ * and leaves a pre-existing [dest] exactly as it was. Readers
+ * used to truncate/delete the destination itself, so a failed
+ * re-extract destroyed the copy the user already had.
+ *
+ * [expectedSizeBytes] < 0 means the listing does not know the
+ * size; then completeness is the writer's own word plus a
+ * non-missing part.
+ */
+internal fun extractToDestSafely(
+    dest: File,
+    expectedSizeBytes: Long,
+    write: (part: File) -> Unit
+): File {
+    val parent = dest.parentFile
+    parent?.mkdirs()
+    val part = File(parent, dest.name + ".part")
+    part.delete()
+    try {
+        write(part)
+        // Some engines never open the output stream for a
+        // zero-byte entry; that is a complete empty file, not a
+        // failure.
+        if (!part.isFile && expectedSizeBytes == 0L) {
+            part.parentFile?.mkdirs()
+            part.createNewFile()
+        }
+        check(part.isFile) { "Entry did not unpack (no data written)" }
+        check(expectedSizeBytes < 0L || part.length() == expectedSizeBytes) {
+            "Entry did not unpack completely " +
+                "(${part.length()} of $expectedSizeBytes bytes)"
+        }
+        moveReplacing(part, dest)
+    } catch (failure: Exception) {
+        part.delete()
+        throw failure
+    }
+    return dest
+}
+
+/** Replace [dest] with [part], atomically where the FS allows. */
+internal fun moveReplacing(part: File, dest: File) {
+    try {
+        java.nio.file.Files.move(
+            part.toPath(), dest.toPath(),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+    } catch (notAtomic: java.nio.file.AtomicMoveNotSupportedException) {
+        java.nio.file.Files.move(
+            part.toPath(), dest.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+    }
+}
+
+/**
+ * Copy [source] to [dest] through the same .part discipline,
+ * checking [guard] per chunk and reporting true bytes. Used by
+ * the extract-once cache and entry-file sharing, where the bytes
+ * already landed once and must not be re-fetched.
+ */
+internal fun copyToDestSafely(
+    source: File,
+    dest: File,
+    guard: ArchiveGuard = ArchiveGuard(),
+    onProgress: (written: Long, total: Long) -> Unit = { _, _ -> }
+): File = extractToDestSafely(dest, source.length()) { part ->
+    val total = source.length()
+    source.inputStream().buffered().use { input ->
+        part.outputStream().buffered().use { raw ->
+            val output = guard.wrap(raw)
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var written = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
+                written += count
+                onProgress(written, total)
+            }
+        }
+    }
+    onProgress(total, total)
+}
+
+/**
+ * Progress throttle: chunk callbacks from readers arrive per
+ * 8-256 KiB; publishing every one churns the job StateFlow /
+ * Compose progress line. Report at most every [minIntervalMs]
+ * or [minBytes] of movement, always report the final count.
+ * Pure decision, clock injected for tests.
+ */
+internal class ArchiveProgressThrottle(
+    private val minIntervalMs: Long = 100L,
+    private val minBytes: Long = 64L * 1024L
+) {
+    private var lastAtMs: Long = Long.MIN_VALUE / 2
+    private var lastBytes: Long = Long.MIN_VALUE / 2
+
+    fun shouldReport(written: Long, total: Long, nowMs: Long): Boolean {
+        if (total >= 0L && written >= total) {
+            lastAtMs = nowMs
+            lastBytes = written
+            return true
+        }
+        if (nowMs - lastAtMs < minIntervalMs &&
+            written - lastBytes < minBytes
+        ) {
+            return false
+        }
+        lastAtMs = nowMs
+        lastBytes = written
+        return true
     }
 }

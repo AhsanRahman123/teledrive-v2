@@ -360,9 +360,12 @@ fun playerChromeTokens(
         // Halo pole contrasts the tint itself: black halo for
         // light tints, white halo for dark tints.
         haloArgb = edgePole(tintArgb),
-        // Full-strength halo: at 0.9 the edge over a
-        // mid-grey effective panel fell below 3:1.
-        haloAlpha = 1f,
+        // Flat chrome (2.1.12, his order): no halo/edge
+        // drawn anywhere. Fields kept for callers; alpha 0
+        // means even a stray halo draw paints nothing.
+        // Same-pole tint may be invisible — accepted, tint
+        // is never clamped/flipped.
+        haloAlpha = 0f,
         scrimArgb = backingArgb,
         // No second layer (F3): Transparent's backingAlpha IS
         // the effective alpha; a scrim under it double-counted.

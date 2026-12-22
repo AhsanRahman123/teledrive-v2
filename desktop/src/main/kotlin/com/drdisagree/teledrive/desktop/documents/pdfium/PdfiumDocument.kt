@@ -11,6 +11,9 @@ import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.desktop.documents.PdfNativePriority
+import com.drdisagree.teledrive.desktop.documents.PdfOpenError
+import com.drdisagree.teledrive.desktop.documents.PdfOpenErrorKind
+import com.drdisagree.teledrive.desktop.documents.pdfOpenErrorFor
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -130,8 +133,22 @@ class PdfiumDocument private constructor(
     // ---- Pages ----
 
     /** Unrotated page size in points (the viewer's own rotation not applied). */
-    fun pageSizePoints(index: Int): PdfSizeF =
-        onNative(PdfNativePriority.BACKGROUND, PdfiumTaskKind.BACKGROUND_WORK) {
+    fun pageSizePoints(
+        index: Int,
+        background: Boolean = true
+    ): PdfSizeF =
+        onNative(
+            if (background) {
+                PdfNativePriority.BACKGROUND
+            } else {
+                PdfNativePriority.USER
+            },
+            if (background) {
+                PdfiumTaskKind.BACKGROUND_WORK
+            } else {
+                PdfiumTaskKind.USER_WORK
+            }
+        ) {
             val page = lib.FPDF_LoadPage(document, index) ?: return@onNative PdfSizeF(0f, 0f)
             try {
                 PdfSizeF(lib.FPDF_GetPageWidthF(page), lib.FPDF_GetPageHeightF(page))
@@ -670,23 +687,127 @@ class PdfiumDocument private constructor(
          * the previous one still renders was the C4 race. The
          * caller (IO) blocks on the result, as before.
          */
-        fun open(path: String): PdfiumDocument? {
-            val lib = PdfiumLibrary.library() ?: return null
-            return runCatching {
+        fun open(path: String): PdfiumDocument? =
+            openDetailed(path).document
+
+        /**
+         * Open with a named error (2.1.12): FPDF_GetLastError
+         * distinguishes password / corrupt / missing instead of
+         * one generic failure, and the log carries the true file
+         * size plus how long the open waited for the native gate
+         * (a wedged queue vs a slow parse are different faults).
+         */
+        fun openDetailed(path: String): PdfOpenOutcome {
+            val file = File(path)
+            val sizeBytes = if (file.isFile) file.length() else -1L
+            if (!file.isFile || sizeBytes <= 0L) {
+                val error = pdfOpenErrorFor(
+                    lastErrorCode = 0,
+                    fileExists = file.isFile,
+                    fileSizeBytes = sizeBytes.coerceAtLeast(0L)
+                )
+                SafeLog.w(
+                    "Pdfium",
+                    "open refused kind=${error.kind} " +
+                        "size=$sizeBytes name=${file.name}"
+                )
+                return PdfOpenOutcome(null, error)
+            }
+            val lib = PdfiumLibrary.library()
+                ?: return PdfOpenOutcome(
+                    null,
+                    PdfOpenError(
+                        PdfOpenErrorKind.ENGINE_UNAVAILABLE,
+                        "The PDF engine is not available on " +
+                            "this PC. Open the file in your PDF " +
+                            "reader instead."
+                    )
+                )
+            val submittedAtMs = System.currentTimeMillis()
+            val outcome = runCatching {
                 PdfiumNativeGate.gate.submit(
-                    null, PdfNativePriority.USER.rank, PdfiumTaskKind.OPEN
+                    null, PdfNativePriority.USER.rank,
+                    PdfiumTaskKind.OPEN
                 ) {
+                    val gateWaitMs =
+                        System.currentTimeMillis() - submittedAtMs
+                    val loadStartedMs = System.currentTimeMillis()
                     val document = lib.FPDF_LoadDocument(path, null)
-                        ?: return@submit null
+                    if (document == null) {
+                        val code = runCatching {
+                            lib.FPDF_GetLastError().toInt()
+                        }.getOrDefault(1)
+                        val error = pdfOpenErrorFor(
+                            code, fileExists = true,
+                            fileSizeBytes = sizeBytes
+                        )
+                        SafeLog.w(
+                            "Pdfium",
+                            "open failed kind=${error.kind} " +
+                                "lastError=$code size=$sizeBytes " +
+                                "gateWaitMs=$gateWaitMs " +
+                                "loadMs=" +
+                                (System.currentTimeMillis() -
+                                    loadStartedMs) +
+                                " name=${file.name}"
+                        )
+                        return@submit PdfOpenOutcome(null, error)
+                    }
                     val count = lib.FPDF_GetPageCount(document)
                     if (count <= 0) {
+                        val code = runCatching {
+                            lib.FPDF_GetLastError().toInt()
+                        }.getOrDefault(6)
                         lib.FPDF_CloseDocument(document)
-                        return@submit null
+                        val error = pdfOpenErrorFor(
+                            if (code == 0) 6 else code,
+                            fileExists = true,
+                            fileSizeBytes = sizeBytes
+                        )
+                        SafeLog.w(
+                            "Pdfium",
+                            "open no pages kind=${error.kind} " +
+                                "lastError=$code size=$sizeBytes " +
+                                "gateWaitMs=$gateWaitMs " +
+                                "name=${file.name}"
+                        )
+                        return@submit PdfOpenOutcome(null, error)
                     }
-                    SafeLog.d("Pdfium", "open done pages=$count")
-                    PdfiumDocument(lib, document, count)
+                    SafeLog.d(
+                        "Pdfium",
+                        "open done pages=$count size=$sizeBytes " +
+                            "gateWaitMs=$gateWaitMs loadMs=" +
+                            (System.currentTimeMillis() -
+                                loadStartedMs) +
+                            " name=${file.name}"
+                    )
+                    PdfOpenOutcome(
+                        PdfiumDocument(lib, document, count), null
+                    )
                 }.get()
-            }.getOrNull()
+            }.getOrElse { failure ->
+                SafeLog.w(
+                    "Pdfium",
+                    "open threw size=$sizeBytes name=${file.name}",
+                    failure
+                )
+                PdfOpenOutcome(
+                    null,
+                    PdfOpenError(
+                        PdfOpenErrorKind.UNKNOWN,
+                        "This PDF could not be opened here: " +
+                            (failure.message
+                                ?: failure.javaClass.simpleName)
+                    )
+                )
+            }
+            return outcome
         }
     }
 }
+
+/** Result of [PdfiumDocument.openDetailed]: document or named error. */
+data class PdfOpenOutcome(
+    val document: PdfiumDocument?,
+    val error: PdfOpenError?
+)

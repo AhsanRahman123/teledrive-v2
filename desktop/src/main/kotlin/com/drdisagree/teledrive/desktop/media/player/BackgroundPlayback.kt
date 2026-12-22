@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
@@ -48,8 +50,38 @@ internal data class BackgroundVideoState(
     val title: String = "",
     val playing: Boolean = false,
     val positionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    /** File id of the parked video; the return door's key. */
+    val mediaId: String = ""
 )
+
+/**
+ * The parked player handed over for adoption (2.1.12 return
+ * door): the SAME native player/factory, still playing at
+ * [positionMs] — adopting it reopens the full player with no
+ * reload and no position jump. Ownership passes to the
+ * adopter; [BackgroundPlayback] will not retire it.
+ */
+internal data class ParkedVideo(
+    val player: MediaPlayer,
+    val factory: MediaPlayerFactory?,
+    val mediaId: String,
+    val title: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val playing: Boolean
+)
+
+/**
+ * Return-door callback Main/DesktopPreviewScreen registers
+ * (2.1.12): reopen the full player for [mediaId]. The
+ * preview then calls [BackgroundPlayback.takeParked] and
+ * PlayerSession adopts that player (see report snippet) so
+ * playback continues at the same position, no reload.
+ */
+internal fun interface BackgroundVideoReturn {
+    fun returnToVideo(mediaId: String)
+}
 
 /**
  * The parked native player behind the Background playback setting —
@@ -77,6 +109,13 @@ internal object BackgroundPlayback {
     private var pollJob: Job? = null
     private var unregisterMediaKeys: (() -> Unit)? = null
 
+    /**
+     * Registered by Main/preview host; null = no return door
+     * wired yet, so the bar shows no dead expand button.
+     */
+    val returnHandler =
+        MutableStateFlow<BackgroundVideoReturn?>(null)
+
     @Synchronized
     fun park(
         player: MediaPlayer,
@@ -88,7 +127,9 @@ internal object BackgroundPlayback {
         parkedPlayer = player
         parkedFactory = factory
         parkedMediaId = mediaId
-        _state.value = BackgroundVideoState(title = title, playing = true)
+        _state.value = BackgroundVideoState(
+            title = title, playing = true, mediaId = mediaId
+        )
         unregisterMediaKeys = MediaKeyHub.register(
             this,
             MediaKeyHub.Handlers(
@@ -106,6 +147,7 @@ internal object BackgroundPlayback {
                     runCatching {
                         BackgroundVideoState(
                             title = title,
+                            mediaId = mediaId,
                             playing = current.status().isPlaying,
                             positionMs = current.status().time().coerceAtLeast(0L),
                             durationMs = current.status().length().coerceAtLeast(0L)
@@ -171,6 +213,36 @@ internal object BackgroundPlayback {
     @Synchronized
     fun isParked(player: MediaPlayer): Boolean = parkedPlayer === player
 
+    /**
+     * Adoption hand-over (2.1.12): removes the parked player
+     * WITHOUT retiring it and returns it for PlayerSession to
+     * adopt. Null when nothing is parked. After this call the
+     * adopter owns stop/release; the mini bar clears.
+     */
+    @Synchronized
+    fun takeParked(): ParkedVideo? {
+        val player = parkedPlayer ?: return null
+        val last = _state.value
+        val parked = ParkedVideo(
+            player = player,
+            factory = parkedFactory,
+            mediaId = parkedMediaId,
+            title = last?.title.orEmpty(),
+            positionMs = last?.positionMs ?: 0L,
+            durationMs = last?.durationMs ?: 0L,
+            playing = last?.playing ?: false
+        )
+        parkedPlayer = null
+        parkedFactory = null
+        parkedMediaId = ""
+        pollJob?.cancel()
+        pollJob = null
+        unregisterMediaKeys?.invoke()
+        unregisterMediaKeys = null
+        _state.value = null
+        return parked
+    }
+
     @Synchronized
     fun stopParked() = stopParkedLocked()
 
@@ -202,9 +274,18 @@ internal object BackgroundPlayback {
 
 /** The shell's mini bar for a video playing in the background. */
 @Composable
-fun MiniVideoPlayer(modifier: Modifier = Modifier) {
+fun MiniVideoPlayer(
+    modifier: Modifier = Modifier,
+    onReturn: ((String) -> Unit)? = null
+) {
     val background by BackgroundPlayback.state.collectAsState()
     val parked = background ?: return
+    val registeredReturn by BackgroundPlayback.returnHandler
+        .collectAsState()
+    val returnAction: ((String) -> Unit)? = onReturn
+        ?: registeredReturn?.let { handler ->
+            { mediaId: String -> handler.returnToVideo(mediaId) }
+        }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -225,7 +306,17 @@ fun MiniVideoPlayer(modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).then(
+                    if (returnAction != null &&
+                        parked.mediaId.isNotBlank()
+                    ) {
+                        Modifier.clickable {
+                            returnAction(parked.mediaId)
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
             )
             Text(
                 text = "${Formatters.duration(parked.positionMs)} / " +
@@ -242,6 +333,19 @@ fun MiniVideoPlayer(modifier: Modifier = Modifier) {
                     },
                     contentDescription = "Play or pause background video"
                 )
+            }
+            if (returnAction != null &&
+                parked.mediaId.isNotBlank()
+            ) {
+                IconButton(onClick = {
+                    returnAction(parked.mediaId)
+                }) {
+                    Icon(
+                        Icons.Filled.OpenInFull,
+                        contentDescription =
+                            "Return to full video player"
+                    )
+                }
             }
             IconButton(onClick = { BackgroundPlayback.stopParked() }) {
                 Icon(

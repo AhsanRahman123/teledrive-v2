@@ -85,6 +85,13 @@ internal fun PlayerAutoHideSlider(
     val isDragging by sliderInteraction.collectIsDraggedAsState()
 
     var hasFocus by remember { mutableStateOf(false) }
+    // Local drag value (2.1.12 volume flicker): while dragging
+    // the thumb/readout follow this Float, never the parent's
+    // Int echo (which lagged/rounded and made the thumb jump
+    // back and forth). Parent value syncs only when not
+    // dragging, i.e. whenever dragValue is null.
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    var lastEmitted by remember { mutableStateOf<Int?>(null) }
     var pointerPressed by remember { mutableStateOf(false) }
     var sliderVisible by remember { mutableStateOf(!autoHide) }
     var manuallyExpanded by remember { mutableStateOf(false) }
@@ -102,6 +109,15 @@ internal fun PlayerAutoHideSlider(
         onDraggingChange(isDragging)
     }
 
+    // A click/keyboard step may never fire finished: once no
+    // pointer/drag is active the parent value owns display.
+    LaunchedEffect(isDragging, pointerPressed) {
+        if (!isDragging && !pointerPressed) {
+            dragValue = null
+            lastEmitted = null
+        }
+    }
+
     LaunchedEffect(isHovered, isDragging, hasFocus, manuallyExpanded, sliderVisible, autoHide) {
         // Keep the player chrome visible until an auto-hiding slider has
         // completed its own delay. A permanently expanded slider must not
@@ -116,7 +132,8 @@ internal fun PlayerAutoHideSlider(
         onDispose { onActiveChange(false) }
     }
 
-    val readout = "${value.roundToInt()}%"
+    val displayedValue = dragValue ?: value
+    val readout = "${displayedValue.roundToInt()}%"
     Row(
         modifier = Modifier.hoverable(groupInteraction),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -148,14 +165,21 @@ internal fun PlayerAutoHideSlider(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 if (valueLabel.isNotBlank()) {
+                    // Fixed-width slot: the applied readout
+                    // ("Vol 120% of" vs "Volume") must never
+                    // resize the row mid-drag (2.1.12 flicker).
                     Text(
                         text = valueLabel,
                         color = textColor,
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        modifier = Modifier.width(96.dp)
                     )
                 }
                 Slider(
-                    value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                    value = displayedValue.coerceIn(
+                        valueRange.start, valueRange.endInclusive
+                    ),
                     onValueChange = { next ->
                         if (sliderChangeAllowed(
                                 pointerPressed = pointerPressed,
@@ -163,10 +187,25 @@ internal fun PlayerAutoHideSlider(
                                 focused = hasFocus
                             )
                         ) {
-                            onValueChange(next)
+                            dragValue = next
+                            // Emit only on a rounded Int change:
+                            // sub-integer drag motion moves the
+                            // thumb smoothly without spamming the
+                            // engine/prefs with identical values.
+                            val quantized = quantizeSliderEmission(
+                                next, lastEmitted, valueRange
+                            )
+                            if (quantized != null) {
+                                lastEmitted = quantized
+                                onValueChange(quantized.toFloat())
+                            }
                         }
                     },
-                    onValueChangeFinished = onValueChangeFinished,
+                    onValueChangeFinished = {
+                        dragValue = null
+                        lastEmitted = null
+                        onValueChangeFinished()
+                    },
                     valueRange = valueRange,
                     interactionSource = sliderInteraction,
                     modifier = Modifier
@@ -218,7 +257,9 @@ internal fun PlayerAutoHideSlider(
                     text = readout,
                     color = textColor,
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.width(44.dp)
+                    maxLines = 1,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    modifier = Modifier.width(48.dp)
                 )
             }
         }
@@ -240,3 +281,23 @@ internal fun sliderChangeAllowed(
 /** Exact slider fill: 0 at the start, 1 at the end, linear between. */
 internal fun sliderFillFraction(value: Float, start: Float, end: Float): Float =
     if (end <= start) 0f else ((value - start) / (end - start)).coerceIn(0f, 1f)
+
+/**
+ * Quantizer for slider emissions (2.1.12): the rounded Int to
+ * emit for a raw drag [value], or null when it equals the
+ * last emitted Int (no change worth sending). Clamped to
+ * [range] first so an out-of-range drag never emits outside.
+ */
+internal fun quantizeSliderEmission(
+    value: Float,
+    lastEmitted: Int?,
+    range: ClosedFloatingPointRange<Float>
+): Int? {
+    val quantized = value.coerceIn(range.start, range.endInclusive)
+        .roundToInt()
+    return quantized.takeIf { it != lastEmitted }
+}
+
+/** Displayed slider value: local drag wins, else parent. */
+internal fun sliderDisplayValue(dragValue: Float?, parentValue: Float): Float =
+    dragValue ?: parentValue

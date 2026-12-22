@@ -28,6 +28,8 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -139,6 +141,9 @@ import com.drdisagree.teledrive.desktop.ui.streamByteSource
 import com.drdisagree.teledrive.desktop.ui.OpenExternallyState
 import com.drdisagree.teledrive.desktop.ui.StreamState
 import com.drdisagree.teledrive.desktop.ui.viewerKind
+import com.drdisagree.teledrive.desktop.ui.serveAudioStream
+import com.drdisagree.teledrive.desktop.ui.streamedAudioFallback
+import kotlinx.coroutines.CoroutineScope
 import com.drdisagree.teledrive.desktop.viewer.ViewerKind
 import com.drdisagree.teledrive.desktop.viewer.ViewerSession
 import com.drdisagree.teledrive.desktop.viewer.ViewerSessionManager
@@ -153,6 +158,7 @@ import com.drdisagree.teledrive.presentation.common.MarkdownText
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.LoadingState
+import com.drdisagree.teledrive.presentation.platform.LocalFileSharer
 import com.drdisagree.teledrive.presentation.platform.LocalUrlOpener
 import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
 import com.drdisagree.teledrive.presentation.preview.toQuerySpec
@@ -306,6 +312,21 @@ private fun DirectLookOverlay(
     // through the pane): arrows seek there, never switch (2.1.9).
     var seekPage by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    // Archive browser states hoisted above the per-file pane
+    // (2.1.12), as in the full preview: switching files inside
+    // the overlay and back keeps listing/folder/search; they
+    // dispose once when the overlay closes.
+    val archiveStates = remember {
+        mutableMapOf<String, ArchiveBrowserState>()
+    }
+    val archiveScope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        val held = archiveStates
+        onDispose {
+            held.values.forEach { it.dispose() }
+            held.clear()
+        }
+    }
     val openFull: () -> Unit = {
         val target = state.current
         onClose()
@@ -385,6 +406,8 @@ private fun DirectLookOverlay(
                 if (file != null) {
                     DirectLookPane(
                         file = file,
+                        archiveStates = archiveStates,
+                        archiveScope = archiveScope,
                         zoomFactor = state.zoomFactor,
                         onWheelZoom = { steps -> state.zoomBySteps(steps) },
                         snackbarHostState = snackbarHostState,
@@ -491,6 +514,9 @@ private fun metadataLine(file: DriveFile, position: Int, count: Int): String {
 @Composable
 private fun DirectLookPane(
     file: DriveFile,
+    archiveStates: MutableMap<String, ArchiveBrowserState> =
+        mutableMapOf(),
+    archiveScope: CoroutineScope? = null,
     zoomFactor: Float,
     onWheelZoom: (Float) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -507,8 +533,13 @@ private fun DirectLookPane(
         folderFiles.filter { MimeTypes.isVideo(it.mimeType) }.mapNotNull { it.localPath }
     }
     val resolver = koinInject<PreviewContentResolver>()
-    val content by remember(file.id) { resolver.resolve(file, DIRECT_LOOK_POLICY) }
-        .collectAsState(PreviewContent.Loading)
+    // Failed retry tick (2.1.12): entry and file alike.
+    var retryTick by remember(file.id) { mutableIntStateOf(0) }
+    val content by remember(file.id, retryTick) {
+        resolver.resolve(file, DIRECT_LOOK_POLICY)
+    }.collectAsState(PreviewContent.Loading)
+    // Serve-time stream tokens for token-guarded release.
+    val streamTokens = remember { mutableMapOf<String, String?>() }
 
     // The folder's audio sequence + resolver, same contract as the full
     // preview (see DesktopPreviewScreen): local paths preload for
@@ -525,6 +556,7 @@ private fun DirectLookPane(
     val audioTelegramClient = koinInject<TelegramClient>()
     val audioStreamCrypto = koinInject<StreamCrypto>()
     val audioWrappedKeys = koinInject<WrappedKeyRepository>()
+    val audioFilePartDao = koinInject<FilePartDao>()
     val audioResolver: suspend (String, Boolean, Boolean) -> String? =
         remember(resolver, audioQueueFiles) {
             { fileId, preload, forceFresh ->
@@ -542,24 +574,62 @@ private fun DirectLookPane(
                         }
                     }
                     when (resolved) {
-                        is PreviewContent.LocalMedia -> resolved.path
+                        is PreviewContent.LocalMedia -> {
+                            // Force-fresh local unusable ->
+                            // streamed (2.1.12), same rule as
+                            // the full preview host.
+                            val localUsable = File(resolved.path).let {
+                                it.isFile && it.length() > 0L
+                            }
+                            if (forceFresh && !preload) {
+                                val streamed = streamedAudioFallback(
+                                    target, audioFilePartDao,
+                                    audioWrappedKeys
+                                )
+                                if (streamed != null) {
+                                    serveAudioStream(
+                                        target, streamed,
+                                        audioStreamServer,
+                                        audioTelegramClient,
+                                        audioStreamCrypto,
+                                        audioWrappedKeys,
+                                        streamTokens,
+                                        audioQueueFiles
+                                            .map { it.id }.toSet()
+                                    )
+                                } else if (localUsable) {
+                                    resolved.path
+                                } else {
+                                    null
+                                }
+                            } else if (localUsable) {
+                                resolved.path
+                            } else {
+                                null
+                            }
+                        }
                         is PreviewContent.StreamedMedia -> if (preload) {
                             null
                         } else {
                             // Fresh retry (2.1.10): drop the
                             // wedged stream so serve mints a new
                             // byte source instead of reusing it.
+                            // Token-guarded (2.1.12); serve
+                            // refuses over a foreign active
+                            // stream and records its token.
                             if (forceFresh) {
-                                audioStreamServer.shutdownStream(target.id)
-                            }
-                            audioStreamServer.serve(target.id, target.name, target.mimeType) {
-                                streamByteSource(
-                                    audioTelegramClient,
-                                    audioStreamCrypto,
-                                    audioWrappedKeys,
-                                    resolved
+                                audioStreamServer.shutdownStream(
+                                    target.id,
+                                    audioStreamServer
+                                        .streamTokenFor(target.id)
                                 )
                             }
+                            serveAudioStream(
+                                target, resolved, audioStreamServer,
+                                audioTelegramClient, audioStreamCrypto,
+                                audioWrappedKeys, streamTokens,
+                                audioQueueFiles.map { it.id }.toSet()
+                            )
                         }
 
                         else -> null
@@ -567,6 +637,11 @@ private fun DirectLookPane(
                 }
             }
         }
+    // Load-watchdog progress (2.1.12), as in the full preview.
+    androidx.compose.runtime.SideEffect {
+        AudioPlaybackService.instance.streamProgressProvider =
+            { fileId -> audioStreamServer.progressFor(fileId) }
+    }
     val settingsRepository = koinInject<SettingsRepository>()
     val preferences by settingsRepository.preferences.collectAsState(initial = null)
     // F5: synchronous local toggle state; leave/stream-keep
@@ -609,8 +684,11 @@ private fun DirectLookPane(
     // archive at a time via the chip row above the viewer.
     val storagePaths = koinInject<AppStoragePaths>()
     val extractionQueue = koinInject<ArchiveExtractionQueue>()
-    var entryStack by remember(file.id) { mutableStateOf<List<DriveFile>>(emptyList()) }
-    val entryFile = entryStack.lastOrNull()
+    var entryStack by remember(file.id) {
+        mutableStateOf<List<DirectLookEntryFrame>>(emptyList())
+    }
+    val entryFrame = entryStack.lastOrNull()
+    val entryFile = entryFrame?.driveFile
     val effectiveFile = entryFile ?: file
     androidx.compose.runtime.SideEffect {
         onSeekPageChange(
@@ -619,7 +697,7 @@ private fun DirectLookPane(
         )
     }
     var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
-    LaunchedEffect(entryFile?.id) {
+    LaunchedEffect(entryFile?.id, retryTick) {
         entryContent = null
         val target = entryFile ?: return@LaunchedEffect
         resolver.resolve(target, DIRECT_LOOK_POLICY).collect { entryContent = it }
@@ -706,17 +784,20 @@ private fun DirectLookPane(
         } else {
             null
         }
+    // Failed archive-shaped -> browser (2.1.12), as in the
+    // full preview: the browser lists from local/ranged bytes
+    // and names its own failure if it cannot.
     val showArchiveBrowser = (effectiveArchivePath != null &&
         (effectiveContent is PreviewContent.Archive ||
-            effectiveContent is PreviewContent.Unsupported)) ||
+            effectiveContent is PreviewContent.Unsupported ||
+            effectiveContent is PreviewContent.Failed)) ||
         (isRemoteZip && remoteParts != null &&
             (effectiveContent is PreviewContent.RequiresDownload ||
-                effectiveContent is PreviewContent.Unsupported))
-    // Archive states cached per archive (nested archives included),
-    // so Back returns to the same listing/folder/search/selection.
-    val archiveStates = remember(file.id) {
-        mutableMapOf<String, ArchiveBrowserState>()
-    }
+                effectiveContent is PreviewContent.Unsupported ||
+                effectiveContent is PreviewContent.Failed))
+    // Archive states hoisted by the overlay (2.1.12), cached
+    // per archive (nested included): Back and file switches
+    // return to the same listing/folder/search/selection.
     val archiveState = remember(
         effectiveFile.id, effectiveArchivePath, isRemoteZip, remoteParts
     ) {
@@ -732,7 +813,7 @@ private fun DirectLookPane(
                     archivePath = effectiveArchivePath,
                     tempRoot = tempRoot,
                     queue = extractionQueue,
-                    scope = scope,
+                    scope = archiveScope ?: scope,
                     cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes
                 )
                 isRemoteZip && remoteSourceFactory != null ->
@@ -740,7 +821,7 @@ private fun DirectLookPane(
                         archivePath = effectiveFile.name,
                         tempRoot = tempRoot,
                         queue = extractionQueue,
-                        scope = scope,
+                        scope = archiveScope ?: scope,
                         cacheKey = effectiveFile.id + "|" +
                             effectiveFile.sizeBytes,
                         remoteSizeBytes = effectiveFile.sizeBytes,
@@ -759,35 +840,37 @@ private fun DirectLookPane(
                 else -> null
             }
         }.also { created ->
-            if (created != null) archiveStates[effectiveFile.id] = created
+            if (created != null) {
+                archiveStates[effectiveFile.id] = created
+                // Bound parked readers (see full preview).
+                val protectedKeys = entryStack.map { it.ownerKey }
+                    .toSet() + effectiveFile.id
+                while (archiveStates.size > 4) {
+                    val eldest = archiveStates.keys.firstOrNull {
+                        it !in protectedKeys
+                    } ?: break
+                    archiveStates.remove(eldest)?.dispose()
+                }
+            }
         }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
         if (showArchiveBrowser) archiveState?.start()
     }
-    DisposableEffect(file.id) {
-        val held = archiveStates
-        onDispose {
-            held.values.forEach { it.dispose() }
-            held.clear()
-        }
-    }
-    var entryOwner by remember(file.id) {
-        mutableStateOf<ArchiveBrowserState?>(null)
-    }
+    // The archive state owning the open entry, by owner key —
+    // nested archives each own their entries (2.1.12).
+    val entryOwner = entryFrame?.let { archiveStates[it.ownerKey] }
 
     fun pushEntry(
         entry: ArchiveEntryInfo,
         extracted: File,
+        ownerKey: String,
         replaceTop: Boolean = false
     ) {
-        if (!replaceTop) {
-            entryOwner = archiveStates[effectiveFile.id] ?: archiveState
-        }
         val entryName = entry.path.substringAfterLast('/')
         val mime = MimeTypes.fromFileName(entryName)
-        val frame = DriveFile(
-            id = "archive-entry:${file.id}:${entry.path}",
+        val frame = DirectLookEntryFrame(ownerKey, DriveFile(
+            id = "archive-entry:$ownerKey:${entry.path}",
             folderId = null,
             name = entryName,
             sizeBytes = entry.sizeBytes,
@@ -811,7 +894,7 @@ private fun DirectLookPane(
             createdAt = 0,
             modifiedAt = entry.modifiedAtMillis ?: 0,
             addedAt = 0
-        )
+        ))
         entryStack = if (replaceTop && entryStack.isNotEmpty()) {
             entryStack.dropLast(1) + frame
         } else {
@@ -821,9 +904,10 @@ private fun DirectLookPane(
 
     fun switchEntry(target: ArchiveEntryInfo?) {
         val owner = entryOwner ?: return
+        val frame = entryFrame ?: return
         if (target == null || target.path == owner.openedEntryPath) return
         owner.openEntry(target) { extracted ->
-            pushEntry(target, extracted, replaceTop = true)
+            pushEntry(target, extracted, frame.ownerKey, replaceTop = true)
         }
     }
 
@@ -868,7 +952,12 @@ private fun DirectLookPane(
                         releaseKind == ViewerKind.VIDEO &&
                             latestBackgroundPlayback.value
                     if (!keepAudioStream && !keepVideoStream) {
-                        streamServer.shutdownStream(releaseEffectiveId)
+                        // Token-guarded (2.1.12), as in the
+                        // full preview.
+                        streamServer.shutdownStream(
+                            releaseEffectiveId,
+                            streamTokens[releaseEffectiveId]
+                        )
                     }
                 }
             }
@@ -880,6 +969,9 @@ private fun DirectLookPane(
         onDispose { held?.close() }
     }
     val activeSession by sessionManager.active.collectAsState()
+    // DirectLook has no keep-prior viewer, so heavy content
+    // always requires this pane's session to be the active one
+    // (2.1.12) — media and document/image alike.
     val heavyReady = kind == null || (session != null && activeSession === session)
 
     Column(
@@ -939,6 +1031,58 @@ private fun DirectLookPane(
                         entryStack = entryStack.dropLast(1)
                     }
                 )
+                // Entry buttons for every entry kind (2.1.12),
+                // as in the full preview header: download and
+                // copy act on the entry itself.
+                val entrySharer = LocalFileSharer.current
+                TooltipIconButton(
+                    tooltip = "Download entry",
+                    onClick = {
+                        val owner = entryOwner
+                        val path = owner?.openedEntryPath
+                        if (owner != null && path != null) {
+                            owner.extract(
+                                listOf(path),
+                                File(
+                                    System.getProperty("user.home"),
+                                    "Downloads"
+                                ),
+                                file.name
+                            )
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = "Download entry"
+                    )
+                }
+                TooltipIconButton(
+                    tooltip = "Copy entry file",
+                    onClick = {
+                        val owner = entryOwner
+                        val entryInfo = owner?.openedSiblings
+                            ?.firstOrNull {
+                                it.path == owner.openedEntryPath
+                            } ?: owner?.lastOpenEntry?.takeIf {
+                                it.path == owner.openedEntryPath
+                            }
+                        if (owner != null && entryInfo != null) {
+                            owner.entryFileForSharing(entryInfo) { shared ->
+                                entrySharer.share(
+                                    listOf(shared.absolutePath),
+                                    MimeTypes.fromFileName(shared.name),
+                                    shared.name
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        Icons.Filled.ContentCopy,
+                        contentDescription = "Copy entry file"
+                    )
+                }
                 val progressOwner = entryOwner
                 progressOwner?.openProgress?.let { progress ->
                     Text(
@@ -1040,7 +1184,9 @@ private fun DirectLookPane(
                     archiveName = effectiveFile.name,
                     state = archiveState,
                     queue = extractionQueue,
-                    onOpenEntryFile = { entry, extracted -> pushEntry(entry, extracted) },
+                    onOpenEntryFile = { entry, extracted ->
+                        pushEntry(entry, extracted, effectiveFile.id)
+                    },
                     modifier = Modifier.fillMaxSize(),
                     onExitArchive = {
                         if (entryStack.isNotEmpty()) {
@@ -1138,6 +1284,7 @@ private fun DirectLookPane(
                 TrackLanguageStreamPlayer(
                     file = effectiveFile,
                     content = current,
+                    streamTokens = streamTokens,
                     queueItems = if (current.isAudio && entryFile == null) {
                         audioQueueItems
                     } else {
@@ -1404,15 +1551,48 @@ private fun DirectLookPane(
                 icon = Icons.Outlined.Description,
                 title = stringResource(Res.string.preview_no_preview),
                 description = stringResource(current.reasonRes),
-                actionLabel = if (effectiveFile.hasLocalCopy) null else stringResource(Res.string.common_download),
-                onAction = if (effectiveFile.hasLocalCopy) null else onDownload
+                // Entry download extracts the entry itself
+                // (2.1.12); otherwise the file download door.
+                actionLabel = if (entryFile != null ||
+                    !effectiveFile.hasLocalCopy
+                ) {
+                    stringResource(Res.string.common_download)
+                } else {
+                    null
+                },
+                onAction = when {
+                    entryFile != null && entryOwner != null -> ({
+                        val path = entryOwner?.openedEntryPath
+                        if (path != null) {
+                            entryOwner?.extract(
+                                listOf(path),
+                                File(
+                                    System.getProperty("user.home"),
+                                    "Downloads"
+                                ),
+                                file.name
+                            )
+                        }
+                    })
+                    !effectiveFile.hasLocalCopy -> onDownload
+                    else -> null
+                }
             )
 
-            is PreviewContent.Failed -> ErrorState(message = stringResource(current.messageRes))
+            is PreviewContent.Failed -> ErrorState(
+                message = stringResource(current.messageRes),
+                onRetry = { retryTick++ }
+            )
             }
         }
     }
 }
+
+/** One open archive entry: its synthetic file + owning archive key. */
+private data class DirectLookEntryFrame(
+    val ownerKey: String,
+    val driveFile: DriveFile
+)
 
 @Composable
 private fun DirectLookImage(model: Any, fileName: String, zoomFactor: Float) {
@@ -1596,6 +1776,7 @@ private fun TrackLanguagePlayer(
 private fun TrackLanguageStreamPlayer(
     file: DriveFile,
     content: PreviewContent.StreamedMedia,
+    streamTokens: MutableMap<String, String?>? = null,
     queueItems: List<AudioQueueItem> = emptyList(),
     startIndex: Int = 0,
     mrlResolver: (suspend (fileId: String, preload: Boolean, forceFresh: Boolean) -> String?)? = null,
@@ -1608,6 +1789,7 @@ private fun TrackLanguageStreamPlayer(
         onBackgroundPlaybackChange = onBackgroundPlaybackChange,
         file = file,
         content = content,
+        streamTokens = streamTokens,
         preferredAudioLanguage = languages.audio,
         preferredSubtitleLanguage = languages.subtitle,
         onPreferredAudioLanguage = languages.onAudio,

@@ -1,8 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -101,7 +99,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -476,8 +473,15 @@ internal fun MpvAudioPlayer(
         LyricsMatch.normalize(meta.artist),
         (meta.durationMs / 1000).toString()
     ).joinToString("|")
+    // Stream-head cover read is deferred (2.1.12) until the
+    // engine owns this song AND playback is past the opening
+    // seconds: reading the head earlier competes with the
+    // stream prime that is still feeding the first audio.
+    val coverStreamHeadReady = engineOwnsSong &&
+        engineState.positionMs > 2_000L
     LaunchedEffect(
-        songToken, coverIdentity, coverRetryTick, engineOwnsSong
+        songToken, coverIdentity, coverRetryTick, engineOwnsSong,
+        coverStreamHeadReady
     ) {
         if (coverBytes != null) {
             coverStatus = CoverStatus.FOUND
@@ -486,9 +490,10 @@ internal fun MpvAudioPlayer(
         if (coverRetryTick == coverHandledRetryTick &&
             coverIdentity in coverSearchedIdentities &&
             // Embedded art in the stream head can only be read
-            // once the engine owns this song: that one re-check
-            // is allowed, then the state settles for good.
-            (!engineOwnsSong || coverStreamHeadTried)
+            // once the engine owns this song and playback is
+            // past the defer window: that one re-check is
+            // allowed, then the state settles for good.
+            (!coverStreamHeadReady || coverStreamHeadTried)
         ) {
             // Already searched this exact identity: keep the
             // settled state instead of flashing "checking" again.
@@ -500,10 +505,17 @@ internal fun MpvAudioPlayer(
         coverStage = null
         val token = songToken
         val localPath = currentItem?.localPath
-        // The stream head is only read when it addresses this song.
-        val streamMrl = service.currentMrl
-            ?.takeIf { service.currentMrlFileId == currentFileId }
-        if (streamMrl != null) coverStreamHeadTried = true
+        // The stream head is only read when it addresses this
+        // song and the defer window has passed. The tried flag
+        // stays unset until the head is actually read (below),
+        // so an earlier cached/local hit or a not-yet-ready
+        // pass never burns the one stream-head attempt.
+        val streamMrl = if (coverStreamHeadReady) {
+            service.currentMrl
+                ?.takeIf { service.currentMrlFileId == currentFileId }
+        } else {
+            null
+        }
         var searchedOnline = false
         val found = withContext(Dispatchers.IO) {
             coverArtStore.load(currentFileId)
@@ -512,6 +524,7 @@ internal fun MpvAudioPlayer(
                 }.getOrNull()
                 ?: localPath?.let { EmbeddedCoverArt.extract(File(it)) }
                 ?: streamMrl?.let {
+                    coverStreamHeadTried = true
                     EmbeddedCoverArt.extractFromStreamHead(it)
                 }
                 ?: if (coverArtStore.recentlyMissed(
@@ -740,8 +753,11 @@ internal fun MpvAudioPlayer(
     var showEditor by remember { mutableStateOf(false) }
     val seekDrag = remember { SeekDragController() }
     var volumeUi by remember { mutableIntStateOf(100) }
-    var volumeTouched by remember { mutableStateOf(false) }
     var volumeDragging by remember { mutableStateOf(false) }
+    // Local drag Float (2.1.12 flicker): thumb/readout follow
+    // this while dragging, never the engine Int echo.
+    var volumeDrag by remember { mutableStateOf<Float?>(null) }
+    var volumeLastEmitted by remember { mutableStateOf<Int?>(null) }
     var showOverflow by remember { mutableStateOf(false) }
     val fullscreen = com.drdisagree.teledrive.desktop.ui
         .LocalFullscreenController.current
@@ -796,14 +812,38 @@ internal fun MpvAudioPlayer(
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    LaunchedEffect(engineState.volume) { if (!volumeTouched) volumeUi = engineState.volume.coerceIn(0, MAX_PLAYER_VOLUME) }
+    // Resync from the engine whenever not dragging (2.1.12):
+    // the old volumeTouched latch blocked resync forever after
+    // the first touch, so mini/keyboard changes never showed.
+    LaunchedEffect(engineState.volume, volumeDragging) {
+        if (!volumeDragging && volumeDrag == null) {
+            volumeUi = engineState.volume
+                .coerceIn(0, MAX_PLAYER_VOLUME)
+        }
+    }
 
     val seekStepMs = PlayerSettings.seekIntervalSeconds * 1000L
     val togglePlay = { service.togglePlay() }
     fun setVolume(value: Int) {
         volumeUi = value.coerceIn(0, MAX_PLAYER_VOLUME)
-        volumeTouched = true
         service.setVolume(volumeUi)
+    }
+    fun onVolumeDrag(value: Float) {
+        volumeDragging = true
+        volumeDrag = value
+        val quantized = quantizeSliderEmission(
+            value, volumeLastEmitted,
+            0f..MAX_PLAYER_VOLUME.toFloat()
+        )
+        if (quantized != null) {
+            volumeLastEmitted = quantized
+            setVolume(quantized)
+        }
+    }
+    fun onVolumeDragEnd() {
+        volumeDragging = false
+        volumeDrag = null
+        volumeLastEmitted = null
     }
 
     // One token set for the whole face; accent is the theme
@@ -836,7 +876,7 @@ internal fun MpvAudioPlayer(
         MaterialTheme.colorScheme, chromeTokens
     )
 
-    // F3: every glyph on this face draws its halo.
+    // Flat chrome (2.1.12): no halo drawn; provider kept.
     androidx.compose.runtime.CompositionLocalProvider(
         LocalChromeHalo provides tokens.halo,
         // R1 audit: default text/glyph/hover colour on the
@@ -1071,7 +1111,6 @@ internal fun MpvAudioPlayer(
                     ) {
                         Box(
                             modifier = Modifier.size(plan.cardEdgeDp.dp)
-                                .shadow(3.dp, RoundedCornerShape(28.dp))
                                 .clip(RoundedCornerShape(28.dp))
                                 .background(
                                     tokens.content
@@ -1628,13 +1667,18 @@ thumb = {
                         }
                         if (barLayout.showVolumeSlider) {
                             Slider(
-                                value = volumeUi.toFloat(),
+                                value = sliderDisplayValue(
+                                    volumeDrag, volumeUi.toFloat()
+                                ),
                                 onValueChange = { value ->
-                                    // Volume acts while dragging, past 100%.
-                                    volumeDragging = true
-                                    setVolume(value.toInt())
+                                    // Volume acts while dragging,
+                                    // past 100%, emitted on rounded
+                                    // Int change only (2.1.12).
+                                    onVolumeDrag(value)
                                 },
-                                onValueChangeFinished = { volumeDragging = false },
+                                onValueChangeFinished = {
+                                    onVolumeDragEnd()
+                                },
                                 valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                                 thumb = {
                                     ChromeSliderThumb(
@@ -1658,7 +1702,7 @@ thumb = {
                                 ).height(24.dp)
                             )
                             Text(
-                                text = "$volumeUi%",
+                                text = "${sliderDisplayValue(volumeDrag, volumeUi.toFloat()).let { kotlin.math.round(it).toInt() }}%",
                                 fontSize = 11.sp,
                                 fontWeight = if (volumeDragging) FontWeight.Bold
                                 else FontWeight.Normal,
@@ -1968,21 +2012,13 @@ internal fun PlayCircleButton(
     onClick: () -> Unit,
     onAccent: Color? = null,
     loading: Boolean = false,
-    accentEdge: Color? = null
+    @Suppress("UNUSED_PARAMETER") accentEdge: Color? = null
 ) {
     TooltipAnchor(tooltip = tooltip) {
         Box(
             modifier = Modifier.size(AudioBarLayout.PLAY_BUTTON_DP.dp)
                 .clip(CircleShape)
                 .background(accent)
-                // Same-pole disc reads by its edge (F3):
-                // white disc on Light, black disc on Dark.
-                .border(
-                    2.dp,
-                    accentEdge ?: onAccent
-                        ?: MaterialTheme.colorScheme.onPrimary,
-                    CircleShape
-                )
                 .clickable(role = Role.Button, onClick = onClick)
                 // The disc keeps its name while the loading
                 // spinner stands in for the glyph (slice 5):
@@ -2073,16 +2109,6 @@ private fun AudioSideColumn(
                                         tokens.accent
                                     } else {
                                         Color.Transparent
-                                    }
-                                )
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(
-                                            2.dp, tokens.accentEdge,
-                                            RoundedCornerShape(50)
-                                        )
-                                    } else {
-                                        Modifier
                                     }
                                 )
                                 .clickable(role = Role.Button) {
@@ -2206,7 +2232,14 @@ private fun AudioOverflowMenu(
                     onClick = { onDismiss(); onCoverRetry() }
                 )
             }
-            // Volume: a slider, acting while it moves.
+            // Volume: a slider, acting while it moves. Local
+            // drag Float + quantized emission (2.1.12 flicker).
+            var overflowVolumeDrag by remember {
+                mutableStateOf<Float?>(null)
+            }
+            var overflowVolumeEmitted by remember {
+                mutableStateOf<Int?>(null)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.AutoMirrored.Filled.VolumeUp,
@@ -2220,14 +2253,33 @@ private fun AudioOverflowMenu(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    "$volumeUi%",
+                    "${sliderDisplayValue(overflowVolumeDrag, volumeUi.toFloat()).let { kotlin.math.round(it).toInt() }}%",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(52.dp)
                 )
             }
             Slider(
-                value = volumeUi.toFloat(),
-                onValueChange = { onVolume(it.toInt()) },
+                value = sliderDisplayValue(
+                    overflowVolumeDrag, volumeUi.toFloat()
+                ),
+                onValueChange = { value ->
+                    overflowVolumeDrag = value
+                    val quantized = quantizeSliderEmission(
+                        value, overflowVolumeEmitted,
+                        0f..MAX_PLAYER_VOLUME.toFloat()
+                    )
+                    if (quantized != null) {
+                        overflowVolumeEmitted = quantized
+                        onVolume(quantized)
+                    }
+                },
+                onValueChangeFinished = {
+                    overflowVolumeDrag = null
+                    overflowVolumeEmitted = null
+                },
                 valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                 modifier = Modifier.fillMaxWidth().height(28.dp)
             )
@@ -2237,17 +2289,20 @@ private fun AudioOverflowMenu(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
+                    border = null,
                     selected = false,
                     onClick = { onSeekBy(-seekStepMs) },
                     label = { Text(stringResource(Res.string.player_back)) }
                 )
                 FilterChip(
+                    border = null,
                     selected = false,
                     onClick = { onSeekBy(seekStepMs) },
                     label = { Text(stringResource(Res.string.player_forward)) }
                 )
                 if (widthDp < 700f) {
                     FilterChip(
+                    border = null,
                         selected = shuffle,
                         onClick = { onShuffle(!shuffle) },
                         leadingIcon = {
@@ -2262,6 +2317,7 @@ private fun AudioOverflowMenu(
                         }
                     )
                     FilterChip(
+                    border = null,
                         selected = repeatMode != RepeatMode.OFF,
                         onClick = { onRepeat() },
                         leadingIcon = {
@@ -2286,6 +2342,7 @@ private fun AudioOverflowMenu(
                 }
                 if (widthDp < 1100f) {
                     FilterChip(
+                    border = null,
                         selected = false,
                         onClick = { onDismiss(); onEffects() },
                         leadingIcon = {
@@ -2306,6 +2363,7 @@ private fun AudioOverflowMenu(
                 }
                 if (widthDp < 400f) {
                     FilterChip(
+                    border = null,
                         selected = false,
                         onClick = { onDismiss(); onQueue() },
                         leadingIcon = {
@@ -2334,6 +2392,7 @@ private fun AudioOverflowMenu(
                 listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f)
                     .forEach { value ->
                         FilterChip(
+                    border = null,
                             selected = value == rate,
                             onClick = { onRate(value) },
                             label = {
@@ -2364,7 +2423,11 @@ private fun AudioOverflowMenu(
                 )
                 Switch(
                     checked = backgroundPlayback,
-                    onCheckedChange = onBackgroundPlaybackChange
+                    onCheckedChange = onBackgroundPlaybackChange,
+                    colors = SwitchDefaults.colors(
+                        checkedBorderColor = Color.Transparent,
+                        uncheckedBorderColor = Color.Transparent
+                    )
                 )
             }
             // Sleep timer as one chip row; the armed timer also
@@ -2387,6 +2450,7 @@ private fun AudioOverflowMenu(
             ) {
                 SleepTimer.CHOICES.forEach { choice ->
                     FilterChip(
+                    border = null,
                         selected = choice == sleepTimer,
                         onClick = { onSleep(choice) },
                         label = {
@@ -3082,10 +3146,12 @@ private fun QueuePanel(
                         .height(52.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (rowHovered) {
-                                tokens.content.copy(alpha = 0.12f)
-                            } else {
-                                Color.Transparent
+                            when {
+                                isCurrent ->
+                                    tokens.accent.copy(alpha = 0.18f)
+                                rowHovered ->
+                                    tokens.content.copy(alpha = 0.12f)
+                                else -> Color.Transparent
                             }
                         )
                         .hoverable(rowInteraction)
@@ -3264,7 +3330,6 @@ private fun QueuePanel(
                     containerColor = tokens.accent,
                     contentColor = tokens.onAccent
                 ),
-                border = BorderStroke(1.dp, tokens.accentEdge),
                 enabled = playlistName.isNotBlank() &&
                     session.queue.isNotEmpty(),
                 onClick = {
@@ -3444,9 +3509,6 @@ private fun EffectsPanel(
         labelColor = tokens.content,
         iconColor = tokens.muted
     )
-    val chipBorder = BorderStroke(
-        1.dp, tokens.accentEdge.copy(alpha = 0.7f)
-    )
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = tokens.content,
         unfocusedTextColor = tokens.content,
@@ -3500,8 +3562,8 @@ private fun EffectsPanel(
         ) {
             AudioEffectPreset.entries.forEach { preset ->
                 FilterChip(
+                    border = null,
                     colors = chipColors,
-                    border = chipBorder,
                     selected = session.savedPresetName == null && session.effectPreset == preset,
                     onClick = {
                         service.updateEffects {
@@ -3515,8 +3577,8 @@ private fun EffectsPanel(
         savedPresets.forEach { (name, chain) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
+                    border = null,
                     colors = chipColors,
-                    border = chipBorder,
                     selected = session.savedPresetName == name,
                     onClick = {
                         service.updateEffects { it.copy(savedPresetName = name) }
@@ -3550,7 +3612,6 @@ private fun EffectsPanel(
                     containerColor = tokens.accent,
                     contentColor = tokens.onAccent
                 ),
-                border = BorderStroke(1.dp, tokens.accentEdge),
                 onClick = {
                 val chain = com.drdisagree.teledrive.desktop.media.player.audio.AudioFilterChain.build(
                     preset = session.effectPreset,
@@ -3605,7 +3666,6 @@ private fun EffectsPanel(
                     containerColor = tokens.accent,
                     contentColor = tokens.onAccent
                 ),
-                border = BorderStroke(1.dp, tokens.accentEdge),
                 enabled = currentItem != null,
                 onClick = {
                     val item = currentItem ?: return@Button
@@ -3642,10 +3702,10 @@ private fun EffectsPanel(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = tokens.onAccent,
                     checkedTrackColor = tokens.accent,
-                    checkedBorderColor = tokens.accentEdge,
+                    checkedBorderColor = Color.Transparent,
                     uncheckedThumbColor = tokens.muted,
                     uncheckedTrackColor = tokens.content.copy(alpha = 0.12f),
-                    uncheckedBorderColor = tokens.muted
+                    uncheckedBorderColor = Color.Transparent
                 ),
                 checked = session.karaokeQuick,
                 onCheckedChange = { on ->
@@ -3664,8 +3724,8 @@ private fun EffectsPanel(
         ) {
             VocalTier.entries.forEach { candidate ->
                 FilterChip(
+                    border = null,
                     colors = chipColors,
-                    border = chipBorder,
                     selected = tier == candidate,
                     enabled = songDownloaded,
                     onClick = { tier = candidate },

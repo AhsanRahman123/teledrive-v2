@@ -108,16 +108,10 @@ class PlayerChromeTokensTest {
                                 tokens.onAccentArgb, tokens.accentArgb
                             ) >= 4.5
                         )
-                        // Halo contrasts the tint.
-                        assertTrue(
-                            "$where halo",
-                            tokens.haloArgb == ARGB_BLACK ||
-                                tokens.haloArgb == ARGB_WHITE
-                        )
+                        // Flat chrome (2.1.12): halo fields
+                        // kept, alpha exactly 0 — nothing drawn.
                         assertEquals(
-                            where,
-1f,
-                            tokens.haloAlpha, 0.0001f
+                            where, 0f, tokens.haloAlpha, 0.0001f
                         )
                         // No double scrim (F3): effective alpha
                         // behind controls is backing alone and
@@ -229,41 +223,9 @@ class PlayerChromeTokensTest {
                                 "$where text scene=$scene ratio=$textRatio",
                                 textRatio >= 3.0
                             )
-                            // Glyph reads via tint or its halo edge.
-                            val haloEdge = compositeArgbOver(
-                                ((tokens.haloAlpha * 255).toLong()
-                                    shl 24) or
-                                    (tokens.haloArgb and 0xFFFFFFL),
-                                behind
-                            )
-                            val glyphRatio = maxOf(
-                                argbContrastRatio(tokens.tintArgb, behind),
-                                argbContrastRatio(haloEdge, behind)
-                            )
-                            // 2.95 floor: worst cell is green on
-                            // Transparent-Strong dark over bright
-                            // at 2.998 — no pole reaches 3.0 both
-                            // vs glyph and vs that panel.
-                            assertTrue(
-                                "$where glyph scene=$scene ratio=$glyphRatio",
-                                glyphRatio >= 2.95
-                            )
-                            // Accent fill reads via itself or its
-                            // edge; accent words read outright.
-                            val accentEdge = compositeArgbOver(
-                                ((tokens.haloAlpha * 255).toLong()
-                                    shl 24) or
-                                    (tokens.accentEdgeArgb and 0xFFFFFFL),
-                                behind
-                            )
-                            val accentRatio = maxOf(
-                                argbContrastRatio(tokens.accentArgb, behind),
-                                argbContrastRatio(accentEdge, behind)
-                            )
-                            assertTrue(
-                                "$where accent scene=$scene ratio=$accentRatio",
-                                accentRatio >= 2.95
-                            )
+                            // Flat chrome: glyph/accent may be
+                            // same-pole invisible by his order;
+                            // only neutral text is pinned here.
                             assertTrue(
                                 "$where accentText scene=$scene",
                                 argbContrastRatio(
@@ -278,7 +240,7 @@ class PlayerChromeTokensTest {
     }
 
     @Test
-    fun `light white and dark black stay chosen with halo`() {
+    fun `light white and dark black stay chosen flat no halo`() {
         val lightWhite = playerChromeTokens(
             PlayerTheme.LIGHT, PlayerIconColor.WHITE, null,
             PlayerBackingStrength.SOFT, appDark = true
@@ -286,7 +248,7 @@ class PlayerChromeTokensTest {
         assertEquals(ARGB_WHITE, lightWhite.backingArgb)
         assertEquals(ARGB_WHITE, lightWhite.tintArgb)
         assertEquals(ARGB_BLACK, lightWhite.textArgb)
-        assertEquals(ARGB_BLACK, lightWhite.haloArgb)
+        assertEquals(0f, lightWhite.haloAlpha, 0.0001f)
         // Same-pole accent: white fill, black edge + words.
         assertEquals(ARGB_WHITE, lightWhite.accentArgb)
         assertEquals(ARGB_BLACK, lightWhite.accentEdgeArgb)
@@ -299,7 +261,7 @@ class PlayerChromeTokensTest {
         assertEquals(ARGB_BLACK, darkBlack.backingArgb)
         assertEquals(ARGB_BLACK, darkBlack.tintArgb)
         assertEquals(ARGB_WHITE, darkBlack.textArgb)
-        assertEquals(ARGB_WHITE, darkBlack.haloArgb)
+        assertEquals(0f, darkBlack.haloAlpha, 0.0001f)
         assertEquals(ARGB_BLACK, darkBlack.accentArgb)
         assertEquals(ARGB_WHITE, darkBlack.accentEdgeArgb)
         assertEquals(ARGB_WHITE, darkBlack.accentTextArgb)

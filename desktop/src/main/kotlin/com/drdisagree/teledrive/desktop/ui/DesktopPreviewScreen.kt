@@ -237,6 +237,7 @@ import com.drdisagree.teledrive.resources.preview_truncated_download_view
 import com.drdisagree.teledrive.resources.preview_unarchive
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -398,6 +399,28 @@ fun DesktopPreviewScreen(
     // inside that archive — never the archive files outside it. The
     // pane registers its entry navigation here; null = file paging.
     var entryNavigation by remember { mutableStateOf<EntryNavigation?>(null) }
+    // Keep-prior header identity (2.1.12): while the pane keeps
+    // the prior viewer up for a loading switch (and no archive
+    // entry is open), the header names the file actually on
+    // screen, not the one still opening. The pane reports it;
+    // null = header follows the current file.
+    var displayedPriorFile by remember { mutableStateOf<DriveFile?>(null) }
+    // Archive browser states hoisted above the per-file panes
+    // (2.1.12): switching files and back returns to the same
+    // listing/folder/search/selection instead of disposing the
+    // browser with its pane. They live for the whole preview
+    // session and are disposed once, when it ends; the pane
+    // caps how many readers stay parked (see PreviewPane).
+    val archiveStates = remember {
+        mutableMapOf<String, ArchiveBrowserState>()
+    }
+    DisposableEffect(Unit) {
+        val held = archiveStates
+        onDispose {
+            held.values.forEach { it.dispose() }
+            held.clear()
+        }
+    }
     LaunchedEffect(file?.id) { playerChromeVisible = true }
     // One owner of "current song" (2.1.5): on an audio page the
     // header, its share/info/more targets and the side arrows
@@ -428,7 +451,9 @@ fun DesktopPreviewScreen(
     } else {
         null
     }
-    val headerFile = playingFile ?: file
+    val headerFile = playingFile
+        ?: displayedPriorFile?.takeIf { entryNavigation == null }
+        ?: file
     // Any Compose menu/dialog above the viewer: the HTML heavyweight
     // surface stands down while one is up (see HtmlViewer).
     val overlayOpen = showOverflow || infoTarget != null ||
@@ -630,7 +655,7 @@ fun DesktopPreviewScreen(
                         Text(
                             text = AudioFaceIdentity.headerTitle(
                                 entryName = entryNav?.entryName,
-                                openedName = file?.name.orEmpty(),
+                                openedName = headerFile?.name.orEmpty(),
                                 isAudioPage = isAudioPage,
                                 currentItemTitle = if (
                                     audioSessionOwnsPage
@@ -854,7 +879,12 @@ fun DesktopPreviewScreen(
                             }
                         }
                         val entryNavForButtons = entryNavigation
-                        if (entryNavForButtons?.entryIsImage == true) {
+                        // Entry header buttons for EVERY entry
+                        // kind (2.1.12), not only images: the
+                        // entry downloads/copies as itself;
+                        // favourite and copy-link act on the
+                        // archive and say so.
+                        if (entryNavForButtons != null) {
                             TooltipIconButton(
                                 tooltip = stringResource(
                                     Res.string.common_download
@@ -894,6 +924,18 @@ fun DesktopPreviewScreen(
                                 )
                             }
                             TooltipIconButton(
+                                tooltip = "Copy entry file",
+                                onClick = {
+                                    entryNavForButtons.onCopyEntryFile
+                                        ?.invoke()
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy entry file"
+                                )
+                            }
+                            TooltipIconButton(
                                 tooltip = stringResource(
                                     Res.string.files_copy_link
                                 ) + " (archive)",
@@ -913,7 +955,12 @@ fun DesktopPreviewScreen(
                         val topClipboard = LocalClipboardManager.current
                         val topScope = rememberCoroutineScope()
                         TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_share),
+                            tooltip = stringResource(Res.string.common_share) +
+                                if (entryNavigation != null) {
+                                    " (archive)"
+                                } else {
+                                    ""
+                                },
                             onClick = {
                                 // Share ALWAYS copies the link (his
                                 // rule, 2.1.6 verdict): never the local
@@ -968,6 +1015,7 @@ fun DesktopPreviewScreen(
                             PreviewOverflowMenu(
                                 expanded = showOverflow,
                                 file = currentFile,
+                                entryNavigation = entryNavigation,
                                 viewModel = viewModel,
                                 snackbarHostState = snackbarHostState,
                                 onDismiss = { showOverflow = false },
@@ -1107,10 +1155,16 @@ fun DesktopPreviewScreen(
                         // owner only, so a press can never switch
                         // twice. Delete trash stays here.
                         Key.Delete -> {
-                            if (headerFile != null && trashTarget == null) {
+                            // Inside an archive entry Delete must
+                            // never trash the archive holding it
+                            // (2.1.12): the entry is synthetic,
+                            // there is nothing to trash.
+                            if (entryNavigation == null &&
+                                headerFile != null && trashTarget == null
+                            ) {
                                 trashTarget = headerFile
                             }
-                            headerFile != null
+                            entryNavigation == null && headerFile != null
                         }
                         else -> false
                     }
@@ -1171,6 +1225,9 @@ fun DesktopPreviewScreen(
                         },
                         onBack = onBack,
                         onEntryNavigationChanged = { entryNavigation = it },
+                        onDisplayFileChanged = { displayedPriorFile = it },
+                        archiveStates = archiveStates,
+                        archiveScope = previewScope,
                         onExitArchive = onBack,
                         overlayOpen = htmlPopupStandDown,
                         onSwitchFile = { direction -> switchFile(direction) }
@@ -1424,6 +1481,11 @@ fun DesktopPreviewScreen(
 private fun PreviewOverflowMenu(
     expanded: Boolean,
     file: DriveFile,
+    // Non-null while an archive entry is open: archive-mutating
+    // items hide (the entry is not the archive), favourite stays
+    // (it acts on the archive, labelled so), and entry items
+    // take their place (2.1.12).
+    entryNavigation: EntryNavigation? = null,
     viewModel: PreviewViewModel,
     snackbarHostState: SnackbarHostState,
     onDismiss: () -> Unit,
@@ -1436,6 +1498,7 @@ private fun PreviewOverflowMenu(
     val fileRevealer = LocalFileRevealer.current
     val scope = rememberCoroutineScope()
     val clipboardManager = LocalClipboardManager.current
+    val entryOpen = entryNavigation != null
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -1446,8 +1509,9 @@ private fun PreviewOverflowMenu(
             icon = if (file.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             text = {
                 Text(
-                    if (file.isFavorite) stringResource(Res.string.preview_remove_favorites)
-                    else stringResource(Res.string.preview_add_favorites)
+                    (if (file.isFavorite) stringResource(Res.string.preview_remove_favorites)
+                    else stringResource(Res.string.preview_add_favorites)) +
+                        if (entryOpen) " (archive)" else ""
                 )
             },
             onClick = {
@@ -1461,7 +1525,12 @@ private fun PreviewOverflowMenu(
         // CompactMenuItem (slice C 40dp icon menu) carries it.
         CompactMenuItem(
             icon = Icons.Filled.Share,
-            text = { Text(stringResource(Res.string.common_share)) },
+            text = {
+                Text(
+                    stringResource(Res.string.common_share) +
+                        if (entryOpen) " (archive)" else ""
+                )
+            },
             onClick = {
                 onDismiss()
                 val link = TelegramMessageLink.of(file)
@@ -1482,10 +1551,28 @@ private fun PreviewOverflowMenu(
                 }
             }
         )
+        if (entryNavigation != null) {
+            CompactMenuItem(
+                icon = Icons.Filled.Download,
+                text = { Text("Download entry") },
+                onClick = {
+                    onDismiss()
+                    entryNavigation.onDownloadEntry?.invoke()
+                }
+            )
+            CompactMenuItem(
+                icon = Icons.Filled.ContentCopy,
+                text = { Text("Copy entry file") },
+                onClick = {
+                    onDismiss()
+                    entryNavigation.onCopyEntryFile?.invoke()
+                }
+            )
+        }
         // Copy files: the local copy itself, separate from Share
         // above (which copies the link). Shown only with a local
         // copy; the toast stays honest if it vanished meanwhile.
-        if (localPath != null) {
+        if (!entryOpen && localPath != null) {
             val fileSharer = LocalFileSharer.current
             val chooserTitle = stringResource(Res.string.preview_share_chooser_title)
             CompactMenuItem(
@@ -1523,7 +1610,7 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        if (fileRevealer != null && localPath != null) {
+        if (!entryOpen && fileRevealer != null && localPath != null) {
             CompactMenuItem(
             icon = Icons.Filled.FolderOpen,
                 text = { Text(stringResource(Res.string.files_show_in_file_manager)) },
@@ -1534,7 +1621,7 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        if (localPath != null) {
+        if (!entryOpen && localPath != null) {
             // Open with: hand the local copy to the system default app
             // for its type (the old app's preview overflow entry).
             CompactMenuItem(
@@ -1553,7 +1640,7 @@ private fun PreviewOverflowMenu(
                 }
             )
         }
-        if (file.hasRemoteCopy) {
+        if (!entryOpen && file.hasRemoteCopy) {
             // Always offered, local copy or not: re-downloading a
             // file you already have is allowed (duplicate copies
             // land beside the first, never over it).
@@ -1578,7 +1665,12 @@ private fun PreviewOverflowMenu(
         }
         CompactMenuItem(
             icon = Icons.Filled.Link,
-            text = { Text(stringResource(Res.string.files_copy_link)) },
+            text = {
+                Text(
+                    stringResource(Res.string.files_copy_link) +
+                        if (entryOpen) " (archive)" else ""
+                )
+            },
             onClick = {
                 onDismiss()
                 val link = TelegramMessageLink.of(file)
@@ -1595,6 +1687,7 @@ private fun PreviewOverflowMenu(
                 }
             }
         )
+        if (!entryOpen) {
         CompactMenuItem(
             icon = Icons.Filled.ContentCopy,
             text = { Text(stringResource(Res.string.files_copy_to)) },
@@ -1683,6 +1776,7 @@ private fun PreviewOverflowMenu(
                 onTrash(file)
             }
         )
+        }
     }
 }
 
@@ -1758,6 +1852,8 @@ internal data class EntryNavigation(
      *  file-share path. */
     val archiveIsFavourite: Boolean = false,
     val onDownloadEntry: (() -> Unit)? = null,
+    /** Copy the entry file itself (real name) to the clipboard. */
+    val onCopyEntryFile: (() -> Unit)? = null,
     val onCopyArchiveLink: (() -> Unit)? = null,
     val onToggleArchiveFavourite: (() -> Unit)? = null
 )
@@ -1775,6 +1871,14 @@ private fun PreviewPane(
     onOpenImage: (String) -> Unit = {},
     onTrashFile: (DriveFile) -> Unit = {},
     onEntryNavigationChanged: (EntryNavigation?) -> Unit = {},
+    /** Keep-prior header identity: the prior file while it is
+     *  the one on screen (no entry open), else null. */
+    onDisplayFileChanged: (DriveFile?) -> Unit = {},
+    /** Archive browser states hoisted by the preview shell so
+     *  they survive file switches (2.1.12). */
+    archiveStates: MutableMap<String, ArchiveBrowserState> =
+        mutableMapOf(),
+    archiveScope: CoroutineScope? = null,
     onExitArchive: () -> Unit = {},
     onPlayerControlsVisibilityChange: (Boolean) -> Unit,
     // Esc forwarded from inside a heavyweight viewer (HTML page owns
@@ -1854,13 +1958,30 @@ private fun PreviewPane(
     val onDeleteVideo: (() -> Unit)? =
         if (isCurrent && entryFile == null) ({ onTrashFile(file) }) else null
     var entryContent by remember(file.id) { mutableStateOf<PreviewContent?>(null) }
-    LaunchedEffect(entryFile?.id) {
+    // Failed entry retry (2.1.12): bumping re-resolves the entry
+    // in place instead of retrying the outer archive file.
+    var entryRetryTick by remember(file.id) { mutableIntStateOf(0) }
+    LaunchedEffect(entryFile?.id, entryRetryTick) {
         entryContent = null
         val target = entryFile ?: return@LaunchedEffect
         contentResolver.resolve(target, PreviewFetchPolicy.DESKTOP_VIEWER).collect { entryContent = it }
     }
     val effectiveContent: PreviewContent =
         if (entryFile == null) content else (entryContent ?: PreviewContent.Loading)
+    // Viewer session seam state, declared here (not below the
+    // archive block) so keep-prior below can see whether the
+    // incoming same-kind session is still acquiring.
+    val sessionManager = koinInject<ViewerSessionManager>()
+    val streamServer = koinInject<MediaStreamServer>()
+    // Stream tokens recorded at serve time, keyed by file id
+    // (2.1.12): release shuts a stream down only with the token
+    // of the serving this pane started, never unguarded — a
+    // replacement stream of the same file is never killed by
+    // the viewer it replaced.
+    val streamTokens = remember { mutableMapOf<String, String?>() }
+    val kind = effectiveContent.viewerKind()
+    var session by remember { mutableStateOf<ViewerSession?>(null) }
+    val activeSession by sessionManager.active.collectAsState()
     // Keep-prior switching (2.1.11): while the next image /
     // archive entry / HTML / PDF / MD / TXT is still loading,
     // the prior ready viewer stays on screen instead of a
@@ -1875,15 +1996,42 @@ private fun PreviewPane(
             priorReadyViewer = effectiveFile to effectiveContent
         }
     }
+    // Keep-prior also covers the session handover itself
+    // (2.1.12): the next document/image is ready but its
+    // same-kind session is still acquiring — the prior viewer
+    // stays up until this pane's session is the active one,
+    // instead of a Preparing flash. Media never keep-priors:
+    // its player handover is its own discipline.
+    val sessionPendingKeepPrior = priorReadyViewer != null &&
+        priorReadyViewer!!.first.id != effectiveFile.id &&
+        effectiveContent.isKeepPriorViewerContent() &&
+        kind != null && kind != ViewerKind.VIDEO &&
+        kind != ViewerKind.AUDIO &&
+        session?.kind == kind && activeSession !== session
     val keepPriorViewer = shouldKeepPriorViewer(
         nextContent = effectiveContent,
         priorFileId = priorReadyViewer?.first?.id,
         nextFileId = effectiveFile.id
-    )
+    ) || sessionPendingKeepPrior
     val displayFile =
         if (keepPriorViewer) priorReadyViewer!!.first else effectiveFile
     val displayContent =
         if (keepPriorViewer) priorReadyViewer!!.second else effectiveContent
+    // Header identity follows the displayed file while
+    // keep-prior holds and no entry is open (2.1.12). Only the
+    // current pane reports: the outgoing pane must not rename
+    // the header back during the switch frame.
+    androidx.compose.runtime.SideEffect {
+        if (isCurrent) {
+            onDisplayFileChanged(
+                if (keepPriorViewer && entryFile == null) {
+                    displayFile
+                } else {
+                    null
+                }
+            )
+        }
+    }
 
     // The local bytes of the archive the pane should browse, if any: the
     // file's own local copy, else the preview-cache copy the resolver
@@ -1980,18 +2128,25 @@ private fun PreviewPane(
         } else {
             null
         }
+    // A Failed archive-shaped file still opens the browser
+    // (2.1.12): the resolver failing to fetch/list must not
+    // strand an archive on an error card when the browser can
+    // list it from its local copy or ranged source. The
+    // browser names its own failure if it cannot.
     val showArchiveBrowser = (effectiveArchivePath != null &&
         (effectiveContent is PreviewContent.Archive ||
-            effectiveContent is PreviewContent.Unsupported)) ||
+            effectiveContent is PreviewContent.Unsupported ||
+            effectiveContent is PreviewContent.Failed)) ||
         (isRemoteZip && remoteParts != null &&
             (effectiveContent is PreviewContent.RequiresDownload ||
-                effectiveContent is PreviewContent.Unsupported))
-    // Archive states live in a cache keyed by the archive's own file
-    // id, so opening an entry does NOT throw the browser away: Back
-    // returns to the same listing, folder, search and selection.
-    val archiveStates = remember(file.id) {
-        mutableMapOf<String, ArchiveBrowserState>()
-    }
+                effectiveContent is PreviewContent.Unsupported ||
+                effectiveContent is PreviewContent.Failed))
+    // Archive states are hoisted by the shell (2.1.12), keyed by
+    // the archive's own file id: opening an entry does NOT throw
+    // the browser away, and neither does switching files — Back
+    // (or switching back) returns to the same listing, folder,
+    // search and selection. Disposal is the shell's, once, at
+    // preview exit; the cap below bounds parked readers.
     val archiveState = remember(effectiveFile.id, effectiveArchivePath, isRemoteZip, remoteParts) {
         archiveStates[effectiveFile.id] ?: run {
         val tempRoot = File(
@@ -2005,7 +2160,7 @@ private fun PreviewPane(
                 archivePath = effectiveArchivePath,
                 tempRoot = tempRoot,
                 queue = extractionQueue,
-                scope = paneScope,
+                scope = archiveScope ?: paneScope,
                 cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes
             )
             isRemoteZip && remoteSourceFactory != null -> {
@@ -2013,7 +2168,7 @@ private fun PreviewPane(
                     archivePath = effectiveFile.name,
                     tempRoot = tempRoot,
                     queue = extractionQueue,
-                    scope = paneScope,
+                    scope = archiveScope ?: paneScope,
                     cacheKey = effectiveFile.id + "|" + effectiveFile.sizeBytes,
                     remoteFormat = remoteArchiveFormat ?: when (effectiveFile.mimeType) {
                         "application/x-7z-compressed" ->
@@ -2031,18 +2186,26 @@ private fun PreviewPane(
             else -> null
         }
         }.also { created ->
-            if (created != null) archiveStates[effectiveFile.id] = created
+            if (created != null) {
+                archiveStates[effectiveFile.id] = created
+                // Bound parked readers across a long preview
+                // session: evict eldest browsers that are not
+                // the current archive and do not own an open
+                // entry. Evicted state disposes (its reader
+                // parks in the index cache for instant re-open).
+                val protectedKeys = entryStack.map { it.ownerKey }
+                    .toSet() + effectiveFile.id
+                while (archiveStates.size > 4) {
+                    val eldest = archiveStates.keys.firstOrNull {
+                        it !in protectedKeys
+                    } ?: break
+                    archiveStates.remove(eldest)?.dispose()
+                }
+            }
         }
     }
     LaunchedEffect(archiveState, showArchiveBrowser) {
         if (showArchiveBrowser) archiveState?.start()
-    }
-    DisposableEffect(file.id) {
-        val held = archiveStates
-        onDispose {
-            held.values.forEach { it.dispose() }
-            held.clear()
-        }
     }
 
     fun pushEntry(
@@ -2054,7 +2217,7 @@ private fun PreviewPane(
         val entryName = entry.path.substringAfterLast('/')
         val mime = MimeTypes.fromFileName(entryName)
         val frame = ArchiveEntryFrame(ownerKey, DriveFile(
-            id = "archive-entry:${file.id}:${entry.path}",
+            id = "archive-entry:$ownerKey:${entry.path}",
             folderId = null,
             name = entryName,
             sizeBytes = entry.sizeBytes,
@@ -2142,11 +2305,22 @@ private fun PreviewPane(
                         streamServer = streamServerForAudio,
                         telegramClient = telegramClientForAudio,
                         streamCrypto = streamCryptoForAudio,
-                        wrappedKeyRepository = wrappedKeysForAudio
+                        wrappedKeyRepository = wrappedKeysForAudio,
+                        filePartDao = filePartDao,
+                        streamTokens = streamTokens,
+                        audioQueueIds = audioQueueFiles
+                            .map { it.id }.toSet()
                     )
                 }
             }
         }
+    // Load-watchdog progress (2.1.12): downloaded bytes moving
+    // counts as load progress, so a priming song is never
+    // failed for sitting idle while its bytes flow.
+    androidx.compose.runtime.SideEffect {
+        AudioPlaybackService.instance.streamProgressProvider =
+            { fileId -> streamServerForAudio.progressFor(fileId) }
+    }
 
     // Spec §0.7 resource handover: this pane's heavy content (player, image,
     // document hand-off, text, archive) may only live while the pane owns the
@@ -2154,16 +2328,12 @@ private fun PreviewPane(
     // previous viewer's release (see ViewerSessionManager); losing the
     // session drops the heavy content in the same recomposition, which is
     // what triggers the outgoing viewer's own dispose-time teardown.
-    val sessionManager = koinInject<ViewerSessionManager>()
-    val streamServer = koinInject<MediaStreamServer>()
-    // The effective content decides: an archive entry's viewer (video,
-    // audio, image...) owns the session while it is open, not the
-    // archive browser it was opened from.
-    val kind = effectiveContent.viewerKind()
-    // Not keyed by file: resetting the session on every W/E
-    // switch flashed "Preparing…" while the same-kind acquire
-    // completed (2.1.11). The session is replaced by acquire.
-    var session by remember { mutableStateOf<ViewerSession?>(null) }
+    // The effective content decides (kind, above): an archive
+    // entry's viewer (video, audio, image...) owns the session
+    // while it is open, not the archive browser it was opened
+    // from. Session state is not keyed by file: resetting it on
+    // every W/E switch flashed "Preparing…" while the same-kind
+    // acquire completed (2.1.11); acquire replaces it.
     LaunchedEffect(effectiveFile.id, kind, isCurrent) {
         if (!isCurrent) return@LaunchedEffect
         if (kind == null) {
@@ -2200,7 +2370,14 @@ private fun PreviewPane(
                         releaseKind == ViewerKind.VIDEO &&
                             latestBackgroundPlayback.value
                     if (!keepAudioStream && !keepVideoStream) {
-                        streamServer.shutdownStream(releaseEffectiveId)
+                        // Token-guarded (2.1.12): only the
+                        // serving this pane recorded at serve
+                        // time ends; a replacement stream of
+                        // the same file keeps playing.
+                        streamServer.shutdownStream(
+                            releaseEffectiveId,
+                            streamTokens[releaseEffectiveId]
+                        )
                     }
                 }
             }
@@ -2211,16 +2388,28 @@ private fun PreviewPane(
         val held = session
         onDispose { held?.close() }
     }
-    val activeSession by sessionManager.active.collectAsState()
-    // Same-kind switch: the prior viewer of this family stays
-    // up while the new session acquires — no Preparing flash.
+    // Heavy content composes only under this pane's own active
+    // session (2.1.12). Media kinds always require
+    // activeSession === session — a same-kind media session
+    // still acquiring must not compose a second player. The
+    // one allowance is document/image keep-prior: while the
+    // prior viewer is the display (keepPriorViewer), its
+    // same-kind session may stay up during the handover.
     val heavyReady = kind == null || (session != null &&
-        (activeSession === session || session?.kind == kind))
+        (activeSession === session ||
+            (keepPriorViewer && session?.kind == kind &&
+                kind != ViewerKind.VIDEO &&
+                kind != ViewerKind.AUDIO)))
 
     // Entry-to-entry switching: the owner archive state knows the
     // sibling list; switching replaces the top frame, so Back still
     // returns to the archive list in one step.
     val ownerState = entryFrame?.let { archiveStates[it.ownerKey] }
+    // Owner-scoped entry identity (2.1.12): entry ids carry the
+    // owning archive's key, so the same entry path in two
+    // archives (or nested archives) never collides.
+    val entryOwnerKey = entryFrame?.ownerKey ?: file.id
+    val entryFileSharer = LocalFileSharer.current
     fun switchEntry(target: ArchiveEntryInfo?) {
         val owner = ownerState ?: return
         val frame = entryFrame ?: return
@@ -2325,6 +2514,50 @@ private fun PreviewPane(
                                     "Downloading " + entryFile.name +
                                         " to Downloads"
                                 )
+                            }
+                        }
+                    },
+                    onCopyEntryFile = {
+                        val entryInfo = ownerState.openedSiblings
+                            .firstOrNull {
+                                it.path == ownerState.openedEntryPath
+                            } ?: ownerState.lastOpenEntry?.takeIf {
+                                it.path == ownerState.openedEntryPath
+                            }
+                        if (entryInfo == null) {
+                            paneScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    "Entry is not ready to copy yet"
+                                )
+                            }
+                        } else {
+                            ownerState.entryFileForSharing(entryInfo) { shared ->
+                                val result = entryFileSharer.share(
+                                    listOf(shared.absolutePath),
+                                    MimeTypes.fromFileName(shared.name),
+                                    shared.name
+                                )
+                                paneScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        when (result) {
+                                            is com.drdisagree.teledrive
+                                                .presentation.platform
+                                                .FileShareResult.Copied ->
+                                                "Copied " + shared.name +
+                                                    " — paste it anywhere"
+                                            com.drdisagree.teledrive
+                                                .presentation.platform
+                                                .FileShareResult.Empty ->
+                                                "Nothing to copy for " +
+                                                    shared.name
+                                            com.drdisagree.teledrive
+                                                .presentation.platform
+                                                .FileShareResult.Failed ->
+                                                "Couldn't copy " +
+                                                    shared.name
+                                        }
+                                    )
+                                }
                             }
                         }
                     },
@@ -2769,7 +3002,7 @@ private fun PreviewPane(
                 }
                 val entryScope = entryImageSiblings.map { sibling ->
                     DriveFile(
-                        id = "archive-entry:${file.id}:${sibling.path}",
+                        id = "archive-entry:$entryOwnerKey:${sibling.path}",
                         folderId = null,
                         name = sibling.path.substringAfterLast('/'),
                         sizeBytes = sibling.sizeBytes,
@@ -2811,7 +3044,7 @@ private fun PreviewPane(
                                 .coerceAtMost(entryImageSiblings.size)
                         )
                         .associate { sibling ->
-                            "archive-entry:${file.id}:${sibling.path}" to
+                            "archive-entry:$entryOwnerKey:${sibling.path}" to
                                 ownerState.thumbnailFor(sibling)
                         }
                 } else {
@@ -2831,7 +3064,7 @@ private fun PreviewPane(
                     } else {
                         { targetId ->
                             val target = entryImageSiblings.firstOrNull {
-                                "archive-entry:${file.id}:${it.path}" ==
+                                "archive-entry:$entryOwnerKey:${it.path}" ==
                                     targetId
                             }
                             if (target != null) switchEntry(target)
@@ -3005,6 +3238,7 @@ private fun PreviewPane(
                 InlineStreamPlayer(
                     file = file,
                     content = current,
+                    streamTokens = streamTokens,
                     preferredAudioLanguage = preferredAudioLanguage,
                     preferredSubtitleLanguage = preferredSubtitleLanguage,
                     onPreferredAudioLanguage = viewModel::setPreferredAudioLanguage,
@@ -3235,7 +3469,10 @@ private fun PreviewPane(
                 // and the doors that work. Showing this card never
                 // downloads the file.
                 val kindTitle = com.drdisagree.teledrive.core.files.FileKind
-                    .placeholderTitle(file.name, file.mimeType, file.category)
+                    .placeholderTitle(
+                        displayFile.name, displayFile.mimeType,
+                        displayFile.category
+                    )
                 Column(
                     modifier = Modifier.fillMaxSize().padding(32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3243,17 +3480,21 @@ private fun PreviewPane(
                 ) {
                     Icon(
                         imageVector = com.drdisagree.teledrive.presentation
-                            .components.iconForFile(file.name, file.category),
+                            .components.iconForFile(
+                                displayFile.name, displayFile.category
+                            ),
                         contentDescription = null,
                         modifier = Modifier.size(88.dp),
                         tint = com.drdisagree.teledrive.presentation
-                            .components.fileIconColorFor(file)
+                            .components.fileIconColorFor(displayFile)
                     )
                     Spacer(Modifier.height(6.dp))
                     com.drdisagree.teledrive.presentation.components
                         .FileTypeLabelBadge(
                             label = com.drdisagree.teledrive.core.files
-                                .fileTypeLabel(file.name, file.mimeType),
+                                .fileTypeLabel(
+                                    displayFile.name, displayFile.mimeType
+                                ),
                             tileDp = 88f
                         )
                     Spacer(Modifier.height(16.dp))
@@ -3264,7 +3505,7 @@ private fun PreviewPane(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = file.name,
+                        text = displayFile.name,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -3273,10 +3514,10 @@ private fun PreviewPane(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = listOfNotNull(
-                            file.extension.takeIf { it.isNotBlank() }
+                            displayFile.extension.takeIf { it.isNotBlank() }
                                 ?.let { "." + it.lowercase() },
-                            Formatters.bytes(file.sizeBytes),
-                            if (file.hasLocalCopy) {
+                            Formatters.bytes(displayFile.sizeBytes),
+                            if (displayFile.hasLocalCopy) {
                                 "Downloaded on this PC"
                             } else {
                                 "Not downloaded yet"
@@ -3293,12 +3534,41 @@ private fun PreviewPane(
                     )
                     Spacer(Modifier.height(20.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (!file.hasLocalCopy) {
-                            Button(onClick = { viewModel.download(file) }) {
+                        if (entryFile != null && ownerState != null) {
+                            // Entry download extracts the entry
+                            // itself (2.1.12), never downloads
+                            // the whole archive again.
+                            Button(onClick = {
+                                val path = ownerState.openedEntryPath
+                                if (path != null) {
+                                    ownerState.extract(
+                                        listOf(path),
+                                        File(
+                                            System.getProperty("user.home"),
+                                            "Downloads"
+                                        ),
+                                        file.name
+                                    )
+                                    paneScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Downloading " +
+                                                displayFile.name +
+                                                " to Downloads"
+                                        )
+                                    }
+                                }
+                            }) {
+                                Text(stringResource(Res.string.common_download))
+                            }
+                        } else if (!displayFile.hasLocalCopy) {
+                            Button(onClick = {
+                                viewModel.download(displayFile)
+                            }) {
                                 Text(stringResource(Res.string.common_download))
                             }
                         }
-                        file.localPath?.takeIf { File(it).exists() }?.let { path ->
+                        displayFile.localPath?.takeIf { File(it).exists() }
+                            ?.let { path ->
                             Button(onClick = { openExternally(path) }) {
                                 Text("Open with")
                             }
@@ -3310,8 +3580,13 @@ private fun PreviewPane(
             is PreviewContent.Failed -> ErrorState(
                 message = stringResource(current.messageRes),
                 onRetry = {
-                    viewModel.invalidateContent(file.id)
-                    retryTick++
+                    if (entryFile != null) {
+                        // Retry the entry, not the archive.
+                        entryRetryTick++
+                    } else {
+                        viewModel.invalidateContent(file.id)
+                        retryTick++
+                    }
                 }
             )
         }
@@ -3472,7 +3747,10 @@ private suspend fun resolveAudioMrl(
     streamServer: MediaStreamServer,
     telegramClient: TelegramClient,
     streamCrypto: StreamCrypto,
-    wrappedKeyRepository: WrappedKeyRepository
+    wrappedKeyRepository: WrappedKeyRepository,
+    filePartDao: FilePartDao? = null,
+    streamTokens: MutableMap<String, String?>? = null,
+    audioQueueIds: Set<String> = emptySet()
 ): String? {
     val content = withTimeoutOrNull(AUDIO_RESOLVE_TIMEOUT_MS) {
         viewModel.contentFor(target).first { resolved ->
@@ -3484,21 +3762,148 @@ private suspend fun resolveAudioMrl(
         }
     } ?: return null
     return when (content) {
-        is PreviewContent.LocalMedia -> content.path
+        is PreviewContent.LocalMedia -> {
+            // Force-fresh retry (2.1.12): the local copy just
+            // failed the engine (or is missing/empty), so serve
+            // the streamed copy instead of handing back the
+            // same unusable path. Encrypted/parted files only
+            // stream when their parts and key check out;
+            // otherwise the local path (if usable) or null.
+            val localUsable = File(content.path).let {
+                it.isFile && it.length() > 0L
+            }
+            if (forceFresh && !preload) {
+                val streamed = streamedAudioFallback(
+                    target, filePartDao, wrappedKeyRepository
+                )
+                if (streamed != null) {
+                    serveAudioStream(
+                        target, streamed, streamServer,
+                        telegramClient, streamCrypto,
+                        wrappedKeyRepository, streamTokens,
+                        audioQueueIds
+                    )
+                } else if (localUsable) {
+                    content.path
+                } else {
+                    null
+                }
+            } else if (localUsable) {
+                content.path
+            } else {
+                null
+            }
+        }
         is PreviewContent.StreamedMedia -> if (preload) {
             null
         } else {
             // Fresh retry (2.1.10): drop the wedged/expired
             // stream so serve mints a new byte source and URL
-            // instead of reusing the failed attempt's.
-            if (forceFresh) streamServer.shutdownStream(target.id)
-            streamServer.serve(target.id, target.name, target.mimeType) {
-                streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
+            // instead of reusing the failed attempt's. The
+            // shutdown is token-guarded (2.1.12).
+            if (forceFresh) {
+                streamServer.shutdownStream(
+                    target.id, streamServer.streamTokenFor(target.id)
+                )
             }
+            serveAudioStream(
+                target, content, streamServer, telegramClient,
+                streamCrypto, wrappedKeyRepository, streamTokens,
+                audioQueueIds
+            )
         }
 
         else -> null
     }
+}
+
+/**
+ * Serves [target]'s audio stream, unless a foreign stream owns
+ * the server (2.1.12): a non-preload serve must never tear
+ * down a different file's active stream (e.g. a playing video)
+ * when a background audio queue advances. Serving over a
+ * queued song's stream is the queue advancing (the service
+ * has already moved currentItem to [target] when it resolves,
+ * so the outgoing song is identified by queue membership, not
+ * by currentItem) and stays allowed. Records the serving's
+ * token for the token-guarded release.
+ */
+internal fun serveAudioStream(
+    target: DriveFile,
+    content: PreviewContent.StreamedMedia,
+    streamServer: MediaStreamServer,
+    telegramClient: TelegramClient,
+    streamCrypto: StreamCrypto,
+    wrappedKeyRepository: WrappedKeyRepository,
+    streamTokens: MutableMap<String, String?>? = null,
+    audioQueueIds: Set<String> = emptySet()
+): String? {
+    val activeKey = streamServer.activeKey()
+    val currentAudioId = AudioPlaybackService.instance
+        .session.value.currentItem?.fileId
+    if (activeKey != null && activeKey != target.id &&
+        activeKey != currentAudioId && activeKey !in audioQueueIds
+    ) {
+        return null
+    }
+    val url = streamServer.serve(target.id, target.name, target.mimeType) {
+        streamByteSource(
+            telegramClient, streamCrypto, wrappedKeyRepository, content
+        )
+    }
+    streamTokens?.put(target.id, streamServer.streamTokenFor(target.id))
+    return url
+}
+
+/**
+ * The streamed form of [target] for a force-fresh retry whose
+ * local copy is unusable, or null when streaming cannot be
+ * built safely: no remote copy, part rows that do not all
+ * resolve, or an encrypted file without its content key.
+ * Mirrors PreviewContentResolver's streamed construction.
+ */
+internal suspend fun streamedAudioFallback(
+    target: DriveFile,
+    filePartDao: FilePartDao?,
+    wrappedKeyRepository: WrappedKeyRepository
+): PreviewContent.StreamedMedia? {
+    val remoteFileId = target.remoteFileId ?: return null
+    if (!target.hasRemoteCopy) return null
+    val parts = filePartDao?.let {
+        runCatching { it.partsOf(target.id) }.getOrNull()
+    } ?: return null
+    if (parts.isNotEmpty()) {
+        val mediaParts = parts.mapNotNull { part ->
+            part.remoteFileId?.let {
+                MediaPart(it, part.plainOffset, part.plainSize)
+            }
+        }
+        if (mediaParts.size != parts.size) return null
+        if (target.isEncrypted &&
+            !wrappedKeyRepository.exists(CryptoKeys.CONTENT)
+        ) {
+            return null
+        }
+        return PreviewContent.StreamedMedia(
+            remoteFileId = remoteFileId,
+            isAudio = true,
+            parts = mediaParts,
+            encrypted = target.isEncrypted
+        )
+    }
+    if (!target.isEncrypted) {
+        return PreviewContent.StreamedMedia(
+            remoteFileId = remoteFileId,
+            isAudio = true
+        )
+    }
+    if (!wrappedKeyRepository.exists(CryptoKeys.CONTENT)) return null
+    return PreviewContent.StreamedMedia(
+        remoteFileId = remoteFileId,
+        isAudio = true,
+        parts = listOf(MediaPart(remoteFileId, 0, target.sizeBytes)),
+        encrypted = true
+    )
 }
 
 private const val AUDIO_RESOLVE_TIMEOUT_MS = 30_000L
@@ -3507,6 +3912,8 @@ private const val AUDIO_RESOLVE_TIMEOUT_MS = 30_000L
 internal fun InlineStreamPlayer(
     file: DriveFile,
     content: PreviewContent.StreamedMedia,
+    /** Serve-time token record for token-guarded release. */
+    streamTokens: MutableMap<String, String?>? = null,
     preferredAudioLanguage: String,
     preferredSubtitleLanguage: String,
     onPreferredAudioLanguage: (String) -> Unit,
@@ -3536,6 +3943,10 @@ internal fun InlineStreamPlayer(
     val url = remember(file.id) {
         streamServer.serve(file.id, file.name, file.mimeType) {
             streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
+        }.also {
+            streamTokens?.put(
+                file.id, streamServer.streamTokenFor(file.id)
+            )
         }
     }
     // This file is already served at [url]; the audio service keeps

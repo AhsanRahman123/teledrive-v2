@@ -488,9 +488,8 @@ fun PlaybackParitySection(
                 val tint = Color(tokens.tintArgb)
                 val text = Color(tokens.textArgb)
                 val accent = Color(tokens.accentArgb)
-                val accentEdge = Color(tokens.accentEdgeArgb)
-                val halo = Color(tokens.haloArgb)
-                    .copy(alpha = tokens.haloAlpha)
+                // Flat chrome mirror (2.1.12): no halo/edge in
+                // preview, exactly as in the player.
                 val backing = Color(tokens.backingArgb)
                     .copy(alpha = tokens.backingAlpha)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -534,27 +533,17 @@ fun PlaybackParitySection(
                                                             accent,
                                                             RoundedCornerShape(2.dp)
                                                         )
-                                                        .border(
-                                                            1.dp, accentEdge,
-                                                            RoundedCornerShape(2.dp)
-                                                        ),
                                                     contentAlignment =
                                                         Alignment.CenterEnd
                                                 ) {
-                                                    // Thumb with edge
-                                                    // at the fill end,
-                                                    // same-pole safe.
+                                                    // Plain thumb disc
+                                                    // at the fill end.
                                                     Box(
                                                         modifier = Modifier
                                                             .offset(x = 6.dp)
                                                             .size(12.dp)
                                                             .background(
                                                                 accent,
-                                                                CircleShape
-                                                            )
-                                                            .border(
-                                                                2.dp,
-                                                                accentEdge,
                                                                 CircleShape
                                                             )
                                                     )
@@ -568,27 +557,9 @@ fun PlaybackParitySection(
                                             verticalArrangement = Arrangement.spacedBy(2.dp),
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            // Glyphs with halo (F3):
-                                            // exact tint on top,
-                                            // contrasting copies
-                                            // behind, as in player.
-                                            Box {
-                                                for ((dx, dy) in listOf(
-                                                    -1 to 0, 1 to 0,
-                                                    0 to -1, 0 to 1
-                                                )) {
-                                                    Text(
-                                                        "⏮  ▶  ⏭",
-                                                        color = halo,
-                                                        modifier = Modifier
-                                                            .offset(
-                                                                x = dx.dp,
-                                                                y = dy.dp
-                                                            )
-                                                    )
-                                                }
-                                                Text("⏮  ▶  ⏭", color = tint)
-                                            }
+                                            // Flat glyphs: exact
+                                            // tint only, as player.
+                                            Text("⏮  ▶  ⏭", color = tint)
                                             Text("Volume 80%", color = text, style = MaterialTheme.typography.labelSmall)
                                             Text("Brightness 100%", color = text, style = MaterialTheme.typography.labelSmall)
                                             Text("1.5x  ⟳", color = text, style = MaterialTheme.typography.labelSmall)
@@ -630,21 +601,6 @@ fun PlaybackParitySection(
                             modifier = Modifier.size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(argb))
-                                .then(
-                                    if (selectedCustom == argb) {
-                                        Modifier.border(
-                                            3.dp,
-                                            MaterialTheme.colorScheme.primary,
-                                            CircleShape
-                                        )
-                                    } else {
-                                        Modifier.border(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outline,
-                                            CircleShape
-                                        )
-                                    }
-                                )
                                 .clickable {
                                     update {
                                         it.copy(
@@ -654,8 +610,20 @@ fun PlaybackParitySection(
                                                 )
                                         )
                                     }
-                                }
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selectedCustom == argb) {
+                                Box(
+                                    modifier = Modifier.size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            MaterialTheme.colorScheme
+                                                .onPrimary
+                                        )
+                                )
+                            }
+                        }
                     }
                     TextButton(onClick = {
                         update {

@@ -491,6 +491,108 @@ fun decodeFreeWidgetPosition(saved: String): Pair<Float, Float>? {
     return parts[0].coerceIn(0f, 1f) to parts[1].coerceIn(0f, 1f)
 }
 
+
+/**
+ * One widget, one anchor (2.1.12): strip, Show pill, bubble
+ * and panel are faces of a single widget sharing a CENTRE
+ * anchor (fractions of the container). Hiding/showing/panel
+ * therefore never jumps to another face's old spot: each
+ * face centres itself on the same anchor, clamped on screen.
+ * On drag end the face snaps to the nearest edge (animated
+ * by the caller) so it never parks mid-screen over controls.
+ */
+fun widgetCentreFraction(
+    offset: Float, size: Float, container: Float
+): Float = if (container <= 0f) {
+    0.5f
+} else {
+    ((offset + size / 2f) / container).coerceIn(0f, 1f)
+}
+
+fun widgetOffsetForCentre(
+    centreFraction: Float,
+    container: Float,
+    size: Float,
+    margin: Float
+): Float {
+    val max = (container - size - margin).coerceAtLeast(margin)
+    return (centreFraction.coerceIn(0f, 1f) * container - size / 2f)
+        .coerceIn(margin, max)
+}
+
+/** Snapped top-left offset: nearest edge wins, other axis clamped. */
+fun snapWidgetOffsetToNearestEdge(
+    offsetX: Float,
+    offsetY: Float,
+    width: Float,
+    height: Float,
+    containerWidth: Float,
+    containerHeight: Float,
+    margin: Float
+): Pair<Float, Float> {
+    val maxX = (containerWidth - width - margin)
+        .coerceAtLeast(margin)
+    val maxY = (containerHeight - height - margin)
+        .coerceAtLeast(margin)
+    val centreX = offsetX + width / 2f
+    val centreY = offsetY + height / 2f
+    val distances = listOf(
+        centreX, containerWidth - centreX,
+        centreY, containerHeight - centreY
+    )
+    return when (distances.indices.minByOrNull { distances[it] }) {
+        0 -> margin to offsetY.coerceIn(margin, maxY)
+        1 -> maxX to offsetY.coerceIn(margin, maxY)
+        2 -> offsetX.coerceIn(margin, maxX) to margin
+        else -> offsetX.coerceIn(margin, maxX) to maxY
+    }
+}
+
+fun encodeWidgetAnchor(centreX: Float, centreY: Float): String =
+    "${centreX.coerceIn(0f, 1f)},${centreY.coerceIn(0f, 1f)}"
+
+/**
+ * Legacy migration to the single anchor: the anchor key
+ * itself first, then the old strip/show/bubble positions,
+ * then the old bottom-strip fraction. Legacy values were
+ * travel-range fractions; treating them as centre fractions
+ * is approximate for one restart, then the first drag/snap
+ * writes an exact centre.
+ */
+fun migrateWidgetAnchor(
+    anchorPosition: String,
+    stripPosition: String,
+    showTabPosition: String,
+    bubblePosition: String,
+    stripXFraction: Float
+): Pair<Float, Float> =
+    decodeFreeWidgetPosition(anchorPosition)
+        ?: decodeFreeWidgetPosition(stripPosition)
+        ?: decodeFreeWidgetPosition(showTabPosition)
+        ?: decodeFreeWidgetPosition(bubblePosition)
+        ?: (stripXFraction.coerceIn(0f, 1f) to 1f)
+
+/**
+ * Prefs-echo guard: adopt an incoming persisted anchor only
+ * while resting (never dragged, or resting exactly at the
+ * last persisted value). Our own persist echo and late
+ * emissions never move a widget the user just placed.
+ */
+fun widgetAnchorOnPersistedEmission(
+    current: Pair<Float, Float>?,
+    lastPersisted: String?,
+    incoming: String,
+    userMoved: Boolean
+): Pair<Float, Float>? {
+    val decoded = decodeFreeWidgetPosition(incoming)
+        ?: return current
+    if (incoming == lastPersisted) return current
+    val restingAtPersisted = current != null &&
+        lastPersisted != null &&
+        decodeFreeWidgetPosition(lastPersisted) == current
+    return if (!userMoved || restingAtPersisted) decoded else current
+}
+
 /**
  * Hidden is permanent (2.1.11, Pranto's rule): once hidden
  * behind the Show pill, NOTHING resurrects the wide bar or
@@ -793,6 +895,10 @@ fun TransferWidget(
     onHiddenChange: (Boolean) -> Unit = {},
     stripPosition: String = "",
     onStripPositionChange: (String) -> Unit = {},
+    /** Single shared centre anchor (2.1.12); legacy positions
+     *  above are migration inputs only. */
+    anchorPosition: String = "",
+    onAnchorPositionChange: (String) -> Unit = {},
     onOpenTransfers: () -> Unit,
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
@@ -806,41 +912,46 @@ fun TransferWidget(
     var panelOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    // Bubble position lives here, seeded once from the saved
-    // fractions, so panel/hide switches never lose it and the
-    // prefs emission after a persist never resets the drag.
-    val bubbleXPx = remember { mutableFloatStateOf(-1f) }
-    val bubbleYPx = remember { mutableFloatStateOf(-1f) }
-    // Strip position hoisted beside the bubble's (2.1.9), with the
-    // bubble's -1f sentinel (guardian F1): unseeded until the
-    // persisted fraction lands, because the caller's preferences
-    // flow starts at the default 1f and the saved value arrives a
-    // frame later — seeding from that first value pinned the strip
-    // to the right margin on every cold start. Emissions are
-    // adopted while the strip rests where the last one put it;
-    // a drag moves it away and later emissions never reset it, so
-    // hide/show and panel switches still return the exact spot.
-    var stripFraction by remember { mutableFloatStateOf(-1f) }
-    var lastPersistedStripFraction by remember {
-        mutableStateOf<Float?>(null)
+    // One shared centre anchor for every face (2.1.12):
+    // strip, Show, bubble and panel centre on it, so hide/
+    // show/panel never jump between old per-face spots.
+    // Local resting state owns the spot; persisted emissions
+    // are adopted only while resting (prefs-echo guard), and
+    // exactly one key is written (onAnchorPositionChange).
+    var anchor by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    var lastPersistedAnchor by remember { mutableStateOf<String?>(null) }
+    var userMovedAnchor by remember { mutableStateOf(false) }
+    LaunchedEffect(
+        anchorPosition, stripPosition, showTabPosition,
+        position, stripXFraction
+    ) {
+        anchor = if (anchor == null) {
+            migrateWidgetAnchor(
+                anchorPosition, stripPosition, showTabPosition,
+                position, stripXFraction
+            )
+        } else {
+            widgetAnchorOnPersistedEmission(
+                anchor, lastPersistedAnchor,
+                anchorPosition, userMovedAnchor
+            )
+        }
     }
-    LaunchedEffect(stripXFraction) {
-        stripFraction = stripFractionOnPersistedEmission(
-            stripFraction, lastPersistedStripFraction, stripXFraction
-        )
-        lastPersistedStripFraction = stripXFraction.coerceIn(0f, 1f)
+    fun persistAnchor(centre: Pair<Float, Float>) {
+        anchor = centre
+        userMovedAnchor = true
+        val encoded = encodeWidgetAnchor(centre.first, centre.second)
+        lastPersistedAnchor = encoded
+        onAnchorPositionChange(encoded)
     }
-    // Live drag offset in px; null = resting at stripFraction.
+    val effectiveAnchor = anchor ?: (1f to 1f)
+    // Live strip drag offset in px; null = resting at anchor.
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
     var stripDragOffsetYPx by remember { mutableStateOf<Float?>(null) }
     var stripColumnWidthPx by remember { mutableFloatStateOf(0f) }
     var stripColumnHeightPx by remember { mutableFloatStateOf(0f) }
-    // Show-tab free position, hoisted like the bubble's so
-    // hide/show restores the exact spot (2.1.10).
-    val showTabXPx = remember { mutableFloatStateOf(-1f) }
-    val showTabYPx = remember { mutableFloatStateOf(-1f) }
-    // Style switch while hidden stays hidden (2.1.11): the
-    // new style waits behind the Show pill.
+    var panelWidthPx by remember { mutableFloatStateOf(0f) }
+    var panelHeightPx by remember { mutableFloatStateOf(0f) }
 
     val compactIdle = widgetIdleCompact(summary, panelOpen)
 
@@ -851,11 +962,9 @@ fun TransferWidget(
                     summary = summary,
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
-                    savedPosition = showTabPosition,
-                    offsetXPx = showTabXPx,
-                    offsetYPx = showTabYPx,
+                    anchor = effectiveAnchor,
                     onRestore = { onHiddenChange(false) },
-                    onPositionChange = onShowTabPositionChange,
+                    onAnchorChange = { persistAnchor(it) },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -866,16 +975,26 @@ fun TransferWidget(
                     compactIdle = compactIdle,
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
-                    savedPosition = position,
-                    offsetXPx = bubbleXPx,
-                    offsetYPx = bubbleYPx,
+                    anchor = effectiveAnchor,
                     onTap = { panelOpen = true },
-                    onPositionChange = onPositionChange,
+                    onAnchorChange = { persistAnchor(it) },
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
             WidgetFace.PANEL -> {
+                val density = LocalDensity.current
+                val marginPx = with(density) { 12.dp.toPx() }
+                val panelOffsetX = widgetOffsetForCentre(
+                    effectiveAnchor.first,
+                    constraints.maxWidth.toFloat(),
+                    panelWidthPx, marginPx
+                )
+                val panelOffsetY = widgetOffsetForCentre(
+                    effectiveAnchor.second,
+                    constraints.maxHeight.toFloat(),
+                    panelHeightPx, marginPx
+                )
                 TransferPanel(
                     data = data,
                     colorIndex = colorIndex,
@@ -894,8 +1013,15 @@ fun TransferWidget(
                     },
                     transferRepository = transferRepository,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 16.dp)
+                        .align(Alignment.TopStart)
+                        .onSizeChanged {
+                            panelWidthPx = it.width.toFloat()
+                            panelHeightPx = it.height.toFloat()
+                        }
+                        .graphicsLayer {
+                            translationX = panelOffsetX
+                            translationY = panelOffsetY
+                        }
                 )
             }
 
@@ -906,7 +1032,7 @@ fun TransferWidget(
                 // persisted as x/y fractions across restart.
                 // Legacy installs rest at the bottom fraction.
                 val density = LocalDensity.current
-                val marginPx = with(density) { 16.dp.toPx() }
+                val marginPx = with(density) { 12.dp.toPx() }
                 val containerWidthPx = constraints.maxWidth.toFloat()
                 val containerHeightPx =
                     constraints.maxHeight.toFloat()
@@ -916,19 +1042,13 @@ fun TransferWidget(
                 val maxOffsetYPx = (containerHeightPx -
                     stripColumnHeightPx - marginPx)
                     .coerceAtLeast(marginPx)
-                val savedStrip = decodeFreeWidgetPosition(stripPosition)
-                val restingFractionX = savedStrip?.first
-                    ?: if (stripFraction < 0f) {
-                        stripXFraction
-                    } else {
-                        stripFraction
-                    }
-                val restingFractionY = savedStrip?.second ?: 1f
-                val restingOffsetPx = stripOffsetForFraction(
-                    restingFractionX, marginPx, maxOffsetPx
+                val restingOffsetPx = widgetOffsetForCentre(
+                    effectiveAnchor.first, containerWidthPx,
+                    stripColumnWidthPx, marginPx
                 )
-                val restingOffsetYPx = stripOffsetForFraction(
-                    restingFractionY, marginPx, maxOffsetYPx
+                val restingOffsetYPx = widgetOffsetForCentre(
+                    effectiveAnchor.second, containerHeightPx,
+                    stripColumnHeightPx, marginPx
                 )
                 val liveOffsetPx = stripDragOffsetPx?.let {
                     clampStripOffset(
@@ -999,20 +1119,56 @@ fun TransferWidget(
                             stripDragOffsetYPx = offsetY
                         },
                         onDragEnd = { offsetX, offsetY ->
-                            val fractionX = stripFractionForOffset(
-                                offsetX, marginPx, maxOffsetPx
-                            )
-                            val fractionY = stripFractionForOffset(
-                                offsetY, marginPx, maxOffsetYPx
-                            )
-                            stripFraction = fractionX
-                            stripDragOffsetPx = null
-                            stripDragOffsetYPx = null
-                            onStripXFractionChange(fractionX)
-                            onStripPositionChange(
-                                fractionX.toString() + "," +
-                                    fractionY.toString()
-                            )
+                            // Snap to nearest edge, animated,
+                            // then persist the shared centre
+                            // anchor once (single key).
+                            val snapped =
+                                snapWidgetOffsetToNearestEdge(
+                                    offsetX, offsetY,
+                                    stripColumnWidthPx,
+                                    stripColumnHeightPx,
+                                    containerWidthPx,
+                                    containerHeightPx,
+                                    marginPx
+                                )
+                            scope.launch {
+                                val animX = Animatable(offsetX)
+                                val animY = Animatable(offsetY)
+                                launch {
+                                    animX.animateTo(
+                                        snapped.first,
+                                        tween(
+                                            180,
+                                            easing =
+                                                FastOutSlowInEasing
+                                        )
+                                    ) {
+                                        stripDragOffsetPx = value
+                                    }
+                                }
+                                animY.animateTo(
+                                    snapped.second,
+                                    tween(
+                                        180,
+                                        easing = FastOutSlowInEasing
+                                    )
+                                ) {
+                                    stripDragOffsetYPx = value
+                                }
+                                persistAnchor(
+                                    widgetCentreFraction(
+                                        snapped.first,
+                                        stripColumnWidthPx,
+                                        containerWidthPx
+                                    ) to widgetCentreFraction(
+                                        snapped.second,
+                                        stripColumnHeightPx,
+                                        containerHeightPx
+                                    )
+                                )
+                                stripDragOffsetPx = null
+                                stripDragOffsetYPx = null
+                            }
                         },
                         onDragCancel = {
                             stripDragOffsetPx = null
@@ -1035,83 +1191,67 @@ fun TransferWidget(
 }
 
 /**
- * Hide collapses to this Show tab; tap restores (two-way). It is a
- * real labelled tab anchored to the right edge — the old 16 dp
- * icon in 6 dp padding was a barely visible clipped sliver (D27).
- * Same widget colour/accent as the bubble and strip, so the three
- * forms read as one thing in every theme.
+ * Hide collapses to this Show pill; tap restores (two-way).
+ * Same widget, same centre anchor as the strip (2.1.12):
+ * it appears centred where the strip was, drags 1:1, snaps
+ * to the nearest edge on release (animated), and Show
+ * reopens the strip at that same anchor.
  */
 @Composable
 private fun EdgeTab(
     summary: TransferStripSummary,
     colorIndex: Int,
     customColorArgb: Int,
-    savedPosition: String,
-    offsetXPx: androidx.compose.runtime.MutableFloatState,
-    offsetYPx: androidx.compose.runtime.MutableFloatState,
+    anchor: Pair<Float, Float>,
     onRestore: () -> Unit,
-    onPositionChange: (String) -> Unit,
+    onAnchorChange: (Pair<Float, Float>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val count = summary.activeCount + summary.pausedCount
     val density = LocalDensity.current
     val currentOnRestore by rememberUpdatedState(onRestore)
-    val currentOnPosition by rememberUpdatedState(onPositionChange)
+    val currentOnAnchor by rememberUpdatedState(onAnchorChange)
+    val scope = rememberCoroutineScope()
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var tabHeightPx by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
+    var dragOffset by remember {
+        mutableStateOf<Pair<Float, Float>?>(null)
+    }
     BoxWithConstraints(modifier = modifier) {
-        val marginPx = with(density) { 8.dp.toPx() }
-        val maxXPx = (constraints.maxWidth - tabWidthPx - marginPx)
-            .coerceAtLeast(marginPx)
-        val maxYPx = (constraints.maxHeight - tabHeightPx - marginPx)
-            .coerceAtLeast(marginPx)
-        var prevMaxX by remember { mutableFloatStateOf(-1f) }
-        var prevMaxY by remember { mutableFloatStateOf(-1f) }
-        // Seed before measurement (G1): offsets start at -1 and
-        // the old early return kept the Surface from composing,
-        // so onSizeChanged never fired and the Show tab never
-        // appeared on first hide. Seed from constraints +
-        // saved/default now; measurement only refines clamps.
-        if (offsetXPx.floatValue < 0f && constraints.maxWidth > 0) {
-            val nominalTabPx = with(density) { 92.dp.toPx() }
-            val seedMaxX = (constraints.maxWidth - nominalTabPx - marginPx)
-                .coerceAtLeast(marginPx)
-            val seedMaxY = (constraints.maxHeight -
-                with(density) { 48.dp.toPx() } - marginPx)
-                .coerceAtLeast(marginPx)
-            val seed = showTabSeedOffset(
-                savedPosition, marginPx, seedMaxX, seedMaxY
-            )
-            offsetXPx.floatValue = seed.first
-            offsetYPx.floatValue = seed.second
+        val marginPx = with(density) { 12.dp.toPx() }
+        val containerW = constraints.maxWidth.toFloat()
+        val containerH = constraints.maxHeight.toFloat()
+        val widthPx = if (tabWidthPx > 0f) {
+            tabWidthPx
+        } else {
+            with(density) { 92.dp.toPx() }
         }
-        LaunchedEffect(maxXPx, maxYPx, tabWidthPx, tabHeightPx) {
-            if (tabWidthPx <= 0f || constraints.maxWidth <= 0) {
-                return@LaunchedEffect
-            }
-            if (prevMaxX > 0f &&
-                (prevMaxX != maxXPx || prevMaxY != maxYPx)
-            ) {
-                // Resize clamp: same fraction, fully on screen.
-                offsetXPx.floatValue = rescaleFreeWidgetOffset(
-                    offsetXPx.floatValue, marginPx, prevMaxX, maxXPx
-                )
-                offsetYPx.floatValue = rescaleFreeWidgetOffset(
-                    offsetYPx.floatValue, marginPx, prevMaxY, maxYPx
-                )
-            }
-            prevMaxX = maxXPx
-            prevMaxY = maxYPx
+        val heightPx = if (tabHeightPx > 0f) {
+            tabHeightPx
+        } else {
+            with(density) { 48.dp.toPx() }
         }
+        val maxXPx = (containerW - widthPx - marginPx)
+            .coerceAtLeast(marginPx)
+        val maxYPx = (containerH - heightPx - marginPx)
+            .coerceAtLeast(marginPx)
+        val restingX = widgetOffsetForCentre(
+            anchor.first, containerW, widthPx, marginPx
+        )
+        val restingY = widgetOffsetForCentre(
+            anchor.second, containerH, heightPx, marginPx
+        )
+        val liveX = dragOffset?.first ?: restingX
+        val liveY = dragOffset?.second ?: restingY
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
+        val currentLiveX by rememberUpdatedState(liveX)
+        val currentLiveY by rememberUpdatedState(liveY)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = transferWidgetColor(colorIndex, customColorArgb),
             contentColor = transferWidgetContentColor(colorIndex),
-            // No shadow while dragging: shadow redraw is the
-            // ghost/trail source; translation only, one layer.
             shadowElevation = if (dragging) 0.dp else 6.dp,
             modifier = Modifier
                 .onSizeChanged {
@@ -1119,12 +1259,8 @@ private fun EdgeTab(
                     tabHeightPx = it.height.toFloat()
                 }
                 .graphicsLayer {
-                    translationX = clampFreeWidgetOffset(
-                        offsetXPx.floatValue, marginPx, maxXPx
-                    )
-                    translationY = clampFreeWidgetOffset(
-                        offsetYPx.floatValue, marginPx, maxYPx
-                    )
+                    translationX = liveX
+                    translationY = liveY
                 }
                 .widthIn(min = 76.dp)
                 .pointerInput(Unit) {
@@ -1143,16 +1279,10 @@ private fun EdgeTab(
                                 .firstOrNull() ?: continue
                             val grabX = down.position.x
                             val grabY = down.position.y
-                            val startX = clampFreeWidgetOffset(
-                                offsetXPx.floatValue,
-                                marginPx, currentMaxX
-                            )
-                            val startY = clampFreeWidgetOffset(
-                                offsetYPx.floatValue,
-                                marginPx, currentMaxY
-                            )
-                            offsetXPx.floatValue = startX
-                            offsetYPx.floatValue = startY
+                            val startX = currentLiveX
+                            val startY = currentLiveY
+                            var liveOffsetX = startX
+                            var liveOffsetY = startY
                             val tracker =
                                 WidgetDragTracker(grabX, grabY)
                             var released = false
@@ -1174,51 +1304,95 @@ private fun EdgeTab(
                                 ) {
                                     dragging = true
                                     change.consume()
-                                    offsetXPx.floatValue =
+                                    liveOffsetX =
                                         dragOffsetFromLocal(
                                             start = startX,
                                             grabLocal = grabX,
                                             currentLocal =
                                                 change.position.x,
                                             currentTranslation =
-                                                offsetXPx.floatValue,
+                                                liveOffsetX,
                                             min = marginPx,
                                             max = currentMaxX
                                         )
-                                    offsetYPx.floatValue =
+                                    liveOffsetY =
                                         dragOffsetFromLocal(
                                             start = startY,
                                             grabLocal = grabY,
                                             currentLocal =
                                                 change.position.y,
                                             currentTranslation =
-                                                offsetYPx.floatValue,
+                                                liveOffsetY,
                                             min = marginPx,
                                             max = currentMaxY
                                         )
+                                    dragOffset =
+                                        liveOffsetX to liveOffsetY
                                 }
                             }
                             dragging = false
                             when (
                                 tracker.finish(cancelled = !released)
                             ) {
-                                WidgetDragOutcome.TAP ->
+                                WidgetDragOutcome.TAP -> {
+                                    dragOffset = null
                                     currentOnRestore()
-                                WidgetDragOutcome.PERSIST ->
-                                    currentOnPosition(
-                                        encodeFreeWidgetPosition(
-                                            offsetXPx.floatValue,
-                                            offsetYPx.floatValue,
-                                            marginPx,
-                                            currentMaxX,
-                                            currentMaxY
-                                        )
-                                    )
-                                WidgetDragOutcome.RESTORE -> {
-                                    offsetXPx.floatValue = startX
-                                    offsetYPx.floatValue = startY
                                 }
-                                WidgetDragOutcome.NONE -> Unit
+                                WidgetDragOutcome.PERSIST -> {
+                                    val snapped =
+                                        snapWidgetOffsetToNearestEdge(
+                                            liveOffsetX, liveOffsetY,
+                                            widthPx, heightPx,
+                                            containerW, containerH,
+                                            marginPx
+                                        )
+                                    scope.launch {
+                                        val animX =
+                                            Animatable(liveOffsetX)
+                                        val animY =
+                                            Animatable(liveOffsetY)
+                                        launch {
+                                            animX.animateTo(
+                                                snapped.first,
+                                                tween(
+                                                    180,
+                                                    easing =
+                                                        FastOutSlowInEasing
+                                                )
+                                            ) {
+                                                dragOffset = value to
+                                                    (dragOffset?.second
+                                                        ?: snapped.second)
+                                            }
+                                        }
+                                        animY.animateTo(
+                                            snapped.second,
+                                            tween(
+                                                180,
+                                                easing =
+                                                    FastOutSlowInEasing
+                                            )
+                                        ) {
+                                            dragOffset =
+                                                (dragOffset?.first
+                                                    ?: snapped.first) to
+                                                    value
+                                        }
+                                        currentOnAnchor(
+                                            widgetCentreFraction(
+                                                snapped.first,
+                                                widthPx, containerW
+                                            ) to widgetCentreFraction(
+                                                snapped.second,
+                                                heightPx, containerH
+                                            )
+                                        )
+                                        dragOffset = null
+                                    }
+                                }
+                                WidgetDragOutcome.RESTORE,
+                                WidgetDragOutcome.NONE ->
+                                    dragOffset = null
                             }
                         }
                     }
@@ -1884,17 +2058,18 @@ private fun TransferBubble(
     compactIdle: Boolean = false,
     colorIndex: Int,
     customColorArgb: Int,
-    savedPosition: String,
-    offsetXPx: androidx.compose.runtime.MutableFloatState,
-    offsetYPx: androidx.compose.runtime.MutableFloatState,
+    anchor: Pair<Float, Float>,
     onTap: () -> Unit,
-    onPositionChange: (String) -> Unit,
+    onAnchorChange: (Pair<Float, Float>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val idle = !summary.visible
     val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnPosition by rememberUpdatedState(onPositionChange)
+    val currentOnAnchor by rememberUpdatedState(onAnchorChange)
+    var dragOffset by remember {
+        mutableStateOf<Pair<Float, Float>?>(null)
+    }
     val scope = rememberCoroutineScope()
     var snapJob by remember { mutableStateOf<Job?>(null) }
     var bubbleDragging by remember { mutableStateOf(false) }
@@ -1910,43 +2085,21 @@ private fun TransferBubble(
         val maxYPx = (constraints.maxHeight - bubbleSizePx - marginPx)
             .coerceAtLeast(marginPx)
 
-        // Seed once from the saved fractions (margined range, never
-        // the raw window edge); later prefs emissions must not
-        // reset a live position. When the window or the idle/full
-        // size changes the range, a bubble docked at an edge stays
-        // docked at that edge instead of floating off it.
-        var prevMaxX by remember { mutableFloatStateOf(-1f) }
-        var prevMaxY by remember { mutableFloatStateOf(-1f) }
-        LaunchedEffect(maxXPx, maxYPx) {
-            if (offsetXPx.floatValue >= 0f && prevMaxX > 0f &&
-                (prevMaxX != maxXPx || prevMaxY != maxYPx)
-            ) {
-                // Resize clamp (2.1.10 free position): same
-                // fraction of the new range, fully on screen —
-                // no edge dock, no snap.
-                offsetXPx.floatValue = rescaleFreeWidgetOffset(
-                    offsetXPx.floatValue, marginPx, prevMaxX, maxXPx
-                )
-                offsetYPx.floatValue = rescaleFreeWidgetOffset(
-                    offsetYPx.floatValue, marginPx, prevMaxY, maxYPx
-                )
-            }
-            prevMaxX = maxXPx
-            prevMaxY = maxYPx
-            if (offsetXPx.floatValue < 0f && constraints.maxWidth > 0) {
-                val saved = decodeFreeWidgetPosition(savedPosition)
-                offsetXPx.floatValue = if (saved != null) {
-                    freeWidgetOffset(saved.first, marginPx, maxXPx)
-                } else {
-                    maxXPx
-                }
-                offsetYPx.floatValue = if (saved != null) {
-                    freeWidgetOffset(saved.second, marginPx, maxYPx)
-                } else {
-                    maxYPx
-                }
-            }
-        }
+        // Resting spot = shared centre anchor (2.1.12).
+        val restingX = widgetOffsetForCentre(
+            anchor.first, constraints.maxWidth.toFloat(),
+            bubbleSizePx, marginPx
+        )
+        val restingY = widgetOffsetForCentre(
+            anchor.second, constraints.maxHeight.toFloat(),
+            bubbleSizePx, marginPx
+        )
+        val liveX = dragOffset?.first ?: restingX
+        val liveY = dragOffset?.second ?: restingY
+        val currentLiveX by rememberUpdatedState(liveX)
+        val currentLiveY by rememberUpdatedState(liveY)
+        val containerW = constraints.maxWidth.toFloat()
+        val containerH = constraints.maxHeight.toFloat()
 
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
@@ -1960,12 +2113,8 @@ private fun TransferBubble(
             shadowElevation = if (bubbleDragging) 0.dp else 8.dp,
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = clampFreeWidgetOffset(
-                        offsetXPx.floatValue, marginPx, maxXPx
-                    )
-                    translationY = clampFreeWidgetOffset(
-                        offsetYPx.floatValue, marginPx, maxYPx
-                    )
+                    translationX = liveX
+                    translationY = liveY
                     alpha = if (idle) 0.92f else 1f
                 }
                 .size(bubbleSize)
@@ -1987,12 +2136,10 @@ private fun TransferBubble(
                             snapJob = null
                             val grabX = down.position.x
                             val grabY = down.position.y
-                            val startX = offsetXPx.floatValue
-                                .coerceIn(marginPx, currentMaxX)
-                            val startY = offsetYPx.floatValue
-                                .coerceIn(marginPx, currentMaxY)
-                            offsetXPx.floatValue = startX
-                            offsetYPx.floatValue = startY
+                            val startX = currentLiveX
+                            val startY = currentLiveY
+                            var liveOffsetX = startX
+                            var liveOffsetY = startY
                             val tracker = WidgetDragTracker(grabX, grabY)
                             var released = false
                             while (!released) {
@@ -2018,81 +2165,91 @@ private fun TransferBubble(
                                     // the translated bubble, so the
                                     // screen position is rebuilt
                                     // before applying the delta.
-                                    offsetXPx.floatValue = dragOffsetFromLocal(
+                                    liveOffsetX = dragOffsetFromLocal(
                                         start = startX,
                                         grabLocal = grabX,
                                         currentLocal = change.position.x,
-                                        currentTranslation =
-                                            offsetXPx.floatValue,
+                                        currentTranslation = liveOffsetX,
                                         min = marginPx,
                                         max = currentMaxX
                                     )
-                                    offsetYPx.floatValue = dragOffsetFromLocal(
+                                    liveOffsetY = dragOffsetFromLocal(
                                         start = startY,
                                         grabLocal = grabY,
                                         currentLocal = change.position.y,
-                                        currentTranslation =
-                                            offsetYPx.floatValue,
+                                        currentTranslation = liveOffsetY,
                                         min = marginPx,
                                         max = currentMaxY
                                     )
+                                    dragOffset =
+                                        liveOffsetX to liveOffsetY
                                 }
                             }
                             when (tracker.finish(cancelled = !released)) {
                                 WidgetDragOutcome.TAP -> {
                                     bubbleDragging = false
+                                    dragOffset = null
                                     currentOnTap()
                                 }
                                 WidgetDragOutcome.PERSIST -> {
-                                    // Free position (2.1.10): rest
-                                    // exactly where dropped,
-                                    // anywhere, NO snap to any
-                                    // side. Persist fractions
-                                    // exactly once on release.
                                     bubbleDragging = false
-                                    if (currentMaxX > marginPx &&
-                                        currentMaxY > marginPx
-                                    ) {
-                                        currentOnPosition(
-                                            encodeFreeWidgetPosition(
-                                                offsetXPx.floatValue,
-                                                offsetYPx.floatValue,
-                                                marginPx,
-                                                currentMaxX,
-                                                currentMaxY
+                                    val snapped =
+                                        snapWidgetOffsetToNearestEdge(
+                                            liveOffsetX, liveOffsetY,
+                                            bubbleSizePx, bubbleSizePx,
+                                            containerW, containerH,
+                                            marginPx
+                                        )
+                                    snapJob = scope.launch {
+                                        val animX =
+                                            Animatable(liveOffsetX)
+                                        val animY =
+                                            Animatable(liveOffsetY)
+                                        launch {
+                                            animX.animateTo(
+                                                snapped.first,
+                                                tween(
+                                                    180,
+                                                    easing =
+                                                        FastOutSlowInEasing
+                                                )
+                                            ) {
+                                                dragOffset = value to
+                                                    (dragOffset?.second
+                                                        ?: snapped.second)
+                                            }
+                                        }
+                                        animY.animateTo(
+                                            snapped.second,
+                                            tween(
+                                                180,
+                                                easing =
+                                                    FastOutSlowInEasing
+                                            )
+                                        ) {
+                                            dragOffset =
+                                                (dragOffset?.first
+                                                    ?: snapped.first) to
+                                                    value
+                                        }
+                                        currentOnAnchor(
+                                            widgetCentreFraction(
+                                                snapped.first,
+                                                bubbleSizePx,
+                                                containerW
+                                            ) to widgetCentreFraction(
+                                                snapped.second,
+                                                bubbleSizePx,
+                                                containerH
                                             )
                                         )
+                                        dragOffset = null
                                     }
                                 }
 
                                 WidgetDragOutcome.RESTORE -> {
                                     bubbleDragging = false
-                                    val fromX = offsetXPx.floatValue
-                                    val fromY = offsetYPx.floatValue
-                                    snapJob = scope.launch {
-                                        val animX = Animatable(fromX)
-                                        val animY = Animatable(fromY)
-                                        launch {
-                                            animX.animateTo(
-                                                startX,
-                                                tween(
-                                                    durationMillis = 180,
-                                                    easing = FastOutSlowInEasing
-                                                )
-                                            ) {
-                                                offsetXPx.floatValue = value
-                                            }
-                                        }
-                                        animY.animateTo(
-                                            startY,
-                                            tween(
-                                                durationMillis = 180,
-                                                easing = FastOutSlowInEasing
-                                            )
-                                        ) {
-                                            offsetYPx.floatValue = value
-                                        }
-                                    }
+                                    dragOffset = null
                                 }
 
                                 WidgetDragOutcome.NONE -> Unit

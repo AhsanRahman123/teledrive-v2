@@ -105,9 +105,10 @@ internal class SevenZipBindingReader private constructor(
         guard: ArchiveGuard,
         onProgress: (written: Long, total: Long) -> Unit
     ) {
-        val index = indexByPath[entryPath]
+        val wanted = normalizeArchiveEntryPath(entryPath)
+        val index = indexByPath[wanted]
             ?: throw CorruptArchiveException("Entry not found in archive: $entryPath")
-        val info = entries.firstOrNull { it.path == entryPath }
+        val info = entries.firstOrNull { it.path == wanted }
         if (info?.encrypted == true && password == null) throw PasswordRequiredException()
         dest.parentFile?.mkdirs()
         val total = info?.sizeBytes ?: 0L
@@ -165,11 +166,9 @@ internal class SevenZipBindingReader private constructor(
             archive.extract(intArrayOf(index), false, callback)
         } catch (aborted: ArchiveAbortedException) {
             runCatching { openOut?.close() }
-            dest.delete()
             throw aborted
         } catch (failure2: SevenZipException) {
             runCatching { openOut?.close() }
-            dest.delete()
             // The binding wraps exceptions thrown inside callbacks; a guard
             // abort arrives buried in the cause chain.
             val abort = generateSequence(failure2 as Throwable) { it.cause }
@@ -185,7 +184,6 @@ internal class SevenZipBindingReader private constructor(
             }
         }
         failure?.let {
-            dest.delete()
             throw it
         }
         onProgress(total, total)
@@ -238,15 +236,18 @@ internal class SevenZipBindingReader private constructor(
                 val indexByPath = HashMap<String, Int>(count)
                 for (i in 0 until count) {
                     guard.check()
-                    val path = (archive.getProperty(i, PropID.PATH) as? String)
-                        ?.replace('\\', '/') ?: ""
+                    val rawPath = (archive.getProperty(i, PropID.PATH) as? String)
+                        ?: ""
+                    val path = normalizeArchiveEntryPath(rawPath)
                     val isDirectory = (archive.getProperty(i, PropID.IS_FOLDER) as? Boolean) == true ||
-                        path.endsWith("/")
+                        archiveEntryNameIsDirectory(rawPath)
                     entries += ArchiveEntryInfo(
                         path = path,
                         sizeBytes = (archive.getProperty(i, PropID.SIZE) as? Number)?.toLong() ?: 0L,
+                        // No packed size reported = unknown (-1),
+                        // not zero dressed as a measurement.
                         compressedBytes = (archive.getProperty(i, PropID.PACKED_SIZE) as? Number)
-                            ?.toLong() ?: 0L,
+                            ?.toLong() ?: -1L,
                         isDirectory = isDirectory,
                         modifiedAtMillis = (archive.getProperty(i, PropID.LAST_MODIFICATION_TIME)
                             as? java.util.Date)?.time,

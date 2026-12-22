@@ -119,6 +119,31 @@ class MediaStreamServer {
     fun isServing(key: String): Boolean =
         active?.let { it.key == key && !it.closed } == true
 
+    /**
+     * The active stream's key, or null when nothing (or only an
+     * unkeyed one-off) is served (2.1.12). Lets a resolver
+     * refuse to serve over a foreign active stream — e.g. the
+     * audio resolver must not tear down a playing video's
+     * stream when a background queue advances.
+     */
+    @Synchronized
+    fun activeKey(): String? =
+        active?.takeIf { !it.closed }?.key?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Identity token of [key]'s active stream (2.1.12): the
+     * stream id minted for this serving, captured by the
+     * viewer that served it and handed back to
+     * [shutdownStream] on release. Null when [key] is not the
+     * active stream. Serving the same key again after a
+     * shutdown mints a new token, so a stale viewer's release
+     * can never kill the replacement stream of the same file
+     * (switch away and back, background-video handover).
+     */
+    @Synchronized
+    fun streamTokenFor(key: String): String? =
+        if (key.isNotEmpty() && isServing(key)) activeStreamId else null
+
     /** Honest download progress for [key], for the Preparing readout. */
     suspend fun progressFor(key: String): StreamProgress? {
         val stream = synchronized(this) {
@@ -142,6 +167,20 @@ class MediaStreamServer {
         active = null
         activeStreamId = null
         stream.shutdown()
+    }
+
+    /**
+     * Token-guarded [shutdownStream] (2.1.12): ends [key]'s
+     * stream only when [token] is still that serving's token
+     * (see [streamTokenFor]). A null token, a token from an
+     * earlier serving of the same key, or a key that is no
+     * longer active is a no-op — the replacement stream is
+     * never killed by the viewer it replaced.
+     */
+    @Synchronized
+    fun shutdownStream(key: String, token: String?) {
+        if (token == null || token != activeStreamId) return
+        shutdownStream(key)
     }
 
     /**
@@ -361,6 +400,9 @@ internal fun parseStreamRange(header: String?, size: Long): LongRange? {
  * A main (playback/seek) range vs a bounded probe: open-ended,
  * large, or reaching EOF with more than a probe's worth. Only
  * main readers supersede; a probe must never cut playback off.
+ * The cover-art stream-head read is capped at exactly
+ * [PROBE_MAX_BYTES] (see EmbeddedCoverArt), so it always lands
+ * on the probe side of this table and never takes the epoch.
  */
 internal fun isMainStreamRange(
     range: LongRange?,

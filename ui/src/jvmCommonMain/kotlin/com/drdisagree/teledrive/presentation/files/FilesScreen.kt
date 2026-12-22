@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -495,7 +497,15 @@ fun FilesScreen(
 
     AppBackHandler(enabled = state.selectionMode) { viewModel.clearSelection() }
 
-    val gridState = rememberLazyGridState()
+    // Scroll state keyed by sort/view (2.1.12 ghost fix):
+    // a sort or view change starts a fresh state instead of
+    // reusing row positions from the old ordering/layout,
+    // while per-folder restore still runs through
+    // viewModel.listPosition below.
+    val gridState = remember(
+        state.sortField, state.sortDirection, state.viewMode,
+        state.kindFilter
+    ) { LazyGridState() }
     gridState.rememberPosition(viewModel.listPosition, state.folders.size + files.itemCount)
     var fabVisible by remember { mutableStateOf(true) }
     val listScrolls by remember {
@@ -1943,6 +1953,7 @@ private fun FilesContent(
         items(
             count = state.folders.size,
             key = { "folder-${state.folders[it].id}" },
+            contentType = { "folder-${state.viewMode}" },
             span = {
                 if (state.viewMode == ViewMode.GRID) GridItemSpan(1)
                 else GridItemSpan(maxLineSpan)
@@ -2007,9 +2018,48 @@ private fun FilesContent(
 
         items(
             count = files.itemCount,
-            key = files.itemKey { "file-${it.id}" }
+            key = files.itemKey { "file-${it.id}" },
+            // Per-kind contentType (2.1.12 ghost fix): rows are
+            // never recycled across kinds/view modes, so a
+            // scrolled row cannot paint another kind's content.
+            contentType = { index ->
+                val peeked = files.peek(index)
+                if (peeked == null) {
+                    "file-placeholder-${state.viewMode}"
+                } else {
+                    "file-${state.viewMode}-${peeked.category}"
+                }
+            }
         ) { index ->
-            val file = files[index] ?: return@items
+            val file = files[index]
+            if (file == null) {
+                // Fixed-height placeholder (2.1.12): a paging
+                // placeholder used to compose nothing, collapsing
+                // the row and overlapping/ghosting neighbours.
+                when (state.viewMode) {
+                    ViewMode.GRID -> Column {
+                        Box(
+                            modifier = Modifier.fillMaxWidth()
+                                .aspectRatio(1f)
+                                .clip(MaterialTheme.shapes.large)
+                                .background(
+                                    MaterialTheme.colorScheme
+                                        .surfaceContainerLow
+                                )
+                        )
+                        Spacer(Modifier.height(36.dp))
+                    }
+                    ViewMode.DETAILS -> Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .height(84.dp)
+                    )
+                    else -> Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .height(64.dp)
+                    )
+                }
+                return@items
+            }
             val selected = file.id in state.selection
             val highlighted = file.id == highlightedFileId
             if (state.viewMode == ViewMode.GRID) {

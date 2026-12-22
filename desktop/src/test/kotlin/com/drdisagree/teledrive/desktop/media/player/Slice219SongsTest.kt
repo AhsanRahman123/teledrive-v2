@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_LOAD_DEADLINE_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_LOAD_IDLE_GRACE_MS
+import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_LOAD_NO_PROGRESS_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_RESOLVE_DEADLINE_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioLoadWatchdogAction
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioToggleAction
@@ -177,14 +178,18 @@ class Slice219SongsTest {
     }
 
     @Test
-    fun `idle after grace fails, idle before grace waits`() {
+    fun `idle after grace fails only with no progress behind it`() {
+        // 2.1.12: idle alone is a priming stream, not death.
+        // Idle past the grace with progress still flowing
+        // waits; idle with a full no-progress window fails.
         assertEquals(
             AudioLoadWatchdogAction.WAIT,
             audioLoadWatchdogDecision(
                 confirmed = false, idle = true,
                 intendedPaused = false,
                 resolveElapsedMs = 0,
-                issuedElapsedMs = AUDIO_LOAD_IDLE_GRACE_MS - 1
+                issuedElapsedMs = AUDIO_LOAD_IDLE_GRACE_MS,
+                msSinceProgressMs = 0
             )
         )
         assertEquals(
@@ -193,20 +198,25 @@ class Slice219SongsTest {
                 confirmed = false, idle = true,
                 intendedPaused = false,
                 resolveElapsedMs = 0,
-                issuedElapsedMs = AUDIO_LOAD_IDLE_GRACE_MS
+                issuedElapsedMs = AUDIO_LOAD_NO_PROGRESS_MS,
+                msSinceProgressMs = AUDIO_LOAD_NO_PROGRESS_MS
             )
         )
     }
 
     @Test
-    fun `unconfirmed by deadline fails even when not idle`() {
+    fun `unconfirmed past deadline fails only when silent`() {
+        // 2.1.12 progress-based: past the old deadline a load
+        // whose bytes/cache keep moving is left alone; a
+        // silent one fails.
         assertEquals(
             AudioLoadWatchdogAction.WAIT,
             audioLoadWatchdogDecision(
                 confirmed = false, idle = false,
                 intendedPaused = false,
                 resolveElapsedMs = 0,
-                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS - 1
+                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS,
+                msSinceProgressMs = 0
             )
         )
         assertEquals(
@@ -215,7 +225,8 @@ class Slice219SongsTest {
                 confirmed = false, idle = false,
                 intendedPaused = false,
                 resolveElapsedMs = 0,
-                issuedElapsedMs = AUDIO_LOAD_DEADLINE_MS
+                issuedElapsedMs = AUDIO_LOAD_NO_PROGRESS_MS,
+                msSinceProgressMs = AUDIO_LOAD_NO_PROGRESS_MS
             )
         )
     }

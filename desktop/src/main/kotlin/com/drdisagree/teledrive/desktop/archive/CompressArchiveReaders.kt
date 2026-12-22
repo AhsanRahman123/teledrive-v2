@@ -32,7 +32,26 @@ internal class SevenZCompressReader private constructor(
 
     override val format: ArchiveFormat = ArchiveFormat.SEVEN_ZIP
 
+    // Password 7z re-walks the archive per entry; land each entry
+    // once and copy from there on repeats (2.1.12).
+    private val extractOnce = ArchiveExtractOnceCache()
+
     override fun extract(
+        entryPath: String,
+        dest: File,
+        guard: ArchiveGuard,
+        onProgress: (written: Long, total: Long) -> Unit
+    ) {
+        val wanted = normalizeArchiveEntryPath(entryPath)
+        val listed = entries.firstOrNull { it.path == wanted }
+        val cached = listed != null && !listed.isDirectory &&
+            extractOnce.extract(
+                wanted, listed.sizeBytes, dest, guard, onProgress
+            ) { part -> extractRaw(wanted, part, guard, onProgress) }
+        if (!cached) extractRaw(wanted, dest, guard, onProgress)
+    }
+
+    private fun extractRaw(
         entryPath: String,
         dest: File,
         guard: ArchiveGuard,
@@ -44,7 +63,7 @@ internal class SevenZCompressReader private constructor(
                 while (true) {
                     val entry = sevenZ.nextEntry ?: break
                     guard.check()
-                    if (entry.name.replace('\\', '/') != entryPath) {
+                    if (normalizeArchiveEntryPath(entry.name) != entryPath) {
                         if (!entry.isDirectory) skipFully(sevenZ, entry.size, guard)
                         continue
                     }
@@ -73,7 +92,8 @@ internal class SevenZCompressReader private constructor(
                 }
             }
         } catch (failure: IOException) {
-            dest.delete()
+            // Never delete dest: callers extract into a .part and
+            // own its cleanup; a pre-existing dest is not ours.
             if (failure is ArchiveAbortedException) throw failure
             throw mapExtractFailure(failure)
         }
@@ -93,7 +113,9 @@ internal class SevenZCompressReader private constructor(
         }
     }
 
-    override fun close() = Unit
+    override fun close() {
+        extractOnce.close()
+    }
 
     companion object {
         fun open(file: File, password: String?, guard: ArchiveGuard): SevenZCompressReader =
@@ -136,13 +158,15 @@ internal class SevenZCompressReader private constructor(
                         val entry = sevenZ.nextEntry ?: break
                         guard.check()
                         entries += ArchiveEntryInfo(
-                            path = entry.name.replace('\\', '/'),
+                            path = normalizeArchiveEntryPath(entry.name),
                             sizeBytes = entry.size,
                             // Commons Compress does not expose a per-entry
                             // packed size for 7z; in a solid archive it is
-                            // not a per-entry number anyway.
-                            compressedBytes = entry.size,
-                            isDirectory = entry.isDirectory,
+                            // not a per-entry number anyway. -1 = unknown,
+                            // never the unpacked size dressed as packed.
+                            compressedBytes = -1L,
+                            isDirectory = entry.isDirectory ||
+                                archiveEntryNameIsDirectory(entry.name),
                             modifiedAtMillis = runCatching { entry.lastModifiedDate?.time }
                                 .getOrNull(),
                             encrypted = entry.isEncryptedEntry()
@@ -198,7 +222,26 @@ internal class TarArchiveReader private constructor(
     override val entries: List<ArchiveEntryInfo>
 ) : ArchiveReader {
 
+    // A stream tar re-scans from the start per entry; land each
+    // entry once and copy from there on repeats (2.1.12).
+    private val extractOnce = ArchiveExtractOnceCache()
+
     override fun extract(
+        entryPath: String,
+        dest: File,
+        guard: ArchiveGuard,
+        onProgress: (written: Long, total: Long) -> Unit
+    ) {
+        val wanted = normalizeArchiveEntryPath(entryPath)
+        val listed = entries.firstOrNull { it.path == wanted }
+        val cached = listed != null && !listed.isDirectory &&
+            extractOnce.extract(
+                wanted, listed.sizeBytes, dest, guard, onProgress
+            ) { part -> extractRaw(wanted, part, guard, onProgress) }
+        if (!cached) extractRaw(wanted, dest, guard, onProgress)
+    }
+
+    private fun extractRaw(
         entryPath: String,
         dest: File,
         guard: ArchiveGuard,
@@ -210,7 +253,7 @@ internal class TarArchiveReader private constructor(
                 while (true) {
                     val entry = tar.nextEntry ?: break
                     guard.check()
-                    if (entry.name.replace('\\', '/') != entryPath) continue
+                    if (normalizeArchiveEntryPath(entry.name) != entryPath) continue
                     found = true
                     if (entry.isDirectory) break
                     dest.parentFile?.mkdirs()
@@ -236,7 +279,6 @@ internal class TarArchiveReader private constructor(
                 }
             }
         } catch (failure: IOException) {
-            dest.delete()
             if (failure is ArchiveAbortedException) throw failure
             throw CorruptArchiveException("The entry could not be extracted: $entryPath", failure)
         }
@@ -267,7 +309,9 @@ internal class TarArchiveReader private constructor(
         return TarArchiveInputStream(staged)
     }
 
-    override fun close() = Unit
+    override fun close() {
+        extractOnce.close()
+    }
 
     companion object {
         fun openPlain(file: File, guard: ArchiveGuard): TarArchiveReader =
@@ -302,10 +346,14 @@ internal class TarArchiveReader private constructor(
                         val entry = tar.nextEntry ?: break
                         guard.check()
                         entries += ArchiveEntryInfo(
-                            path = entry.name.replace('\\', '/'),
+                            path = normalizeArchiveEntryPath(entry.name),
                             sizeBytes = entry.size,
-                            compressedBytes = entry.size,
-                            isDirectory = entry.isDirectory,
+                            // Tar stores entries uncompressed inside a
+                            // possibly-compressed stream: no true
+                            // per-entry packed size exists. -1 unknown.
+                            compressedBytes = -1L,
+                            isDirectory = entry.isDirectory ||
+                                archiveEntryNameIsDirectory(entry.name),
                             modifiedAtMillis = runCatching { entry.modTime.time }.getOrNull(),
                             encrypted = false
                         )

@@ -76,6 +76,10 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.desktop.media.player.BackgroundPlayback
+import com.drdisagree.teledrive.desktop.media.player.BackgroundVideoReturn
+import com.drdisagree.teledrive.domain.model.FileSortField
+import com.drdisagree.teledrive.domain.model.SortDirection
+import com.drdisagree.teledrive.presentation.preview.DirectLookRequest
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.presentation.TeleDriveApp
 import com.drdisagree.teledrive.presentation.platform.LocalMiniPlayerActive
@@ -433,6 +437,49 @@ fun main() {
             // the overlay above the whole app — the list underneath is
             // never navigated away from.
             val directLookHost = remember { DirectLookHostState() }
+            // Background-video return door (2.1.12): the mini
+            // bar's expand/title reopens a preview for the
+            // parked video, and the player inside adopts the
+            // parked native player (same stream/position, no
+            // reload — see PlayerSession.adoptParked). The
+            // full-preview nav route lives inside TeleDriveApp's
+            // NavHost, unreachable from Main, so the return
+            // opens the DirectLook preview surface Main owns;
+            // its open-full button has no nav target in this
+            // session. Registered for the window's life and
+            // cleared on dispose so the bar never shows a dead
+            // expand button.
+            DisposableEffect(directLookHost) {
+                val handler = BackgroundVideoReturn { mediaId ->
+                    backgroundScope.launch {
+                        val file = runCatching {
+                            getKoin().get<FileRepository>()
+                                .getFile(mediaId)
+                        }.getOrNull() ?: return@launch
+                        EventQueue.invokeLater {
+                            directLookHost.open(
+                                DirectLookRequest(
+                                    file = file,
+                                    folderId = file.folderId,
+                                    sortField = FileSortField.NAME,
+                                    sortDirection =
+                                        SortDirection.ASCENDING,
+                                    onOpenFull = {},
+                                    onClosed = {}
+                                )
+                            )
+                        }
+                    }
+                }
+                BackgroundPlayback.returnHandler.value = handler
+                onDispose {
+                    if (BackgroundPlayback.returnHandler.value ===
+                        handler
+                    ) {
+                        BackgroundPlayback.returnHandler.value = null
+                    }
+                }
+            }
             // Interface scale (Part 11.2): 80–150% on top of the OS
             // scale, applied to every window and control through the
             // density the whole tree measures with.

@@ -661,6 +661,9 @@ fun ProvideDesktopPlatformActions(content: @Composable () -> Unit) {
                                 when (validation) {
                                     is ArkeValidation.Accepted -> {
                                         arkeConfirm = null
+                                        rememberPickerDirectory(
+                                            validation.paths
+                                        )
                                         confirm.pending.onResult(
                                             validation.paths
                                         )
@@ -846,20 +849,43 @@ private fun showingAppFrame(): Frame? =
             .firstOrNull { it.isShowing }
 
 /**
- * One Windows-dialog pick on the AWT event thread: folders
- * through IFileDialog FOS_PICKFOLDERS (interceptable by
- * RustyFiles), files through the AWT common dialog. Null
- * means the dialog could not run; empty means cancelled.
+ * One Windows-dialog pick on the AWT event thread (2.1.12):
+ * folders AND files AND save-name through the real COM
+ * IFileOpenDialog/IFileSaveDialog, so RustyFiles' Open/Save
+ * replacement intercepts every one. The AWT dialog is only
+ * the fallback when COM cannot run at all (null) — never
+ * after a cancel (empty). Null means no dialog could run;
+ * empty means cancelled. The picked folder is remembered
+ * after every native pick.
  */
 private fun windowsDialogPick(request: PickerRequest): List<String>? {
-    if (request.kind == PickerKind.FOLDERS) {
-        return WindowsFolderDialog.pickFolders(
+    val startDirectory = PickerMemory.lastDirectory()
+        ?: pickerStartDirectory()
+    val comResult = when {
+        request.kind == PickerKind.FOLDERS ->
+            WindowsFolderDialog.pickFolders(
+                owner = showingAppWindow(),
+                multiSelect = request.multiSelect,
+                startDirectory = startDirectory
+            )
+        request.saveName -> WindowsFolderDialog.saveFile(
+            owner = showingAppWindow(),
+            extensions = request.extensions,
+            startDirectory = startDirectory
+        )
+        else -> WindowsFolderDialog.pickFiles(
             owner = showingAppWindow(),
             multiSelect = request.multiSelect,
-            startDirectory = PickerMemory.lastDirectory()
-                ?: pickerStartDirectory()
+            extensions = request.extensions,
+            startDirectory = startDirectory
         )
     }
+    if (comResult != null) {
+        rememberPickerDirectory(comResult)
+        return comResult
+    }
+    // COM unavailable only: AWT fallback.
+    if (request.kind == PickerKind.FOLDERS) return null
     val dialog = FileDialog(
         showingAppFrame(),
         "",
@@ -874,16 +900,25 @@ private fun windowsDialogPick(request: PickerRequest): List<String>? {
                 request.extensions
         }
     }
-    PickerMemory.lastDirectory()?.let {
-        dialog.directory = it.absolutePath
-    }
+    dialog.directory = startDirectory.absolutePath
     dialog.isVisible = true
-    return if (request.multiSelect && !request.saveName) {
+    val awtResult = if (request.multiSelect && !request.saveName) {
         dialog.files.orEmpty().map { it.absolutePath }
     } else {
         val file = dialog.file ?: return emptyList()
         listOf(File(dialog.directory, file).absolutePath)
     }
+    rememberPickerDirectory(awtResult)
+    return awtResult
+}
+
+/** PickerMemory write after a native pick (2.1.12). */
+private fun rememberPickerDirectory(paths: List<String>) {
+    val first = paths.firstOrNull() ?: return
+    val file = File(first)
+    val directory = if (file.isDirectory) file else file.parentFile
+    directory?.takeIf { it.isDirectory }
+        ?.let { PickerMemory.remember(it) }
 }
 
 private fun pickerStartDirectory(): File =

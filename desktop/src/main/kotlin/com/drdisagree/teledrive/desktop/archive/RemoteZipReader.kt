@@ -82,7 +82,7 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
         guard: ArchiveGuard = ArchiveGuard(),
         onProgress: (written: Long, total: Long) -> Unit = { _, _ -> }
     ) {
-        val entry = entriesByPath[path]
+        val entry = entriesByPath[normalizeArchiveEntryPath(path)]
             ?: throw CorruptArchiveException("Entry not in this archive: $path")
         if (entry.info.encrypted) throw PasswordRequiredException()
         if (entry.method != METHOD_STORED && entry.method != METHOD_DEFLATED) {
@@ -167,10 +167,11 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
             var localOffset = u32(directory, at + 42)
             val nameAt = at + CENTRAL_HEADER_SIZE
             if (nameAt + nameLength + extraLength + commentLength > directory.size) break
-            val name = String(
+            val rawName = String(
                 directory, nameAt, nameLength,
                 if (flags and FLAG_UTF8 != 0) Charsets.UTF_8 else Charsets.ISO_8859_1
-            ).replace('\\', '/')
+            )
+            val name = normalizeArchiveEntryPath(rawName)
             // ZIP64 extra field carries whichever values overflowed,
             // in uncompressed, compressed, offset order.
             var extraAt = nameAt + nameLength
@@ -192,10 +193,10 @@ class RemoteZipReader(private val source: MediaByteSource) : AutoCloseable {
                 }
                 extraAt += 4 + length
             }
-            val isDirectory = name.endsWith("/")
+            val isDirectory = archiveEntryNameIsDirectory(rawName)
             result += CentralEntry(
                 info = ArchiveEntryInfo(
-                    path = name.trimEnd('/'),
+                    path = name,
                     sizeBytes = uncompressed,
                     compressedBytes = compressed,
                     isDirectory = isDirectory,

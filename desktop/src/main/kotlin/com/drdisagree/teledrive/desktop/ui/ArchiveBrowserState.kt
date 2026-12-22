@@ -24,6 +24,11 @@ import com.drdisagree.teledrive.desktop.archive.remoteListingStage
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import com.drdisagree.teledrive.desktop.archive.copyToDestSafely
+import com.drdisagree.teledrive.desktop.archive.extractToDestSafely
+import com.drdisagree.teledrive.desktop.archive.normalizeArchiveEntryPath
 import com.drdisagree.teledrive.desktop.archive.UnsupportedArchiveException
 import com.drdisagree.teledrive.desktop.archive.WrongPasswordException
 import java.io.File
@@ -143,7 +148,18 @@ internal data class ArchivePackedSummary(
  */
 internal fun archivePackedSummary(entries: List<ArchiveEntryInfo>): ArchivePackedSummary? {
     val files = entries.filter { !it.isDirectory }
-    val packed = files.sumOf { it.compressedBytes.coerceAtLeast(0L) }
+    // Unknown packed size anywhere (tar / password-7z report -1,
+    // solid blocks report 0 for non-first entries) makes the
+    // total unknowable: stay silent instead of summing a
+    // fabricated or partial number (2.1.12).
+    if (files.any {
+            it.compressedBytes < 0L ||
+                (it.sizeBytes > 0L && it.compressedBytes == 0L)
+        }
+    ) {
+        return null
+    }
+    val packed = files.sumOf { it.compressedBytes }
     if (packed <= 0L) return null
     val unpacked = files.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     val saved = if (unpacked > packed) {
@@ -290,6 +306,21 @@ class ArchiveBrowserState(
     /** Grid / list / details, like every other file surface. */
     var layout by mutableStateOf(ViewMode.LIST)
         private set
+
+    /**
+     * Scroll state lives HERE, not in the pane composition
+     * (2.1.12): opening an entry uncomposes the browser, and a
+     * remember-ed Lazy state died with it — Back landed at the
+     * top of the listing instead of where the user left it. The
+     * state object is cached by the preview pane, so scroll (and
+     * selection, already here) survive entry open/back and
+     * layout switches.
+     */
+    val gridScrollState = LazyGridState()
+    val listScrollState = LazyListState()
+
+    /** One-line browser note (thumbnail cost, copy result). */
+    var browserNote by mutableStateOf<String?>(null)
 
     // Named update*, not set*: a setLayout/setSelection function has
     // the same JVM signature as the layout/selection property setter.
@@ -511,6 +542,8 @@ class ArchiveBrowserState(
         openWaiterToken = null
         openingEntry = null
         openProgress = null
+        // Thumbnails stood down for the open; let cells re-ask.
+        thumbnailEpoch++
     }
 
     fun start() {
@@ -744,8 +777,144 @@ class ArchiveBrowserState(
 
     // ---- virtual-folder navigation --------------------------------------
 
+    // ---- listing index + rows memoisation (2.1.12) -------------------
+    // rows() used to rebuild + re-sort the whole listing on every
+    // recomposition (header, body, visible-window reporter,
+    // selection checks each called it), and every folder row
+    // re-scanned all entries for its summary/selection. The index
+    // below is built once per listing identity; rows() is memoised
+    // on (listing, folder, query, sort) and returns the same list
+    // instance until one of those actually changes.
+    private var listingIndexFor: List<ArchiveEntryInfo>? = null
+    private var folderSummaries: Map<String, ArchiveFolderSummary> =
+        emptyMap()
+    private var folderEntryPaths: Map<String, List<String>> = emptyMap()
+    private var imageEntryPaths: List<String> = emptyList()
+    private var fileEntryCount: Int = 0
+    private var listingEncrypted: Boolean = false
+    private var packedSummaryFor: List<ArchiveEntryInfo>? = null
+    private var packedSummaryCache: ArchivePackedSummary? = null
+
+    private var rowsCache: List<ArchiveRow>? = null
+    private var rowsCacheEntries: List<ArchiveEntryInfo>? = null
+    private var rowsCacheFolder: String? = null
+    private var rowsCacheQuery: String? = null
+    private var rowsCacheSort: ArchiveSort? = null
+    private var rowsCacheAscending: Boolean? = null
+
+    /** Test-visible proof rows() memoises: real computes only. */
+    internal var rowsComputeCount: Int = 0
+        private set
+
+    private fun ensureListingIndex(entries: List<ArchiveEntryInfo>) {
+        if (listingIndexFor === entries) return
+        listingIndexFor = entries
+        val summaries = mutableMapOf<String, ArchiveFolderSummary>()
+        val paths = mutableMapOf<String, MutableList<String>>()
+        val images = mutableListOf<String>()
+        var files = 0
+        for (entry in entries) {
+            if (entry.isDirectory) continue
+            files++
+            if (isArchiveImageEntry(entry)) images += entry.path
+            var slash = entry.path.indexOf('/')
+            while (slash >= 0) {
+                val folder = entry.path.substring(0, slash)
+                val prior = summaries[folder]
+                summaries[folder] = ArchiveFolderSummary(
+                    (prior?.itemCount ?: 0) + 1,
+                    (prior?.sizeBytes ?: 0L) +
+                        entry.sizeBytes.coerceAtLeast(0L)
+                )
+                paths.getOrPut(folder) { mutableListOf() } += entry.path
+                slash = entry.path.indexOf('/', slash + 1)
+            }
+        }
+        folderSummaries = summaries
+        folderEntryPaths = paths
+        imageEntryPaths = images
+        fileEntryCount = files
+        listingEncrypted = entries.any { it.encrypted }
+    }
+
+    /** Precomputed folder summary; no per-row entry scan. */
+    fun folderSummary(folderPath: String): ArchiveFolderSummary? {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return null
+        ensureListingIndex(ready.entries)
+        return folderSummaries[folderPath]
+    }
+
+    /** Memoised header packed summary for the current listing. */
+    fun packedSummary(): ArchivePackedSummary? {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return null
+        if (packedSummaryFor !== ready.entries) {
+            packedSummaryFor = ready.entries
+            packedSummaryCache = archivePackedSummary(ready.entries)
+        }
+        return packedSummaryCache
+    }
+
+    /** File-entry count of the current listing (header). */
+    fun fileEntryCount(): Int {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return 0
+        ensureListingIndex(ready.entries)
+        return fileEntryCount
+    }
+
+    /** Entry paths a row stands for, from the precomputed index. */
+    private fun indexedRowPaths(row: ArchiveRow): List<String> =
+        when (row) {
+            is ArchiveRow.Entry -> listOf(row.info.path)
+            is ArchiveRow.Folder -> {
+                val ready = loadState as? ArchiveLoadState.Ready
+                if (ready == null) {
+                    emptyList()
+                } else {
+                    ensureListingIndex(ready.entries)
+                    folderEntryPaths[row.path].orEmpty()
+                }
+            }
+        }
+
+    /** Entry paths a row stands for (context-menu extract/download). */
+    fun rowEntryPaths(row: ArchiveRow): List<String> =
+        indexedRowPaths(row)
+
+    private fun indexedRangePaths(
+        rows: List<ArchiveRow>,
+        range: IntRange
+    ): Set<String> = range
+        .mapNotNull { rows.getOrNull(it) }
+        .flatMap { indexedRowPaths(it) }
+        .toSet()
+
     fun rows(): List<ArchiveRow> {
-        val ready = loadState as? ArchiveLoadState.Ready ?: return emptyList()
+        val ready = loadState as? ArchiveLoadState.Ready
+            ?: return emptyList()
+        val cached = rowsCache
+        if (cached != null &&
+            rowsCacheEntries === ready.entries &&
+            rowsCacheFolder == currentFolder &&
+            rowsCacheQuery == query &&
+            rowsCacheSort == sort &&
+            rowsCacheAscending == sortAscending
+        ) {
+            return cached
+        }
+        rowsComputeCount++
+        val computed = computeRows(ready)
+        rowsCache = computed
+        rowsCacheEntries = ready.entries
+        rowsCacheFolder = currentFolder
+        rowsCacheQuery = query
+        rowsCacheSort = sort
+        rowsCacheAscending = sortAscending
+        return computed
+    }
+
+    private fun computeRows(
+        ready: ArchiveLoadState.Ready
+    ): List<ArchiveRow> {
         val needle = query.trim().lowercase()
         if (needle.isNotEmpty()) {
             // Search spans the whole archive, not just the open folder;
@@ -787,10 +956,11 @@ class ArchiveBrowserState(
     }
 
     fun openFolder(path: String) {
-        if (path == currentFolder) return
+        val target = normalizeArchiveEntryPath(path)
+        if (target == currentFolder) return
         // Navigating away cancels a queued open (2.1.9).
         cancelOpeningEntry()
-        currentFolder = path
+        currentFolder = target
     }
 
     fun navigateToCrumb(index: Int) {
@@ -842,7 +1012,7 @@ class ArchiveBrowserState(
 
     /** Ctrl+click on a row: toggle everything the row stands for. */
     fun toggleRowSelection(row: ArchiveRow) {
-        val paths = archiveRowPaths(row, readyEntries()).toSet()
+        val paths = indexedRowPaths(row).toSet()
         if (paths.isEmpty()) return
         selection = if (paths.all { it in selection }) {
             selection - paths
@@ -853,27 +1023,27 @@ class ArchiveBrowserState(
 
     /** Shift+click / drag range over the visible rows, added to the base. */
     fun selectRowRange(rows: List<ArchiveRow>, range: IntRange, base: Set<String>) {
-        selection = base + archiveRangePaths(rows, range, readyEntries())
+        selection = base + indexedRangePaths(rows, range)
     }
 
     fun selectAllVisible(rows: List<ArchiveRow>) {
-        selection = selection + archiveRangePaths(rows, rows.indices, readyEntries())
+        selection = selection + indexedRangePaths(rows, rows.indices)
     }
 
     fun invertVisible(rows: List<ArchiveRow>) {
-        val visible = archiveRangePaths(rows, rows.indices, readyEntries())
+        val visible = indexedRangePaths(rows, rows.indices)
         selection = (selection - visible) + (visible - selection)
     }
 
     /** Paths covered by arbitrary visible row indices, folders expanded. */
     fun pathsForRowIndices(rows: List<ArchiveRow>, indices: Collection<Int>): Set<String> =
         indices.flatMap { index ->
-            rows.getOrNull(index)?.let { archiveRowPaths(it, readyEntries()) }.orEmpty()
+            rows.getOrNull(index)?.let { indexedRowPaths(it) }.orEmpty()
         }.toSet()
 
     /** A row reads selected when everything it stands for is selected. */
     fun isRowSelected(row: ArchiveRow): Boolean {
-        val paths = archiveRowPaths(row, readyEntries())
+        val paths = indexedRowPaths(row)
         return paths.isNotEmpty() && paths.all { it in selection }
     }
 
@@ -897,10 +1067,11 @@ class ArchiveBrowserState(
     /** Extract [paths] (null = every file entry) into [destination] as a queued job. */
     fun extract(paths: List<String>?, destination: File, archiveLabel: String) {
         val ready = loadState as? ArchiveLoadState.Ready ?: return
-        if (isRemote && reader == null) {
-            extractRemote(paths, destination, ready)
-            return
-        }
+        // Password check FIRST, before the remote branch (2.1.12):
+        // remote extraction used to bypass the prompt entirely and
+        // fail entry by entry on an encrypted archive. Selection
+        // also survives a dismissed prompt: nothing is cleared
+        // until extraction actually starts.
         val needsPassword = paths?.any { path ->
             ready.entries.firstOrNull { it.path == path }?.encrypted == true
         } ?: ready.entries.any { it.encrypted }
@@ -908,6 +1079,10 @@ class ArchiveBrowserState(
             afterPassword = { extract(paths, destination, archiveLabel) }
             passwordWrong = false
             passwordPromptVisible = true
+            return
+        }
+        if (isRemote && reader == null) {
+            extractRemote(paths, destination, ready)
             return
         }
         queue.enqueue(
@@ -931,14 +1106,37 @@ class ArchiveBrowserState(
         destination: File,
         ready: ArchiveLoadState.Ready
     ) {
-        val active = remoteReader ?: return
         val wanted = ready.entries.filter {
             !it.isDirectory && (paths == null || it.path in paths)
         }
         clearSelection()
         val guard = ArchiveGuard()
         activeExtractGuard = guard
+        // Serial batches (2.1.12): a second extract queues behind
+        // the running batch instead of overwriting its guard/job
+        // and interleaving entries + progress with it.
+        val previousBatch = extractJob
         extractJob = scope.launch {
+            previousBatch?.join()
+            // Listing may be up from cache while the reader is
+            // still opening: wait for it (bounded) instead of
+            // silently dropping the extraction.
+            var waitedMs = 0L
+            while (remoteReader == null &&
+                loadJob?.isActive == true && waitedMs < 120_000L
+            ) {
+                delay(100)
+                waitedMs += 100
+            }
+            val active = remoteReader
+            if (active == null) {
+                if (activeExtractGuard === guard) {
+                    activeExtractGuard = null
+                }
+                openError =
+                    "This archive is still opening — try extracting again"
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val root = destination.canonicalFile
@@ -956,28 +1154,30 @@ class ArchiveBrowserState(
                             holderWork = null,
                             holderLabel = null,
                             writtenBytes = 0,
-                            totalBytes = entry.sizeBytes
+                            totalBytes = entry.sizeBytes,
+                            costNote = archiveRescanCostNote(
+                                ready.format, entry.encrypted
+                            )
                         )
                         // One gate grant per entry, not one for the
                         // whole batch: an entry the user opens
                         // mid-batch lands between entries instead of
                         // behind the entire extraction (D45).
-                        try {
-                            readerGate.withReader(
-                                ArchiveReaderWork.USER_EXTRACT,
-                                entry.path,
-                                guard
-                            ) {
-                                active.extract(entry.path, dest, guard) {
+                        // .part + verify + rename; an abort or
+                        // failure deletes only the part, never a
+                        // pre-existing file at dest (2.1.12).
+                        readerGate.withReader(
+                            ArchiveReaderWork.USER_EXTRACT,
+                            entry.path,
+                            guard
+                        ) {
+                            extractToDestSafely(dest, entry.sizeBytes) {
+                                part ->
+                                active.extract(entry.path, part, guard) {
                                     written, _ ->
                                     reportOpenBytes(entry, written)
                                 }
                             }
-                        } catch (aborted: ArchiveAbortedException) {
-                            // Cancelled by the user: no partial file
-                            // left pretending to be the entry.
-                            dest.delete()
-                            throw aborted
                         }
                     }
                 }
@@ -1058,7 +1258,7 @@ class ArchiveBrowserState(
     fun cachedEntryFile(entry: ArchiveEntryInfo): File? {
         val dest = File(tempRoot, archiveEntryCacheName(entry.path))
         return dest.takeIf {
-            entry.sizeBytes > 0L && it.isFile &&
+            entry.sizeBytes >= 0L && it.isFile &&
                 it.length() == entry.sizeBytes &&
                 it.canonicalFile.path.startsWith(
                     tempRoot.canonicalFile.path + File.separator
@@ -1109,6 +1309,8 @@ class ArchiveBrowserState(
             openError = null
             openedEntryPath = entry.path
             onReady(cached)
+            warmThumbnailFromEntryCache(entry)
+            thumbnailEpoch++
             prefetchImageNeighbours(entry)
             return
         }
@@ -1129,7 +1331,12 @@ class ArchiveBrowserState(
             holderWork = null,
             holderLabel = null,
             writtenBytes = 0,
-            totalBytes = entry.sizeBytes
+            totalBytes = entry.sizeBytes,
+            costNote = archiveRescanCostNote(
+                (loadState as? ArchiveLoadState.Ready)?.format
+                    ?: remoteFormat,
+                entry.encrypted
+            )
         )
         openJob = scope.launch {
             // No prefetch wait (viewer overhaul): waiting here
@@ -1219,10 +1426,14 @@ class ArchiveBrowserState(
             openProgress = null
             openWaiterToken = null
             if (activeOpenGuard === guard) activeOpenGuard = null
+            // Open settled: visible cells re-ask for thumbnails
+            // that stood down while the open held the reader.
+            thumbnailEpoch++
             result.fold(
                 onSuccess = { file ->
                     openedEntryPath = entry.path
                     onReady(file)
+                    warmThumbnailFromEntryCache(entry)
                     prefetchImageNeighbours(entry)
                 },
                 onFailure = { failure ->
@@ -1265,13 +1476,10 @@ class ArchiveBrowserState(
         require(dest.canonicalFile.path.startsWith(root.path + File.separator)) {
             "Entry path escapes the preview area"
         }
-        // Extract to a .part sibling and rename only when complete
-        // and size-verified: a partial or stale copy is never handed
-        // to a viewer (the blank entry-PDF page).
-        val part = File(dest.parentFile, dest.name + ".part")
-        part.parentFile?.mkdirs()
-        part.delete()
-        try {
+        // .part sibling, size-verified, renamed only when complete:
+        // a partial or stale copy is never handed to a viewer, and
+        // a failed re-extract keeps the copy already cached.
+        return extractToDestSafely(dest, entry.sizeBytes) { part ->
             if (activeRemote != null) {
                 activeRemote.extract(entry.path, part, guard) { written, _ ->
                     onWritten(written)
@@ -1281,22 +1489,7 @@ class ArchiveBrowserState(
                     onWritten(written)
                 }
             }
-            check(
-                part.isFile &&
-                    (entry.sizeBytes < 0L || part.length() == entry.sizeBytes)
-            ) {
-                "Entry did not unpack completely " +
-                    "(${part.length()} of ${entry.sizeBytes} bytes)"
-            }
-            dest.delete()
-            check(part.renameTo(dest)) {
-                "Entry could not be prepared for viewing"
-            }
-        } catch (failure: Exception) {
-            part.delete()
-            throw failure
         }
-        return dest
     }
 
     /**
@@ -1309,70 +1502,87 @@ class ArchiveBrowserState(
      */
     private fun prefetchImageNeighbours(entry: ArchiveEntryInfo) {
         if (!isArchiveImageEntry(entry)) return
+        // Never start while an open is in flight, and never for a
+        // rescan format: each neighbour would re-read the whole
+        // archive from the start behind the user's back (2.1.12).
+        if (openingEntry != null) return
+        val format = (loadState as? ArchiveLoadState.Ready)?.format
+            ?: remoteFormat
+        if (archiveIsRescanFormat(format, entry.encrypted)) return
         val index = openedSiblings.indexOfFirst { it.path == entry.path }
         if (index < 0) return
         val generation = openGeneration
         val neighbours = listOfNotNull(
             openedSiblings.getOrNull(index - 1),
             openedSiblings.getOrNull(index + 1)
-        ).filter { isArchiveImageEntry(it) && cachedEntryFile(it) == null }
-        for (neighbour in neighbours) {
-            if (!prefetchInFlight.add(neighbour.path)) continue
-            val prefetchGuard = ArchiveGuard(PREFETCH_TIMEOUT_MS)
-            val job = scope.launch {
-                try {
-                    val activeReader = reader
-                    val activeRemote = remoteReader
-                    if (activeReader == null && activeRemote == null) {
-                        return@launch
+        ).filter {
+            isArchiveImageEntry(it) && cachedEntryFile(it) == null &&
+                // Remote prefetch is speculative wire traffic: cap
+                // it well below the thumbnail cap so it can never
+                // starve the open the user actually asked for.
+                (!isRemote || it.sizeBytes <= MAX_REMOTE_PREFETCH_BYTES)
+        }
+        if (neighbours.isEmpty()) return
+        val prefetchGuard = ArchiveGuard(PREFETCH_TIMEOUT_MS)
+        // ONE sequential job for both neighbours, after a short
+        // settle delay: two parallel jobs queued two gate waiters
+        // a fast switch then had to preempt, and an immediate
+        // start raced the open that had just landed.
+        val job = scope.launch {
+            try {
+                delay(PREFETCH_SETTLE_MS)
+                for (neighbour in neighbours) {
+                    if (generation != openGeneration ||
+                        openingEntry != null
+                    ) {
+                        break
                     }
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            // Gate order, not launch order: this
-                            // queues behind any entry open, and an
-                            // open arriving while it extracts aborts
-                            // it through the guard — unless the open
-                            // is for this very neighbour, which then
-                            // waits and takes the cache hit.
-                            readerGate.withReader(
-                                ArchiveReaderWork.PREFETCH,
-                                neighbour.path,
-                                prefetchGuard
-                            ) {
-                                // The user moved on while this queued:
-                                // a stale neighbour never extracts
-                                // ahead of the current entry's own
-                                // neighbours.
-                                if (generation != openGeneration &&
-                                    openingEntry != neighbour.path
+                    if (!prefetchInFlight.add(neighbour.path)) continue
+                    try {
+                        val activeReader = reader
+                        val activeRemote = remoteReader
+                        if (activeReader == null && activeRemote == null) {
+                            break
+                        }
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                readerGate.withReader(
+                                    ArchiveReaderWork.PREFETCH,
+                                    neighbour.path,
+                                    prefetchGuard
                                 ) {
-                                    throw ArchiveThumbnailYield()
-                                }
-                                if (cachedEntryFile(neighbour) == null) {
-                                    extractEntryLocked(
-                                        neighbour, activeReader,
-                                        activeRemote,
-                                        prefetchGuard
-                                    ) { written ->
-                                        // If the user jumped to this
-                                        // neighbour, its open progress
-                                        // shows these true bytes.
-                                        if (openingEntry == neighbour.path) {
-                                            reportOpenBytes(
-                                                neighbour, written
-                                            )
+                                    if (generation != openGeneration &&
+                                        openingEntry != neighbour.path
+                                    ) {
+                                        throw ArchiveThumbnailYield()
+                                    }
+                                    if (cachedEntryFile(neighbour) == null) {
+                                        extractEntryLocked(
+                                            neighbour, activeReader,
+                                            activeRemote,
+                                            prefetchGuard
+                                        ) { written ->
+                                            if (openingEntry ==
+                                                neighbour.path
+                                            ) {
+                                                reportOpenBytes(
+                                                    neighbour, written
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                    } finally {
+                        prefetchInFlight.remove(neighbour.path)
                     }
-                } finally {
-                    prefetchInFlight.remove(neighbour.path)
                 }
+            } finally {
+                neighbours.forEach { prefetchInFlight.remove(it.path) }
             }
-            trackBackground(job, prefetchGuard)
         }
+        trackBackground(job, prefetchGuard)
     }
 
 
@@ -1496,6 +1706,26 @@ class ArchiveBrowserState(
     fun generateThumbnails() {
         val ready = loadState as? ArchiveLoadState.Ready ?: return
         generateThumbnailsJob?.cancel()
+        // The explicit door (2.1.12): auto-thumbnails skip remote
+        // entries over the cap and rescan formats entirely, but a
+        // user pressing Generate asked for them — with the cost
+        // named, and opens still preempting every job.
+        browserNote = when {
+            archiveIsRescanFormat(
+                ready.format,
+                run {
+                    ensureListingIndex(ready.entries)
+                    listingEncrypted
+                }
+            ) ->
+                "Making thumbnails for this ${ready.format.label} " +
+                    "re-reads it from the start for each picture. " +
+                    "Opening a picture still goes first."
+            isRemote ->
+                "Making thumbnails fetches each picture online. " +
+                    "Opening a picture still goes first."
+            else -> null
+        }
         val entries = ready.entries.filter { isArchiveImageEntry(it) }
         generateThumbnailsJob = scope.launch {
             for (entry in entries) {
@@ -1505,20 +1735,32 @@ class ArchiveBrowserState(
                 ) {
                     delay(120)
                 }
-                requestThumbnail(entry, backgroundSweep = true)
+                requestThumbnail(
+                    entry, backgroundSweep = true, explicit = true
+                )
             }
         }
+    }
+
+    /** True when an auto (visible-cell) thumbnail may queue. */
+    fun thumbnailAutoWanted(entry: ArchiveEntryInfo): Boolean {
+        val ready = loadState as? ArchiveLoadState.Ready ?: return false
+        ensureListingIndex(ready.entries)
+        return archiveAutoThumbnailAllowed(
+            entry = entry,
+            isRemote = isRemote,
+            format = ready.format,
+            archiveEncrypted = listingEncrypted
+        )
     }
 
     /** Image entries still without a thumbnail job, for the label. */
     fun missingThumbnailCount(): Int {
         val ready = loadState as? ArchiveLoadState.Ready ?: return 0
-        return archiveMissingThumbnails(
-            ready.entries,
-            cachedPaths = thumbnailCache.entries
-                .filter { it.value != null }.map { it.key }.toSet(),
-            inFlightPaths = thumbnailsInFlight.toSet()
-        )
+        ensureListingIndex(ready.entries)
+        return imageEntryPaths.count { path ->
+            thumbnailCache[path] == null && path !in thumbnailsInFlight
+        }
     }
 
     /**
@@ -1540,9 +1782,18 @@ class ArchiveBrowserState(
      */
     fun requestThumbnail(
         entry: ArchiveEntryInfo,
-        backgroundSweep: Boolean = false
+        backgroundSweep: Boolean = false,
+        explicit: Boolean = false
     ) {
         if (!isArchiveImageEntry(entry)) return
+        if (!explicit) {
+            // Open beats thumbnails (2.1.12): no auto queueing
+            // while an open is in flight (cells re-ask on the
+            // epoch bump when it settles), no auto fetch of big
+            // remote entries, no auto rescan of stream formats.
+            if (openingEntry != null) return
+            if (!thumbnailAutoWanted(entry)) return
+        }
         if (thumbnailCache.containsKey(entry.path)) {
             val held = thumbnailCache[entry.path]
             if (held != null) return
@@ -1575,16 +1826,22 @@ class ArchiveBrowserState(
             try {
                 val outcome = withContext(Dispatchers.IO) {
                     runCatching {
-                        // Only the extract holds the reader; the
-                        // decode runs after release, so a big image
-                        // decode never blocks an entry open.
-                        val extracted = readerGate.withReader(
+                        // Unified cache (2.1.12): a landed entry
+                        // (opened/prefetched) thumbnails by decode
+                        // alone — no reader, no re-fetch — and a
+                        // landed thumbnail IS the entry cache file,
+                        // so opening it afterwards is a cache hit.
+                        val landed = cachedEntryFile(entry)
+                        val extracted = landed ?: readerGate.withReader(
                             ArchiveReaderWork.THUMBNAIL,
                             entry.path,
                             guard,
                             rank = rank
                         ) {
-                            extractThumbnailFile(entry, guard)
+                            // Re-check inside the gate: an open or
+                            // prefetch may have landed it meanwhile.
+                            cachedEntryFile(entry)
+                                ?: extractThumbnailFile(entry, guard)
                         }
                         extracted?.let { decodeThumbnail(it) }
                     }
@@ -1633,38 +1890,139 @@ class ArchiveBrowserState(
         entry: ArchiveEntryInfo,
         guard: ArchiveGuard
     ): File? {
-        val thumbDir = File(tempRoot, "thumbs").apply { mkdirs() }
-        val cached = File(
-            thumbDir,
-            entry.path.hashCode().toUInt().toString(16) + "-" +
-                entry.path.substringAfterLast('/')
-        )
-        if (cached.isFile && cached.length() == entry.sizeBytes) {
-            return cached
-        }
+        // The thumbnail file IS the entry cache file (hashed name,
+        // 2.1.12): landing a thumbnail makes the open a cache hit
+        // and vice versa. The old thumbs/ folder keyed by 32-bit
+        // hashCode + raw name could collide and never shared.
         val activeRemote = remoteReader
         val activeReader = reader
         if (activeRemote == null && activeReader == null) return null
-        val part = File(cached.parentFile, cached.name + ".part")
-        part.delete()
-        try {
-            if (activeRemote != null) {
-                activeRemote.extract(entry.path, part, guard)
-            } else {
-                activeReader!!.extract(entry.path, part, guard)
+        return extractEntryLocked(entry, activeReader, activeRemote, guard)
+    }
+
+    /**
+     * A landed open/prefetch is a thumbnail hit: decode from the
+     * entry cache in the background, never holding the reader.
+     */
+    private fun warmThumbnailFromEntryCache(entry: ArchiveEntryInfo) {
+        if (!isArchiveImageEntry(entry)) return
+        if (thumbnailCache[entry.path] != null) return
+        val cached = cachedEntryFile(entry) ?: return
+        scope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching { decodeThumbnail(cached) }.getOrNull()
+            } ?: return@launch
+            if (thumbnailCache.size >= MAX_THUMBNAIL_CACHE) {
+                thumbnailCache.keys.firstOrNull()
+                    ?.let { thumbnailCache.remove(it) }
             }
-            check(part.isFile && part.length() == entry.sizeBytes) {
-                "Thumbnail entry did not unpack completely"
-            }
-            cached.delete()
-            check(part.renameTo(cached)) {
-                "Thumbnail could not be prepared"
-            }
-        } catch (failure: Exception) {
-            part.delete()
-            throw failure
+            thumbnailCache[entry.path] = bitmap
+            thumbnailFailedAtMs.remove(entry.path)
         }
-        return cached
+    }
+
+    /**
+     * Extract one entry to its cache file WITHOUT opening its
+     * viewer — the copy/share/download-entry door. Cache hit
+     * first; otherwise one USER_EXTRACT gate grant, so it queues
+     * like user work and preempts background thumbnails.
+     */
+    fun extractEntryFile(
+        entry: ArchiveEntryInfo,
+        onReady: (File) -> Unit
+    ) {
+        if (entry.encrypted && password == null) {
+            afterPassword = { extractEntryFile(entry, onReady) }
+            passwordWrong = false
+            passwordPromptVisible = true
+            return
+        }
+        cachedEntryFile(entry)?.let {
+            onReady(it)
+            return
+        }
+        val guard = ArchiveGuard(OPEN_TIMEOUT_MS)
+        scope.launch {
+            var waitedMs = 0L
+            while (reader == null && remoteReader == null &&
+                loadJob?.isActive == true && waitedMs < 120_000L
+            ) {
+                delay(100)
+                waitedMs += 100
+            }
+            val activeReader = reader
+            val activeRemote = remoteReader
+            if (activeReader == null && activeRemote == null) {
+                openError =
+                    "This archive is still opening — try the entry again"
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    readerGate.withReader(
+                        ArchiveReaderWork.USER_EXTRACT,
+                        entry.path,
+                        guard
+                    ) {
+                        cachedEntryFile(entry) ?: extractEntryLocked(
+                            entry, activeReader, activeRemote, guard
+                        )
+                    }
+                }
+            }
+            result.fold(
+                onSuccess = { onReady(it) },
+                onFailure = { failure ->
+                    when (failure) {
+                        is PasswordRequiredException -> {
+                            afterPassword = {
+                                extractEntryFile(entry, onReady)
+                            }
+                            passwordWrong = false
+                            passwordPromptVisible = true
+                        }
+                        is WrongPasswordException -> {
+                            password = null
+                            afterPassword = {
+                                extractEntryFile(entry, onReady)
+                            }
+                            passwordWrong = true
+                            passwordPromptVisible = true
+                        }
+                        else -> openError = failure.message
+                            ?: "The entry could not be extracted"
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Like [extractEntryFile], but the file handed over carries
+     * the entry's real name (the cache name is a hash): copying or
+     * sharing it pastes as the picture/document it is.
+     */
+    fun entryFileForSharing(
+        entry: ArchiveEntryInfo,
+        onReady: (File) -> Unit
+    ) {
+        extractEntryFile(entry) { cached ->
+            scope.launch {
+                val shared = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val name = entry.path.substringAfterLast('/')
+                            .ifBlank { cached.name }
+                        val dir = File(tempRoot, "share")
+                        copyToDestSafely(cached, File(dir, name))
+                    }.getOrNull()
+                }
+                if (shared != null) {
+                    onReady(shared)
+                } else {
+                    openError = "The entry could not be prepared"
+                }
+            }
+        }
     }
 
     /** Decode an extracted thumbnail file. Runs off the reader gate. */
@@ -1883,6 +2241,66 @@ internal fun isArchiveImageEntry(entry: ArchiveEntryInfo): Boolean =
 
 private const val MAX_THUMBNAIL_ENTRY_BYTES = 32L * 1024 * 1024
 private const val MAX_THUMBNAIL_CACHE = 48
+
+/** Auto-thumbnail wire cap for remote archives (2.1.12): a
+ *  visible cell never fetches more than this on its own; bigger
+ *  pictures thumbnail only through the explicit Generate door. */
+internal const val MAX_REMOTE_AUTO_THUMBNAIL_BYTES = 2L * 1024 * 1024
+
+/** Speculative neighbour prefetch wire cap, remote only. */
+private const val MAX_REMOTE_PREFETCH_BYTES = 8L * 1024 * 1024
+
+private const val PREFETCH_SETTLE_MS = 250L
+
+/**
+ * Rescan formats have no index: every entry extract re-reads
+ * from the start (tar.gz family) or re-walks the solid/encrypted
+ * block (password 7z). Auto-thumbnails and neighbour prefetch
+ * are off for them; explicit Generate/open still work, with the
+ * cost named.
+ */
+internal fun archiveIsRescanFormat(
+    format: ArchiveFormat?,
+    archiveEncrypted: Boolean
+): Boolean = when (format) {
+    ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
+    ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_ZST -> true
+    ArchiveFormat.SEVEN_ZIP -> archiveEncrypted
+    else -> false
+}
+
+/** Plain-words cost of opening one entry, or null when indexed. */
+internal fun archiveRescanCostNote(
+    format: ArchiveFormat?,
+    entryEncrypted: Boolean
+): String? = when {
+    format == ArchiveFormat.TAR_GZ || format == ArchiveFormat.TAR_XZ ||
+        format == ArchiveFormat.TAR_BZ2 ||
+        format == ArchiveFormat.TAR_ZST ->
+        "this ${format.label} has no index, so it is read from the start"
+    format == ArchiveFormat.SEVEN_ZIP && entryEncrypted ->
+        "encrypted 7z entries are read from the start of their block"
+    else -> null
+}
+
+/**
+ * May a visible cell queue this thumbnail on its own? Local
+ * indexed archives: yes. Remote: only small entries. Rescan
+ * formats: never — each thumbnail would re-read the archive.
+ */
+internal fun archiveAutoThumbnailAllowed(
+    entry: ArchiveEntryInfo,
+    isRemote: Boolean,
+    format: ArchiveFormat?,
+    archiveEncrypted: Boolean
+): Boolean {
+    if (!isArchiveImageEntry(entry)) return false
+    if (archiveIsRescanFormat(format, archiveEncrypted)) return false
+    if (isRemote && entry.sizeBytes > MAX_REMOTE_AUTO_THUMBNAIL_BYTES) {
+        return false
+    }
+    return true
+}
 
 /** Failures of a finished extraction job, flattened for display. */
 fun ArchiveExtractionQueue.failuresOf(jobId: Long): List<ArchiveEntryFailure> =

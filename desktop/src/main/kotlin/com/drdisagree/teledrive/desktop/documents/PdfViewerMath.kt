@@ -288,3 +288,129 @@ fun pdfToolbarPlan(
     }
     return PdfToolbarPlan(inRow, all - inRow)
 }
+
+/**
+ * First-open framing (2.1.12): a PDF never opened before fits the
+ * page (paged) or the width (continuous) instead of Actual size,
+ * whose first page arrived cut off at the right/bottom on his
+ * window. A saved per-file choice always wins, including a saved
+ * Actual.
+ */
+fun pdfFirstOpenFitMode(
+    hasSavedState: Boolean,
+    savedFitMode: PdfFitMode,
+    continuous: Boolean
+): PdfFitMode = when {
+    hasSavedState -> savedFitMode
+    continuous -> PdfFitMode.WIDTH
+    else -> PdfFitMode.PAGE
+}
+
+/** Why a PDF could not open, named for the error state. */
+enum class PdfOpenErrorKind {
+    MISSING_FILE, EMPTY_FILE, INCOMPLETE_FETCH,
+    PASSWORD, CORRUPT, ENGINE_UNAVAILABLE, UNKNOWN
+}
+
+data class PdfOpenError(
+    val kind: PdfOpenErrorKind,
+    val message: String
+)
+
+/**
+ * FPDF_GetLastError codes (fpdfview.h): 1 unknown, 2 file,
+ * 3 format, 4 password, 5 security, 6 page. Mapped to named
+ * errors so a password PDF no longer reads as generic failure
+ * and a corrupt/truncated one says so.
+ */
+fun pdfOpenErrorFor(
+    lastErrorCode: Int,
+    fileExists: Boolean,
+    fileSizeBytes: Long
+): PdfOpenError = when {
+    !fileExists -> PdfOpenError(
+        PdfOpenErrorKind.MISSING_FILE,
+        "The PDF file is not on this PC yet. Download it, " +
+            "then open it again."
+    )
+    fileSizeBytes <= 0L -> PdfOpenError(
+        PdfOpenErrorKind.EMPTY_FILE,
+        "The PDF file is empty (0 bytes), so there is nothing " +
+            "to open. Download it again."
+    )
+    lastErrorCode == 4 || lastErrorCode == 5 -> PdfOpenError(
+        PdfOpenErrorKind.PASSWORD,
+        "This PDF is password-protected. Open it in your PDF " +
+            "reader to enter the password."
+    )
+    lastErrorCode == 2 -> PdfOpenError(
+        PdfOpenErrorKind.MISSING_FILE,
+        "The PDF file could not be read from disk. It may " +
+            "still be downloading."
+    )
+    lastErrorCode == 3 || lastErrorCode == 6 -> PdfOpenError(
+        PdfOpenErrorKind.CORRUPT,
+        "This PDF is damaged or incomplete, so its pages " +
+            "cannot be read. Download it again."
+    )
+    else -> PdfOpenError(
+        PdfOpenErrorKind.UNKNOWN,
+        "This PDF could not be opened here (PDFium error " +
+            "$lastErrorCode)."
+    )
+}
+
+/** Fetched-copy size verdict (2.1.12). */
+enum class PdfFetchedSizeVerdict {
+    OK, UNKNOWN_EXPECTED, INCOMPLETE, LARGER_THAN_EXPECTED
+}
+
+/**
+ * A fetched preview copy shorter than the file's true size is a
+ * truncated download: opening it spun ~18 s then failed generic
+ * (38.6 MB file, 2.1.11). Named up front instead. Only applied
+ * by the caller to fetched copies, never to the user's own
+ * local file whose recorded size may simply be stale.
+ */
+fun pdfFetchedSizeVerdict(
+    expectedBytes: Long,
+    actualBytes: Long
+): PdfFetchedSizeVerdict = when {
+    expectedBytes <= 0L -> PdfFetchedSizeVerdict.UNKNOWN_EXPECTED
+    actualBytes < expectedBytes ->
+        PdfFetchedSizeVerdict.INCOMPLETE
+    actualBytes > expectedBytes ->
+        PdfFetchedSizeVerdict.LARGER_THAN_EXPECTED
+    else -> PdfFetchedSizeVerdict.OK
+}
+
+fun pdfIncompleteFetchMessage(
+    expectedBytes: Long,
+    actualBytes: Long
+): String {
+    fun mb(bytes: Long): String =
+        "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    return "This PDF did not finish downloading " +
+        "(${mb(actualBytes)} of ${mb(expectedBytes)}). " +
+        "Download it again, then open it."
+}
+
+/** Opening stage text by elapsed wait (2.1.12): honest stages,
+ * never a bare spinner pinned with no word for tens of seconds. */
+fun pdfOpeningStageText(
+    fileName: String,
+    elapsedMs: Long,
+    sizeBytes: Long
+): String = when {
+    elapsedMs < 4_000L -> "Opening $fileName\u2026"
+    elapsedMs < 12_000L ->
+        "Opening $fileName\u2026 still working" +
+            if (sizeBytes > 0) {
+                " (${"%.1f".format(sizeBytes / (1024.0 * 1024.0))} MB)"
+            } else {
+                ""
+            }
+    else ->
+        "Opening $fileName\u2026 the PDF engine is taking " +
+            "longer than usual. It has not given up."
+}

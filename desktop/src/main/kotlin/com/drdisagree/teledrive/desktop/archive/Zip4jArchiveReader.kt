@@ -27,7 +27,7 @@ internal class Zip4jArchiveReader private constructor(
         guard: ArchiveGuard,
         onProgress: (written: Long, total: Long) -> Unit
     ) {
-        val header = headers[entryPath]
+        val header = headers[normalizeArchiveEntryPath(entryPath)]
             ?: throw CorruptArchiveException("Entry not found in archive: $entryPath")
         if (header.isEncrypted && password == null) {
             throw PasswordRequiredException()
@@ -50,14 +50,12 @@ internal class Zip4jArchiveReader private constructor(
                 }
             }
         } catch (failure: ZipException) {
-            dest.delete()
+            // Never delete dest: callers extract into a .part.
             throw mapZipFailure(header, failure)
         } catch (failure: Exception) {
             if (failure is ArchiveAbortedException) {
-                dest.delete()
                 throw failure
             }
-            dest.delete()
             throw CorruptArchiveException("The entry could not be extracted: $entryPath", failure)
         }
         onProgress(total, total)
@@ -95,10 +93,11 @@ internal class Zip4jArchiveReader private constructor(
             guard.check()
             val entries = headers.map { header ->
                 ArchiveEntryInfo(
-                    path = header.fileName.replace('\\', '/'),
+                    path = normalizeArchiveEntryPath(header.fileName),
                     sizeBytes = header.uncompressedSize,
                     compressedBytes = header.compressedSize,
-                    isDirectory = header.isDirectory,
+                    isDirectory = header.isDirectory ||
+                        archiveEntryNameIsDirectory(header.fileName),
                     modifiedAtMillis = header.lastModifiedTimeEpoch.takeIf { it > 0 },
                     encrypted = header.isEncrypted
                 )
@@ -107,7 +106,7 @@ internal class Zip4jArchiveReader private constructor(
                 zip = zip,
                 password = password,
                 entries = entries,
-                headers = headers.associateBy { it.fileName.replace('\\', '/') }
+                headers = headers.associateBy { normalizeArchiveEntryPath(it.fileName) }
             )
         }
     }

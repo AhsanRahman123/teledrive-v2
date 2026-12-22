@@ -68,6 +68,9 @@ import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.WString
 import java.awt.BorderLayout
+import java.awt.Canvas
+import java.awt.Font
+import java.awt.Graphics
 import java.awt.Desktop
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
@@ -77,9 +80,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
-import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 
@@ -163,7 +164,17 @@ fun HtmlViewer(
     overlayOpen: Boolean = false
 ) {
     val interopHost = LocalSwingInteropHost.current
+    // Holder/zoom identity is the file id (2.1.12): the same file
+    // at a new cache path keeps its engine/zoom; a different file
+    // reusing a path inherits neither. Path remains in the
+    // SwingPanel key below so a path change re-attaches.
+    val viewerKey = htmlViewerKey(file.id, path)
     var engineError by remember(path) { mutableStateOf<String?>(null) }
+    // Bumped when Reload finds no component / Try again: a new
+    // SwingPanel node whose factory attaches a fresh controller.
+    var engineRetryTick by remember(viewerKey) {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
     // Named load stage (a 16.7 MB bookmarks file takes real time):
     // true file size, no invented percent, and the stage is driven
     // by the page's own DOM-ready/load signals with a hard timeout —
@@ -176,7 +187,9 @@ fun HtmlViewer(
     // so zoom leaked from file to file. textScale /
     // onTextScaleChange stay in the signature for the hosts but
     // are deliberately not read or written here.
-    var zoom by remember(path) { mutableStateOf(HtmlZoomStore.zoomFor(path)) }
+    var zoom by remember(viewerKey) {
+        mutableStateOf(HtmlZoomStore.zoomFor(viewerKey))
+    }
     // A web link never leaves silently (2.1.7): it asks first,
     // showing the real address, with copy as the other door.
     var pendingExternalUrl by remember(path) { mutableStateOf<String?>(null) }
@@ -192,11 +205,15 @@ fun HtmlViewer(
     // silently doing nothing when nothing is selected.
     var copyResult by remember(path) { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
-    val holder = remember(path) { HtmlEngineCache.acquire(path) }
+    val holder = remember(viewerKey) {
+        HtmlEngineCache.acquire(viewerKey)
+    }
     // The exact panel this composition attached, so a stale
     // dispose (holder already reused for the next file) can never
     // detach the live surface (slice 4).
-    val attachedPanel = remember(path) { arrayOfNulls<JPanel>(1) }
+    val attachedPanel = remember(viewerKey) {
+        arrayOfNulls<JPanel>(1)
+    }
     // The SwingPanel factory runs once, so callbacks handed to the
     // engine must read current state, not the values at first attach.
     val currentFindOpen by rememberUpdatedState(findOpen)
@@ -221,8 +238,12 @@ fun HtmlViewer(
     val currentOnSwitchFile by rememberUpdatedState(onSwitchFile)
     val findFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(zoom, path) {
-        HtmlZoomStore.remember(path, zoom)
+    // Zoom is remembered only when the user actually changes it
+    // (toolbar, keys, wheel): never written back on open, which
+    // used to mint a stored 100% for every file merely viewed.
+    fun rememberZoom(next: Float) {
+        zoom = next
+        HtmlZoomStore.remember(viewerKey, next)
     }
     LaunchedEffect(findOpen) {
         if (findOpen) {
@@ -233,13 +254,35 @@ fun HtmlViewer(
         }
     }
 
-    DisposableEffect(path) {
+    DisposableEffect(viewerKey) {
         // The engine is cached (bounded) so switching back to this
         // file does not re-parse the whole page behind a Preparing
         // screen; eviction is what disposes it.
         onDispose {
             holder.detach(attachedPanel[0])
-            HtmlEngineCache.release(path, holder)
+            HtmlEngineCache.release(viewerKey, holder)
+        }
+    }
+
+    // One retry door (Try again + Reload-with-no-component):
+    // dispose the old surface whole and force a fresh SwingPanel
+    // node so the factory builds a new controller and navigates
+    // once showing: never a spinning chip over nothing.
+    fun retryEngine() {
+        holder.resetForRetry()
+        engineError = null
+        loadStage = HtmlLoadStage.RENDERING
+        engineRetryTick++
+    }
+
+    fun reloadEngine() {
+        copyResult = null
+        when (holder.reload()) {
+            HtmlReloadResult.NO_COMPONENT,
+            HtmlReloadResult.NOT_ATTACHED -> retryEngine()
+            HtmlReloadResult.RELOADED,
+            HtmlReloadResult.RENAVIGATED ->
+                loadStage = HtmlLoadStage.RENDERING
         }
     }
 
@@ -247,6 +290,7 @@ fun HtmlViewer(
     // overlays (see overlayOpen), our More menu, our link dialog.
     val effectiveOverlay = overlayOpen || moreMenuOpen ||
         pendingExternalUrl != null
+    val currentOverlay by rememberUpdatedState(effectiveOverlay)
     Column(modifier = modifier.fillMaxSize()) {
         // Toolbar (2.1.7): the filename lives once, in the host
         // header — not repeated here. Grouped real buttons with a
@@ -318,7 +362,7 @@ fun HtmlViewer(
                             text = "−",
                             enabled = zoom > HTML_ZOOM_MIN
                         ) {
-                            zoom = htmlZoomStep(zoom, -1)
+                            rememberZoom(htmlZoomStep(zoom, -1))
                             holder.setZoom(zoom)
                         }
                         Text(
@@ -333,14 +377,14 @@ fun HtmlViewer(
                             text = "+",
                             enabled = zoom < HTML_ZOOM_MAX
                         ) {
-                            zoom = htmlZoomStep(zoom, 1)
+                            rememberZoom(htmlZoomStep(zoom, 1))
                             holder.setZoom(zoom)
                         }
                         HtmlToolbarButton(
                             text = "Reset 100%",
                             enabled = zoom != 1f
                         ) {
-                            zoom = 1f
+                            rememberZoom(1f)
                             holder.setZoom(zoom)
                         }
                     }
@@ -381,9 +425,7 @@ fun HtmlViewer(
                     }
                     if (HtmlToolbarGroup.RELOAD in plan.inRow) {
                         HtmlToolbarButton(text = "Reload") {
-                            loadStage = HtmlLoadStage.RENDERING
-                            copyResult = null
-                            holder.reload()
+                            reloadEngine()
                         }
                     }
                     if (HtmlToolbarGroup.FULLSCREEN in plan.inRow &&
@@ -446,10 +488,7 @@ fun HtmlViewer(
                                         text = { Text("Reload") },
                                         onClick = {
                                             moreMenuOpen = false
-                                            loadStage =
-                                                HtmlLoadStage.RENDERING
-                                            copyResult = null
-                                            holder.reload()
+                                            reloadEngine()
                                         }
                                     )
                                 }
@@ -585,9 +624,7 @@ fun HtmlViewer(
                             // builds a fresh controller and
                             // navigates once showing — never the
                             // same holder into the same gap.
-                            holder.resetForRetry()
-                            engineError = null
-                            loadStage = HtmlLoadStage.RENDERING
+                            retryEngine()
                         }) { Text("Try again") }
                     }
                     Button(onClick = {
@@ -607,7 +644,7 @@ fun HtmlViewer(
                 // attached — blank page, stuck Rendering,
                 // Try again into the same gap. A new path is a
                 // new node: factory attaches the new holder.
-                key(path) {
+                key(viewerKey, path, engineRetryTick) {
                 SwingPanel(
                     factory = {
                         // White stage, never the black/default-grey
@@ -622,9 +659,18 @@ fun HtmlViewer(
                                 panel = panel,
                                 file = File(path),
                                 zoom = zoom,
+                                // Attach takes the CURRENT overlay
+                                // state (2.1.12): a page attaching
+                                // under an open dialog/snackbar
+                                // starts stood down, never raised
+                                // over it for one frame.
+                                overlayOpen = currentOverlay,
+                                overlayOpenProvider = {
+                                    currentOverlay
+                                },
                                 onOpenUrl = { url -> pendingExternalUrl = url },
                                 onLoadStageChange = { stage -> loadStage = stage },
-                                onZoomChange = { next -> zoom = next },
+                                onZoomChange = { next -> rememberZoom(next) },
                                 // Esc closes find first when it is
                                 // open; only then does it leave the
                                 // viewer (browser behaviour).
@@ -815,7 +861,57 @@ private fun HtmlToolbarButton(
 }
 
 /**
- * Bounded cache of live HTML engines, keyed by file path (2.1.7).
+ * Heavyweight stage surface (2.1.12): paints the named opening /
+ * stand-down stage ABOVE the heavyweight WebView2 peer, which a
+ * lightweight JLabel never could. The page component stays
+ * visible underneath so navigation/paint proceed; this canvas
+ * only covers it until first paint, then hides. Fallback: if the
+ * canvas cannot show, the component itself is already visible,
+ * so the page still appears (stage text is the only loss).
+ */
+private class HtmlStageCanvas : Canvas() {
+    @Volatile var stageText: String = ""
+    @Volatile var stageBackground: java.awt.Color =
+        java.awt.Color.WHITE
+    @Volatile var stageForeground: java.awt.Color =
+        java.awt.Color(0x44, 0x44, 0x44)
+
+    init {
+        background = java.awt.Color.WHITE
+        font = Font(Font.SANS_SERIF, Font.PLAIN, 14)
+    }
+
+    override fun paint(g: Graphics) {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        g.color = stageBackground
+        g.fillRect(0, 0, w, h)
+        val text = stageText
+        if (text.isEmpty()) return
+        g.font = font
+        g.color = stageForeground
+        val metrics = g.fontMetrics
+        var shown = text
+        val maxWidth = (w - 48).coerceAtLeast(40)
+        while (shown.length > 1 &&
+            metrics.stringWidth(shown) > maxWidth
+        ) {
+            shown = shown.dropLast(2) + "\u2026"
+        }
+        val x = (w - metrics.stringWidth(shown)) / 2
+        val y = (h - metrics.height) / 2 + metrics.ascent
+        g.drawString(shown, x.coerceAtLeast(8), y)
+    }
+
+    override fun update(g: Graphics) {
+        // No clear-then-paint: paint fills the whole canvas.
+        paint(g)
+    }
+}
+
+/**
+ * Bounded cache of live HTML engines, keyed by file id (2.1.12; path before).
  * The last [MAX_CACHED] pages stay alive and reattach as-is
  * (scroll, selection and script state intact), so arrowing back
  * and forward through recent files is instant. A file beyond the
@@ -956,7 +1052,29 @@ internal class HtmlEngineHolder {
     @Volatile
     private var previousPageVisible = false
     private var panelRef: JPanel? = null
-    private var stageLabel: JLabel? = null
+    // Heavyweight stage (2.1.12): a lightweight JLabel can never
+    // paint over the heavyweight WebView2 peer, so the named
+    // stage was hidden behind the black/blank first-paint flash
+    // it existed to cover. A Canvas is heavyweight like the
+    // surface and honours AWT z-order against it.
+    private var stageLabel: HtmlStageCanvas? = null
+    /** Queued-navigation watchdog re-arms used (bounded, 2.1.12). */
+    private var queuedRearms = 0
+    /** When the surface stood down; 0 = standing up. */
+    @Volatile
+    private var standDownSinceMs = 0L
+    private var standDownTimer: Timer? = null
+    /** Live overlay truth for the stand-down watchdog. */
+    @Volatile
+    private var overlayOpenProvider: () -> Boolean = { false }
+    /**
+     * Stamp of the current navigation start. Bridge DOM/load
+     * reports stamped (at native arrival) before it belong to the
+     * previous document and are dropped, so a queued stale
+     * DOM-ready cannot mark a reload painted (2.1.12).
+     */
+    @Volatile
+    private var navStartStampNs = 0L
     private var openingLabelText = ""
     // Slice 4 (Flaw A): navigation waits for the peer to show.
     private val pendingNavigation = HtmlPendingNavigation()
@@ -984,6 +1102,8 @@ internal class HtmlEngineHolder {
         panel: JPanel,
         file: File,
         zoom: Float,
+        overlayOpen: Boolean = false,
+        overlayOpenProvider: () -> Boolean = { false },
         onOpenUrl: (String) -> Unit,
         onLoadStageChange: (HtmlLoadStage) -> Unit = {},
         onZoomChange: (Float) -> Unit = {},
@@ -997,6 +1117,17 @@ internal class HtmlEngineHolder {
         disposed = false
         isAttached = true
         generation++
+        // Attach takes the current overlay state (2.1.12) instead
+        // of inheriting whatever a previous attachment left.
+        surfaceVisible = !overlayOpen
+        this.overlayOpenProvider = overlayOpenProvider
+        if (overlayOpen) {
+            standDownSinceMs = System.currentTimeMillis()
+            armStandDownTimer()
+        } else {
+            standDownSinceMs = 0L
+            standDownTimer?.stop()
+        }
         onOpenUrlCb = onOpenUrl
         onLoadStageChangeCb = onLoadStageChange
         onZoomChangeCb = onZoomChange
@@ -1235,19 +1366,14 @@ internal class HtmlEngineHolder {
     private fun addToPanel(panel: JPanel, view: WebViewComponent, file: File) {
         panel.layout = GridBagLayout()
         panel.background = java.awt.Color.WHITE
-        val label = stageLabel ?: JLabel("", SwingConstants.CENTER).also {
-            it.foreground = java.awt.Color(0x44, 0x44, 0x44)
-            // Opaque: it covers the native surface's black/blank
-            // first-paint flash while the page loads UNDER it.
-            // The surface itself stays visible — a hidden
-            // heavyweight peer may never navigate or paint.
-            it.isOpaque = true
-            it.background = java.awt.Color.WHITE
+        val label = stageLabel ?: HtmlStageCanvas().also {
             stageLabel = it
         }
         openingLabelText =
-            "Opening ${file.name} · ${formatHtmlSize(file.length())}…"
-        label.text = openingLabelText
+            "Opening ${file.name} \u00b7 ${formatHtmlSize(file.length())}\u2026"
+        label.stageText = openingLabelText
+        label.stageBackground = java.awt.Color.WHITE
+        label.stageForeground = java.awt.Color(0x44, 0x44, 0x44)
         label.parent?.remove(label)
         val constraints = GridBagConstraints().apply {
             gridx = 0
@@ -1272,6 +1398,16 @@ internal class HtmlEngineHolder {
     private fun applyStageVisibility() {
         val panel = panelRef
         val view = component
+        // Reconcile with reality, never with the field alone
+        // (2.1.12): a component parented to a stale panel, or
+        // removed by interop while surfaceVisible said true,
+        // is put back where this attachment lives.
+        if (surfaceVisible && view != null && panel != null &&
+            isAttached && view.parent !== panel
+        ) {
+            runCatching { view.parent?.remove(view) }
+            currentFile?.let { file -> addToPanel(panel, view, file) }
+        }
         if (!surfaceVisible) {
             // Dimmed NAMED stage under the dialog/menu (slice 4):
             // intentional-looking, never blank white and never
@@ -1288,10 +1424,12 @@ internal class HtmlEngineHolder {
             view?.isVisible = false
             panel?.background = java.awt.Color(0x8A, 0x8A, 0x8A)
             stageLabel?.let { label ->
-                label.text = HTML_STAND_DOWN_LABEL
-                label.background = java.awt.Color(0x8A, 0x8A, 0x8A)
-                label.foreground = java.awt.Color.WHITE
+                label.stageText = HTML_STAND_DOWN_LABEL
+                label.stageBackground =
+                    java.awt.Color(0x8A, 0x8A, 0x8A)
+                label.stageForeground = java.awt.Color.WHITE
                 label.isVisible = true
+                label.repaint()
             }
         } else {
             // Stand-up: put the component back if stand-down
@@ -1304,9 +1442,11 @@ internal class HtmlEngineHolder {
             }
             panel?.background = java.awt.Color.WHITE
             stageLabel?.let { label ->
-                label.text = openingLabelText
-                label.background = java.awt.Color.WHITE
-                label.foreground = java.awt.Color(0x44, 0x44, 0x44)
+                label.stageText = openingLabelText
+                label.stageBackground = java.awt.Color.WHITE
+                label.stageForeground =
+                    java.awt.Color(0x44, 0x44, 0x44)
+                label.repaint()
             }
             val showPage = pagePainted || previousPageVisible
             // Surface always visible under the opaque stage label
@@ -1372,7 +1512,22 @@ internal class HtmlEngineHolder {
         val message = parseHtmlBridgeMessage(arg) ?: return
         bridgeMessageSeen = true
         val gen = generation
+        val arrivedNs = System.nanoTime()
         onEdt {
+            // A DOM/load report that arrived before the current
+            // navigation started is the previous document's,
+            // however late the EDT runs it (reload race, 2.1.12).
+            if ((message.kind == HtmlBridgeKind.DOM_READY ||
+                    message.kind == HtmlBridgeKind.LOAD_COMPLETE) &&
+                arrivedNs < navStartStampNs
+            ) {
+                SafeLog.w(
+                    "HtmlViewer",
+                    "stale pre-navigation dom/load dropped " +
+                        "file=$currentFileName"
+                )
+                return@onEdt
+            }
             // Generation-checked at execution (2.1.9): a late
             // message from the previous page/holder life must
             // not switch files or clear this navigation's
@@ -1438,7 +1593,9 @@ internal class HtmlEngineHolder {
         if (event == HtmlLoadEvent.START) {
             loadRetries = 0
             watchdogExtensions = 0
+            queuedRearms = 0
             bridgeMessageSeen = false
+            navStartStampNs = System.nanoTime()
         }
         loadStage = htmlLoadStageAfter(loadStage, event)
         onLoadStageChangeCb(loadStage)
@@ -1470,8 +1627,31 @@ internal class HtmlEngineHolder {
             // Navigation is queued until the peer shows (overlay
             // stand-down, panel not placed yet): it has not had
             // its chance, so re-arm instead of retrying into the
-            // gap or failing a page that never got to load.
-            armLoadTimer()
+            // gap. Bounded (2.1.12): three re-arms, then FAIL
+            // with Try again / Open in browser instead of a
+            // label spinning forever over a peer that never shows.
+            when (htmlQueuedWatchdogAction(queuedRearms)) {
+                HtmlQueuedWatchdogAction.REARM -> {
+                    queuedRearms++
+                    SafeLog.w(
+                        "HtmlViewer",
+                        "watchdog queued re-arm $queuedRearms/" +
+                            "$HTML_QUEUED_WATCHDOG_MAX_REARMS " +
+                            "file=$currentFileName " +
+                            "surfaceVisible=$surfaceVisible"
+                    )
+                    armLoadTimer()
+                }
+                HtmlQueuedWatchdogAction.FAIL -> {
+                    SafeLog.w(
+                        "HtmlViewer",
+                        "watchdog queued navigation never showed " +
+                            "file=$currentFileName"
+                    )
+                    pendingNavigation.clear()
+                    failWatchdog()
+                }
+            }
             return
         }
         // Probe before failing (2.1.9): the page may be rendered
@@ -1523,33 +1703,8 @@ internal class HtmlEngineHolder {
             extensionsUsed = watchdogExtensions
         )) {
             HtmlWatchdogDecision.NO_OP -> Unit
-            HtmlWatchdogDecision.ACCEPT_PAINTED -> {
-                SafeLog.d(
-                    "HtmlViewer",
-                    "watchdog probe painted file=$currentFileName " +
-                        "bridgeSeen=$bridgeMessageSeen"
-                )
-                pagePainted = true
-                previousPageVisible = false
-                // First accept acts as DOM-ready; a later probe
-                // (stage already shown-still-loading) ends the
-                // label instead of re-arming the watchdog over a
-                // painted page forever.
-                if (loadStage == HtmlLoadStage.SHOWN_STILL_LOADING) {
-                    onLoadEvent(HtmlLoadEvent.TIMEOUT)
-                } else {
-                    onLoadEvent(HtmlLoadEvent.DOM_READY)
-                }
-                applyStageVisibility()
-                applyZoomScript()
-                if (htmlShouldReinjectBridge(probe, bridgeMessageSeen)) {
-                    // Rendered but key-dead: put the bridge back
-                    // into the live page (idempotent script).
-                    nativeOnEdt { view ->
-                        runCatching { view.eval(htmlBridgeScript()) }
-                    }
-                }
-            }
+            HtmlWatchdogDecision.ACCEPT_PAINTED ->
+                acceptPainted(probe)
             HtmlWatchdogDecision.EXTEND -> {
                 watchdogExtensions++
                 armLoadTimer()
@@ -1567,30 +1722,88 @@ internal class HtmlEngineHolder {
                 )
                 fileUri?.let { navigate(it) }
             }
-            HtmlWatchdogDecision.FAIL -> {
-                // Render-or-fail, now probe-proven blank: the
-                // named error state with Try again / Open in
-                // browser instead of a blank page. The
-                // controller stays alive for the retry.
-                loadTimer?.stop()
-                loadTimer = null
-                loadStage = HtmlLoadStage.DONE
-                onLoadStageChangeCb(loadStage)
-                SafeLog.w(
-                    "HtmlViewer",
-                    "watchdog fail file=$currentFileName " +
-                        "afterMs=" +
-                        (System.currentTimeMillis() - navStartedAtMs)
-                )
-                onErrorCb(
-                    IllegalStateException(
-                        "\"$currentFileName\" did not finish " +
-                            "opening (${formatHtmlSize(currentFileSizeBytes)}). " +
-                            "Try again, or open it in your browser."
-                    )
-                )
+            HtmlWatchdogDecision.FAIL -> failWatchdog()
+        }
+    }
+
+    /** EDT only: a probe proved the page rendered; accept it. */
+    private fun acceptPainted(probe: HtmlProbeOutcome) {
+        SafeLog.d(
+            "HtmlViewer",
+            "watchdog probe painted file=$currentFileName " +
+                "bridgeSeen=$bridgeMessageSeen"
+        )
+        pagePainted = true
+        previousPageVisible = false
+        // First accept acts as DOM-ready; a later probe (stage
+        // already shown-still-loading) ends the label instead of
+        // re-arming the watchdog over a painted page forever.
+        if (loadStage == HtmlLoadStage.SHOWN_STILL_LOADING) {
+            onLoadEvent(HtmlLoadEvent.TIMEOUT)
+        } else {
+            onLoadEvent(HtmlLoadEvent.DOM_READY)
+        }
+        applyStageVisibility()
+        applyZoomScript()
+        if (htmlShouldReinjectBridge(probe, bridgeMessageSeen)) {
+            // Rendered but key-dead: put the bridge back into
+            // the live page (idempotent script).
+            nativeOnEdt { view ->
+                runCatching { view.eval(htmlBridgeScript()) }
             }
         }
+    }
+
+    /** EDT only: the named FAIL state, Try again / Open browser. */
+    private fun failWatchdog() {
+        loadTimer?.stop()
+        loadTimer = null
+        loadStage = HtmlLoadStage.DONE
+        onLoadStageChangeCb(loadStage)
+        SafeLog.w(
+            "HtmlViewer",
+            "watchdog fail file=$currentFileName afterMs=" +
+                (System.currentTimeMillis() - navStartedAtMs)
+        )
+        onErrorCb(
+            IllegalStateException(
+                "\"$currentFileName\" did not finish " +
+                    "opening (${formatHtmlSize(currentFileSizeBytes)}). " +
+                    "Try again, or open it in your browser."
+            )
+        )
+    }
+
+    /**
+     * Probe shortly after a reload (2.1.12): a reload whose
+     * DOM-ready bridge message is lost would otherwise sit on
+     * the stage label until the full watchdog window, over a
+     * page that already painted. A proven-painted page is
+     * accepted; anything else leaves the watchdog in charge.
+     */
+    private fun probeAfterReload(gen: Long, navStampNs: Long) {
+        val timer = Timer(RELOAD_PROBE_MS) {
+            if (disposed || generation != gen || !isAttached ||
+                navStartStampNs != navStampNs || pagePainted
+            ) {
+                return@Timer
+            }
+            evalText(
+                "return document.readyState+'|'+location.href;"
+            ) { result ->
+                if (disposed || generation != gen ||
+                    navStartStampNs != navStampNs || pagePainted
+                ) {
+                    return@evalText
+                }
+                val probe = htmlProbeOutcome(result, fileUri)
+                if (probe == HtmlProbeOutcome.PAINTED) {
+                    acceptPainted(probe)
+                }
+            }
+        }
+        timer.isRepeats = false
+        timer.start()
     }
 
     /**
@@ -1646,6 +1859,9 @@ internal class HtmlEngineHolder {
         // must never act on a detached or reused holder.
         loadTimer?.stop()
         loadTimer = null
+        standDownTimer?.stop()
+        standDownTimer = null
+        standDownSinceMs = 0L
         onEdt {
             if (panel != null && panelRef !== panel) {
                 return@onEdt
@@ -1685,9 +1901,90 @@ internal class HtmlEngineHolder {
      * dialogs and toasts paint on top (see the SwingPanel update).
      */
     fun setSurfaceVisible(visible: Boolean) {
-        if (surfaceVisible == visible && component != null) return
+        // No field-equality early return (2.1.12): the field can
+        // say visible while interop removed/reparented the peer,
+        // and the early return left the stage dimmed or the page
+        // missing until the next overlay flip. Every call
+        // reconciles the component against panel/isShowing.
+        val wasVisible = surfaceVisible
         surfaceVisible = visible
-        onEdt { applyStageVisibility() }
+        if (!visible && wasVisible) {
+            standDownSinceMs = System.currentTimeMillis()
+        }
+        if (visible) {
+            standDownSinceMs = 0L
+            standDownTimer?.stop()
+            standDownTimer = null
+        }
+        // Reconcile only when reality disagrees: this is called
+        // on every recomposition, and repainting the panel each
+        // time would flicker. Reality = parentage, not the field.
+        val view = component
+        val needsReconcile = wasVisible != visible ||
+            view == null ||
+            (visible && panelRef != null &&
+                view.parent !== panelRef) ||
+            (!visible && view.parent != null)
+        if (!needsReconcile) {
+            if (!visible && standDownTimer == null) {
+                onEdt { armStandDownTimer() }
+            }
+            return
+        }
+        onEdt {
+            applyStageVisibility()
+            if (!visible) armStandDownTimer()
+        }
+    }
+
+    /**
+     * Stand-down watchdog (2.1.12), EDT only: if the surface has
+     * been stood down past [HTML_STAND_DOWN_MAX_MS] and no overlay
+     * is actually open, stand it back up and log instead of
+     * leaving the dimmed stage up forever. A genuinely open
+     * overlay re-arms the check.
+     */
+    private fun armStandDownTimer() {
+        standDownTimer?.stop()
+        if (surfaceVisible || !isAttached || disposed) return
+        val timer = Timer(HTML_STAND_DOWN_MAX_MS.toInt()) {
+            val since = standDownSinceMs
+            val elapsed = if (since == 0L) {
+                0L
+            } else {
+                System.currentTimeMillis() - since
+            }
+            when (htmlStandDownAction(
+                stoodDownForMs = elapsed,
+                overlayOpen = runCatching {
+                    overlayOpenProvider()
+                }.getOrDefault(false),
+                isAttached = isAttached,
+                disposed = disposed
+            )) {
+                HtmlStandDownAction.STAND_UP -> {
+                    SafeLog.w(
+                        "HtmlViewer",
+                        "stand-down watchdog: stood down " +
+                            "${elapsed}ms with no overlay, " +
+                            "standing up file=$currentFileName"
+                    )
+                    surfaceVisible = true
+                    standDownSinceMs = 0L
+                    applyStageVisibility()
+                    pendingStandUpProbe = true
+                    if (component?.isShowing == true) {
+                        pendingStandUpProbe = false
+                        probeAfterStandUp()
+                    }
+                }
+                HtmlStandDownAction.REARM -> armStandDownTimer()
+                HtmlStandDownAction.NO_OP -> Unit
+            }
+        }
+        timer.isRepeats = false
+        standDownTimer = timer
+        timer.start()
     }
 
     private fun applyZoom(next: Float) {
@@ -1750,8 +2047,33 @@ internal class HtmlEngineHolder {
         scheduleZoomScript()
     }
 
-    fun reload() {
-        if (component == null) return
+    /**
+     * Reload, answering what it did (2.1.12). No component is a
+     * named result the caller turns into the Try-again path;
+     * it never leaves a spinning chip over nothing. A painted,
+     * showing page reloads in place; anything else navigates
+     * for real (queued until showing), because location.reload
+     * on about:blank or into a hidden peer reloads nothing.
+     * Either way a probe follows, and DOM/load reports stamped
+     * before this reload are dropped as the old document's.
+     */
+    fun reload(): HtmlReloadResult {
+        val decision = htmlReloadDecision(
+            componentPresent = component != null,
+            isAttached = isAttached,
+            disposed = disposed,
+            showing = component?.isShowing == true,
+            pagePainted = pagePainted
+        )
+        if (decision == HtmlReloadResult.NO_COMPONENT ||
+            decision == HtmlReloadResult.NOT_ATTACHED
+        ) {
+            SafeLog.w(
+                "HtmlViewer",
+                "reload $decision file=$currentFileName"
+            )
+            return decision
+        }
         val gen = generation
         onEdt {
             if (disposed || generation != gen) return@onEdt
@@ -1762,19 +2084,15 @@ internal class HtmlEngineHolder {
             onLoadEvent(HtmlLoadEvent.START)
             applyStageVisibility()
             val uri = fileUri
-            if (!wasPainted && uri != null) {
-                // Never painted: location is still about:blank,
-                // so location.reload() would reload nothing —
-                // the dead Reload of D39. Navigate for real.
-                navigate(uri)
-            } else {
-                // location.reload keeps the page the viewer is
-                // actually on (a relative file link may have
-                // moved it).
+            if (decision == HtmlReloadResult.RELOADED) {
                 runCatching { view.eval("location.reload()") }
                     .onFailure { uri?.let { navigate(it) } }
+            } else if (uri != null) {
+                navigate(uri)
             }
+            probeAfterReload(gen, navStartStampNs)
         }
+        return decision
     }
 
     /**
@@ -1900,6 +2218,7 @@ internal class HtmlEngineHolder {
 
     companion object {
         private const val PROBE_TIMEOUT_MS = 1_500
+        private const val RELOAD_PROBE_MS = 1_500
         private const val DISPOSE_SETTLE_MS = 350
 
         /** Quiescing components, bounded; see disposeComponent. */

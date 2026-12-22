@@ -31,6 +31,10 @@ interface LibPdfium : StdCallLibrary {
     fun FPDF_DestroyLibrary()
 
     fun FPDF_LoadDocument(filePath: String, password: String?): Pointer?
+    /** fpdfview.h: last load error (2 file, 3 format,
+     * 4 password, 5 security, 6 page). Read immediately after a
+     * failed FPDF_LoadDocument on the same thread. */
+    fun FPDF_GetLastError(): Long
     fun FPDF_CloseDocument(document: Pointer)
     fun FPDF_GetPageCount(document: Pointer): Int
     fun FPDF_LoadPage(document: Pointer, pageIndex: Int): Pointer?

@@ -69,6 +69,12 @@ data class DocumentViewState(
     val page: Int = 0,
     val firstVisiblePage: Int = 0,
     val scrollOffsetPx: Int = 0,
+    /**
+     * In-page resume offset as a fraction of the first visible
+     * page's height (2.1.12); -1 = saved by an older build,
+     * fall back to [page] + [scrollOffsetPx].
+     */
+    val scrollOffsetFraction: Float = -1f,
     val zoom: Float = 1f,
     val rotationQuarter: Int = 0,
     val continuous: Boolean = true,
@@ -169,6 +175,11 @@ class DocumentStateStore(
     @Synchronized
     fun stateFor(fileId: String): DocumentViewState =
         load()[fileId] ?: DocumentViewState()
+
+    /** True when this file has a saved state (a real prior open
+     * with choices), so first-open defaults must not override. */
+    @Synchronized
+    fun hasState(fileId: String): Boolean = load().containsKey(fileId)
 
     @Synchronized
     fun save(fileId: String, state: DocumentViewState) {

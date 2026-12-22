@@ -962,3 +962,98 @@ internal class HtmlGraveyard<T>(private val capacity: Int = 4) {
     @Synchronized
     fun size(): Int = parked.size
 }
+
+/**
+ * 2.1.12: a navigation queued until the peer shows used to re-arm
+ * the watchdog forever — if the peer never showed (interop panel
+ * never placed, stand-down never lifted) the label spun for
+ * minutes with no error and no way out but leaving. Bounded:
+ * three re-arms, then the named FAIL state (Try again / Open in
+ * browser) exactly like a probe-proven blank page.
+ */
+internal const val HTML_QUEUED_WATCHDOG_MAX_REARMS = 3
+
+internal enum class HtmlQueuedWatchdogAction { REARM, FAIL }
+
+internal fun htmlQueuedWatchdogAction(
+    rearmsUsed: Int
+): HtmlQueuedWatchdogAction =
+    if (rearmsUsed < HTML_QUEUED_WATCHDOG_MAX_REARMS) {
+        HtmlQueuedWatchdogAction.REARM
+    } else {
+        HtmlQueuedWatchdogAction.FAIL
+    }
+
+/**
+ * 2.1.12 stand-down watchdog: the heavyweight surface stands down
+ * for overlays, but a lost overlay-close (menu dismissed by a
+ * native click Compose never saw) left the dimmed "Page paused"
+ * stage up forever. After [HTML_STAND_DOWN_MAX_MS] with no overlay
+ * actually open, the surface stands back up and logs; while an
+ * overlay is genuinely open the check simply re-arms.
+ */
+internal const val HTML_STAND_DOWN_MAX_MS = 15_000L
+
+internal enum class HtmlStandDownAction {
+    /** Overlay really open (or not stood down): check again later. */
+    REARM,
+
+    /** Stood down, nothing above it: stand back up. */
+    STAND_UP,
+
+    /** Detached/disposed: the attachment is gone, do nothing. */
+    NO_OP
+}
+
+internal fun htmlStandDownAction(
+    stoodDownForMs: Long,
+    overlayOpen: Boolean,
+    isAttached: Boolean,
+    disposed: Boolean
+): HtmlStandDownAction = when {
+    !isAttached || disposed -> HtmlStandDownAction.NO_OP
+    overlayOpen -> HtmlStandDownAction.REARM
+    stoodDownForMs >= HTML_STAND_DOWN_MAX_MS ->
+        HtmlStandDownAction.STAND_UP
+    else -> HtmlStandDownAction.REARM
+}
+
+/** What one Reload press actually did (2.1.12). */
+internal enum class HtmlReloadResult {
+    /** location.reload() issued on a showing, painted page. */
+    RELOADED,
+
+    /** Never painted / not showing: a real navigation was queued
+     * or issued instead of reloading about:blank into the gap. */
+    RENAVIGATED,
+
+    /** No engine component exists: the caller must take the
+     * Try-again path (fresh controller), never spin the chip. */
+    NO_COMPONENT,
+
+    /** Detached or disposed: nothing was touched. */
+    NOT_ATTACHED
+}
+
+internal fun htmlReloadDecision(
+    componentPresent: Boolean,
+    isAttached: Boolean,
+    disposed: Boolean,
+    showing: Boolean,
+    pagePainted: Boolean
+): HtmlReloadResult = when {
+    !componentPresent -> HtmlReloadResult.NO_COMPONENT
+    !isAttached || disposed -> HtmlReloadResult.NOT_ATTACHED
+    pagePainted && showing -> HtmlReloadResult.RELOADED
+    else -> HtmlReloadResult.RENAVIGATED
+}
+
+/**
+ * Holder/zoom identity (2.1.12): the file's own id when the host
+ * has one, so the same file fetched to a new cache path keeps its
+ * engine and zoom, and two different files that happen to share a
+ * path over time never inherit each other's. Path is the fallback
+ * for hosts without an identity.
+ */
+internal fun htmlViewerKey(fileId: String?, path: String): String =
+    if (fileId.isNullOrBlank()) "path:$path" else "id:$fileId"

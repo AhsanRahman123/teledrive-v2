@@ -33,10 +33,33 @@ class RemoteArchiveReader private constructor(
     private val delegate: ArchiveReader?,
     private val zipReader: RemoteZipReader?,
     override val format: ArchiveFormat,
-    override val entries: List<ArchiveEntryInfo>
+    override val entries: List<ArchiveEntryInfo>,
+    private val cachedZipSource: CachedMediaByteSource? = null
 ) : ArchiveReader {
 
     override fun extract(
+        entryPath: String,
+        dest: File,
+        guard: ArchiveGuard,
+        onProgress: (written: Long, total: Long) -> Unit
+    ) {
+        // The ranged sources poll this guard while a chunk fetch
+        // stalls, so a preempted thumbnail/prefetch holder frees
+        // the reader within one poll (2.1.12). The gate serialises
+        // holders, so one active guard is the whole truth.
+        ranged?.activeGuard = guard
+        cachedZipSource?.activeGuard = guard
+        try {
+            extractBound(entryPath, dest, guard, onProgress)
+        } finally {
+            if (ranged?.activeGuard === guard) ranged.activeGuard = null
+            if (cachedZipSource?.activeGuard === guard) {
+                cachedZipSource.activeGuard = null
+            }
+        }
+    }
+
+    private fun extractBound(
         entryPath: String,
         dest: File,
         guard: ArchiveGuard,
@@ -147,21 +170,35 @@ class RemoteArchiveReader private constructor(
                 // switching re-read ranges already pulled, and the
                 // fetched counter reports unique wire bytes, so it
                 // can never run past the archive's own size.
-                val zip = RemoteZipReader(
+                val cachedSource =
                     CachedMediaByteSource(source, onBytesFetched)
-                )
+                cachedSource.activeGuard = guard
+                val zip = RemoteZipReader(cachedSource)
                 // On failure the source stays open: the caller may
                 // sniff and retry with the real format.
-                val entries = runBlocking { zip.list() }
-                return RemoteArchiveReader(null, null, zip, format, entries)
+                val entries = try {
+                    runBlocking { zip.list() }
+                } finally {
+                    if (cachedSource.activeGuard === guard) {
+                        cachedSource.activeGuard = null
+                    }
+                }
+                return RemoteArchiveReader(
+                    null, null, zip, format, entries, cachedSource
+                )
             }
             val ranged = RangedByteSource(source, onBytesFetched)
+            ranged.activeGuard = guard
             try {
                 val reader = openRanged(ranged, format, password, guard)
                 return RemoteArchiveReader(ranged, reader, null, format, reader.entries)
             } catch (failure: Exception) {
                 runCatching { ranged.close(closeSource = false) }
                 throw failure
+            } finally {
+                if (ranged.activeGuard === guard) {
+                    ranged.activeGuard = null
+                }
             }
         }
 

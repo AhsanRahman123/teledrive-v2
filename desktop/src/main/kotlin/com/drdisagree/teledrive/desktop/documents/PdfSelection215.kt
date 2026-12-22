@@ -552,3 +552,78 @@ fun pdfNativeTaskOrder(
 } else {
     aSequence.compareTo(bSequence)
 }
+
+/** Axis-aligned pixel rect for tile/underlay geometry. */
+data class PdfIntRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+
+    fun intersects(other: PdfIntRect): Boolean =
+        left < other.right && right > other.left &&
+            top < other.bottom && bottom > other.top
+}
+
+/**
+ * Where one underlay tile draws in the current page box
+ * (2.1.12): the tile's page fractions mapped onto the new box,
+ * so the glyph under the zoom anchor stays under the anchor.
+ * The page box itself is positioned by the anchored scroll/pan,
+ * and this mapping preserves fractions inside it: scaling is
+ * around the anchor by construction, never a top-left drift.
+ */
+fun pdfUnderlayTileRect(
+    tile: PdfGeometry.PdfTile,
+    underlayDisplayWidth: Int,
+    underlayDisplayHeight: Int,
+    currentDisplayWidth: Int,
+    currentDisplayHeight: Int
+): PdfIntRect {
+    val scaleX = currentDisplayWidth.toFloat() /
+        underlayDisplayWidth.coerceAtLeast(1)
+    val scaleY = currentDisplayHeight.toFloat() /
+        underlayDisplayHeight.coerceAtLeast(1)
+    val left = (tile.x * scaleX).toInt()
+    val top = (tile.y * scaleY).toInt()
+    return PdfIntRect(
+        left = left,
+        top = top,
+        right = left + (tile.w * scaleX).toInt().coerceAtLeast(1),
+        bottom = top + (tile.h * scaleY).toInt().coerceAtLeast(1)
+    )
+}
+
+/**
+ * Underlay tiles still needed (2.1.12): one whose scaled rect is
+ * fully covered by landed exact tiles retires immediately,
+ * per-tile, instead of the whole underlay ghosting under exact
+ * tiles until the visible set completes. Partially covered
+ * tiles stay; the viewer clips them out from under exact tiles.
+ */
+fun <T> pdfUnderlayTilesStillNeeded(
+    underlay: Map<PdfGeometry.PdfTile, T>,
+    underlayGeometry: PdfTileGeometry,
+    currentDisplayWidth: Int,
+    currentDisplayHeight: Int,
+    exactTiles: Collection<PdfGeometry.PdfTile>
+): Map<PdfGeometry.PdfTile, T> {
+    if (exactTiles.isEmpty()) return underlay
+    return underlay.filterKeys { tile ->
+        val rect = pdfUnderlayTileRect(
+            tile,
+            underlayGeometry.displayWidth,
+            underlayGeometry.displayHeight,
+            currentDisplayWidth,
+            currentDisplayHeight
+        )
+        exactTiles.none { exact ->
+            exact.x <= rect.left && exact.y <= rect.top &&
+                exact.x + exact.w >= rect.right &&
+                exact.y + exact.h >= rect.bottom
+        }
+    }
+}

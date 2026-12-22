@@ -94,6 +94,42 @@ internal object PlayerSettings {
             }
         }
 
+    /** PiP window spot/size (2.1.12); -1 = never placed. */
+    var pipX: Int
+        get() = preferences.getInt("pip_x", -1)
+        set(value) {
+            runCatching {
+                preferences.putInt("pip_x", value)
+                preferences.flush()
+            }
+        }
+
+    var pipY: Int
+        get() = preferences.getInt("pip_y", -1)
+        set(value) {
+            runCatching {
+                preferences.putInt("pip_y", value)
+                preferences.flush()
+            }
+        }
+
+    var pipWidth: Int
+        get() = preferences.getInt("pip_width", DEFAULT_PIP_WIDTH)
+            .coerceIn(MIN_PIP_WIDTH, MAX_PIP_WIDTH)
+        set(value) {
+            runCatching {
+                preferences.putInt(
+                    "pip_width",
+                    value.coerceIn(MIN_PIP_WIDTH, MAX_PIP_WIDTH)
+                )
+                preferences.flush()
+            }
+        }
+
+    const val DEFAULT_PIP_WIDTH = 480
+    const val MIN_PIP_WIDTH = 240
+    const val MAX_PIP_WIDTH = 1280
+
     const val DEFAULT_VIDEO_VOLUME = 100
     const val MAX_VIDEO_VOLUME = MAX_PLAYER_VOLUME
     const val DEFAULT_AUTO_HIDE_SECONDS = 3
@@ -136,3 +172,30 @@ internal fun clampVideoVolume(volume: Int): Int =
 
 internal fun clampAutoHideSeconds(seconds: Int): Int =
     seconds.coerceIn(0, PlayerSettings.MAX_AUTO_HIDE_SECONDS)
+
+/** PiP height for [width] at a locked [aspect] (w/h). */
+internal fun pipHeightForWidth(width: Int, aspect: Float): Int {
+    val safeAspect = aspect.takeIf { it > 0.1f } ?: (16f / 9f)
+    return (width.coerceIn(
+        PlayerSettings.MIN_PIP_WIDTH, PlayerSettings.MAX_PIP_WIDTH
+    ) / safeAspect).toInt().coerceAtLeast(90)
+}
+
+/**
+ * Clamps a PiP window position fully inside a screen of
+ * [screenWidth]x[screenHeight] (drag move clamp, 2.1.12).
+ */
+internal fun clampPipPosition(
+    x: Int, y: Int, width: Int, height: Int,
+    screenWidth: Int, screenHeight: Int
+): Pair<Int, Int> {
+    val maxX = (screenWidth - width).coerceAtLeast(0)
+    val maxY = (screenHeight - height).coerceAtLeast(0)
+    return x.coerceIn(0, maxX) to y.coerceIn(0, maxY)
+}
+
+/** Resize by a horizontal drag delta, aspect locked. */
+internal fun pipResizeWidth(startWidth: Int, deltaX: Int): Int =
+    (startWidth + deltaX).coerceIn(
+        PlayerSettings.MIN_PIP_WIDTH, PlayerSettings.MAX_PIP_WIDTH
+    )

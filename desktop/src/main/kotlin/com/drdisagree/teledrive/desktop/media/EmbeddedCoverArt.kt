@@ -17,6 +17,17 @@ import java.net.URI
 object EmbeddedCoverArt {
 
     private const val MAX_HEADER_BYTES = 8 * 1024 * 1024
+
+    /**
+     * Stream-head read cap (2.1.12): exactly the stream
+     * server's probe ceiling, so the cover request is a
+     * bounded probe and can never take the main-reader epoch
+     * and cut playback off. The old 8 MB range WAS a main
+     * reader: opening a song could supersede its own playback
+     * connection for cover art. Art whose frame sits past
+     * this head falls through to thumbnail/online lookup.
+     */
+    const val STREAM_HEAD_MAX_BYTES = 256 * 1024
     private const val MAX_ART_BYTES = 16 * 1024 * 1024
     private const val MAX_TAG_BYTES = 32L * 1024 * 1024
 
@@ -73,9 +84,13 @@ object EmbeddedCoverArt {
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
             connection.instanceFollowRedirects = true
-            connection.setRequestProperty("Range", "bytes=0-${MAX_HEADER_BYTES - 1}")
+            connection.setRequestProperty(
+                "Range", "bytes=0-${STREAM_HEAD_MAX_BYTES - 1}"
+            )
             if (connection.responseCode !in 200..299) return@runCatching null
-            connection.inputStream.use { it.readNBytes(MAX_HEADER_BYTES) }
+            connection.inputStream.use {
+                it.readNBytes(STREAM_HEAD_MAX_BYTES)
+            }
         }.getOrNull() ?: return null
         return extractFromBytes(head)
     }

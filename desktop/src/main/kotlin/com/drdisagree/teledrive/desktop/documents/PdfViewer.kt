@@ -98,6 +98,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -205,6 +209,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
+import com.drdisagree.teledrive.core.common.SafeLog
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -220,6 +226,12 @@ import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 private data class FindHit(val page: Int, val range: IntRange)
 
 private enum class PanelTab { OUTLINE, PAGES, FAVORITES }
+
+/** Hard open timeout: named failure, late open closed unpublished. */
+private const val OPEN_TIMEOUT_MS = 45_000L
+
+/** Page-size census bound before the opening stage clears. */
+private const val SIZES_TIMEOUT_MS = 20_000L
 
 private val HIGHLIGHT_COLOR: Int = 0xFFFFFF00.toInt()
 private val UNDERLINE_COLOR: Int = 0xFFD32F2F.toInt()
@@ -347,10 +359,21 @@ private fun PdfViewerContent(
     val snackbarHostState = remember { SnackbarHostState() }
     val cache = remember(file.id) { PdfRenderCache() }
     val initialState = remember(file.id) { stateStore.stateFor(file.id) }
+    val hasSavedState = remember(file.id) {
+        stateStore.hasState(file.id)
+    }
 
     var document by remember(file.id) { mutableStateOf<PdfiumDocument?>(null) }
     var opening by remember(file.id) { mutableStateOf(true) }
     var openFailed by remember(file.id) { mutableStateOf(false) }
+    // Named open error (password / corrupt / incomplete fetch)
+    // and the honest opening stage text (2.1.12).
+    var openErrorMessage by remember(file.id) {
+        mutableStateOf<String?>(null)
+    }
+    var openStageText by remember(file.id) {
+        mutableStateOf("Opening ${file.name}\u2026")
+    }
     var pageSizes by remember(file.id) { mutableStateOf<List<PdfSizeF>>(emptyList()) }
     var outline by remember(file.id) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
 
@@ -360,8 +383,15 @@ private fun PdfViewerContent(
     var zoom by remember(file.id) { mutableFloatStateOf(initialState.zoom) }
     var fitMode by remember(file.id) {
         mutableStateOf(
-            runCatching { PdfFitMode.valueOf(initialState.fitMode) }
-                .getOrDefault(PdfFitMode.ACTUAL)
+            // First open fits page/width; a saved choice wins
+            // (2.1.12). Actual-size first open arrived cut off.
+            pdfFirstOpenFitMode(
+                hasSavedState = hasSavedState,
+                savedFitMode = runCatching {
+                    PdfFitMode.valueOf(initialState.fitMode)
+                }.getOrDefault(PdfFitMode.ACTUAL),
+                continuous = initialState.continuous
+            )
         )
     }
     var rotationQuarter by remember(file.id) {
@@ -395,6 +425,11 @@ private fun PdfViewerContent(
     }
 
     var viewport by remember { mutableStateOf(IntSize.Zero) }
+    // Viewport bounds in window coordinates, updated by layout;
+    // tile visibility intersects THIS, not the whole window
+    // (2.1.12: header/panel-covered tiles rendered as visible).
+    val viewportBoundsHolder =
+        remember(file.id) { arrayOfNulls<PdfPageBounds>(1) }
     var panX by remember(file.id) { mutableFloatStateOf(0f) }
     var panY by remember(file.id) { mutableFloatStateOf(0f) }
     var panelTab by remember(file.id) { mutableStateOf<PanelTab?>(null) }
@@ -647,14 +682,24 @@ private fun PdfViewerContent(
     // Built fresh at save time: scrolling moves offsets in the
     // layout phase without recomposing, so a snapshot cached in
     // composition could save a stale resume offset.
-    fun currentSnapshot(): DocumentViewState = DocumentViewState(
+    fun currentSnapshot(): DocumentViewState {
+        // Honest resume (2.1.12): page is the centre page the
+        // indicator shows; firstVisiblePage + fraction is where
+        // the viewport top actually rests. They differ mid-page.
+        val resume = if (continuous && pageCount > 0) {
+            continuousLayoutNow().resumeSnapshot(scrollY)
+        } else {
+            PdfResumeSnapshot(currentPage, 0f)
+        }
+        return DocumentViewState(
         page = currentPage,
-        firstVisiblePage = currentPage,
+        firstVisiblePage = resume.firstVisiblePage,
         scrollOffsetPx = if (continuous) {
             continuousLayoutNow().offsetInFirstVisiblePage(scrollY)
         } else {
             0
         },
+        scrollOffsetFraction = resume.offsetFraction,
         zoom = zoom,
         rotationQuarter = rotationQuarter,
         continuous = continuous,
@@ -663,7 +708,8 @@ private fun PdfViewerContent(
         invertColours = invertColours,
         favorites = favorites,
         annotations = annotations
-    )
+        )
+    }
 
     LaunchedEffect(file.id) {
         snapshotFlow {
@@ -677,7 +723,13 @@ private fun PdfViewerContent(
             )
         }.collectLatest {
             delay(600)
-            stateStore.save(file.id, currentSnapshot())
+            // No write on open (2.1.12): persisting defaults
+            // before the document/resume settle minted a saved
+            // state that then overrode first-open framing and
+            // could overwrite the real resume with page 0.
+            if (document != null && resumeApplied) {
+                stateStore.save(file.id, currentSnapshot())
+            }
         }
     }
     val latestDocument by rememberUpdatedState(document)
@@ -686,7 +738,9 @@ private fun PdfViewerContent(
             // A late open for this file must never paint after
             // the switch away from it.
             openGeneration.invalidate()
-            stateStore.save(file.id, currentSnapshot())
+            if (latestDocument != null && resumeApplied) {
+                stateStore.save(file.id, currentSnapshot())
+            }
             runCatching { latestDocument?.close() }
             cache.clear()
         }
@@ -698,38 +752,156 @@ private fun PdfViewerContent(
         focusRequester.requestFocus()
         opening = true
         openFailed = false
+        openErrorMessage = null
+        openStageText = pdfOpeningStageText(file.name, 0L, file.sizeBytes)
         val token = openGeneration.begin()
-        val opened = withContext(Dispatchers.IO) { PdfiumDocument.open(path) }
-        if (!openGeneration.isCurrent(token)) {
-            // Switched away while this opened: close it, never paint.
-            runCatching { opened?.close() }
-            return@LaunchedEffect
+        // Fetched-size verification (2.1.12): a truncated preview
+        // copy is named before the engine spins on it. The user's
+        // own local file is exempt: its recorded size may be stale.
+        val fetchedFile = File(path)
+        val actualBytes = if (fetchedFile.isFile) {
+            fetchedFile.length()
+        } else {
+            -1L
         }
-        if (opened == null) {
+        if (path != file.localPath &&
+            pdfFetchedSizeVerdict(file.sizeBytes, actualBytes) ==
+            PdfFetchedSizeVerdict.INCOMPLETE
+        ) {
+            SafeLog.w(
+                "PdfViewer",
+                "incomplete fetch expected=${file.sizeBytes} " +
+                    "actual=$actualBytes name=${file.name}"
+            )
+            openErrorMessage = pdfIncompleteFetchMessage(
+                file.sizeBytes, actualBytes.coerceAtLeast(0L)
+            )
             openFailed = true
             opening = false
             return@LaunchedEffect
         }
-        // Saved annotations go back onto the freshly opened engine document
-        // before the first render, so they show exactly as they were left.
-        if (initialState.annotations.isNotEmpty()) {
-            withContext(Dispatchers.IO) {
-                initialState.annotations.forEach { opened.addAnnotation(it.toModel()) }
+        // Open with honest stage text while it waits (gate queue
+        // or a large parse), and a hard named timeout instead of
+        // an 18 s spinner into a generic failure.
+        val openStartedMs = System.currentTimeMillis()
+        val openDeferred = async(Dispatchers.IO) {
+            com.drdisagree.teledrive.desktop.documents.pdfium
+                .PdfiumDocument.openDetailed(path)
+        }
+        var outcome: com.drdisagree.teledrive.desktop.documents
+            .pdfium.PdfOpenOutcome? = null
+        while (outcome == null) {
+            outcome = withTimeoutOrNull(1_000L) { openDeferred.await() }
+            if (outcome == null) {
+                val elapsed =
+                    System.currentTimeMillis() - openStartedMs
+                openStageText = pdfOpeningStageText(
+                    file.name, elapsed, file.sizeBytes
+                )
+                if (elapsed > OPEN_TIMEOUT_MS) {
+                    SafeLog.w(
+                        "PdfViewer",
+                        "open timeout afterMs=$elapsed " +
+                            "size=${file.sizeBytes} name=${file.name}"
+                    )
+                    openErrorMessage =
+                        "This PDF is taking too long to open " +
+                            "(${file.name}). It may be damaged, " +
+                            "or the PDF engine is busy. Try " +
+                            "again, or open it in your PDF reader."
+                    openFailed = true
+                    opening = false
+                    // The late open, if it ever lands, is closed
+                    // unpublished: never paint after the timeout.
+                    scope.launch {
+                        runCatching { openDeferred.await() }
+                            .getOrNull()?.document?.close()
+                    }
+                    return@LaunchedEffect
+                }
             }
         }
+        val finalOutcome = outcome ?: return@LaunchedEffect
+        if (!openGeneration.isCurrent(token)) {
+            runCatching { finalOutcome.document?.close() }
+            return@LaunchedEffect
+        }
+        val opened = finalOutcome.document
+        if (opened == null) {
+            openErrorMessage = finalOutcome.error?.message
+            openFailed = true
+            opening = false
+            return@LaunchedEffect
+        }
+        if (initialState.annotations.isNotEmpty()) {
+            withContext(Dispatchers.IO) {
+                initialState.annotations.forEach {
+                    opened.addAnnotation(it.toModel())
+                }
+            }
+        }
+        // Do not publish the document or clear opening until the
+        // resume page's true size is known (2.1.12): publishing
+        // first laid the page out at a guessed 612x792, then the
+        // census landed and the page jumped/cut off.
+        val resumePage = initialState.page
+            .coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
+        openStageText = "Reading page sizes\u2026"
+        val resumeSize = withContext(Dispatchers.IO) {
+            opened.pageSizePoints(resumePage, background = false)
+        }
+        if (!openGeneration.isCurrent(token)) {
+            runCatching { opened.close() }
+            return@LaunchedEffect
+        }
+        if (resumeSize.width <= 0f || resumeSize.height <= 0f) {
+            SafeLog.w(
+                "PdfViewer",
+                "resume page size unknown page=$resumePage " +
+                    "name=${file.name}"
+            )
+            runCatching { opened.close() }
+            openErrorMessage =
+                "This PDF's pages could not be read. It may be " +
+                    "damaged or incomplete. Download it again."
+            openFailed = true
+            opening = false
+            return@LaunchedEffect
+        }
         document = opened
-        currentPage = currentPage.coerceIn(0, (opened.pageCount - 1).coerceAtLeast(0))
-        opening = false
-        // Text for the page being looked at first (selection must
-        // anchor immediately), then the size census as ONE
-        // background native task and the outline — neither may
-        // queue ahead of renders/text (2.1.7).
+        currentPage = resumePage
+        pageSizes = List(opened.pageCount) { index ->
+            if (index == resumePage) {
+                resumeSize
+            } else {
+                com.drdisagree.teledrive.desktop.documents
+                    .pdfium.PdfSizeF(612f, 792f)
+            }
+        }
         ensureTextPage(currentPage)
-        val sizes = withContext(Dispatchers.IO) { opened.pageSizesPoints() }
-        if (!openGeneration.isCurrent(token)) return@LaunchedEffect
-        if (sizes.isNotEmpty()) pageSizes = sizes
+        // Full census before opening clears, bounded: on timeout
+        // the sparse sizes stand and layout settles as pages are
+        // visited, instead of pinning the opening stage.
+        val sizes = withTimeoutOrNull(SIZES_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) { opened.pageSizesPoints() }
+        }
+        if (!openGeneration.isCurrent(token)) {
+            return@LaunchedEffect
+        }
+        if (!sizes.isNullOrEmpty()) {
+            pageSizes = sizes
+        } else {
+            SafeLog.w(
+                "PdfViewer",
+                "page size census incomplete pages=" +
+                    "${opened.pageCount} name=${file.name}"
+            )
+        }
         sizesSettled = true
-        val loadedOutline = withContext(Dispatchers.IO) { opened.outline() }
+        opening = false
+        val loadedOutline = withContext(Dispatchers.IO) {
+            opened.outline()
+        }
         if (!openGeneration.isCurrent(token)) return@LaunchedEffect
         outline = loadedOutline
     }
@@ -2601,10 +2773,22 @@ private fun PdfViewerContent(
                     return@LaunchedEffect
                 }
                 if (scrollX == 0f && scrollY == 0f) {
-                    scrollY = continuousLayoutNow().scrollYForPage(
-                        initialState.page.coerceAtLeast(0),
-                        initialState.scrollOffsetPx
-                    )
+                    scrollY = if (
+                        initialState.scrollOffsetFraction >= 0f
+                    ) {
+                        continuousLayoutNow().scrollYForResume(
+                            PdfResumeSnapshot(
+                                initialState.firstVisiblePage,
+                                initialState.scrollOffsetFraction
+                            )
+                        )
+                    } else {
+                        // Legacy save: centre page + pixel offset.
+                        continuousLayoutNow().scrollYForPage(
+                            initialState.page.coerceAtLeast(0),
+                            initialState.scrollOffsetPx
+                        )
+                    }
                 }
                 resumeApplied = true
             }
@@ -2874,6 +3058,13 @@ private fun PdfViewerContent(
                         .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .onSizeChanged { viewport = it }
+                        .onGloballyPositioned { coordinates ->
+                            val rect = coordinates.boundsInWindow()
+                            viewportBoundsHolder[0] = PdfPageBounds(
+                                rect.left, rect.top,
+                                rect.right, rect.bottom
+                            )
+                        }
                         .pointerInput(Unit) {
                             // Ctrl+wheel must work EVERY notch: the
                             // handler reads the current zoom/pan through
@@ -3468,7 +3659,9 @@ private fun PdfViewerContent(
                         }
                 ) {
                     when {
-                        opening -> PdfOpeningState(file.name)
+                        opening -> PdfOpeningState(
+                            file.name, openStageText
+                        )
                         openFailed -> {
                             OpenExternallyState(
                                 icon = Icons.Filled.PictureAsPdf,
@@ -3477,7 +3670,10 @@ private fun PdfViewerContent(
                                 snackbarHostState = snackbarHostState
                             )
                             Text(
-                                text = stringResource(DesktopRes.string.pdf_open_failed),
+                                text = openErrorMessage
+                                    ?: stringResource(
+                                        DesktopRes.string.pdf_open_failed
+                                    ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                                 modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)
@@ -3485,7 +3681,7 @@ private fun PdfViewerContent(
                         }
 
                         document == null || pageCount == 0 ->
-                            PdfOpeningState(file.name)
+                            PdfOpeningState(file.name, openStageText)
                         continuous -> {
                             // One viewport: only the visible pages
                             // plus one buffer page each side are
@@ -3579,7 +3775,10 @@ private fun PdfViewerContent(
                                                 // is offset arithmetic;
                                                 // no bounds registry.
                                                 onBounds = null,
-                                                onBoundsDispose = null
+                                                onBoundsDispose = null,
+                                                viewportBoundsProvider = {
+                                                    viewportBoundsHolder[0]
+                                                }
                                             )
                                         }
                                     }
@@ -3656,7 +3855,10 @@ private fun PdfViewerContent(
                                             // both modes; no bounds
                                             // registry to go stale.
                                             onBounds = null,
-                                            onBoundsDispose = null
+                                            onBoundsDispose = null,
+                                            viewportBoundsProvider = {
+                                                viewportBoundsHolder[0]
+                                            }
                                         )
                                     }
                                 }
@@ -4231,6 +4433,9 @@ private fun PdfPage(
     backgroundRender: Boolean = false,
     onBounds: ((PdfPageBounds) -> Unit)? = null,
     onBoundsDispose: ((PdfPageBounds?) -> Unit)? = null,
+    // Live viewport bounds (window coords) for tile visibility;
+    // null (thumbnails) falls back to the window.
+    viewportBoundsProvider: () -> PdfPageBounds? = { null },
     modifier: Modifier = Modifier
 ) {
     val densityObj = LocalDensity.current
@@ -4400,36 +4605,75 @@ private fun PdfPage(
                 onBounds?.invoke(bounds)
             }
     ) {
-        // Underlay: the previous geometry as one uniformly scaled
-        // layer, top-left aligned and clipped to the page box. The
-        // bands map fractions onto this same box, so they stay glued
-        // to these glyphs through the whole zoom transition.
-        if (underlayGeometry != null && underlay.isNotEmpty()) {
-            val scaleX = pixelWidth.toFloat() /
-                underlayGeometry.displayWidth.coerceAtLeast(1)
-            val scaleY = pixelHeight.toFloat() /
-                underlayGeometry.displayHeight.coerceAtLeast(1)
-            underlay.forEach { (tile, rendered) ->
-                key("underlay", tile.x, tile.y, tile.w, tile.h) {
-                    PdfTileImage(
-                        rendered = rendered,
-                        invertColours = invertColours,
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    (tile.x * scaleX).roundToInt(),
-                                    (tile.y * scaleY).roundToInt()
+        // Underlay: the previous geometry scaled by page
+        // fractions onto this box (pdfUnderlayTileRect), so the
+        // glyph under the zoom anchor stays under it: the box is
+        // positioned by the anchored scroll/pan and fractions
+        // inside it are preserved, never a top-left drift.
+        // Per-tile retire (2.1.12): a tile fully covered by
+        // landed exact tiles is dropped, and the rest is clipped
+        // out from under exact tiles so no stretched ghost sliver
+        // shows at tile borders while the set completes.
+        val underlayNeeded = if (
+            underlayGeometry != null && underlay.isNotEmpty()
+        ) {
+            pdfUnderlayTilesStillNeeded(
+                underlay, underlayGeometry,
+                pixelWidth, pixelHeight, drawn.keys
+            )
+        } else {
+            emptyMap()
+        }
+        if (underlayGeometry != null && underlayNeeded.isNotEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize().drawWithContent {
+                    val contentScope = this
+                    if (drawn.isEmpty()) {
+                        drawContent()
+                    } else {
+                        val exactPath = Path().apply {
+                            drawn.keys.forEach { tile ->
+                                addRect(
+                                    androidx.compose.ui.geometry.Rect(
+                                        tile.x.toFloat(),
+                                        tile.y.toFloat(),
+                                        (tile.x + tile.w).toFloat(),
+                                        (tile.y + tile.h).toFloat()
+                                    )
                                 )
                             }
-                            .requiredSize(
-                                with(densityObj) {
-                                    (tile.w * scaleX).toDp()
-                                },
-                                with(densityObj) {
-                                    (tile.h * scaleY).toDp()
-                                }
-                            )
+                        }
+                        clipPath(exactPath, ClipOp.Difference) {
+                            contentScope.drawContent()
+                        }
+                    }
+                }
+            ) {
+                underlayNeeded.forEach { (tile, rendered) ->
+                    val rect = pdfUnderlayTileRect(
+                        tile,
+                        underlayGeometry.displayWidth,
+                        underlayGeometry.displayHeight,
+                        pixelWidth, pixelHeight
                     )
+                    key("underlay", tile.x, tile.y, tile.w, tile.h) {
+                        PdfTileImage(
+                            rendered = rendered,
+                            invertColours = invertColours,
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(rect.left, rect.top)
+                                }
+                                .requiredSize(
+                                    with(densityObj) {
+                                        rect.width.toDp()
+                                    },
+                                    with(densityObj) {
+                                        rect.height.toDp()
+                                    }
+                                )
+                        )
+                    }
                 }
             }
         }
@@ -4457,6 +4701,8 @@ private fun PdfPage(
                         swap.clearFailed(tile)
                         retryTick++
                     },
+                    viewportBoundsProvider =
+                        viewportBoundsProvider,
                     modifier = Modifier.offset {
                         IntOffset(tile.x, tile.y)
                     }
@@ -4516,7 +4762,10 @@ private fun PdfPage(
 
 /** Named opening stage: spinner + file, never blank white. */
 @Composable
-private fun PdfOpeningState(fileName: String) {
+private fun PdfOpeningState(
+    fileName: String,
+    stageText: String = "Opening $fileName\u2026"
+) {
     Column(
         modifier = Modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -4526,7 +4775,7 @@ private fun PdfOpeningState(fileName: String) {
     ) {
         CircularProgressIndicator(modifier = Modifier.size(44.dp))
         Text(
-            text = "Opening $fileName…",
+            text = stageText,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 2,
@@ -4549,6 +4798,7 @@ private fun PdfTileBox(
     invertColours: Boolean,
     onVisibleChange: (Boolean) -> Unit,
     onRetry: () -> Unit,
+    viewportBoundsProvider: () -> PdfPageBounds? = { null },
     modifier: Modifier = Modifier
 ) {
     val densityObj = LocalDensity.current
@@ -4561,10 +4811,23 @@ private fun PdfTileBox(
             )
             .onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
+                // Visible = intersects the VIEWPORT (2.1.12),
+                // not merely the window: tiles under the header
+                // or beside a panel are not visible work.
+                val viewport = viewportBoundsProvider()
                 onVisibleChange(
-                    bounds.right > 0f && bounds.bottom > 0f &&
-                        bounds.left < windowSize.width &&
-                        bounds.top < windowSize.height
+                    if (viewport != null &&
+                        viewport.width > 0f && viewport.height > 0f
+                    ) {
+                        bounds.right > viewport.left &&
+                            bounds.left < viewport.right &&
+                            bounds.bottom > viewport.top &&
+                            bounds.top < viewport.bottom
+                    } else {
+                        bounds.right > 0f && bounds.bottom > 0f &&
+                            bounds.left < windowSize.width &&
+                            bounds.top < windowSize.height
+                    }
                 )
             }
     ) {

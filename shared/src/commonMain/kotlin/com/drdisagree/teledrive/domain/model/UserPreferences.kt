@@ -100,9 +100,11 @@ data class UserPreferences(
      */
     val transferWidgetHidden: Boolean = false,
     /**
-     * Strip free position as "xFraction,yFraction" anywhere in
-     * the window like the bubble (2.1.11); empty = bottom at
-     * [transferStripXFraction].
+     * THE transfer-widget anchor (2.1.12): shared centre
+     * "xFraction,yFraction" for strip, Show pill, bubble and
+     * panel — one widget, one spot, snapped to the nearest
+     * edge on drag end. The per-face positions above are
+     * legacy migration inputs only and are no longer written.
      */
     val transferStripPosition: String = "",
 

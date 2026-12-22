@@ -6,7 +6,13 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.SeekableByteChannel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import net.sf.sevenzipjbinding.IInStream
 import net.sf.sevenzipjbinding.SevenZipException
 
@@ -32,6 +38,24 @@ class RangedByteSource(
     private val source: MediaByteSource,
     private val onBytesFetched: (Long) -> Unit = {}
 ) : AutoCloseable {
+
+    /**
+     * Guard of the operation currently holding the reader (the
+     * gate serialises, so one at a time). A chunk fetch polls it
+     * while awaiting the wire: when a user open preempts a
+     * thumbnail/prefetch holder, the holder stops within one poll
+     * instead of waiting out a stalled ranged read to the end —
+     * the guard checks on writes never fired while no bytes were
+     * arriving at all (2.1.12).
+     */
+    @Volatile
+    var activeGuard: ArchiveGuard? = null
+
+    // Detached fetch scope: abandoning a stalled fetch must free
+    // the holder thread even if the source's read ignores
+    // cancellation; its late result is discarded, never cached.
+    private val fetchScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** True bytes fetched from the remote file so far (cache hits excluded). */
     var bytesFetched: Long = 0L
@@ -71,23 +95,46 @@ class RangedByteSource(
 
     private fun chunkAt(chunkIndex: Long): ByteArray {
         chunks[chunkIndex]?.let { return it }
+        activeGuard?.check()
         val start = chunkIndex * CHUNK_BYTES
         val wanted = minOf(CHUNK_BYTES.toLong(), size() - start).toInt()
         if (wanted <= 0) return ByteArray(0)
         val fetched = try {
-            runBlocking { source.read(start, wanted) }
+            fetchPolled(start, wanted)
+        } catch (aborted: ArchiveAbortedException) {
+            throw aborted
         } catch (failure: Exception) {
             throw IOException(
                 "Could not fetch bytes at $start from the online archive",
                 failure
             )
         }
+        // Tripped while the last chunk was in flight: do not hand
+        // bytes to a holder that has already been preempted.
+        activeGuard?.check()
         if (fetched.isNotEmpty()) {
             bytesFetched += fetched.size
             onBytesFetched(bytesFetched)
             chunks[chunkIndex] = fetched
         }
         return fetched
+    }
+
+    /** One ranged fetch, polling [activeGuard] while it stalls. */
+    private fun fetchPolled(start: Long, wanted: Int): ByteArray {
+        val deferred = fetchScope.async { source.read(start, wanted) }
+        try {
+            while (true) {
+                activeGuard?.check()
+                val result = runBlocking {
+                    withTimeoutOrNull(GUARD_POLL_MS) { deferred.await() }
+                }
+                if (result != null) return result
+            }
+        } catch (failure: Exception) {
+            deferred.cancel()
+            throw failure
+        }
     }
 
     /**
@@ -101,6 +148,7 @@ class RangedByteSource(
         val wanted = minOf(length.toLong(), total - position).toInt()
         var read = 0
         while (read < wanted) {
+            activeGuard?.check()
             val at = position + read
             val chunk = chunkAt(at / CHUNK_BYTES)
             if (chunk.isEmpty()) break
@@ -116,6 +164,7 @@ class RangedByteSource(
     /** Drops the cache; closes the source unless [closeSource] is false. */
     fun close(closeSource: Boolean) {
         chunks.clear()
+        fetchScope.cancel()
         if (closeSource) runCatching { source.close() }
     }
 
@@ -124,6 +173,7 @@ class RangedByteSource(
     private companion object {
         const val CHUNK_BYTES = 64 * 1024
         const val MAX_CACHED_CHUNKS = 192
+        const val GUARD_POLL_MS = 50L
     }
 }
 
@@ -261,6 +311,14 @@ class CachedMediaByteSource(
     private val onBytesFetched: (Long) -> Unit = {}
 ) : MediaByteSource {
 
+    /** See [RangedByteSource.activeGuard]: polled while a chunk
+     *  fetch stalls, so a preempted holder frees the reader. */
+    @Volatile
+    var activeGuard: ArchiveGuard? = null
+
+    private val fetchScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val chunks = object : LinkedHashMap<Long, ByteArray>(16, 0.75f, true) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<Long, ByteArray>?
@@ -286,6 +344,7 @@ class CachedMediaByteSource(
         val out = ByteArray(wanted)
         var read = 0
         while (read < wanted) {
+            activeGuard?.check()
             val at = position + read
             val chunk = chunkAt(at / CHUNK_BYTES)
             if (chunk.isEmpty()) break
@@ -300,10 +359,25 @@ class CachedMediaByteSource(
 
     private suspend fun chunkAt(chunkIndex: Long): ByteArray {
         chunks[chunkIndex]?.let { return it }
+        activeGuard?.check()
         val start = chunkIndex * CHUNK_BYTES
         val wanted = minOf(CHUNK_BYTES.toLong(), size() - start).toInt()
         if (wanted <= 0) return ByteArray(0)
-        val fetched = source.read(start, wanted)
+        val deferred = fetchScope.async { source.read(start, wanted) }
+        val fetched = try {
+            var result: ByteArray? = null
+            while (result == null) {
+                activeGuard?.check()
+                result = withTimeoutOrNull(GUARD_POLL_MS) {
+                    deferred.await()
+                }
+            }
+            result!!
+        } catch (failure: Exception) {
+            deferred.cancel()
+            throw failure
+        }
+        activeGuard?.check()
         if (fetched.isNotEmpty()) {
             bytesFetched += fetched.size
             onBytesFetched(bytesFetched)
@@ -314,11 +388,13 @@ class CachedMediaByteSource(
 
     override fun close() {
         chunks.clear()
+        fetchScope.cancel()
         runCatching { source.close() }
     }
 
     companion object {
         const val CHUNK_BYTES: Int = 64 * 1024
         private const val MAX_CACHED_CHUNKS: Int = 192
+        private const val GUARD_POLL_MS: Long = 50L
     }
 }

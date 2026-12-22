@@ -194,6 +194,71 @@ internal class PlayerSession(
         eventGate.attach(player)
     }
 
+    /**
+     * Adopts the background-parked player (2.1.12 return door):
+     * the SAME native player/factory keeps playing at its
+     * position — no media start, no resume seek, no reload.
+     * The viewer's surface/listener are re-attached through
+     * [configurePlayer] (the old viewer's listener stays
+     * registered but identity-gated inert; its surface is
+     * replaced), the event gate opens on a fresh generation so
+     * time/length/frame reports flow immediately (a playing
+     * player emits no new playing() event), and the volume
+     * guard settles at the chosen gain the parked player
+     * already carries. [appearance] seeds the swap machine:
+     * the parked factory is assumed built with it (it was, at
+     * park time, unless appearance changed while parked — then
+     * the next Apply may no-op once; playback is unaffected).
+     * False when this session cannot adopt (released, already
+     * has a player, or the parked player is not embedded);
+     * the caller then re-parks or starts normally.
+     */
+    fun adoptParked(
+        parked: ParkedVideo,
+        appearance: SubtitleAppearance
+    ): Boolean {
+        if (released || current != null) return false
+        val embedded = parked.player as? EmbeddedMediaPlayer
+            ?: return false
+        // Same bounded prior-teardown wait as start(): never
+        // attach a surface while another player's teardown is
+        // still unwinding on the shared factory.
+        PlayerTeardownTracker.awaitPrior(PRIOR_TEARDOWN_WAIT_MS)
+        if (released || current != null) return false
+        current = embedded
+        currentDedicatedFactory = parked.factory
+        machine.seed(
+            if (parked.factory != null) {
+                appearance.toVlcFactoryArguments()
+            } else {
+                emptyList()
+            }
+        )
+        // Existing gate entry is kept (its detach removes the
+        // old viewer's listener and clears the surface, which
+        // by then is this viewer's; this viewer's listener is
+        // identity-gated inert after disposeViewer's detach).
+        PlayerNativeGates.register(embedded, detachPlayer)
+        configurePlayer(embedded)
+        eventGate.attach(embedded)
+        val mediaGeneration = eventGate.beginMedia()
+        eventGate.expectGeneration(mediaGeneration)
+        eventGate.setAcceptsFrames(true)
+        eventGate.openEvents()
+        val (volume, muted) = latestAudioState?.invoke()
+            ?: (100 to false)
+        volumeGuard.begin(mediaGeneration, volume, muted)
+        volumeGuard.finishStart(mediaGeneration)
+        volumeGuard.noteEngine(volume)
+        SafeLog.d(
+            TAG,
+            "adopted parked player mediaId=${parked.mediaId} " +
+                "positionMs=${parked.positionMs} " +
+                "playing=${parked.playing}"
+        )
+        return true
+    }
+
     // -- Facade surface: everything the viewer calls on "the player". --
 
     /**

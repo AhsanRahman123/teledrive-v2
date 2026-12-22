@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.drdisagree.teledrive.desktop.resources.Res
@@ -99,8 +100,34 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
     var volumeUi by remember { mutableIntStateOf(100) }
     var volumeDragging by remember { mutableStateOf(false) }
-    LaunchedEffect(engineState.volume) {
-        if (!volumeDragging) volumeUi = engineState.volume
+    // Local drag Float (2.1.12 flicker + release snap): the
+    // thumb follows this while dragging and after release
+    // until the engine echo reaches the released value, so
+    // letting go never snaps back to a stale engine Int.
+    var volumeDrag by remember { mutableStateOf<Float?>(null) }
+    var volumeLastEmitted by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(engineState.volume, volumeDragging) {
+        if (!volumeDragging) {
+            volumeUi = engineState.volume
+            val released = volumeLastEmitted
+            if (released == null ||
+                engineState.volume == released
+            ) {
+                volumeDrag = null
+                volumeLastEmitted = null
+            }
+        }
+    }
+    // Safety: a lost echo must not pin the thumb forever.
+    LaunchedEffect(volumeDragging) {
+        if (!volumeDragging && volumeDrag != null) {
+            kotlinx.coroutines.delay(1_500L)
+            if (!volumeDragging) {
+                volumeDrag = null
+                volumeLastEmitted = null
+                volumeUi = engineState.volume
+            }
+        }
     }
     val thumbnailStore = koinInject<ThumbnailStore>()
     val storagePaths = koinInject<AppStoragePaths>()
@@ -201,8 +228,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 // it (same atomic rule as the full face).
                 val engineOwnsSong = session.engineConfirmed &&
                     session.engineFileId == current.fileId
+                val loadError = session.loadError
                 Text(
-                    text = shownNotice ?: ((if (engineOwnsSong) {
+                    text = loadError?.message ?: shownNotice ?: ((if (engineOwnsSong) {
                         engineState.mediaArtist
                     } else {
                         ""
@@ -222,8 +250,30 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                                 }).takeIf { it > 0 } ?: current.durationMs
                             ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = tokens.muted
+                    color = if (loadError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        tokens.muted
+                    },
+                    maxLines = if (loadError != null) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (loadError != null) {
+                    Row {
+                        TextButton(
+                            onClick = { service.retryFailedTrack() }
+                        ) { Text("Retry", color = tokens.accentText) }
+                        if (loadError.hasNext) {
+                            TextButton(
+                                onClick = {
+                                    service.skipFailedTrack()
+                                }
+                            ) {
+                                Text("Skip", color = tokens.accentText)
+                            }
+                        }
+                    }
+                }
                 // Armed sleep timer stays visible here too,
                 // counting down (Android behaviour).
                 if (session.sleepTimer != SleepTimer.Off) {
@@ -280,13 +330,27 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
             }
             Slider(
-                value = volumeUi.toFloat(),
+                value = sliderDisplayValue(
+                    volumeDrag, volumeUi.toFloat()
+                ),
                 onValueChange = { value ->
                     volumeDragging = true
-                    volumeUi = value.toInt()
-                    service.setVolume(value.toInt())
+                    volumeDrag = value
+                    val quantized = quantizeSliderEmission(
+                        value, volumeLastEmitted,
+                        0f..MAX_PLAYER_VOLUME.toFloat()
+                    )
+                    if (quantized != null) {
+                        volumeLastEmitted = quantized
+                        volumeUi = quantized
+                        service.setVolume(quantized)
+                    }
                 },
-                onValueChangeFinished = { volumeDragging = false },
+                onValueChangeFinished = {
+                    // Keep volumeDrag until the engine echo
+                    // lands (release snap fix above).
+                    volumeDragging = false
+                },
                 valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
                 thumb = {
                     ChromeSliderThumb(tokens.accent, tokens.accentEdge)
@@ -306,7 +370,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 modifier = Modifier.width(120.dp).height(24.dp)
             )
             Text(
-                text = "$volumeUi%",
+                text = "${sliderDisplayValue(volumeDrag, volumeUi.toFloat()).let { kotlin.math.round(it).toInt() }}%",
                 style = MaterialTheme.typography.labelMedium,
                 color = tokens.content,
                 modifier = Modifier.width(48.dp),
