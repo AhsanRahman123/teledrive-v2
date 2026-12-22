@@ -3246,7 +3246,8 @@ private fun PdfViewerContent(
                             DesktopRes.string.pdf_find_hint
                         ),
                         modifier = Modifier
-                            .width(280.dp)
+                            .weight(1f)
+                            .widthIn(max = 280.dp)
                             .focusRequester(findFocusRequester)
                             .onFocusChanged { findFieldFocused = it.isFocused }
                             .reportTextInputFocus()
@@ -5262,7 +5263,7 @@ private fun PdfViewerContent(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
+                    .padding(top = 64.dp)
                     .background(
                         MaterialTheme.colorScheme.surfaceContainerHigh,
                         RoundedCornerShape(20.dp)

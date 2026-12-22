@@ -232,9 +232,12 @@ class HtmlPdfFix217Test {
         )
         assertTrue(PdfToolbarGroup.SAVE in common.inOverflow)
         assertTrue(PdfToolbarGroup.PANELS in common.inRow)
-        // Wide enough: Save sits in the row.
+        // Wide enough: Save sits in the row. (2.1.13: the
+        // toolbar grew Select/Hand, layout segments and
+        // Screenshot/Auto Scroll/Slide Show, so "wide enough"
+        // moved from 1600 to 1900 — same assertion.)
         val wide = pdfToolbarPlan(
-            1600, hasFullscreen = true, hasSave = true
+            1900, hasFullscreen = true, hasSave = true
         )
         assertTrue(PdfToolbarGroup.SAVE in wide.inRow)
         // No annotations: no Save group anywhere.
