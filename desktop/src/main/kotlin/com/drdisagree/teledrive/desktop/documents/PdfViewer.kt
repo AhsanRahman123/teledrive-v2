@@ -520,6 +520,12 @@ private fun PdfViewerContent(
     val slideShowSaved = remember(file.id) {
         arrayOfNulls<PdfSlideShowSaved>(1)
     }
+    // While Slide Show exit restores the saved scroll, the
+    // continuous-landing effect must not overwrite it with
+    // the page top (bug hunt, 2.1.13).
+    var suppressContinuousLand by remember(file.id) {
+        mutableStateOf(false)
+    }
     fun clearTextSelection() {
         selectionRange = null
         selectionSegments = emptyMap()
@@ -1054,6 +1060,7 @@ private fun PdfViewerContent(
 
     fun goToPage(page: Int) {
         if (pageCount <= 0) return
+        if (screenshotArmed || screenshotReady) cancelScreenshot()
         val target = page.coerceIn(0, pageCount - 1)
         currentPage = target
         if (continuous) {
@@ -1064,6 +1071,7 @@ private fun PdfViewerContent(
     }
 
     fun stepSpread(delta: Int) {
+        if (screenshotArmed || screenshotReady) cancelScreenshot()
         if (continuous) {
             val layout = continuousLayoutNow()
             scrollY = layout.clampScrollY(
@@ -1126,6 +1134,7 @@ private fun PdfViewerContent(
 
     /** Toolbar/key zoom: 10-point steps on the percent grid. */
     fun zoomStepDirection(direction: Int, cursor: Offset? = null) {
+        stopAutoScroll()
         val current = PdfGeometry.zoomPercent(
             scaleForPage(currentPage), dpiScale
         )
@@ -1208,6 +1217,7 @@ private fun PdfViewerContent(
         PdfGear213.layoutChoice(continuous, spreadMode, continuousDouble)
 
     fun zoomToPercent(percent: Int) {
+        stopAutoScroll()
         applyZoom(PdfGeometry.scaleForPercent(percent, dpiScale))
     }
 
@@ -1305,11 +1315,15 @@ private fun PdfViewerContent(
             if (saved.continuous && pageCount > 0) {
                 // Restore after the layout state lands: the
                 // offsets were saved in that exact layout.
+                // suppressContinuousLand stops the landing
+                // effect racing this restore.
+                suppressContinuousLand = true
                 scope.launch {
-                    delay(32)
+                    delay(64)
                     val layout = continuousLayoutNow()
                     scrollX = layout.clampScrollX(saved.scrollX)
                     scrollY = layout.clampScrollY(saved.scrollY)
+                    suppressContinuousLand = false
                 }
             }
             if (saved.enteredFullscreen &&
@@ -1784,6 +1798,23 @@ private fun PdfViewerContent(
         else -> false
     }
     val pdfEscapeHandler by rememberUpdatedState { handlePdfEscape() }
+    // Switching files mid-Slide-Show (W/E, sibling pills)
+    // disposes this viewer: never strand the window in a
+    // fullscreen Slide Show entered (bug hunt, 2.1.13).
+    val latestSlideShow by rememberUpdatedState(slideShow)
+    DisposableEffect(file.id) {
+        onDispose {
+            if (latestSlideShow &&
+                slideShowSaved[0]?.enteredFullscreen == true &&
+                fullscreen?.isFullscreen() == true
+            ) {
+                fullscreen.toggle(
+                    com.drdisagree.teledrive.desktop.ui
+                        .FullscreenSource.BUTTON
+                )
+            }
+        }
+    }
     DisposableEffect(fullscreen) {
         val unregister = fullscreen?.registerEscapeHandler {
             pdfEscapeHandler()
@@ -2457,11 +2488,16 @@ private fun PdfViewerContent(
                                 )
                             )
                         }
-                        PdfToolbarTextButton(
-                            text = "Reset 100%",
-                            enabled = fitMode != PdfFitMode.ACTUAL ||
-                                zoom != 1f
-                        ) { actualSize() }
+                        // Reset hides below 760dp so the core
+                        // row fits the 480dp minimum window;
+                        // Actual size stays in the % menu.
+                        if (maxWidth.value >= 760f) {
+                            PdfToolbarTextButton(
+                                text = "Reset 100%",
+                                enabled = fitMode !=
+                                    PdfFitMode.ACTUAL || zoom != 1f
+                            ) { actualSize() }
+                        }
                     }
                     // Select | Hand pair (PDFGear, 2.1.13):
                     // state is the filled segment, reverse path
@@ -3431,7 +3467,9 @@ private fun PdfViewerContent(
             // Toggling into continuous lands on the current page,
             // not wherever the offsets were left.
             LaunchedEffect(continuous) {
-                if (continuous && resumeApplied && document != null) {
+                if (continuous && resumeApplied && document != null &&
+                    !suppressContinuousLand
+                ) {
                     scrollY = continuousLayoutNow()
                         .scrollYForPage(currentPage)
                 }
