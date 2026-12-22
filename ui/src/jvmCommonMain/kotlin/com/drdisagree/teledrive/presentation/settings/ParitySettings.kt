@@ -532,7 +532,7 @@ fun PlaybackParitySection(
                                                         .background(
                                                             accent,
                                                             RoundedCornerShape(2.dp)
-                                                        )
+                                                        ),
                                                     contentAlignment =
                                                         Alignment.CenterEnd
                                                 ) {
