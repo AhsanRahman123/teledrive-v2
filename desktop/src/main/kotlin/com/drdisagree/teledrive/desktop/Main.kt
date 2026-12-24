@@ -36,8 +36,12 @@ import com.drdisagree.teledrive.core.media.ThumbnailFetcherFactory
 import com.drdisagree.teledrive.core.media.ThumbnailModel
 import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.core.media.thumbnailCacheKey
+import com.drdisagree.teledrive.core.publish.PublishRunState
 import com.drdisagree.teledrive.core.publish.PublishScheduler
+import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.WalPolicy
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
 import com.drdisagree.teledrive.desktop.di.desktopModule
 import com.drdisagree.teledrive.desktop.startup.DeferredStartupAction
 import com.drdisagree.teledrive.desktop.startup.readJournalMode
@@ -74,6 +78,7 @@ import com.drdisagree.teledrive.data.repository.FolderOwnershipRepair
 import com.drdisagree.teledrive.domain.repository.CacheRepository
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import com.drdisagree.teledrive.desktop.media.player.BackgroundPlayback
@@ -93,10 +98,15 @@ import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -126,6 +136,88 @@ fun main() {
         exitProcess(0)
     }
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // WAL policy (2026-12-24): the app never checkpointed or closed
+    // the DB, so the -wal high-water mark survived every restart.
+    // One policy: idle PASSIVE tick (TRUNCATE only idle >32 MB and
+    // no sync/transfer/publish writer active — a TRUNCATE queued on
+    // the writer connection mid-sync stalls the sync's next page),
+    // post-bulk TRUNCATE in SyncRepositoryImpl, and shutdown =
+    // stop+await writers -> bounded TRUNCATE -> close -> exit.
+    val walFile = File(storagePaths.filesDir, "teledrive.db-wal")
+    // Gates only the idle tick. Shutdown closes unconditionally:
+    // gating it on this flag leaked the close whenever the startup
+    // journal-mode read failed or had not run yet while UI
+    // collectors had already opened the DB (guardian HOLD).
+    val dbOpened = AtomicBoolean(false)
+    val shuttingDown = AtomicBoolean(false)
+    suspend fun writersActive(): Boolean =
+        getKoin().get<SyncRepository>().writersActive.first() ||
+            getKoin().get<TransferScheduler>().draining.value ||
+            getKoin().get<PublishScheduler>().runState.value.let {
+                it is PublishRunState.Running || it is PublishRunState.WaitingRetry
+            }
+    fun shutdownDatabase() {
+        if (!shuttingDown.compareAndSet(false, true)) return
+        backgroundScope.cancel()
+        val db = getKoin().get<TeleDriveDatabase>()
+        runBlocking {
+            // Stop and await the real writers first (sync runs in
+            // viewModelScopes, transfers/publish in their own
+            // scopes — cancelling backgroundScope alone stopped
+            // none of them). Each wait is bounded; on timeout the
+            // checkpoint/close still runs and SQLite recovery on
+            // next open covers any torn-down transaction.
+            val syncStopped = runCatching {
+                getKoin().get<SyncRepository>().stopWritersAndAwait(3_000)
+            }.getOrDefault(false)
+            val transferStopped = runCatching {
+                getKoin().get<TransferScheduler>().stopAndAwait(3_000)
+            }.getOrDefault(false)
+            val publish = getKoin().get<PublishScheduler>()
+            runCatching { publish.cancel() }
+            val publishStopped = withTimeoutOrNull(2_000) {
+                publish.runState.first {
+                    it !is PublishRunState.Running &&
+                        it !is PublishRunState.WaitingRetry
+                }
+            } != null
+            SafeLog.d("WalPolicy", "shutdown writers sync=$syncStopped " +
+                "transfer=$transferStopped publish=$publishStopped")
+            withTimeoutOrNull(4_000) {
+                runCatching { db.walCheckpoint(WalPolicy.Event.SHUTDOWN) }
+                    .onFailure { SafeLog.w("WalPolicy", "shutdown checkpoint failed", it) }
+            }
+        }
+        runCatching { db.close() }
+            .onFailure { SafeLog.w("WalPolicy", "db close failed", it) }
+        SafeLog.d("WalPolicy", "shutdown walBytes=" +
+            if (walFile.exists()) walFile.length() else -1L)
+    }
+    // OS shutdown / SIGTERM backstop; the window-close path below is
+    // the normal route and the guard makes the second call a no-op.
+    Runtime.getRuntime().addShutdownHook(Thread { shutdownDatabase() })
+    backgroundScope.launch {
+        while (true) {
+            delay(30_000)
+            if (!dbOpened.get() || shuttingDown.get()) continue
+            val walBytes = if (walFile.exists()) walFile.length() else 0L
+            if (walBytes <= 0L) continue
+            runCatching {
+                getKoin().get<TeleDriveDatabase>()
+                    .walCheckpoint(
+                        WalPolicy.Event.IDLE, walBytes,
+                        writersActive = writersActive()
+                    )
+            }.onSuccess { result ->
+                if (result != null &&
+                    result.checkpoint == WalPolicy.Checkpoint.TRUNCATE
+                ) {
+                    SafeLog.d("WalPolicy", "idle truncate walBytes=$walBytes " +
+                        "busy=${result.busy}")
+                }
+            }.onFailure { SafeLog.w("WalPolicy", "idle checkpoint failed", it) }
+        }
+    }
     getKoin().get<DebugLogController>().start(backgroundScope, alwaysVerbose = true)
     // Ported from the modified line (Phase 1 item 8): log the live journal
     // mode once at startup. The read opens the database if nothing else has
@@ -133,7 +225,11 @@ fun main() {
     backgroundScope.launch {
         runCatching {
             val mode = getKoin().get<TeleDriveDatabase>().readJournalMode()
+            dbOpened.set(true)
             SafeLog.d("Startup", "journal_mode=$mode")
+        }.onFailure {
+            // Idle tick stays off; shutdown still closes (above).
+            SafeLog.w("Startup", "journal_mode read failed", it)
         }
     }
     // Ported from the modified line (Phase 1 item 8): the repository startup
@@ -221,7 +317,12 @@ fun main() {
         // it is the same OS machinery. A saved material migrates
         // to NONE on load (SettingsRepositoryImpl).
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                // Stop+await sync/transfer/publish writers, bounded
+                // TRUNCATE + close, then exit. Never delete -wal.
+                shutdownDatabase()
+                exitApplication()
+            },
             // Desktop window identity is "Pranto Drive v2" (Phase 1 item 9's
             // separate-install rule). The shared app_name stays "TeleDrive":
             // it is also Android's label, so the v2 name is a desktop-layer

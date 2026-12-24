@@ -45,6 +45,7 @@ import com.drdisagree.teledrive.core.transfer.TransferErrorMessages
 import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.core.transfer.transferEngineModule
 import com.drdisagree.teledrive.core.update.UpdateChecker
+import com.drdisagree.teledrive.data.local.database.JournalSizeLimitedDriver
 import com.drdisagree.teledrive.data.local.database.MIGRATION_10_11
 import com.drdisagree.teledrive.data.local.database.MIGRATION_11_12
 import com.drdisagree.teledrive.data.local.database.MIGRATION_12_13
@@ -69,6 +70,7 @@ import com.drdisagree.teledrive.data.local.database.MIGRATION_7_8
 import com.drdisagree.teledrive.data.local.database.MIGRATION_8_9
 import com.drdisagree.teledrive.data.local.database.MIGRATION_9_10
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.WalMeasureDriver
 import com.drdisagree.teledrive.data.local.database.daosModule
 import com.drdisagree.teledrive.data.repository.LocalDataWiper
 import com.drdisagree.teledrive.data.repository.repositoryModule
@@ -223,7 +225,17 @@ val desktopModule = module {
                 MIGRATION_19_20,
                 MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24
             )
-            .setDriver(BundledSQLiteDriver())
+            // WAL policy: journal_size_limit=32 MB on every pool
+            // connection (writer + readers). The measurement wrap
+            // stays env-gated off by default and sits outside it, so
+            // a measured run sees the production driver shape.
+            .setDriver(
+                if (System.getenv("TELEDRIVE_WAL_MEASURE") == "1") {
+                    WalMeasureDriver(JournalSizeLimitedDriver(BundledSQLiteDriver()))
+                } else {
+                    JournalSizeLimitedDriver(BundledSQLiteDriver())
+                }
+            )
             // Ported from the modified line (Phase 1 item 8): pin WAL
             // explicitly. No journal mode was configured before, so the mode
             // depended on the driver default; in rollback-journal mode every

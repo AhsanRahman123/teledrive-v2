@@ -7,6 +7,23 @@ interface SyncRepository {
 
     val syncing: Flow<Boolean>
 
+    /**
+     * True while any sync writer is running, quiet catch-up and
+     * live-change batches included ([syncing] only covers the
+     * visible runs). The WAL idle tick gates its TRUNCATE on this
+     * so it never queues on the writer connection mid-sync.
+     */
+    val writersActive: Flow<Boolean>
+        get() = syncing
+
+    /**
+     * Shutdown: refuse new sync writers, cancel the in-flight
+     * ones, and await them up to [timeoutMs]. True when no writer
+     * remains. Implementations without in-process writers keep
+     * this default.
+     */
+    suspend fun stopWritersAndAwait(timeoutMs: Long): Boolean = true
+
     val indexedSoFar: Flow<Int>
 
     val lockedFileCounts: Flow<Map<Long, Int>>

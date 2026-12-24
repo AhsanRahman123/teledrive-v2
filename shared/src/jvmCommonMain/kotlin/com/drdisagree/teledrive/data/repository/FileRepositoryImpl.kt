@@ -6,6 +6,7 @@ import androidx.paging.PagingData
 import androidx.paging.map
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
+import com.drdisagree.teledrive.core.common.coalescedQuery
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
 import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
@@ -66,8 +67,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import java.io.File
@@ -139,14 +138,12 @@ class FileRepositoryImpl(
      * cheap constant trigger absorbs every write, the aggregate runs
      * once per burst instead of once per write (sync starvation).
      */
-    private fun <T> coalescedDecoration(query: suspend () -> T): Flow<T> = flow {
-        emit(query())
-        emitAll(
-            fileDao.observeDecorationInvalidation().drop(1)
-                .debounce(DECORATION_QUIET_MS)
-                .map { query() }
+    private fun <T> coalescedDecoration(query: suspend () -> T): Flow<T> =
+        coalescedQuery(
+            invalidation = fileDao.observeDecorationInvalidation(),
+            quietMs = DECORATION_QUIET_MS,
+            query = query
         )
-    }.distinctUntilChanged()
 
     override fun observeCount(spec: FileQuerySpec): Flow<Int> =
         activeChannel.observe().flatMapLatest { chatId ->
@@ -287,9 +284,12 @@ class FileRepositoryImpl(
         )
     }
 
+    // WAL fix: coalesced upstream of SQL like decoration; the Room
+    // flow re-queried on every sync write and re-pinned WAL readers.
     override fun observeRecent(limit: Int): Flow<List<DriveFile>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            fileDao.observeRecent(limit, chatId).map { list -> list.map { it.toDomain() } }
+            coalescedDecoration { fileDao.recentOnce(limit, chatId) }
+                .map { list -> list.map { it.toDomain() } }
         }
 
     override fun observeAlbums(
@@ -410,11 +410,14 @@ class FileRepositoryImpl(
             ).withTotalSizes(chatId)
         }
 
+    // WAL fix: coalesced upstream of SQL (was throttled downstream
+    // in HomeViewModel, after Room had already re-queried).
     override fun observeStorageByCategory(): Flow<List<StorageSlice>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            fileDao.observeUsageByCategory(chatId).map { rows ->
-                rows.map { StorageSlice(it.category, it.fileCount, it.totalBytes) }
-            }
+            coalescedDecoration { fileDao.usageByCategoryOnce(chatId) }
+                .map { rows ->
+                    rows.map { StorageSlice(it.category, it.fileCount, it.totalBytes) }
+                }
         }
 
     override fun observeChannelKindUsage():
