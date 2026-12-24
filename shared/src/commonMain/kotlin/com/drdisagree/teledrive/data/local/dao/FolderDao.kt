@@ -48,8 +48,28 @@ interface FolderDao {
     @Query("SELECT * FROM folders WHERE id = :id")
     fun observeById(id: String): Flow<FolderEntity?>
 
+    /**
+     * Folder-open rows (Q2): direct children only, no per-child COUNT
+     * on the open path. Counts + recursive size arrive as coalesced
+     * decoration (see childCountsOnce); until then they are unknown.
+     */
     @Query(
-        """SELECT folders.*,
+        """SELECT * FROM folders
+            WHERE parentId IS :parentId AND chatId IS :chatId AND trashedAt IS NULL
+              AND (:showHidden = 1 OR isHidden = 0)
+              AND (:showArchived = 1 OR isArchived = 0)
+            ORDER BY name COLLATE NOCASE ASC"""
+    )
+    fun observeChildrenScoped(
+        parentId: String?,
+        chatId: Long?,
+        showHidden: Boolean,
+        showArchived: Boolean
+    ): Flow<List<FolderEntity>>
+
+    /** Direct child counts for the folders on screen; decoration only. */
+    @Query(
+        """SELECT folders.id AS folderId,
                   (SELECT COUNT(*) FROM files
                     WHERE files.folderId = folders.id AND files.trashedAt IS NULL
                       AND files.chatId IS :chatId
@@ -60,18 +80,14 @@ interface FolderDao {
                       AND child.chatId IS :chatId
                       AND (:showHidden = 1 OR child.isHidden = 0)
                       AND (:showArchived = 1 OR child.isArchived = 0)) AS folderCount
-             FROM folders
-            WHERE parentId IS :parentId AND chatId IS :chatId AND trashedAt IS NULL
-              AND (:showHidden = 1 OR isHidden = 0)
-              AND (:showArchived = 1 OR isArchived = 0)
-            ORDER BY name COLLATE NOCASE ASC"""
+             FROM folders WHERE id IN (:ids)"""
     )
-    fun observeChildrenWithCountsScoped(
-        parentId: String?,
+    suspend fun childCountsOnce(
+        ids: List<String>,
         chatId: Long?,
         showHidden: Boolean,
         showArchived: Boolean
-    ): Flow<List<FolderWithCount>>
+    ): List<FolderChildCounts>
 
     @Query(
         """SELECT folders.*,

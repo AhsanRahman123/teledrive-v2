@@ -9,6 +9,13 @@ data class FolderWithCount(
     val folderCount: Int
 )
 
+/** Direct child counts of one folder (decoration, Q2). */
+data class FolderChildCounts(
+    val folderId: String,
+    val fileCount: Int,
+    val folderCount: Int
+)
+
 /** Recursive total size of one folder subtree (parity restore, 2026-12-10). */
 data class FolderTotalSize(
     val folderId: String,

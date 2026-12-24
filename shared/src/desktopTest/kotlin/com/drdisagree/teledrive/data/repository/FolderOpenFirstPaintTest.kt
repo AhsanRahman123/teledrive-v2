@@ -73,7 +73,12 @@ class FolderOpenFirstPaintTest {
         assertEquals(1, emissions[0].size)
         assertEquals("Root", emissions[0][0].name)
         assertEquals(DriveFolder.UNKNOWN_TOTAL_SIZE, emissions[0][0].totalSizeBytes)
+        // Q2: counts are unknown on first paint, never a false 0.
+        assertEquals(DriveFolder.UNKNOWN_COUNT, emissions[0][0].fileCount)
+        assertEquals(DriveFolder.UNKNOWN_COUNT, emissions[0][0].folderCount)
         assertEquals(350L, emissions[1][0].totalSizeBytes)
+        assertEquals(1, emissions[1][0].fileCount)
+        assertEquals(1, emissions[1][0].folderCount)
     }
 
     @Test

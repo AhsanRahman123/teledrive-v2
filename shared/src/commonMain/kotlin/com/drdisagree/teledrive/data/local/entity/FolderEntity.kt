@@ -25,7 +25,9 @@ import androidx.room.PrimaryKey
         Index(value = ["isHidden", "parentId"]),
         Index(value = ["isArchived", "parentId"]),
         Index(value = ["isFavorite", "parentId"]),
-        Index(value = ["isAvailableOffline", "parentId"])
+        Index(value = ["isAvailableOffline", "parentId"]),
+        // Q2: index matches the children query + name sort exactly.
+        Index(value = ["chatId", "parentId", "trashedAt", "isHidden", "isArchived", "name", "id"])
     ]
 )
 data class FolderEntity(

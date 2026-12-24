@@ -107,12 +107,12 @@ class FilesDestinationRenderTest {
         DriveFolder(
             id = "folder-music", parentId = null, name = "Music Player Apks",
             isHidden = false, isArchived = false, isFavorite = false,
-            trashedAt = null, createdAt = 1L, modifiedAt = 1L, fileCount = 3
+            trashedAt = null, createdAt = 1L, modifiedAt = 1L, fileCount = 3, folderCount = 0
         ),
         DriveFolder(
             id = "folder-goddess", parentId = null, name = "Goddess Hunter",
             isHidden = false, isArchived = false, isFavorite = false,
-            trashedAt = null, createdAt = 1L, modifiedAt = 1L, fileCount = 5
+            trashedAt = null, createdAt = 1L, modifiedAt = 1L, fileCount = 5, folderCount = 0
         )
     )
 

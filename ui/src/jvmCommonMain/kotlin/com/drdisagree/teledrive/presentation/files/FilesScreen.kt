@@ -211,6 +211,8 @@ import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
 import com.drdisagree.teledrive.presentation.components.windowWidthDp
 import com.drdisagree.teledrive.resources.app_no_results
+import com.drdisagree.teledrive.resources.common_retry
+import com.drdisagree.teledrive.resources.files_load_failed
 import com.drdisagree.teledrive.resources.gallery_clear_filters
 import com.drdisagree.teledrive.presentation.navigation.FabBottomBarInset
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
@@ -1313,7 +1315,11 @@ fun FilesScreen(
                     if (!loadingNow) everLoaded = true
                 }
                 val isLoading = loadingNow && !everLoaded
-                val isEmpty = files.itemCount == 0 && state.folders.isEmpty() && !loadingNow
+                // Q2: Loading / Content / Empty / Error are distinct —
+                // a failed page load is Error with retry, never Empty.
+                val loadError = files.loadState.refresh as? LoadState.Error
+                val isEmpty = files.itemCount == 0 && state.folders.isEmpty() &&
+                    !loadingNow && loadError == null
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1410,6 +1416,16 @@ fun FilesScreen(
                                 ),
                                 horizontalSpacing = 10.dp,
                                 verticalSpacing = 10.dp
+                            )
+                        } else if (loadError != null && files.itemCount == 0 &&
+                            state.folders.isEmpty()
+                        ) {
+                            EmptyState(
+                                icon = Icons.Outlined.FolderOff,
+                                title = stringResource(Res.string.files_load_failed),
+                                description = loadError.error.message,
+                                actionLabel = stringResource(Res.string.common_retry),
+                                onAction = { files.retry() }
                             )
                         } else if (isEmpty && state.kindFilter != null) {
                             EmptyState(
