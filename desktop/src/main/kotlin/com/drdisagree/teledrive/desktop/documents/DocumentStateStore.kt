@@ -86,6 +86,15 @@ data class DocumentViewState(
     // issues; a saved per-file choice still wins on reopen).
     val fitMode: String = PdfFitMode.ACTUAL.name,
     val invertColours: Boolean = false,
+    /**
+     * Paged pan as a fraction of the pan range (-1..1, +1 =
+     * page top/left in view); null = saved by an older build,
+     * reopen frames the page top instead of centre-cropping
+     * (2026-12-24). Continuous horizontal scroll likewise.
+     */
+    val panXFraction: Float? = null,
+    val panYFraction: Float? = null,
+    val scrollXFraction: Float? = null,
     val favorites: List<DocumentFavorite> = emptyList(),
     val annotations: List<SerializablePdfAnnotation> = emptyList()
 )

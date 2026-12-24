@@ -169,7 +169,8 @@ if (System.getProperty("os.name").lowercase().contains("win")) {
             "packageDeb",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(prepareVlcNatives) }
 }
@@ -314,7 +315,8 @@ if (System.getProperty("os.name").lowercase().contains("win")) {
             "packageDeb",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(prepareMpvNatives, prepareAnimeShaders) }
 }
@@ -387,7 +389,8 @@ if (System.getProperty("os.name").lowercase().contains("win")) {
             "packageDeb",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(preparePdfiumNatives) }
 }
@@ -454,7 +457,8 @@ if (System.getProperty("os.name").lowercase().contains("linux")) {
             "packageDeb",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(preparePdfiumNatives) }
 }
@@ -521,7 +525,8 @@ if (System.getProperty("os.name").lowercase().contains("mac")) {
             "packageDeb",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(preparePdfiumNatives) }
 }
@@ -636,7 +641,8 @@ if (System.getProperty("os.name").lowercase().contains("mac")) {
             "hotRun",
             "packageDmg",
             "createDistributable",
-            "packageDistributionForCurrentOS"
+            "packageDistributionForCurrentOS",
+            "test"
         ) || it.name.startsWith("prepareAppResources")
     }.configureEach { dependsOn(prepareVlcNativesMac) }
 }
@@ -897,6 +903,31 @@ val packageAppImage = tasks.register("packageAppImage") {
 tasks.withType<Test>().configureEach {
     // Headless CI has no GPU/audio stack; native libmpv load wedges there.
     systemProperty("teledrive.disableMpv", "true")
+    // PDFium natives for the render tests (2026-12-24): the
+    // render test used to skip by construction because the
+    // natives were only wired to run/package tasks and the
+    // resources dir was never set in the test JVM. preparePdfiumNatives
+    // now also runs before test (above), and this points
+    // PdfiumLibrary at the extracted native, so the viewer
+    // render proof actually executes in CI and locally.
+    val osName = System.getProperty("os.name").lowercase()
+    val pdfiumPlatform = when {
+        osName.contains("win") -> "windows-x64"
+        osName.contains("mac") -> "macos-univ"
+        else -> "linux-x64"
+    }
+    systemProperty(
+        "compose.application.resources.dir",
+        layout.buildDirectory
+            .dir("appResources/$pdfiumPlatform")
+            .get().asFile.absolutePath
+    )
+    // Fail-not-skip switch for CI, mirroring
+    // TELEDRIVE_HTML_ENGINE_REQUIRED for the HTML engine.
+    environment(
+        "TELEDRIVE_PDFIUM_REQUIRED",
+        System.getenv("TELEDRIVE_PDFIUM_REQUIRED") ?: ""
+    )
 }
 
 // Packaging gate for the HTML engine, layer 1 of 2 (static closure).

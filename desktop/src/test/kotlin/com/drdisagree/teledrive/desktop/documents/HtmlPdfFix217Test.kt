@@ -231,7 +231,16 @@ class HtmlPdfFix217Test {
             1100, hasFullscreen = true, hasSave = true
         )
         assertTrue(PdfToolbarGroup.SAVE in common.inOverflow)
-        assertTrue(PdfToolbarGroup.PANELS in common.inRow)
+        // Measured cumulative plan (2026-12-24): at 1100 the
+        // layout segments claim the row and Panels overflow to
+        // More instead of groups being withheld beside empty
+        // space; at 1600 both fit.
+        assertTrue(PdfToolbarGroup.LAYOUT in common.inRow)
+        assertTrue(
+            PdfToolbarGroup.PANELS in pdfToolbarPlan(
+                1600, hasFullscreen = true, hasSave = true
+            ).inRow
+        )
         // Wide enough: Save sits in the row. (2.1.13: the
         // toolbar grew Select/Hand, layout segments and
         // Screenshot/Auto Scroll/Slide Show, so "wide enough"

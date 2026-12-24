@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.desktop.documents.pdfium.PdfiumLibrary
@@ -42,13 +43,43 @@ class PdfGearRenderTest {
     }
 
     private fun pdfFile(root: File): Pair<DriveFile, File> {
-        val pdf = (
-            "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n" +
-                "2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n" +
-                "3 0 obj<</Type/Page/Parent 2 0 R" +
-                "/MediaBox[0 0 612 792]>>endobj\n" +
-                "trailer<</Root 1 0 R>>\n%%EOF"
-            ).toByteArray()
+        // Real 3-page text PDF (2026-12-24): the old fixture
+        // was one blank page, so blank renders, cropped tops
+        // and dead selection all passed it.
+        fun content(text: String): String {
+            val stream = "BT /F1 24 Tf 72 720 Td ($text) Tj ET"
+            return "<< /Length ${stream.length} >>\n" +
+                "stream\n$stream\nendstream"
+        }
+        val objects = listOf(
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R] " +
+                "/Count 3 >>",
+            "<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 612 792] " +
+                "/Contents 4 0 R /Resources " +
+                "<< /Font << /F1 9 0 R >> >> >>",
+            content("First page heading"),
+            "<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 612 792] " +
+                "/Contents 6 0 R /Resources " +
+                "<< /Font << /F1 9 0 R >> >> >>",
+            content("Second page heading"),
+            "<< /Type /Page /Parent 2 0 R " +
+                "/MediaBox [0 0 612 792] " +
+                "/Contents 8 0 R /Resources " +
+                "<< /Font << /F1 9 0 R >> >> >>",
+            content("Third page heading"),
+            "<< /Type /Font /Subtype /Type1 " +
+                "/BaseFont /Helvetica >>"
+        )
+        val pdf = buildString {
+            append("%PDF-1.4\n")
+            objects.forEachIndexed { index, body ->
+                append("${index + 1} 0 obj\n$body\nendobj\n")
+            }
+            append("trailer << /Root 1 0 R >>\n%%EOF")
+        }.toByteArray()
         val local = File(root, "book.pdf").apply { writeBytes(pdf) }
         val drive = DriveFile(
             id = "pdf-1",
@@ -84,10 +115,20 @@ class PdfGearRenderTest {
         dark: Boolean,
         assertions: androidx.compose.ui.test.ComposeUiTest.() -> Unit
     ) {
-        assumeTrue(
-            "PDFium native unavailable on this host",
-            PdfiumLibrary.available
-        )
+        if (System.getenv("TELEDRIVE_PDFIUM_REQUIRED") == "1") {
+            // CI: fail, never skip (2026-12-24 — this test
+            // skipped by construction for two releases while
+            // cited as render proof).
+            org.junit.Assert.assertTrue(
+                "PDFium native unavailable but required",
+                PdfiumLibrary.available
+            )
+        } else {
+            assumeTrue(
+                "PDFium native unavailable on this host",
+                PdfiumLibrary.available
+            )
+        }
         val root = Files.createTempDirectory("pdfgear-render")
             .toFile()
         val (drive, local) = pdfFile(root)
@@ -195,6 +236,53 @@ class PdfGearRenderTest {
             assert(
                 onAllNodesWithContentDescription("Screenshot")
                     .fetchSemanticsNodes().isEmpty()
+            )
+        }
+    }
+
+    @Test
+    fun layoutSwitchKeepsPercentAndOneSegmentLit() {
+        renderViewer(widthDp = 1600, dark = false) {
+            // Percent readout(s) before the switch.
+            fun percents(): List<String> =
+                onAllNodesWithText("%", substring = true)
+                    .fetchSemanticsNodes()
+                    .mapNotNull { node ->
+                        node.config
+                            .getOrElse(
+                                androidx.compose.ui.semantics
+                                    .SemanticsProperties.Text
+                            ) { emptyList() }
+                            .firstOrNull()?.text
+                    }
+                    .filter { it.endsWith("%") }
+            val before = percents().toSet()
+            org.junit.Assert.assertTrue(
+                "percent shown: $before", before.isNotEmpty()
+            )
+            // Switch Single -> Double -> Continuous: the
+            // displayed percent must not jump (pinned), and
+            // every layout segment stays reachable.
+            onNodeWithText("Double")
+                .performClick()
+            waitForIdle()
+            onNodeWithText("Continuous")
+                .performClick()
+            waitForIdle()
+            val after = percents().toSet()
+            org.junit.Assert.assertEquals(
+                "percent pinned across layout switches",
+                before, after
+            )
+            onNodeWithText("Book").assertIsDisplayed()
+            onNodeWithText("Double+Cont.")
+                .assertIsDisplayed()
+            // Bottom indicator agrees with the top field:
+            // "1 / 3" static text present exactly once.
+            org.junit.Assert.assertEquals(
+                1,
+                onAllNodesWithText("1 / 3")
+                    .fetchSemanticsNodes().size
             )
         }
     }

@@ -549,7 +549,7 @@ fun HtmlViewer(
                     label = { Text("Find in page") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
-                        .widthIn(max = 640.dp)
+                        .widthIn(max = 900.dp)
                         .focusRequester(findFocusRequester)
                         .reportTextInputFocus()
                         .onPreviewKeyEvent { event ->
@@ -1051,6 +1051,14 @@ internal class HtmlEngineHolder {
     private var pagePainted = false
     @Volatile
     private var previousPageVisible = false
+    /**
+     * The surface was detached/reparented/stood down since the
+     * page painted: pagePainted is then a claim, not proof,
+     * until a probe verifies the native peer (2026-12-24).
+     */
+    @Volatile
+    private var detachedSincePaint = false
+    private var reattachAttempts = 0
     private var panelRef: JPanel? = null
     // Heavyweight stage (2.1.12): a lightweight JLabel can never
     // paint over the heavyweight WebView2 peer, so the named
@@ -1181,6 +1189,18 @@ internal class HtmlEngineHolder {
             if (fileUri == uri) {
                 if (pagePainted) {
                     onLoadStageChangeCb(loadStage)
+                    // Verified reattach: reparenting recreates
+                    // the native peer, which may come back
+                    // blank while pagePainted still says true
+                    // (Bookmarks blank on return). Probe once
+                    // showing; stage stays until proven.
+                    detachedSincePaint = true
+                    reattachAttempts = 0
+                    pendingStandUpProbe = true
+                    if (existing.isShowing && surfaceVisible) {
+                        pendingStandUpProbe = false
+                        probeAfterStandUp()
+                    }
                     applyZoomScript()
                     // Bridge may have died with a stand-down /
                     // reparent while the page survived: re-inject
@@ -1200,11 +1220,21 @@ internal class HtmlEngineHolder {
                     navigate(uri)
                 }
             } else {
-                previousPageVisible = pagePainted
+                // Stage stays named until the NEW page paints:
+                // after reparent the previous page may not be
+                // on the surface at all, and hiding the stage
+                // on that assumption was silent blank white.
+                previousPageVisible = false
+                detachedSincePaint = true
                 pagePainted = false
                 fileUri = uri
                 onLoadEvent(HtmlLoadEvent.START)
                 navigate(uri)
+            }
+            if (!pagePainted &&
+                loadStage != HtmlLoadStage.DONE
+            ) {
+                armLoadTimerRemaining()
             }
             applyStageVisibility()
             panel.revalidate()
@@ -1420,6 +1450,8 @@ internal class HtmlEngineHolder {
             if (view != null && view.parent != null) {
                 runCatching { view.parent.remove(view) }
                 pendingStandUpProbe = true
+                detachedSincePaint = true
+                reattachAttempts = 0
             }
             view?.isVisible = false
             panel?.background = java.awt.Color(0x8A, 0x8A, 0x8A)
@@ -1448,7 +1480,11 @@ internal class HtmlEngineHolder {
                     java.awt.Color(0x44, 0x44, 0x44)
                 label.repaint()
             }
-            val showPage = pagePainted || previousPageVisible
+            val showPage = !htmlStageVisible(
+                pagePainted = pagePainted,
+                previousPageVisible = previousPageVisible,
+                surfaceDetachedSincePaint = detachedSincePaint
+            )
             // Surface always visible under the opaque stage label
             // (see addToPanel); the label is the stage, the page
             // replaces it at first paint.
@@ -1566,6 +1602,7 @@ internal class HtmlEngineHolder {
                     // label / previous page in one step.
                     pagePainted = true
                     previousPageVisible = false
+                    detachedSincePaint = false
                     onLoadEvent(HtmlLoadEvent.DOM_READY)
                     applyStageVisibility()
                     // A fresh document starts at CSS zoom 1; put the
@@ -1682,6 +1719,20 @@ internal class HtmlEngineHolder {
         }
     }
 
+    /** Re-arm with whatever watchdog window remains. */
+    private fun armLoadTimerRemaining() {
+        loadTimer?.stop()
+        val remaining = htmlWatchdogRemainingMs(
+            navStartedAtMs = navStartedAtMs,
+            nowMs = System.currentTimeMillis(),
+            timeoutMs = htmlLoadTimeoutMs(currentFileSizeBytes)
+        )
+        val timer = Timer(remaining) { onLoadTimeout() }
+        timer.isRepeats = false
+        loadTimer = timer
+        timer.start()
+    }
+
     private fun armLoadTimer() {
         loadTimer?.stop()
         val timer = Timer(htmlLoadTimeoutMs(currentFileSizeBytes)) {
@@ -1735,6 +1786,7 @@ internal class HtmlEngineHolder {
         )
         pagePainted = true
         previousPageVisible = false
+        detachedSincePaint = false
         // First accept acts as DOM-ready; a later probe (stage
         // already shown-still-loading) ends the label instead of
         // re-arming the watchdog over a painted page forever.
@@ -1815,24 +1867,64 @@ internal class HtmlEngineHolder {
     private fun probeAfterStandUp() {
         if (disposed || !isAttached || !pagePainted) return
         val gen = generation
+        var answered = false
+        // Probe timeout = UNKNOWN, never silence: eval into a
+        // just-recreated peer may never answer, and the old
+        // no-answer path left blank white forever.
+        val timeout = Timer(PROBE_TIMEOUT_MS) {
+            if (!answered) {
+                answered = true
+                onReattachProbe(gen, HtmlProbeOutcome.UNKNOWN)
+            }
+        }
+        timeout.isRepeats = false
+        timeout.start()
         evalText(
             "return document.readyState+'|'+location.href;"
         ) { result ->
-            if (disposed || generation != gen || !isAttached) {
-                return@evalText
+            if (!answered) {
+                answered = true
+                timeout.stop()
+                onReattachProbe(
+                    gen, htmlProbeOutcome(result, fileUri)
+                )
             }
-            if (htmlProbeOutcome(result, fileUri) ==
-                HtmlProbeOutcome.NOT_PAINTED
-            ) {
+        }
+    }
+
+    /** EDT only: verdict of a verified-reattach probe. */
+    private fun onReattachProbe(
+        gen: Long,
+        probe: HtmlProbeOutcome
+    ) {
+        if (disposed || generation != gen || !isAttached) return
+        when (htmlReattachAction(probe, reattachAttempts)) {
+            HtmlReattachAction.KEEP_PAINTED -> {
+                detachedSincePaint = false
+                reattachAttempts = 0
+                applyStageVisibility()
+                applyZoomScript()
+            }
+            HtmlReattachAction.RENAVIGATE -> {
+                reattachAttempts++
                 SafeLog.w(
                     "HtmlViewer",
-                    "stand-up page gone, re-navigating " +
+                    "reattach probe $probe, re-navigating " +
+                        "$reattachAttempts/" +
+                        "$HTML_REATTACH_MAX_RENAVIGATIONS " +
                         "file=$currentFileName"
                 )
                 previousPageVisible = false
                 pagePainted = false
+                detachedSincePaint = true
                 onLoadEvent(HtmlLoadEvent.START)
                 fileUri?.let { navigate(it) }
+                applyStageVisibility()
+            }
+            HtmlReattachAction.FAIL -> {
+                previousPageVisible = false
+                pagePainted = false
+                failWatchdog()
                 applyStageVisibility()
             }
         }
@@ -1855,8 +1947,12 @@ internal class HtmlEngineHolder {
             return
         }
         isAttached = false
-        // The watchdog stops with the attachment (2.1.9): it
-        // must never act on a detached or reused holder.
+        detachedSincePaint = true
+        // The watchdog timer stops with the attachment (it must
+        // never act on a detached holder), but its CLOCK does
+        // not reset: navStartedAtMs survives, and reattach
+        // re-arms with the remaining window, so rapid
+        // switching cannot keep a file pre-watchdog forever.
         loadTimer?.stop()
         loadTimer = null
         standDownTimer?.stop()
