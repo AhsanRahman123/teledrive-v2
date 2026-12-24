@@ -1,7 +1,10 @@
 package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -26,6 +29,20 @@ import kotlin.math.pow
  * overrode the choice, so at 1920dp gridSize 2..8 all rendered
  * 8 columns — zoom-in was dead. On a compact pane (<600dp) the
  * chosen count wins exactly, so phone layouts do not move.
+ *
+ * HOLD fixes (2.1.17 round): compact exactness is unconditional
+ * (the old min(zoomed, chosenTile-1) added a column near
+ * 560-599dp and a 24dp floor dropped columns at phone widths);
+ * 600-900dp blends in log space from the exact-count tile to
+ * the density tile, so 599->600dp changes neither columns nor
+ * tile size (the old regime switch collapsed 13 columns to 5,
+ * or made one 532dp tile); and the wide tile band [96, 320]dp
+ * is enforced on the rendered tile, not only the Adaptive
+ * minimum — leftover distribution otherwise rendered 411dp
+ * tiles at 900dp. The band also bounds columns at wide panes
+ * to floor((available+spacing)/(96+spacing)); zoom steps past
+ * a band edge hold the tile at that edge instead of making
+ * giant or unreadable tiles (field test 2.1.0 #24).
  */
 
 enum class PaneSizeClass { COMPACT, MEDIUM, EXPANDED, LARGE, EXTRA_LARGE }
@@ -62,17 +79,45 @@ fun adaptiveGridMinTileDp(
     if (paneWidthDp <= 0) return 160f
     val chosen = gridSize.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
     val reference = defaultGridSize.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
-    val zoomed = adaptiveBaseMinTileDp(paneWidthDp) * reference.toFloat() / chosen
+    // Tile width that renders exactly [chosen] columns. -1dp:
+    // at the exact boundary float rounding made Adaptive drop
+    // a column (360dp pane rendered 2 of 3).
+    val exactMinTile =
+        ((paneWidthDp - paddingDp - (chosen - 1) * spacingDp).toFloat() /
+            chosen - 1f).coerceAtLeast(0.5f)
     if (paneWidthDp < 600) {
-        // Compact: chosen count wins exactly (phone choice).
-        val chosenTile =
-            (paneWidthDp - paddingDp - (chosen - 1) * spacingDp).toFloat() / chosen
-        // -1dp: at the exact boundary float rounding made
-        // Adaptive drop a column (360dp pane rendered 2 of 3).
-        return min(zoomed, chosenTile - 1f).coerceAtLeast(24f)
+        // Compact: chosen count wins exactly (phone choice),
+        // at every width and zoom step.
+        return exactMinTile
     }
-    return zoomed.coerceIn(96f, 320f)
+    val densityMinTile =
+        (adaptiveBaseMinTileDp(paneWidthDp) * reference.toFloat() / chosen)
+            .coerceIn(MIN_TILE_DP, MAX_TILE_DP)
+    // 600-900dp: smoothstep blend (log space) from exact-count
+    // to density, so crossing 600dp is not a cliff and the
+    // 96dp tile floor phases in instead of collapsing columns.
+    val t = ((paneWidthDp - 600) / 300f).coerceIn(0f, 1f)
+    val blend = t * t * (3f - 2f * t)
+    val blended = exp(
+        (1f - blend) * ln(exactMinTile) + blend * ln(densityMinTile)
+    )
+    // Enforce the 320dp cap on the rendered tile: Adaptive
+    // distributes leftover width into cells, so a 320dp
+    // minimum alone still rendered 411dp tiles. Require enough
+    // columns that the distributed tile fits the cap.
+    val available = paneWidthDp - paddingDp
+    val minColumnsForCap = ceil(
+        (available + spacingDp).toFloat() / (MAX_TILE_DP + spacingDp)
+    ).toInt().coerceAtLeast(1)
+    val capMinTile =
+        (available - (minColumnsForCap - 1) * spacingDp).toFloat() /
+            minColumnsForCap - 0.5f
+    return min(blended, capMinTile).coerceAtLeast(0.5f)
 }
+
+/** Rendered tile band at wide panes (see header). */
+const val MIN_TILE_DP = 96f
+const val MAX_TILE_DP = 320f
 
 /**
  * Column count GridCells.Adaptive produces for [minTileDp] —

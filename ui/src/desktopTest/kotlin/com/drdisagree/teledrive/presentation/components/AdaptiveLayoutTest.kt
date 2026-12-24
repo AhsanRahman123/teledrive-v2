@@ -98,6 +98,118 @@ class AdaptiveLayoutTest {
         )
     }
 
+    // Surfaces: (defaultGridSize, spacingDp, paddingDp) for
+    // Files/Collection, Albums, Gallery media, skeleton default.
+    private val surfaces = listOf(
+        Triple(3, 10, 68), Triple(5, 10, 68),
+        Triple(6, 6, 68), Triple(3, 10, 24)
+    )
+
+    private fun tileDp(
+        width: Int, columns: Int, spacing: Int, padding: Int
+    ): Float =
+        (width - padding - (columns - 1) * spacing).toFloat() / columns
+
+    @Test
+    fun `compact pane renders exactly the chosen column count`() {
+        // HOLD 1: min(zoomed, chosenTile-1) let Adaptive add a
+        // column near 560-599dp (599dp, chosen 3 -> 4; chosen 12
+        // -> 13) and the 24dp floor dropped columns at phone
+        // widths (360dp, chosen 9..12 -> 8). Exact means exact.
+        for ((ref, spacing, padding) in surfaces) {
+            for (width in 240..599) {
+                for (chosen in MIN_GRID_COLUMNS..MAX_GRID_COLUMNS) {
+                    assertEquals(
+                        "ref=$ref width=$width chosen=$chosen",
+                        chosen,
+                        galleryColumns(
+                            chosen, width, defaultGridSize = ref,
+                            spacingDp = spacing, paddingDp = padding
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `no column or tile cliff between 599 and 600dp`() {
+        // HOLD 3: compact-exact ended and the 96..320 clamp began
+        // at 600, so 599->600 collapsed columns (Files chosen 12:
+        // 13 -> 5; Gallery chosen 3: 3 -> 1 giant 532dp tile).
+        for ((ref, spacing, padding) in surfaces) {
+            for (chosen in MIN_GRID_COLUMNS..MAX_GRID_COLUMNS) {
+                val before = galleryColumns(
+                    chosen, 599, defaultGridSize = ref,
+                    spacingDp = spacing, paddingDp = padding
+                )
+                val after = galleryColumns(
+                    chosen, 600, defaultGridSize = ref,
+                    spacingDp = spacing, paddingDp = padding
+                )
+                assertEquals(
+                    "ref=$ref chosen=$chosen columns 599 vs 600",
+                    before, after
+                )
+                val tileBefore = tileDp(599, before, spacing, padding)
+                val tileAfter = tileDp(600, after, spacing, padding)
+                assertTrue(
+                    "ref=$ref chosen=$chosen tile $tileBefore -> " +
+                        "$tileAfter",
+                    tileAfter / tileBefore in 0.95f..1.05f
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `wide pane tile stays inside the 96 to 320 band`() {
+        // HOLD 2: clamping only the Adaptive minimum to 320 did
+        // not clamp the rendered tile — leftover distribution
+        // made 411dp tiles (Gallery chosen 2 at 900dp) and 370dp
+        // at 1920dp, and columns had no stated maximum. At and
+        // beyond the 900dp transition end the rendered tile must
+        // sit in [96, 320] and columns under the 96dp bound.
+        for ((ref, spacing, padding) in surfaces) {
+            for (width in listOf(900, 1100, 1280, 1600, 1920, 2560, 3840)) {
+                for (chosen in MIN_GRID_COLUMNS..MAX_GRID_COLUMNS) {
+                    val columns = galleryColumns(
+                        chosen, width, defaultGridSize = ref,
+                        spacingDp = spacing, paddingDp = padding
+                    )
+                    val tile = tileDp(width, columns, spacing, padding)
+                    assertTrue(
+                        "ref=$ref width=$width chosen=$chosen " +
+                            "columns=$columns tile=$tile",
+                        tile in 95f..320.5f
+                    )
+                    val maxColumns =
+                        (width - padding + spacing) / (96 + spacing)
+                    assertTrue(
+                        "ref=$ref width=$width chosen=$chosen " +
+                            "columns=$columns max=$maxColumns",
+                        columns <= maxColumns
+                    )
+                }
+            }
+        }
+        // Named regressions, real Gallery geometry.
+        assertEquals(
+            3,
+            galleryColumns(
+                2, 900, defaultGridSize = 6,
+                spacingDp = 6, paddingDp = 68
+            )
+        )
+        assertEquals(
+            6,
+            galleryColumns(
+                2, 1920, defaultGridSize = 6,
+                spacingDp = 6, paddingDp = 68
+            )
+        )
+    }
+
     @Test
     fun `max widths tokens contrast and targets`() {
         assertEquals(640, LayoutMaxWidth.SETTINGS_DP)
