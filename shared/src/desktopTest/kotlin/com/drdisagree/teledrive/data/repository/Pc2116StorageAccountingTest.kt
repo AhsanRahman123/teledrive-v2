@@ -183,7 +183,9 @@ class Pc2116StorageAccountingTest {
         // Bound in TDLib ruler when stats available, allocated fallback.
         assertEquals(600L, telegramBoundBytes(1_000L, 800L, 400L))
         assertEquals(400L, telegramBoundBytes(null, 800L, 400L))
-        assertEquals(0L, telegramBoundBytes(100L, 800L, 400L))
+        // Bug hunt: tiny stats reading is distrusted, allocated ruler wins
+        assertEquals(400L, telegramBoundBytes(100L, 800L, 400L))
+        assertEquals(400L, telegramBoundBytes(0L, 800L, 400L))
     }
 
     @Test
