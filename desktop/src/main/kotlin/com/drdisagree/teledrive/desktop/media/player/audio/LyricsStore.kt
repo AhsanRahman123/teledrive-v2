@@ -40,6 +40,34 @@ class LyricsStore(root: File) {
                 marker.writeText("2")
             }
         }
+        // One-time reset (2.1.16, Android vc263 cache v4 parity):
+        // selection now ranks by duration-gap bucket inside an
+        // identity tier, unknown duration last. A wrong cut
+        // fetched and cached under the old weighted ranking — and
+        // the settled verdict that keeps revisits cache-only —
+        // would otherwise be served forever. Drop the fetched
+        // cache, negative markers and settled verdicts once so
+        // each song refetches under the new rules; the user's own
+        // local lyrics, source overrides, timing offsets and
+        // source order are kept.
+        val selectionMarker = File(cacheDir, ".selection-v3")
+        if (!selectionMarker.isFile) {
+            runCatching {
+                cacheDir.listFiles()?.forEach { file ->
+                    if (file.name.endsWith(".lrc") ||
+                        file.name.endsWith(".none")
+                    ) {
+                        file.delete()
+                    }
+                }
+                mutateProps { properties ->
+                    properties.stringPropertyNames()
+                        .filter { it.startsWith("settled.") }
+                        .forEach { properties.remove(it) }
+                }
+                selectionMarker.writeText("3")
+            }
+        }
     }
 
     private fun safe(id: String): String = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
