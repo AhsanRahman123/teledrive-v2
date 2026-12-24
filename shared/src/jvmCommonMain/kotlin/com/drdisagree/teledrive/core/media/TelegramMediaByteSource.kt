@@ -44,7 +44,17 @@ class TelegramMediaByteSource(
      * exactly the window it needs, so no whole-file download from
      * offset 0 is ever started on their behalf.
      */
-    private val primeFromStart: Boolean = true
+    private val primeFromStart: Boolean = true,
+    /**
+     * Audio only (guardian HOLD): the coordinator's probe
+     * restore / frontier claim is an audio behaviour. Video
+     * (the default) keeps the pre-slice path exactly — a video
+     * seek chunk is never classified as a demuxer probe and
+     * restored to the head, and never claims the frontier.
+     * mainReader=false alone cannot tell an audio probe from
+     * a video seek, so the source itself carries the kind.
+     */
+    private val audioCoordinator: Boolean = false
 ) : MediaByteSource {
 
     @Volatile
@@ -157,7 +167,7 @@ class TelegramMediaByteSource(
         // Range-only consumers (archive reader) own their
         // windows exactly and are never second-guessed.
         val coord = coordinator
-        val probeJump = primeFromStart && !mainReader &&
+        val probeJump = audioCoordinator && primeFromStart && !mainReader &&
             position != coord.lastProbeEnd &&
             toRead <= PROBE_READ_MAX_BYTES &&
             (position > mainFrontier + PROBE_JUMP_BYTES ||
@@ -180,7 +190,7 @@ class TelegramMediaByteSource(
                     coord.lastProbeEnd = -1L
                     val farJump = position > mainFrontier + PROBE_JUMP_BYTES ||
                         position + toRead < mainWindowOffset - PROBE_JUMP_BYTES
-                    if (farJump && (mainReader || primeFromStart)) {
+                    if (farJump && audioCoordinator && (mainReader || primeFromStart)) {
                         // A seek (or a restart far behind the old
                         // window): playback lives here now.
                         coord.mainWindowOffset = position
@@ -267,7 +277,7 @@ class TelegramMediaByteSource(
                 cancelIfLatestRequester()
                 return
             }
-            if (primeFromStart) {
+            if (primeFromStart && audioCoordinator) {
                 coordinator = coordinators.computeIfAbsent(info.fileId) {
                     FileCoordinator()
                 }
@@ -279,9 +289,11 @@ class TelegramMediaByteSource(
                 // makes the restart's first head chunk look like
                 // a probe and restores it away. Flip-flop
                 // history is kept for the log.
-                coordinator.mainWindowOffset = 0L
-                coordinator.mainFrontier = 0L
-                coordinator.lastProbeEnd = -1L
+                if (audioCoordinator) {
+                    coordinator.mainWindowOffset = 0L
+                    coordinator.mainFrontier = 0L
+                    coordinator.lastProbeEnd = -1L
+                }
                 requestRange(0, 0, "prime")
             }
         }

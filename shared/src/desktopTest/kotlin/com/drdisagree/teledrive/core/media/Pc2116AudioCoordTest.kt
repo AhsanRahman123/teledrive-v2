@@ -26,7 +26,7 @@ class Pc2116AudioCoordTest {
         runBlocking {
             val size = 64L * 1024L * 1024L
             val telegram = SingleDownloadTelegram(totalSize = size)
-            val source = TelegramMediaByteSource(telegram, "coord-seek")
+            val source = TelegramMediaByteSource(telegram, "coord-seek", audioCoordinator = true)
             try {
                 source.size()
                 readFully(source, 0L, 256 * 1024, mainReader = true)
@@ -52,14 +52,14 @@ class Pc2116AudioCoordTest {
             val size = 64L * 1024L * 1024L
             val telegram = SingleDownloadTelegram(totalSize = size)
             val seekAt = 40L * 1024L * 1024L
-            val first = TelegramMediaByteSource(telegram, "coord-inherit")
+            val first = TelegramMediaByteSource(telegram, "coord-inherit", audioCoordinator = true)
             try {
                 first.size()
                 readFully(first, seekAt, 256 * 1024, mainReader = true)
             } finally {
                 first.close()
             }
-            val second = TelegramMediaByteSource(telegram, "coord-inherit")
+            val second = TelegramMediaByteSource(telegram, "coord-inherit", audioCoordinator = true)
             try {
                 second.size()
                 // Bounded tail probe in the restarted session
@@ -84,7 +84,7 @@ class Pc2116AudioCoordTest {
                 totalSize = size,
                 bytesPerSecond = 2L * 1024L * 1024L
             )
-            val source = TelegramMediaByteSource(telegram, "coord-eof")
+            val source = TelegramMediaByteSource(telegram, "coord-eof", audioCoordinator = true)
             try {
                 assertEquals(size, source.size())
                 // At/past the real end: empty is EOF.

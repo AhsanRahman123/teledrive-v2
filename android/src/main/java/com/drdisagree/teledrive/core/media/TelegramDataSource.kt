@@ -24,7 +24,12 @@ class TelegramDataSource(
     private val isAudio: Boolean = false
 ) : BaseDataSource(true) {
 
-    private val source = BufferedMediaByteSource(TelegramMediaByteSource(telegramClient, remoteFileId))
+    private val source = BufferedMediaByteSource(
+        TelegramMediaByteSource(
+            telegramClient, remoteFileId,
+            audioCoordinator = isAudio
+        )
+    )
 
     private var uri: Uri? = null
     private var position: Long = 0

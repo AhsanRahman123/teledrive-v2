@@ -29,7 +29,7 @@ class Pc2116ProbeRestoreTest {
         runBlocking {
             val size = 14_766_919L // LIFE-shaped
             val telegram = SingleDownloadTelegram(totalSize = size)
-            val source = TelegramMediaByteSource(telegram, "remote")
+            val source = TelegramMediaByteSource(telegram, "remote", audioCoordinator = true)
             try {
                 assertEquals(size, source.size())
                 // Head prime + first playback chunks.
@@ -72,7 +72,7 @@ class Pc2116ProbeRestoreTest {
         runBlocking {
             val size = 64L * 1024L * 1024L
             val telegram = SingleDownloadTelegram(totalSize = size)
-            val source = TelegramMediaByteSource(telegram, "remote")
+            val source = TelegramMediaByteSource(telegram, "remote", audioCoordinator = true)
             try {
                 source.size()
                 readFully(source, 0L, 256 * 1024)

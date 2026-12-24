@@ -328,7 +328,9 @@ class MediaStreamServer {
                     // Main readers claim the coordinator frontier
                     // (seek); bounded probes restore it after.
                     stream.source.read(
-                        position, toRead, mainReader = epoch != 0L
+                        position, toRead,
+                        mainReader = epoch != 0L &&
+                            stream.mimeType.startsWith("audio/")
                     )
                 } ?: break
                 if (data.isEmpty()) {
