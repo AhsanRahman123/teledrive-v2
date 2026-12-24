@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -620,6 +621,29 @@ private fun PdfViewerContent(
         }
     }
 
+    // Surround padding (2.1.16): fit/framed edges keep
+    // this much grey visible, never flush under toolbar.
+    fun pagePaddingPx(): Int =
+        with(densityObj) { 12.dp.roundToPx() }
+
+    /** Viewport size a fit mode may use: the real viewport
+     * minus the surround padding on both sides. */
+    fun fitViewportWidth(): Float =
+        if (viewport.width <= 0) {
+            0f
+        } else {
+            (viewport.width - pagePaddingPx() * 2)
+                .coerceAtLeast(1).toFloat()
+        }
+
+    fun fitViewportHeight(): Float =
+        if (viewport.height <= 0) {
+            0f
+        } else {
+            (viewport.height - pagePaddingPx() * 2)
+                .coerceAtLeast(1).toFloat()
+        }
+
     fun scaleForPage(page: Int): Float {
         val size = rotatedSize(page)
         // Facing/book: both pages share the viewport width, so the
@@ -631,7 +655,7 @@ private fun PdfViewerContent(
         }
         val fit = PdfViewerMath.spreadFitScale(
             fitMode, size.width, size.height,
-            viewport.width.toFloat(), viewport.height.toFloat(), dpiScale,
+            fitViewportWidth(), fitViewportHeight(), dpiScale,
             pagesAcross = pagesAcross
         )
         return (fit * zoom).coerceAtLeast(0.01f)
@@ -658,6 +682,8 @@ private fun PdfViewerContent(
             },
             viewportWidth = viewport.width,
             viewportHeight = viewport.height,
+            gapPx = pagePaddingPx(),
+            paddingPx = pagePaddingPx(),
             columns = if (continuousDouble) 2 else 1
         )
 
@@ -669,7 +695,8 @@ private fun PdfViewerContent(
             },
             viewportWidth = viewport.width,
             viewportHeight = viewport.height,
-            gapPx = with(densityObj) { 16.dp.roundToPx() }
+            gapPx = with(densityObj) { 16.dp.roundToPx() },
+            paddingPx = pagePaddingPx()
         )
     }
 
@@ -703,8 +730,8 @@ private fun PdfViewerContent(
             val size = rotatedSize(page)
             val fit = PdfViewerMath.spreadFitScale(
                 fitMode, size.width, size.height,
-                viewport.width.toFloat(),
-                viewport.height.toFloat(), dpiScale,
+                fitViewportWidth(),
+                fitViewportHeight(), dpiScale,
                 pagesAcross = pagesAcross
             )
             val scale = (fit * zoom).coerceAtLeast(0.01f)
@@ -719,7 +746,8 @@ private fun PdfViewerContent(
             pageSizes = sizes,
             viewportWidth = viewport.width,
             viewportHeight = viewport.height,
-            gapPx = with(densityObj) { 16.dp.roundToPx() }
+            gapPx = with(densityObj) { 16.dp.roundToPx() },
+            paddingPx = pagePaddingPx()
         )
         panX = layout.maxPanX
         panY = layout.maxPanY
@@ -1188,7 +1216,7 @@ private fun PdfViewerContent(
         currentPage = target
         if (continuous) {
             val layout = continuousLayoutNow()
-            scrollY = layout.scrollYForPage(target)
+            scrollY = layout.scrollYForPageTop(target)
             scrollX = layout.clampScrollX(scrollX)
         }
     }
@@ -1215,7 +1243,10 @@ private fun PdfViewerContent(
         if (pageCount <= 0) return
         val oldScale = scaleForPage(currentPage)
         val clamped = newScale.coerceIn(0.05f, dpiScale * PdfGeometry.MAX_ZOOM)
-        if (clamped == oldScale) return
+        // Epsilon, not exact equality: a percent step that
+        // lands on the current scale in Float must not flip
+        // a fit mode to CUSTOM for no visible change.
+        if (kotlin.math.abs(clamped - oldScale) < 0.0001f) return
         val ratio = clamped / oldScale
         if (!continuous) {
             fitMode = PdfFitMode.CUSTOM
@@ -1284,7 +1315,7 @@ private fun PdfViewerContent(
         if (!continuous) framePagedTopLeft()
         if (continuous && pageCount > 0) {
             val target = currentPage.coerceIn(0, pageCount - 1)
-            scrollY = continuousLayoutNow().scrollYForPage(target)
+            scrollY = continuousLayoutNow().scrollYForPageTop(target)
             scrollX = 0f
         }
     }
@@ -1300,7 +1331,7 @@ private fun PdfViewerContent(
         if (!continuous) framePagedTopLeft()
         if (continuous && pageCount > 0) {
             val target = currentPage.coerceIn(0, pageCount - 1)
-            scrollY = continuousLayoutNow().scrollYForPage(target)
+            scrollY = continuousLayoutNow().scrollYForPageTop(target)
             scrollX = 0f
         }
     }
@@ -1353,7 +1384,7 @@ private fun PdfViewerContent(
         }
         if (newContinuous && pageCount > 0) {
             val layout = continuousLayoutNow()
-            scrollY = layout.scrollYForPage(
+            scrollY = layout.scrollYForPageTop(
                 currentPage.coerceIn(0, pageCount - 1)
             )
             scrollX = 0f
@@ -3664,6 +3695,33 @@ private fun PdfViewerContent(
                 scrollX = continuousLayout.clampScrollX(scrollX)
                 scrollY = continuousLayout.clampScrollY(scrollY)
             }
+            // Viewport resize (bottom bar appears, panel,
+            // window) keeps the framed page edge (2.1.16).
+            val previousViewport = remember(file.id) {
+                arrayOfNulls<IntSize>(1)
+            }
+            LaunchedEffect(viewport, continuous) {
+                val previous = previousViewport[0]
+                previousViewport[0] = viewport
+                if (previous != null && !continuous &&
+                    resumeApplied && document != null &&
+                    previous.width > 0 && previous.height > 0 &&
+                    viewport.width > 0 && viewport.height > 0 &&
+                    previous != viewport
+                ) {
+                    val layout = pagedLayoutNow()
+                    panX = layout.clampPanX(
+                        pdfPanForViewportResize(
+                            panX, previous.width, viewport.width
+                        )
+                    )
+                    panY = layout.clampPanY(
+                        pdfPanForViewportResize(
+                            panY, previous.height, viewport.height
+                        )
+                    )
+                }
+            }
             // Resume once: saved page + in-page offset, applied
             // when the document and viewport are known, and only
             // if the reader has not already moved. It does NOT
@@ -3683,7 +3741,13 @@ private fun PdfViewerContent(
                         val layout = pagedLayoutNow()
                         val savedX = initialState.panXFraction
                         val savedY = initialState.panYFraction
-                        if (savedX != null && savedY != null) {
+                        if (currentPage <= 0 ||
+                            (savedY != null && savedY >= 0.92f)
+                        ) {
+                            // First page / near-top pan:
+                            // frame page top (2.1.16).
+                            framePagedTopLeft()
+                        } else if (savedX != null && savedY != null) {
                             panX = layout.clampPanX(
                                 savedX * layout.maxPanX
                             )
@@ -3718,6 +3782,9 @@ private fun PdfViewerContent(
                                 initialState.scrollOffsetFraction
                             )
                         )
+                    } else if (initialState.page <= 0) {
+                        scrollX = 0f
+                        continuousLayoutNow().scrollYForPageTop(0)
                     } else {
                         // Legacy save: centre page + pixel offset.
                         continuousLayoutNow().scrollYForPage(
@@ -3735,7 +3802,7 @@ private fun PdfViewerContent(
                     !suppressContinuousLand
                 ) {
                     scrollY = continuousLayoutNow()
-                        .scrollYForPage(currentPage)
+                        .scrollYForPageTop(currentPage)
                 }
             }
             // Current page derives from the scroll offset (never
@@ -6001,6 +6068,13 @@ private fun PdfPage(
 
     Box(
         modifier = modifier
+            // Root cause shots 43-48: requiredSize centres
+            // content when parent coerces layout size, so a
+            // page taller than viewport shifted up by
+            // (pageH-viewportH)/2 — top cut, selection bands
+            // off the hit-test transform. TopStart unbounded
+            // pins the page rectangle to its offset.
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
             .requiredSize(
                 with(densityObj) { pixelWidth.toDp() },
                 with(densityObj) { pixelHeight.toDp() }

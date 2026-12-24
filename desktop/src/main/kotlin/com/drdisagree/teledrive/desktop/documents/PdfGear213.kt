@@ -168,8 +168,10 @@ object PdfGear213 {
         pageSizeKnown: Boolean
     ): Int? = when {
         fitMode == PdfFitMode.CUSTOM ->
-            (normalizedZoom(fitMode, zoom) * 100f).toInt()
-                .coerceAtLeast(1)
+            // Round like PdfGeometry.zoomPercent: 1.2f * 100
+            // truncates to 119 in Float (2.1.16 field test).
+            (normalizedZoom(fitMode, zoom) * 100f)
+                .roundToInt().coerceAtLeast(1)
         fitMode == PdfFitMode.ACTUAL -> 100
         viewportKnown && pageSizeKnown ->
             PdfGeometry.zoomPercent(scale, dpiScale)

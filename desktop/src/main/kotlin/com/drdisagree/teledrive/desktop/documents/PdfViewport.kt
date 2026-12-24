@@ -216,6 +216,14 @@ class PdfContinuousLayout(
             ((scrollY + pointerY - tops[page]) / size.heightPx)
     }
 
+    /** Land-on-page offset: page top with padding visible
+     * below toolbar. [scrollYForPage] = exact resume. */
+    fun scrollYForPageTop(page: Int): Float {
+        if (pageSizes.isEmpty()) return 0f
+        val target = page.coerceIn(0, pageSizes.lastIndex)
+        return clampScrollY((tops[target] - paddingPx).toFloat())
+    }
+
     /** Scroll offset landing [page] at the viewport top, plus a
      * saved in-page offset for resume. Clamped to the content. */
     fun scrollYForPage(page: Int, offsetInPagePx: Int = 0): Float {
@@ -484,7 +492,10 @@ class PdfPagedSpreadLayout(
     private val pageSizes: List<PdfPageDisplaySize>,
     private val viewportWidth: Int,
     private val viewportHeight: Int,
-    private val gapPx: Int = 16
+    private val gapPx: Int = 16,
+    /** Surround padding at framed edge (2.1.16); a spread
+     * that fits stays centred with no pan. */
+    private val paddingPx: Int = 0
 ) {
     val spreadWidth: Int = if (pageSizes.isEmpty()) {
         0
@@ -496,9 +507,17 @@ class PdfPagedSpreadLayout(
         pageSizes.maxOfOrNull { it.heightPx } ?: 0
 
     val maxPanX: Float =
-        maxOf(0f, (spreadWidth - viewportWidth) / 2f)
+        if (spreadWidth > viewportWidth) {
+            (spreadWidth - viewportWidth) / 2f + paddingPx
+        } else {
+            0f
+        }
     val maxPanY: Float =
-        maxOf(0f, (spreadHeight - viewportHeight) / 2f)
+        if (spreadHeight > viewportHeight) {
+            (spreadHeight - viewportHeight) / 2f + paddingPx
+        } else {
+            0f
+        }
 
     fun clampPanX(panX: Float): Float =
         panX.coerceIn(-maxPanX, maxPanX)
@@ -563,6 +582,20 @@ class PdfPagedSpreadLayout(
  * the centre page point stays centred, so pan scales by the
  * zoom ratio instead of being left (off-centre) or reset. */
 fun pdfCentreZoomPan(pan: Float, ratio: Float): Float = pan * ratio
+
+/**
+ * Pan shift for viewport resize: half the size change
+ * keeps the framed page edge in place. Caller clamps.
+ */
+fun pdfPanForViewportResize(
+    pan: Float,
+    oldSizePx: Int,
+    newSizePx: Int
+): Float = if (oldSizePx <= 0 || newSizePx <= 0) {
+    pan
+} else {
+    pan + (oldSizePx - newSizePx) / 2f
+}
 
 /** Ctrl+wheel zoom in paged mode anchors the cursor: the page
  * point under it stays under it. [cursorFromCentre] is the

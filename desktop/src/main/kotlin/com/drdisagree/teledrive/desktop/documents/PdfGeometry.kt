@@ -26,7 +26,16 @@ object PdfGeometry {
      * against each other (2.1.1 field test: 725% must be huge).
      */
     fun zoomPercent(scale: Float, dpiScale: Float): Int =
-        if (dpiScale <= 0f) 100 else (scale / dpiScale * 100f).toInt().coerceAtLeast(1)
+        // Round, never truncate (2.1.16 field test): a scale
+        // minted for exactly 120% read back as 119% in Float,
+        // so the readout lied and the next zoom-in step
+        // computed 120 again and applied nothing.
+        if (dpiScale <= 0f) {
+            100
+        } else {
+            kotlin.math.round(scale / dpiScale * 100f)
+                .toInt().coerceAtLeast(1)
+        }
 
     /** The scale for a toolbar [percent]; inverse of [zoomPercent]. */
     fun scaleForPercent(percent: Int, dpiScale: Float): Float =
