@@ -1040,7 +1040,7 @@ fun widgetIdleCompact(
     panelOpen: Boolean
 ): Boolean = !panelOpen && !summary.visible
 
-internal data class TransferWidgetData(
+data class TransferWidgetData(
     val summary: TransferStripSummary,
     val rows: List<TransferTask>,
     /** Failed rows (bounded) so Retry is one tap on the widget. */
