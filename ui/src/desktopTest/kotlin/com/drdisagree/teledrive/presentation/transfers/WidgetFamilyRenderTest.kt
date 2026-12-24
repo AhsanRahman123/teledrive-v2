@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.core.common.AppResult
@@ -339,26 +340,27 @@ class WidgetFamilyRenderTest {
     }
 
     @Test
-    fun tapFaceOpensOnePanelWithWords() {
-        // Same pattern as RailShellRenderTest: Main must be set
-        // inside the compose test, not only in @Before.
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        val repository = FakeRepository(
-            active = listOf(task("1", TransferState.RUNNING))
-        )
-        rule.setContent {
-            Scene(
-                prefs(TransferWidgetKind.entries.toSet()),
-                repository,
-                dark = false
+    fun tapFaceOpensOnePanelWithWords() =
+        runDesktopComposeUiTest(width = 360, height = 800) {
+            // RailShellRenderTest pattern: eager Main inside the
+            // Skiko compose test (createComposeRule leaked Main).
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            val repository = FakeRepository(
+                active = listOf(task("1", TransferState.RUNNING))
             )
+            setContent {
+                Scene(
+                    prefs(TransferWidgetKind.entries.toSet()),
+                    repository,
+                    dark = false
+                )
+            }
+            onNodeWithContentDescription(
+                "Capsule", substring = true
+            ).assertIsDisplayed().performClick()
+            waitForIdle()
+            onNodeWithContentDescription(
+                "Capsule panel open", substring = true
+            ).assertIsDisplayed()
         }
-        rule.onNodeWithContentDescription(
-            "Capsule", substring = true
-        ).assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        rule.onNodeWithContentDescription(
-            "Capsule panel open", substring = true
-        ).assertIsDisplayed()
-    }
 }
