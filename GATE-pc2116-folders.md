@@ -79,3 +79,7 @@ verified in sqlite3 EXPLAIN before commit. DB renumber: round base
 24.json, top migration 23_24), so 24->25 fits round as-is; only if
 vc263's separate Android-line v25 must also land in vc264 do these
 indexes renumber to MIGRATION_25_26 / DB v26 / 26.json.
+CI run 51672289580: plan now SEARCH USING COVERING INDEX (exact Q2
+index); test string "SEARCH files USING INDEX" rejected COVERING.
+Assertion fixed to SEARCH USING + exact index name (no weakening:
+SCAN and temp-b-tree checks unchanged).

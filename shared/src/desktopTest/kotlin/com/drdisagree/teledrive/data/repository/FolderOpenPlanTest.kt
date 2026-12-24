@@ -45,7 +45,7 @@ class FolderOpenPlanTest {
                     "AND trashedAt IS NULL AND isHidden = 0 AND isArchived = 0 " +
                     "ORDER BY name COLLATE NOCASE ASC"
             )
-            assertTrue(children, children.contains("SEARCH folders USING INDEX"))
+            assertTrue(children, children.contains("SEARCH folders USING"))
             assertTrue(children, children.contains("index_folders_chatId_parentId_trashedAt_isHidden_isArchived_name_id"))
             assertTrue(children, !children.contains("SCAN folders"))
 
@@ -61,7 +61,7 @@ class FolderOpenPlanTest {
                         "AND folderId = 'big' AND isHidden = 0 AND isArchived = 0 " +
                         "ORDER BY $sort, id ASC LIMIT 60 OFFSET 0"
                 )
-                assertTrue(page, page.contains("SEARCH files USING INDEX"))
+                assertTrue(page, page.contains("SEARCH files USING"))
                 assertTrue(page, page.contains(index))
                 assertTrue(page, !page.contains("SCAN files"))
                 if (!sort.startsWith("name")) {
