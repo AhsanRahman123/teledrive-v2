@@ -217,6 +217,7 @@ import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
+import com.drdisagree.teledrive.presentation.components.adaptiveGridMinTileDp
 import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
@@ -353,14 +354,22 @@ private fun AlbumGrid(
     val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val effectiveColumns = galleryColumns(columns, maxWidth.value.toInt())
+        // Pane width, Adaptive min tile (albums default 5); the
+        // 44dp scrollbar/chevron gutter is inside the pane.
+        val paneDp = maxWidth.value.toInt()
+        keyboard.columns = galleryColumns(
+            columns, paneDp, defaultGridSize = 5, paddingDp = 68
+        )
+        val minTile = adaptiveGridMinTileDp(
+            paneDp, columns, defaultGridSize = 5, paddingDp = 68
+        )
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
     ) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(effectiveColumns),
+        columns = GridCells.Adaptive(minTile.dp),
         modifier = Modifier
             .fillMaxSize()
             .keyboardCollection(keyboard, albums.size)
@@ -1543,9 +1552,20 @@ fun GalleryScreen(
 
                         }
                     else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val columns = galleryColumns(
-                            state.gridSize,
-                            maxWidth.value.toInt()
+                        // Pane width (not window), Adaptive min
+                        // tile (media default 6, 6dp spacing, 44dp
+                        // gutter); keyboard columns are the same
+                        // arithmetic, one truth.
+                        val paneDp = maxWidth.value.toInt()
+                        gridKeyboard.columns = galleryColumns(
+                            state.gridSize, paneDp,
+                            defaultGridSize = 6, spacingDp = 6,
+                            paddingDp = 68
+                        )
+                        val minTile = adaptiveGridMinTileDp(
+                            paneDp, state.gridSize,
+                            defaultGridSize = 6, spacingDp = 6,
+                            paddingDp = 68
                         )
                         DesktopVerticalScrollContainer(
                         state = mediaGridState,
@@ -1553,7 +1573,7 @@ fun GalleryScreen(
                     ) {
                         LazyVerticalGrid(
                         state = mediaGridState,
-                        columns = GridCells.Fixed(columns),
+                        columns = GridCells.Adaptive(minTile.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .keyboardCollection(

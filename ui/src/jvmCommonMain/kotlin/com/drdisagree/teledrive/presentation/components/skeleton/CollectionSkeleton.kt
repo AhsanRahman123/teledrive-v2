@@ -42,7 +42,7 @@ fun CollectionSkeleton(
     // uses the exact same column function as the real grid, so
     // tiles do not resize/reflow when content lands.
     val effectiveColumns = if (columns <= 1) 1 else galleryColumns(
-        columns, maxWidth.value.toInt()
+        columns, maxWidth.value.toInt(), paddingDp = 68
     )
     LazyVerticalGrid(
         columns = GridCells.Fixed(effectiveColumns),
