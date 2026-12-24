@@ -60,11 +60,9 @@ class WidgetFamilyRenderTest {
     @get:Rule
     val rule = createComposeRule()
 
-    @Before
-    fun setUpMain() { Dispatchers.setMain(Dispatchers.Default) }
-
-    @After
-    fun tearDownMain() { Dispatchers.resetMain() }
+    // No @Before/@After Main: resetting Main leaked into the next
+    // test class (CategoryTiles UncaughtExceptionsBeforeTest).
+    // The tap test sets eager Main inside its compose test.
 
     private fun task(
         id: String,
