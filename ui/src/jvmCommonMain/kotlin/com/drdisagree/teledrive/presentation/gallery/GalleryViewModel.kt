@@ -51,6 +51,8 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
+import com.drdisagree.teledrive.domain.model.AlbumSortField
+import com.drdisagree.teledrive.domain.model.AudioGalleryMode
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.ViewMode
 import com.drdisagree.teledrive.presentation.files.ShareRequest
@@ -146,6 +148,14 @@ private fun albumComparator(
 }
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+private data class AudioExtras(
+    val tree: AudioFolderTree?,
+    val loaded: Boolean,
+    val mode: AudioGalleryMode,
+    val sort: Pair<AlbumSortField, SortDirection>,
+    val selectedFolders: Set<String>
+)
+
 class GalleryViewModel(
     savedStateHandle: SavedStateHandle,
     private val fileRepository: FileRepository,
@@ -250,7 +260,19 @@ class GalleryViewModel(
     private val albumFolderId: String? = route?.folderId
     private val isAlbumView: Boolean = route != null
 
-    private val tab = MutableStateFlow(GalleryTab.ALL)
+    // Audio folder route (never GalleryAlbum — see Route docs).
+    private val audioRoute: Route.GalleryAudioFolder? = runCatching {
+        savedStateHandle.toRoute<Route.GalleryAudioFolder>()
+    }.getOrNull()
+    private val isAudioFolderView: Boolean = audioRoute != null
+    private val audioFolderId: String? = audioRoute?.folderId
+    private val scopedFolderId: String? =
+        if (isAudioFolderView) audioFolderId else albumFolderId
+    private val isFolderScopedView: Boolean = isAlbumView || isAudioFolderView
+
+    private val tab = MutableStateFlow(
+        if (isAudioFolderView) GalleryTab.AUDIO else GalleryTab.ALL
+    )
     private val filters = MutableStateFlow(GalleryFilters())
 
     fun setSearchQuery(value: String) {
@@ -366,27 +388,31 @@ class GalleryViewModel(
         debouncedFilters,
         settingsRepository.preferences
     ) { currentTab, (field, direction), currentFilters, _ ->
+        // Inside an audio folder: direct songs only, filters live in All.
+        val f = if (isAudioFolderView) GalleryFilters() else currentFilters
         FileQuerySpec(
-            folderId = albumFolderId,
-            filterByFolder = isAlbumView,
+            folderId = scopedFolderId,
+            filterByFolder = isFolderScopedView,
             nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
-            categories = when (currentTab) {
-                GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
-                GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
+            categories = when {
+                isAudioFolderView -> listOf(FileCategory.AUDIO)
+                currentTab == GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
+                currentTab == GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
+                currentTab == GalleryTab.AUDIO -> listOf(FileCategory.AUDIO)
                 else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
             },
-            favoritesOnly = currentFilters.favoritesOnly,
-            availableOfflineOnly = currentFilters.availableOfflineOnly,
-            backedUpOnly = currentFilters.backedUpOnly,
-            notBackedUpOnly = currentFilters.notBackedUpOnly,
-            missingThumbnailOnly = currentFilters.missingThumbnailOnly,
-            withThumbnailOnly = currentFilters.withThumbnailOnly,
-            extension = currentFilters.extensionQuery.trim().removePrefix(".")
+            favoritesOnly = f.favoritesOnly,
+            availableOfflineOnly = f.availableOfflineOnly,
+            backedUpOnly = f.backedUpOnly,
+            notBackedUpOnly = f.notBackedUpOnly,
+            missingThumbnailOnly = f.missingThumbnailOnly,
+            withThumbnailOnly = f.withThumbnailOnly,
+            extension = f.extensionQuery.trim().removePrefix(".")
                 .takeIf { it.isNotBlank() },
-            minSizeBytes = currentFilters.minSizeMb.toSizeBytes(),
-            maxSizeBytes = currentFilters.maxSizeMb.toSizeBytes(),
-            modifiedAfter = currentFilters.modifiedAfterDate.toStartOfDayMillis(),
-            modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
+            minSizeBytes = f.minSizeMb.toSizeBytes(),
+            maxSizeBytes = f.maxSizeMb.toSizeBytes(),
+            modifiedAfter = f.modifiedAfterDate.toStartOfDayMillis(),
+            modifiedBefore = f.modifiedBeforeDate.toEndOfDayMillis(),
             showHidden = false,
             showArchived = false,
             sortField = field,
@@ -409,7 +435,7 @@ class GalleryViewModel(
         albumSort
     ) { currentTab, query, sortValue -> Triple(currentTab, query, sortValue) }
         .flatMapLatest { (currentTab, query, sortValue) ->
-            if (isAlbumView || currentTab != GalleryTab.ALBUMS) {
+            if (isFolderScopedView || currentTab != GalleryTab.ALBUMS) {
                 flowOf(emptyList())
             } else {
                 // Null first: the Albums tab shows its skeleton, never a
@@ -439,11 +465,169 @@ class GalleryViewModel(
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    // Audio Folders: persisted mode + own sort; decoupled tree pipeline
+    // (never gates media first paint), active only in Folders mode /
+    // inside an audio folder. First emission direct counts, subtree
+    // decoration second, Default dispatcher, no recursive CTE.
+    private val audioModePref = settingsRepository.preferences
+        .map { it.audioGalleryMode }.distinctUntilChanged()
+    private val audioFolderSort = settingsRepository.preferences
+        .map { it.audioFolderSortField to it.audioFolderSortDirection }
+        .distinctUntilChanged()
+    private val albumSelection = MutableStateFlow<Set<String>>(emptySet())
+    private val audioTreeState = MutableStateFlow<AudioFolderTree?>(null)
+    private val audioFoldersLoaded = MutableStateFlow(false)
+
+    private val audioTreeFlow: Flow<AudioFolderTree?> = combine(
+        tab, audioModePref
+    ) { currentTab, mode ->
+        isAudioFolderView ||
+            (currentTab == GalleryTab.AUDIO && mode == AudioGalleryMode.FOLDERS)
+    }.distinctUntilChanged().flatMapLatest { active ->
+        if (!active) {
+            flowOf(null)
+        } else {
+            combine(
+                fileRepository.observeAlbums(
+                    showHidden = false,
+                    showArchived = false,
+                    categories = listOf(FileCategory.AUDIO)
+                ),
+                fileRepository.observeAllFolders()
+            ) { rows, folders -> rows to folders }
+                .distinctUntilChanged()
+                .flatMapLatest { (rows, folders) ->
+                    flow {
+                        emit(buildAudioFolderTree(rows, folders, false))
+                        emit(buildAudioFolderTree(rows, folders, true))
+                    }
+                }
+                .flowOn(Dispatchers.Default)
+        }
+    }
+
+    init {
+        viewModelScope.launch {
+            audioTreeFlow.collect { tree ->
+                if (tree != null) {
+                    audioTreeState.value = tree
+                    audioFoldersLoaded.value = true
+                }
+            }
+        }
+    }
+
+    fun setAudioMode(mode: AudioGalleryMode) {
+        clearSelection()
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(audioGalleryMode = mode) }
+        }
+    }
+
+    fun setAudioFolderSort(field: AlbumSortField, direction: SortDirection) {
+        viewModelScope.launch {
+            settingsRepository.update {
+                it.copy(
+                    audioFolderSortField = field,
+                    audioFolderSortDirection = direction
+                )
+            }
+        }
+    }
+
+    fun toggleAlbumSelection(folderId: String) {
+        selection.update { emptySet() }
+        _allSelected.update { false }
+        albumSelection.update { current ->
+            if (folderId in current) current - folderId else current + folderId
+        }
+        _selectionModeEnabled.update { albumSelection.value.isNotEmpty() }
+    }
+
+    /**
+     * Play all / Shuffle inside an audio folder. Shuffle is an explicit
+     * shuffled id sequence drawn from exactly this folder's audio ids
+     * (set equality); Play all keeps listing order. [subtree] only for
+     * the explicit subfolders button.
+     */
+    suspend fun audioFolderPlayTarget(
+        shuffle: Boolean,
+        subtree: Boolean
+    ): Pair<String, PreviewSequence>? {
+        val (field, direction) = sort.first()
+        val query = filters.value.searchQuery.trim().ifEmpty { null }
+        val ids = fileRepository.fileIds(
+            FileQuerySpec(
+                folderId = audioFolderId,
+                filterByFolder = true,
+                includeSubfolders = subtree,
+                categories = listOf(FileCategory.AUDIO),
+                nameQuery = query,
+                showHidden = false,
+                showArchived = false,
+                sortField = field,
+                sortDirection = direction
+            )
+        )
+        if (ids.isEmpty()) return null
+        return if (shuffle) {
+            val shuffled = ids.shuffled()
+            shuffled.first() to PreviewSequence(
+                folderId = audioFolderId,
+                filterByFolder = true,
+                categories = listOf(FileCategory.AUDIO),
+                sortField = field,
+                sortDirection = direction,
+                fileIds = shuffled,
+                includeSubfolders = subtree,
+                queueScope =
+                    com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
+                        com.drdisagree.teledrive.core.files.FileKind.AUDIO
+                    )
+            )
+        } else {
+            ids.first() to audioFolderSequence(
+                folderId = audioFolderId,
+                sortField = field,
+                sortDirection = direction,
+                nameQuery = query,
+                subtree = subtree
+            )
+        }
+    }
+
+    /** Shuffle all on the Audio All view: explicit shuffled audio ids. */
+    suspend fun audioShuffleAllTarget(): Pair<String, PreviewSequence>? {
+        val (field, direction) = sort.first()
+        val ids = fileRepository.fileIds(spec.first())
+        if (ids.isEmpty()) return null
+        val shuffled = ids.shuffled()
+        return shuffled.first() to PreviewSequence(
+            categories = listOf(FileCategory.AUDIO),
+            sortField = field,
+            sortDirection = direction,
+            fileIds = shuffled,
+            queueScope =
+                com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
+                    com.drdisagree.teledrive.core.files.FileKind.AUDIO
+                )
+        )
+    }
+
     val previewSequence: StateFlow<PreviewSequence> = combine(
         tab,
         sort,
         filters
     ) { current, (field, dir), currentFilters ->
+        if (isAudioFolderView) {
+            return@combine audioFolderSequence(
+                folderId = audioFolderId,
+                sortField = field,
+                sortDirection = dir,
+                nameQuery = currentFilters.searchQuery,
+                subtree = false
+            )
+        }
         PreviewSequence(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
@@ -451,6 +635,7 @@ class GalleryViewModel(
             categories = when (current) {
                 GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
                 GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
+                GalleryTab.AUDIO -> listOf(FileCategory.AUDIO)
                 else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
             },
             favoritesOnly = currentFilters.favoritesOnly,
@@ -467,11 +652,15 @@ class GalleryViewModel(
             modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
             sortField = field,
             sortDirection = dir,
-            // Item 12: album queues stay image+audio+video.
-            queueScope = if (isAlbumView) {
-                com.drdisagree.teledrive.domain.model.QueueScope.ALBUM
-            } else {
-                null
+            // Albums queues stay photo+video; Audio queues stay audio.
+            queueScope = when {
+                isAlbumView ->
+                    com.drdisagree.teledrive.domain.model.QueueScope.ALBUM
+                current == GalleryTab.AUDIO ->
+                    com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
+                        com.drdisagree.teledrive.core.files.FileKind.AUDIO
+                    )
+                else -> null
             }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PreviewSequence())
@@ -497,21 +686,32 @@ class GalleryViewModel(
             .map { Triple(galleryView(it).gridSize, it.albumGridSize, it.galleryHeaderCollapsed) }
             .distinctUntilChanged(),
         combine(
-            albums,
-            settingsRepository.preferences
-                .map { galleryView(it).let { view -> view.viewMode to view.layoutZoom } }
-                .distinctUntilChanged()
-        ) { albumList, modeAndZoom -> albumList to modeAndZoom }
+            combine(
+                albums,
+                settingsRepository.preferences
+                    .map {
+                        galleryView(it).let { view -> view.viewMode to view.layoutZoom }
+                    }
+                    .distinctUntilChanged()
+            ) { albumList, modeAndZoom -> albumList to modeAndZoom },
+            combine(
+                audioTreeState, audioFoldersLoaded, audioModePref,
+                audioFolderSort, albumSelection
+            ) { tree, loadedAudio, mode, folderSort, selectedFolders ->
+                AudioExtras(tree, loadedAudio, mode, folderSort, selectedFolders)
+            }
+        ) { albumExtras, audioExtras -> albumExtras to audioExtras }
     ) { (currentTab, currentFilters), (field, direction), selectionState, sizes, extras ->
         val (selected, capabilities) = selectionState
-        val (albumList, modeAndZoom) = extras
+        val (albumExtras, audio) = extras
+        val (albumList, modeAndZoom) = albumExtras
         val (mode, layoutZoom) = modeAndZoom
         val (gridSize, albumGridSize, headerCollapsed) = sizes
         GalleryUiState(
             tab = currentTab,
             albums = albumList.orEmpty(),
             albumsLoaded = albumList != null,
-            albumTitle = route?.title,
+            albumTitle = route?.title ?: audioRoute?.title,
             viewMode = mode,
             layoutZoom = layoutZoom,
             isAlbumView = isAlbumView,
@@ -521,6 +721,14 @@ class GalleryViewModel(
             sortDirection = direction,
             filters = currentFilters,
             selection = selected,
+            albumSelection = audio.selectedFolders,
+            audioMode = audio.mode,
+            audioTree = audio.tree,
+            audioFoldersLoaded = audio.loaded,
+            audioFolderSortField = audio.sort.first,
+            audioFolderSortDirection = audio.sort.second,
+            isAudioFolderView = isAudioFolderView,
+            audioFolderId = audioFolderId,
             capabilities = capabilities,
             headerCollapsed = headerCollapsed,
             loaded = true
@@ -712,6 +920,7 @@ class GalleryViewModel(
     }
 
     fun toggleSelection(id: String) {
+        albumSelection.update { emptySet() }
         _allSelected.update { false }
         selection.update { if (id in it) it - id else it + id }
     }
@@ -720,14 +929,34 @@ class GalleryViewModel(
         _allSelected.update { false }
         _selectionModeEnabled.update { false }
         selection.update { emptySet() }
+        albumSelection.update { emptySet() }
     }
 
-    fun hasSelection(): Boolean = selection.value.isNotEmpty()
+    fun hasSelection(): Boolean =
+        selection.value.isNotEmpty() || albumSelection.value.isNotEmpty()
 
     fun selectAll() {
         viewModelScope.launch {
-            selection.update { fileRepository.fileIds(spec.first()).toSet() }
-            _allSelected.update { true }
+            if (tab.value == GalleryTab.AUDIO && !isFolderScopedView &&
+                audioModePref.first() == AudioGalleryMode.FOLDERS
+            ) {
+                val tree = audioTreeState.value
+                val query = filters.value.searchQuery
+                val folders = when {
+                    tree == null -> emptySet()
+                    query.isNotBlank() ->
+                        tree.search(query).mapNotNull { it.folderId }.toSet()
+                    else -> tree.byId.keys.toSet()
+                }
+                selection.update { emptySet() }
+                albumSelection.value = folders
+                _selectionModeEnabled.value = folders.isNotEmpty()
+                _allSelected.update { folders.isNotEmpty() }
+            } else {
+                albumSelection.update { emptySet() }
+                selection.update { fileRepository.fileIds(spec.first()).toSet() }
+                _allSelected.update { true }
+            }
         }
     }
 
@@ -1052,16 +1281,16 @@ class GalleryViewModel(
      * is not consumed.
      */
     fun paste(): Boolean {
-        if (!isAlbumView) return false
+        if (!isFolderScopedView) return false
         val items = clipboard.peek() ?: return false
         viewModelScope.launch {
             if (items.isCut) {
-                val moved = fileRepository.moveFiles(items.fileIds, albumFolderId)
+                val moved = fileRepository.moveFiles(items.fileIds, scopedFolderId)
                 items.folderIds.forEach { fileRepository.moveFolder(it, albumFolderId) }
                 moved.reportFailure()
                 if (moved is AppResult.Success) clipboard.clearIfMatches(items)
             } else {
-                fileRepository.copyFiles(items.fileIds, albumFolderId).reportFailure()
+                fileRepository.copyFiles(items.fileIds, scopedFolderId).reportFailure()
             }
         }
         return true

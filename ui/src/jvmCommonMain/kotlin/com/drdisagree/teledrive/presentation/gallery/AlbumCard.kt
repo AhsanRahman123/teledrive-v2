@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,7 +41,10 @@ fun AlbumCard(
     album: MediaAlbum,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    pillNumber: Int? = null
+    pillNumber: Int? = null,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onSelectionChange: ((Boolean) -> Unit)? = null
 ) {
     val albumName = album.name ?: stringResource(Res.string.album_not_in_folder)
     Column(
@@ -72,6 +76,15 @@ fun AlbumCard(
                     contentDescription = null,
                     modifier = Modifier.size(28.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (selectionMode && album.folderId != null &&
+                onSelectionChange != null
+            ) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = onSelectionChange,
+                    modifier = Modifier.align(Alignment.TopEnd)
                 )
             }
             if (LocalShowThumbnailPills.current && pillNumber != null) {
@@ -112,7 +125,10 @@ fun AlbumListItem(
     album: MediaAlbum,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    pillNumber: Int? = null
+    pillNumber: Int? = null,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onSelectionChange: ((Boolean) -> Unit)? = null
 ) {
     val albumName = album.name ?: stringResource(Res.string.album_not_in_folder)
     Row(
@@ -180,6 +196,9 @@ fun AlbumListItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+        if (selectionMode && album.folderId != null && onSelectionChange != null) {
+            Checkbox(checked = selected, onCheckedChange = onSelectionChange)
         }
     }
 }

@@ -295,9 +295,27 @@ class FileRepositoryImpl(
     override fun observeAlbums(
         showHidden: Boolean,
         showArchived: Boolean
+    ): Flow<List<MediaAlbum>> = observeAlbums(
+        showHidden, showArchived,
+        listOf(FileCategory.IMAGE, FileCategory.VIDEO)
+    )
+
+    override fun observeAlbums(
+        showHidden: Boolean,
+        showArchived: Boolean,
+        categories: List<FileCategory>
     ): Flow<List<MediaAlbum>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            fileDao.observeAlbumsScoped(showHidden, showArchived, chatId).map { list ->
+            fileDao.observeAlbumsScoped(
+                showHidden, showArchived, chatId, categories.map { it.name }
+            ).map { list ->
+                list.map { it.toDomain() }
+            }
+        }
+
+    override fun observeAllFolders(): Flow<List<DriveFolder>> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            folderDao.observeAllInChat(chatId).map { list ->
                 list.map { it.toDomain() }
             }
         }

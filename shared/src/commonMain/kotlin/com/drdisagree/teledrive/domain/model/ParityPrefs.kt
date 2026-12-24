@@ -101,7 +101,8 @@ data class QueueScope(val kinds: Set<FileKind>? = null) {
     fun filter(files: List<DriveFile>): List<DriveFile> = files.filter(::allows)
 
     companion object {
-        val ALBUM = QueueScope(setOf(FileKind.PHOTO, FileKind.VIDEO, FileKind.AUDIO))
+        // Albums is photos/videos viewing only; audio queues are AUDIO-scoped.
+        val ALBUM = QueueScope(setOf(FileKind.PHOTO, FileKind.VIDEO))
         fun ofKind(kind: FileKind?) = QueueScope(kind?.let { setOf(it) })
     }
 }

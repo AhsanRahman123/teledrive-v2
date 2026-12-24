@@ -155,6 +155,11 @@ fun AppNavHost(
                         navController.navigateOnce(
                             Route.GalleryAlbum(album.folderId, album.name ?: unfiledAlbumName)
                         )
+                    },
+                    onOpenAudioFolder = { node ->
+                        navController.navigateOnce(
+                            Route.GalleryAudioFolder(node.folderId, node.name)
+                        )
                     }
                 )
             }
@@ -163,6 +168,19 @@ fun AppNavHost(
             GalleryScreen(
                 onOpenFile = { id, sequence ->
                     navController.navigateOnce(sequence.routeFor(id))
+                },
+                onBack = { navController.popBackStackOnce() }
+            )
+        }
+        composable<Route.GalleryAudioFolder> {
+            GalleryScreen(
+                onOpenFile = { id, sequence ->
+                    navController.navigateOnce(sequence.routeFor(id))
+                },
+                onOpenAudioFolder = { node ->
+                    navController.navigateOnce(
+                        Route.GalleryAudioFolder(node.folderId, node.name)
+                    )
                 },
                 onBack = { navController.popBackStackOnce() }
             )
