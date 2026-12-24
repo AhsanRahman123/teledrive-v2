@@ -66,3 +66,16 @@ H confirmed for (a)(b); (c) by code read (no LoadState.Error branch).
 - Shell-before-DB: startup slice owns it; section-state survival already
   present (SavedStateHandle selection/scroll + FolderViewMemory +
   cachedIn paging + WhileSubscribed 5s) — verified by code read only.
+
+## CI verification (2.1.17/vc264 integration, 2026-12-25)
+Local gradle infeasible: sibling daemons ~4.8GB RSS, <1GB available.
+CI run 51671261934 (workflow_dispatch): Linux+Windows desktopTest
+404 tests, 1 failed — FolderOpenPlanTest: planner chose
+index_files_chatId_isArchived_trashedAt + TEMP B-TREE because page
+query filters isHidden/isArchived but Q2 indexes omitted them.
+Fix: flags+id inside every Q2 index (entities+migration+test names),
+verified in sqlite3 EXPLAIN before commit. DB renumber: round base
+(2.1.16/vc263) is DB v24 (TeleDriveDatabase version=24, schemas to
+24.json, top migration 23_24), so 24->25 fits round as-is; only if
+vc263's separate Android-line v25 must also land in vc264 do these
+indexes renumber to MIGRATION_25_26 / DB v26 / 26.json.

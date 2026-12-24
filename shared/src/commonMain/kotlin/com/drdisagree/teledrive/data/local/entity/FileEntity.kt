@@ -43,10 +43,14 @@ import com.drdisagree.teledrive.domain.model.FileCategory
         // (chatId, folderId, trashedAt, sizeBytes) — index-only.
         Index(value = ["chatId", "folderId", "trashedAt", "sizeBytes"]),
         // Q2: one index per offered in-folder sort, matching the page
-        // query (chatId, folderId, trashedAt, sort) — no temp b-tree.
-        Index(value = ["chatId", "folderId", "trashedAt", "name"]),
-        Index(value = ["chatId", "folderId", "trashedAt", "modifiedAt"]),
-        Index(value = ["chatId", "folderId", "trashedAt", "addedAt"])
+        // query exactly (chatId, folderId, trashedAt, isHidden,
+        // isArchived, sort, id). The flags must be inside: without
+        // them the planner prefers index_files_chatId_isArchived_*
+        // plus a temp b-tree (CI FolderOpenPlanTest, run 51671261934).
+        Index(value = ["chatId", "folderId", "trashedAt", "isHidden", "isArchived", "name", "id"]),
+        Index(value = ["chatId", "folderId", "trashedAt", "isHidden", "isArchived", "modifiedAt", "id"]),
+        Index(value = ["chatId", "folderId", "trashedAt", "isHidden", "isArchived", "addedAt", "id"]),
+        Index(value = ["chatId", "folderId", "trashedAt", "isHidden", "isArchived", "sizeBytes", "id"])
     ]
 )
 data class FileEntity(

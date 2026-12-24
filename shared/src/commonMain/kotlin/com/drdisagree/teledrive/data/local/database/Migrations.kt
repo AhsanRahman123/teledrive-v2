@@ -161,14 +161,16 @@ val MIGRATION_23_24 = object : Migration(23, 24) {
 val MIGRATION_24_25 = object : Migration(24, 25) {
     override fun migrate(connection: SQLiteConnection) {
         listOf(
-            "CREATE INDEX IF NOT EXISTS `index_folders_chatId_parentId_trashedAt_name` " +
-                "ON `folders` (`chatId`, `parentId`, `trashedAt`, `name` COLLATE NOCASE)",
-            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_name` " +
-                "ON `files` (`chatId`, `folderId`, `trashedAt`, `name` COLLATE NOCASE)",
-            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_modifiedAt` " +
-                "ON `files` (`chatId`, `folderId`, `trashedAt`, `modifiedAt`)",
-            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_addedAt` " +
-                "ON `files` (`chatId`, `folderId`, `trashedAt`, `addedAt`)"
+            "CREATE INDEX IF NOT EXISTS `index_folders_chatId_parentId_trashedAt_isHidden_isArchived_name_id` " +
+                "ON `folders` (`chatId`, `parentId`, `trashedAt`, `isHidden`, `isArchived`, `name` COLLATE NOCASE, `id`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_isHidden_isArchived_name_id` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `isHidden`, `isArchived`, `name` COLLATE NOCASE, `id`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_isHidden_isArchived_modifiedAt_id` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `isHidden`, `isArchived`, `modifiedAt`, `id`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_isHidden_isArchived_addedAt_id` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `isHidden`, `isArchived`, `addedAt`, `id`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_isHidden_isArchived_sizeBytes_id` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `isHidden`, `isArchived`, `sizeBytes`, `id`)"
         ).forEach { connection.execSQL(it) }
     }
 }

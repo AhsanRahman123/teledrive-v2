@@ -46,14 +46,14 @@ class FolderOpenPlanTest {
                     "ORDER BY name COLLATE NOCASE ASC"
             )
             assertTrue(children, children.contains("SEARCH folders USING INDEX"))
-            assertTrue(children, children.contains("index_folders_chatId_parentId_trashedAt_name"))
+            assertTrue(children, children.contains("index_folders_chatId_parentId_trashedAt_isHidden_isArchived_name_id"))
             assertTrue(children, !children.contains("SCAN folders"))
 
             for ((sort, index) in listOf(
-                "name COLLATE NOCASE ASC" to "index_files_chatId_folderId_trashedAt_name",
-                "modifiedAt DESC" to "index_files_chatId_folderId_trashedAt_modifiedAt",
-                "addedAt DESC" to "index_files_chatId_folderId_trashedAt_addedAt",
-                "sizeBytes ASC" to "index_files_chatId_folderId_trashedAt_sizeBytes"
+                "name COLLATE NOCASE ASC" to "index_files_chatId_folderId_trashedAt_isHidden_isArchived_name_id",
+                "modifiedAt DESC" to "index_files_chatId_folderId_trashedAt_isHidden_isArchived_modifiedAt_id",
+                "addedAt DESC" to "index_files_chatId_folderId_trashedAt_isHidden_isArchived_addedAt_id",
+                "sizeBytes ASC" to "index_files_chatId_folderId_trashedAt_isHidden_isArchived_sizeBytes_id"
             )) {
                 val page = plan(
                     db,
