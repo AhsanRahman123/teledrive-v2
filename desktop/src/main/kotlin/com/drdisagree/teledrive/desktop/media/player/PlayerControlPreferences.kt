@@ -163,15 +163,18 @@ internal object PlayerControlPreferencesStore {
             target.putInt(KEY_VOLUME, normalized.volume)
             target.putBoolean(KEY_BLACK_OVERLAY, normalized.showBlackOverlay)
             target.putInt(KEY_BRIGHTNESS, normalized.brightness)
-            // The full save carries a snapshot, not a user
-            // gesture: it must not mint an explicit-set marker
-            // for a 0 nobody chose (that was the persisted-0
-            // bug's other door). Marker survives only when a
-            // real value is present or it already existed.
-            val marker = normalized.brightness > 0 ||
-                (normalized.brightness == 0 &&
-                    target.getBoolean(KEY_BRIGHTNESS_EXPLICIT, false))
-            target.putBoolean(KEY_BRIGHTNESS_EXPLICIT, marker)
+            // A snapshot brightness >= 0 is his live chosen
+            // value (persistControlPreferences carries it only
+            // when set by user; in Auto the snapshot carries
+            // the loaded -1 and a monitor readback never
+            // enters preferences at all), so a snapshot 0 is
+            // deliberate and mints the marker — 0% stays 0%
+            // (VideoFix217 regression). Legacy stored 0 with
+            // no marker still migrates to Auto on load.
+            target.putBoolean(
+                KEY_BRIGHTNESS_EXPLICIT,
+                normalized.brightness >= 0
+            )
             target.flush()
         }
     }

@@ -281,7 +281,11 @@ internal fun autoBrightnessDisplay(
     currentDisplay: Int,
     readbackPercent: Int?
 ): Int {
-    val saneCurrent = currentDisplay.coerceIn(1, 100)
+    val saneCurrent = if (currentDisplay in 1..100) {
+        currentDisplay
+    } else {
+        100
+    }
     val readback = readbackPercent ?: return saneCurrent
     return if (readback in 1..100) readback else saneCurrent
 }

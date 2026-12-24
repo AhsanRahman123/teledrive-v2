@@ -4,7 +4,6 @@ import com.drdisagree.teledrive.domain.model.PlayerBackingStrength
 import com.drdisagree.teledrive.domain.model.PlayerIconColor
 import com.drdisagree.teledrive.domain.model.PlayerTheme
 import com.drdisagree.teledrive.domain.model.playerChromeTokens
-import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.prefs.Preferences
@@ -26,17 +25,22 @@ import uk.co.caprica.vlcj.player.base.MediaPlayer
  */
 class Pc2116VideoTest {
 
-    private fun fakePlayer(): MediaPlayer =
-        Proxy.newProxyInstance(
-            javaClass.classLoader,
-            arrayOf(MediaPlayer::class.java)
-        ) { proxy, method, _ ->
-            when (method.name) {
-                "hashCode" -> System.identityHashCode(proxy)
-                "toString" -> "fakePlayer"
-                else -> null
-            }
-        } as MediaPlayer
+    // MediaPlayer is a class, not an interface (the held
+    // branch's Proxy fake could never run): allocate an
+    // instance without its native constructor. Only identity
+    // is used by the registry.
+    private fun fakePlayer(): MediaPlayer {
+        val unsafeClass = Class.forName("sun.misc.Unsafe")
+        val field = unsafeClass.getDeclaredField("theUnsafe")
+        field.isAccessible = true
+        val unsafe = field.get(null)
+        val allocate = unsafeClass.getMethod(
+            "allocateInstance", Class::class.java
+        )
+        return allocate.invoke(
+            unsafe, MediaPlayer::class.java
+        ) as MediaPlayer
+    }
 
     private fun frameBuffer(
         width: Int,
@@ -404,13 +408,25 @@ class Pc2116VideoTest {
                 PlayerControlPreferencesStore
                     .load(node, null).brightness
             )
+            // A snapshot 0 is his deliberate live value
+            // (Auto snapshots carry -1; readback never
+            // enters preferences): marker minted, 0 kept.
             PlayerControlPreferencesStore.save(
                 node, PlayerControlPreferences(brightness = 0)
             )
-            assertFalse(
+            assertTrue(
                 node.getBoolean(
                     "last_player_brightness_explicit", false
                 )
+            )
+            assertEquals(
+                0,
+                PlayerControlPreferencesStore
+                    .load(node, null).brightness
+            )
+            // Auto snapshot (-1) clears back to never-set.
+            PlayerControlPreferencesStore.save(
+                node, PlayerControlPreferences(brightness = -1)
             )
             assertEquals(
                 -1,
