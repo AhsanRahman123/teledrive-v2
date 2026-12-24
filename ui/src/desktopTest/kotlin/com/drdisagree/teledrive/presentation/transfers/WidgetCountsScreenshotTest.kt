@@ -17,7 +17,9 @@ import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.flow.flowOf
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Assert.assertTrue
@@ -107,6 +109,8 @@ class WidgetCountsScreenshotTest {
 
     @Test
     fun `widget counts screenshot 6 running 494 waiting`() {
+        // Family effects access Main; earlier classes reset it.
+        Dispatchers.setMain(Dispatchers.Unconfined)
         val snapshot = TransferWidgetSnapshot(
             activeCount = 500,
             queuedCount = 494,
