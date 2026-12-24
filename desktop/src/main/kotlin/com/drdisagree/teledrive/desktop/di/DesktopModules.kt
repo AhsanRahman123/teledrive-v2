@@ -69,6 +69,7 @@ import com.drdisagree.teledrive.data.local.database.MIGRATION_7_8
 import com.drdisagree.teledrive.data.local.database.MIGRATION_8_9
 import com.drdisagree.teledrive.data.local.database.MIGRATION_9_10
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.WalMeasureDriver
 import com.drdisagree.teledrive.data.local.database.daosModule
 import com.drdisagree.teledrive.data.repository.LocalDataWiper
 import com.drdisagree.teledrive.data.repository.repositoryModule
@@ -223,7 +224,15 @@ val desktopModule = module {
                 MIGRATION_19_20,
                 MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24
             )
-            .setDriver(BundledSQLiteDriver())
+            // WAL measurement only (measure/pc2116-wal, removable):
+            // wrap the driver solely when explicitly requested.
+            .setDriver(
+                if (System.getenv("TELEDRIVE_WAL_MEASURE") == "1") {
+                    WalMeasureDriver(BundledSQLiteDriver())
+                } else {
+                    BundledSQLiteDriver()
+                }
+            )
             // Ported from the modified line (Phase 1 item 8): pin WAL
             // explicitly. No journal mode was configured before, so the mode
             // depended on the driver default; in rollback-journal mode every
