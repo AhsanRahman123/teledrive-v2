@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.core.files.FileNameUtils
 import com.drdisagree.teledrive.domain.model.DriveFolder
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_cancel
@@ -70,7 +71,7 @@ fun FolderPickerDialog(
     nameOf: (String) -> String,
     parentOf: (String) -> String?,
     excludedFolderIds: Set<String> = emptySet(),
-    onCreateFolder: ((parentId: String?, name: String) -> Unit)? = null,
+    onCreateFolder: ((parentId: String?, name: String, onCreated: (DriveFolder) -> Unit) -> Unit)? = null,
     onConfirm: (String?) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -195,7 +196,11 @@ fun FolderPickerDialog(
         LaunchedEffect(Unit) { runCatching { nameFocusRequester.requestFocus() } }
         val createFolder = {
             if (name.isNotBlank()) {
-                onCreateFolder(currentId, name.trim())
+                // Enter the new folder at once (2026-12-24):
+                // confirming then targets the folder just made.
+                onCreateFolder(currentId, name.trim()) { created ->
+                    currentId = created.id
+                }
                 naming = false
             }
         }
@@ -203,6 +208,7 @@ fun FolderPickerDialog(
             onDismissRequest = { naming = false },
             title = { Text(stringResource(Res.string.files_new_folder)) },
             text = {
+              Column {
                 AppSearchField(
                     value = name,
                     onValueChange = { name = it },
@@ -224,6 +230,15 @@ fun FolderPickerDialog(
                             }
                         }
                 )
+                FileNameUtils.sanitizedNameNotice(name)?.let { notice ->
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+              }
             },
             confirmButton = {
                 Button(

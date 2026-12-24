@@ -545,9 +545,13 @@ class SyncRepositoryImpl(
             isAvailableOffline = existing?.isAvailableOffline == true,
             isEncrypted = manifest?.encrypted
                 ?: manifestCodec.isEncryptedManifest(document.caption),
-            width = manifest?.width ?: existing?.width,
-            height = manifest?.height ?: existing?.height,
-            durationMs = manifest?.durationMs ?: existing?.durationMs,
+            width = manifest?.width ?: document.width ?: existing?.width,
+            height = manifest?.height ?: document.height ?: existing?.height,
+            // Telegram's own duration fills the gap for files
+            // uploaded outside the app (no manifest): without it
+            // their player face sat on 0:00 (2026-12-24).
+            durationMs = manifest?.durationMs ?: document.durationMs
+                ?: existing?.durationMs,
             trashedAt = trashedAt,
             preTrashFolderId = if (trashedAt != null) {
                 folderId ?: existing?.preTrashFolderId

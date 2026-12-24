@@ -1,10 +1,13 @@
 package com.drdisagree.teledrive.domain.model
 
 /**
- * Repository-level byte totals over all unfinished work (queued,
- * running and paused), for the transfer widget's overall percent.
- * Summing a capped task list would lie when a backup queues
- * thousands, so these come from one aggregate query. Uploaded /
+ * Repository-level BATCH byte totals (2026-12-24): unfinished
+ * work (queued, running, paused) plus this batch's completed
+ * rows, for the transfer widget's overall percent. Finished
+ * files stay in both sums, so the percent climbs truthfully
+ * instead of sitting at 0% while files complete. Summing a
+ * capped task list would lie when a backup queues thousands,
+ * so these come from one aggregate query. Uploaded /
  * downloaded are the transferred bytes by direction (the mobile
  * panel's queue totals line).
  */

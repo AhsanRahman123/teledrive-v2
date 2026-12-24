@@ -69,6 +69,14 @@ interface FileDao {
     @Query("UPDATE files SET partCount = :partCount WHERE id = :id")
     suspend fun setPartCount(id: String, partCount: Int)
 
+    /** Duration learned by probing/playing a file that carried
+     *  none (2026-12-24); never overwrites a known duration. */
+    @Query(
+        "UPDATE files SET durationMs = :durationMs WHERE id = :id " +
+            "AND (durationMs IS NULL OR durationMs <= 0)"
+    )
+    suspend fun setDurationIfMissing(id: String, durationMs: Long)
+
     /** Search ranking (§3.2): one more recorded open of this file. */
     @Query("UPDATE files SET openCount = openCount + 1, lastOpenedAt = :openedAt WHERE id = :id")
     suspend fun recordOpened(id: String, openedAt: Long)
@@ -740,12 +748,15 @@ interface FileDao {
     )
     suspend fun reclaimableLocalCopies(): List<LocalCopyRef>
 
-    /** A backup scan only walks device folders, so these need queueing by id. */
+    /** A backup scan only walks device folders, so these need queueing by id.
+     *  Zero-byte placeholder rows stay out: Telegram cannot
+     *  store a 0-byte file, they exist for structure only. */
     @Query(
         """SELECT id FROM files
            WHERE trashedAt IS NULL
              AND localPath IS NOT NULL
              AND messageId IS NULL
+             AND sizeBytes > 0
              AND backupState IN ('NONE', 'FAILED')
              AND chatId IS :chatId"""
     )
@@ -755,6 +766,7 @@ interface FileDao {
         """SELECT id FROM files
            WHERE trashedAt IS NULL
              AND messageId IS NULL
+             AND sizeBytes > 0
              AND backupState = 'QUEUED'
              AND chatId IS :chatId
              AND id NOT IN (

@@ -282,6 +282,15 @@ class MediaStreamServer {
             exchange.responseHeaders.add("Content-Range", "bytes $start-$end/$size")
         }
         if (isHead) {
+            // HEAD carries the true length (2026-12-24): a
+            // demuxer that probes size first (long MP3 with no
+            // TLEN) otherwise has to read toward EOF to learn
+            // it, thrashing the one download window against
+            // the head prime. Header only — body semantics and
+            // main-reader chunking are unchanged.
+            exchange.responseHeaders.add(
+                "Content-Length", length.toString()
+            )
             exchange.sendResponseHeaders(if (range != null) 206 else 200, -1)
             return
         }

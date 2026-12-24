@@ -7,6 +7,8 @@ import com.drdisagree.teledrive.core.files.FileImporter
 import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.UiText
+import com.drdisagree.teledrive.presentation.common.load
+import com.drdisagree.teledrive.presentation.transfers.TransferEnqueueingState
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.files_import_failed
 import com.drdisagree.teledrive.resources.files_import_uploading
@@ -30,12 +32,15 @@ class DropImporter(
         val sources = planImportSources(uris.flatMap { uri -> fileImporter.expand(uri) })
         var imported = 0
         var failed = 0
+        var emptyPlaceholders = 0
+        val enqueueing = sources.count { !it.folderOnly }
+        TransferEnqueueingState.add(enqueueing)
+        try {
         for (source in sources) {
             if (source.folderOnly) {
                 fileRepository.resolveImportFolder(source.relativeFolder, targetFolderId)
                 continue
             }
-            if (source.emptyFile) continue
             val destination = fileRepository.resolveImportFolder(
                 source.relativeFolder,
                 targetFolderId
@@ -62,8 +67,18 @@ class DropImporter(
             ) {
                 is AppResult.Success -> {
                     val drive = result.value
-                    if (!drive.hasRemoteCopy) transferRepository.enqueueUpload(drive.id)
-                    imported++
+                    when {
+                        // Zero-byte placeholder: kept in the
+                        // folder list, never queued (Telegram
+                        // cannot store a 0-byte file).
+                        drive.sizeBytes == 0L -> emptyPlaceholders++
+                        else -> {
+                            if (!drive.hasRemoteCopy) {
+                                transferRepository.enqueueUpload(drive.id)
+                            }
+                            imported++
+                        }
+                    }
                 }
 
                 is AppResult.Failure -> {
@@ -72,7 +87,9 @@ class DropImporter(
                 }
             }
         }
-        return when {
+        val base = when {
+            imported == 0 && emptyPlaceholders > 0 && failed == 0 ->
+                UiText.Plain(emptyPlaceholderText(emptyPlaceholders))
             imported == 0 -> UiText.Resource(Res.string.files_import_failed)
             failed == 0 -> UiText.Resource(Res.string.files_import_uploading, imported)
             else -> UiText.Resource(
@@ -80,6 +97,17 @@ class DropImporter(
                 imported,
                 failed
             )
+        }
+        return if (emptyPlaceholders > 0 && imported > 0) {
+            UiText.Plain(
+                base.load() + ". " +
+                    emptyPlaceholderText(emptyPlaceholders)
+            )
+        } else {
+            base
+        }
+        } finally {
+            TransferEnqueueingState.add(-enqueueing)
         }
     }
 }

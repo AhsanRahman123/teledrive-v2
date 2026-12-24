@@ -7,6 +7,20 @@ object FileNameUtils {
     fun sanitize(name: String): String =
         invalidChars.replace(name.trim(), "_").take(255).ifEmpty { "unnamed" }
 
+    /**
+     * Plain notice when [name] cannot be used as typed
+     * (2026-12-24): "11598/5" silently became "11598_5".
+     * Null when the name is fine as-is.
+     */
+    fun sanitizedNameNotice(name: String): String? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return null
+        val clean = sanitize(trimmed)
+        if (clean == trimmed) return null
+        return "Names cannot contain / \\ : * ? \" < > | — " +
+            "this will be saved as \"$clean\""
+    }
+
     fun extensionOf(name: String): String = name.substringAfterLast('.', "")
 
     fun baseNameOf(name: String): String = name.substringBeforeLast('.', name)

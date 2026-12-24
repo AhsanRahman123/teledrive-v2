@@ -1332,7 +1332,21 @@ fun FilesScreen(
                             FilterChip(
                                 selected = state.kindFilter == null,
                                 onClick = { viewModel.setKindFilter(null) },
-                                label = { Text("All " + state.kindTotal) }
+                                // Counts include subfolders by
+                                // default; say so on the chip so
+                                // "All 42" beside 6 top-level
+                                // items is not a mystery
+                                // (2026-12-24).
+                                label = {
+                                    Text(
+                                        if (state.kindIncludeSubfolders) {
+                                            "All " + state.kindTotal +
+                                                " incl. subfolders"
+                                        } else {
+                                            "All " + state.kindTotal
+                                        }
+                                    )
+                                }
                             )
                             state.kindCounts.forEach { (kind, count) ->
                                 FilterChip(
@@ -1345,7 +1359,7 @@ fun FilesScreen(
                                     label = { Text(kind.pluralLabel + " " + count) }
                                 )
                             }
-                            if (state.kindFilter != null) {
+                            run {
                                 FilterChip(
                                     selected = state.kindIncludeSubfolders,
                                     onClick = {
@@ -1496,7 +1510,10 @@ fun FilesScreen(
             confirmLabel = stringResource(Res.string.common_create),
             onConfirm = {
                 showCreateFolder = false
-                viewModel.createFolder(it)
+                // Enter the new folder at once (2026-12-24).
+                viewModel.createFolder(it) { folder ->
+                    onOpenFolder(folder.id)
+                }
             },
             onDismiss = { showCreateFolder = false }
         )
@@ -2235,7 +2252,7 @@ fun FolderPickerHost(
     title: String,
     confirmLabel: String,
     loadChildren: suspend (String?) -> List<DriveFolder>,
-    createFolder: suspend (String?, String) -> Boolean,
+    createFolder: suspend (String?, String) -> DriveFolder?,
     onConfirm: (String?) -> Unit,
     onDismiss: () -> Unit,
     excludedFolderIds: Set<String> = emptySet()
@@ -2271,12 +2288,17 @@ fun FolderPickerHost(
         nameOf = { namesCache[it].orEmpty() },
         parentOf = { parentsCache[it] },
         excludedFolderIds = excludedFolderIds,
-        onCreateFolder = { parentId, name ->
+        onCreateFolder = { parentId, name, onCreated ->
             scope.launch {
-                if (createFolder(parentId, name)) {
+                val created = createFolder(parentId, name)
+                if (created != null) {
                     childrenCache.remove(parentId ?: ROOT_KEY)
-                    requestedLevel = parentId ?: ROOT_KEY
+                    namesCache[created.id] = created.name
+                    parentsCache[created.id] = parentId
+                    requestedLevel = created.id
                     reloadToken++
+                    // Descend into the new folder at once.
+                    onCreated(created)
                 }
             }
         },
