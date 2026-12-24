@@ -249,7 +249,7 @@ fun DirectLookHost(
     // state is Main's hoisted instance, the same one the
     // widget gate inside TeleDriveApp reads.
     com.drdisagree.teledrive.presentation.platform
-        .ClaimViewerOpen(viewerOpenState)
+        .ClaimViewerOpen(viewerOpenState, owner = "directlook")
     val token = hostState.token
     val fileRepository = koinInject<FileRepository>()
     var files by remember(token) { mutableStateOf<List<DriveFile>?>(null) }

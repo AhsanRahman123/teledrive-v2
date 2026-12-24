@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferSection
-import com.drdisagree.teledrive.domain.model.TransferSnapshot
+import com.drdisagree.teledrive.domain.model.TransferWidgetSnapshot
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferType
@@ -49,7 +49,7 @@ class WidgetCountsScreenshotTest {
 
     private class FakeRepository(
         private val active: List<TransferTask>,
-        private val snapshot: TransferSnapshot
+        private val snapshot: TransferWidgetSnapshot
     ) : TransferRepository {
         override fun observeSection(
             section: TransferSection,
@@ -65,7 +65,7 @@ class WidgetCountsScreenshotTest {
         override fun observeActiveCount(): Flow<Int> =
             flowOf(snapshot.activeCount)
 
-        override fun observeSnapshot(): Flow<TransferSnapshot> =
+        override fun observeWidgetSnapshot(): Flow<TransferWidgetSnapshot> =
             flowOf(snapshot)
 
         override fun observeActiveForFile(
@@ -107,13 +107,16 @@ class WidgetCountsScreenshotTest {
 
     @Test
     fun `widget counts screenshot 6 running 494 waiting`() {
-        val snapshot = TransferSnapshot(
+        val snapshot = TransferWidgetSnapshot(
+            activeCount = 500,
             queuedCount = 494,
             runningCount = 6,
             completedCount = 0,
             retryingCount = 1,
+            stagedCount = 3,
             preparingCount = 2,
-            movingCount = 4,
+            movingUploadingCount = 4,
+            speedFreshUntilMs = Long.MAX_VALUE,
             uploadingCount = 6,
             transferredBytes = 25_000_000_000,
             totalBytes = 50_000_000_000,

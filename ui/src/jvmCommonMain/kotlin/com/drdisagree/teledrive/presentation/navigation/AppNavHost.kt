@@ -197,7 +197,8 @@ fun AppNavHost(
             com.drdisagree.teledrive.presentation.platform
                 .ClaimViewerOpen(
                     com.drdisagree.teledrive.presentation.platform
-                        .LocalViewerOpenState.current
+                        .LocalViewerOpenState.current,
+                    owner = "preview"
                 )
             LocalPlatformScreens.current.Preview(
                 onBack = { navController.popBackStackOnce() },

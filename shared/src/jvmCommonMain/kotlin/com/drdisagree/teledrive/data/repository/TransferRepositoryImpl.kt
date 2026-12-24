@@ -16,7 +16,7 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
-import com.drdisagree.teledrive.domain.model.TransferSnapshot
+import com.drdisagree.teledrive.domain.model.TransferWidgetSnapshot
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
@@ -74,26 +74,47 @@ class TransferRepositoryImpl(
             )
         }
 
-    override fun observeSnapshot(): Flow<TransferSnapshot> =
-        transferDao.observeSnapshot().map { row ->
-            TransferSnapshot(
-                queuedCount = row.queuedCount,
+    override fun observeWidgetSnapshot(): Flow<TransferWidgetSnapshot> =
+        transferDao.observeWidgetSnapshot().map { row ->
+            TransferWidgetSnapshot(
+                activeCount = row.activeCount,
                 runningCount = row.runningCount,
+                queuedCount = row.queuedCount,
                 pausedCount = row.pausedCount,
                 completedCount = row.completedCount,
                 failedCount = row.failedCount,
                 cancelledCount = row.cancelledCount,
-                retryingCount = row.retryingCount,
-                preparingCount = row.preparingCount,
-                movingCount = row.movingCount,
                 uploadingCount = row.uploadingCount,
                 downloadingCount = row.downloadingCount,
+                stagedCount = row.stagedCount,
+                preparingCount = row.preparingCount,
+                committingCount = row.committingCount,
+                retryingCount = row.retryingCount,
+                stalledCount = row.stalledCount,
                 transferredBytes = row.transferredBytes,
                 totalBytes = row.totalBytes,
                 uploadedBytes = row.uploadedBytes,
-                downloadedBytes = row.downloadedBytes
+                downloadedBytes = row.downloadedBytes,
+                speedBytesPerSecond = row.speedBytesPerSecond,
+                uploadSpeedBytesPerSecond = row.uploadSpeedBytesPerSecond,
+                downloadSpeedBytesPerSecond =
+                    row.downloadSpeedBytesPerSecond,
+                speedFreshUntilMs = row.speedFreshUntilMs,
+                stage = row.stage,
+                movingUploadingCount = row.movingUploadingCount,
+                movingDownloadingCount = row.movingDownloadingCount,
+                movingUploadFreshUntilMs =
+                    parseFreshUntil(row.movingUploadFreshUntilMs),
+                movingDownloadFreshUntilMs =
+                    parseFreshUntil(row.movingDownloadFreshUntilMs)
             )
         }
+
+    /** Comma-joined moving-row freshness expiries from the
+     *  snapshot aggregate; empty when nothing is moving. */
+    private fun parseFreshUntil(joined: String?): List<Long> =
+        joined?.split(',')?.mapNotNull { it.trim().toLongOrNull() }
+            ?: emptyList()
 
     override fun observeActiveForFile(fileId: String): Flow<TransferTask?> =
         transferDao.observeActiveForFile(fileId).map { it?.toDomain() }

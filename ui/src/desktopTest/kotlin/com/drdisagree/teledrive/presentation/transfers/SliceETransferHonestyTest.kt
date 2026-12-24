@@ -99,6 +99,24 @@ class SliceETransferHonestyTest {
         )
         assertEquals(3, after.completedCount)
         assertEquals("3 completed", idleSummaryLine(after))
+
+        // Final-completion emission: the last files finish in
+        // the same emission that empties active (e.g. inside a
+        // viewer). Their increment must still count.
+        val honesty2 = TransferSessionHonesty()
+        honesty2.apply(
+            transferStripSummary(
+                listOf(task(TransferState.RUNNING, "1")),
+                activeCount = 2, pausedCount = 0,
+                completedCount = 7_005
+            )
+        )
+        val finished = honesty2.apply(
+            transferStripSummary(
+                emptyList(), 0, 0, completedCount = 7_007
+            )
+        )
+        assertEquals(2, finished.completedCount)
     }
 
     @Test

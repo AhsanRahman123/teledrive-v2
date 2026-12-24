@@ -44,8 +44,22 @@ class TransferWidgetFamilyTest {
         failed: Int = 0,
         stage: String? = null,
         uploadSpeed: Long = 0,
-        downloadSpeed: Long = 0
-    ) = TransferStripSummary(
+        downloadSpeed: Long = 0,
+        moving: Int? = null,
+        preparing: Int = 0,
+        enqueueing: Int = 0,
+        movingUploading: Int? = null,
+        movingDownloading: Int? = null,
+        stalled: Int = 0
+    ): TransferStripSummary {
+        val movingTotal = moving ?: (running - preparing - stalled)
+            .coerceAtLeast(0)
+        val movingUp = movingUploading
+            ?: minOf(uploading, movingTotal)
+        val movingDown = movingDownloading
+            ?: minOf(downloading, (movingTotal - movingUp)
+                .coerceAtLeast(0))
+        return TransferStripSummary(
         activeCount = active,
         pausedCount = paused,
         runningCount = running,
@@ -57,9 +71,16 @@ class TransferWidgetFamilyTest {
         completedCount = completed,
         failedCount = failed,
         stageLabel = stage,
+        movingCount = movingTotal,
+        movingUploadingCount = movingUp,
+        movingDownloadingCount = movingDown,
+        preparingCount = preparing,
+        stalledCount = stalled,
         uploadSpeedBytesPerSecond = uploadSpeed,
-        downloadSpeedBytesPerSecond = downloadSpeed
-    )
+        downloadSpeedBytesPerSecond = downloadSpeed,
+        enqueueingCount = enqueueing
+        )
+    }
 
     @Test
     fun `legacy style migrates and explicit sets round trip`() {
@@ -289,7 +310,8 @@ class TransferWidgetFamilyTest {
         val waiting = summary(active = 24, running = 0)
         assertEquals(WidgetMoment.WAITING_QUEUE, widgetMoment(waiting))
         val staged = summary(
-            active = 2, running = 2, stage = "Waiting for Telegram…"
+            active = 2, running = 2, uploading = 2, preparing = 2,
+            stage = "Waiting for Telegram…"
         )
         assertEquals(WidgetMoment.WAITING_STAGE, widgetMoment(staged))
         assertEquals(
@@ -437,6 +459,8 @@ class TransferWidgetFamilyTest {
             )
         )
         val all = TransferWidgetKind.entries.toSet()
+        assertEquals(all, visibleWidgetKinds(gateOpen = true, enabled = all))
+        assertTrue(visibleWidgetKinds(gateOpen = false, enabled = all).isEmpty())
     }
 
     @Test
@@ -471,15 +495,485 @@ class TransferWidgetFamilyTest {
         assertTrue(cleanCardWidthDp(416f) <= 416f - 24f)
         assertTrue(pillWidthDp(416f) <= 416f - 24f)
         assertEquals(480f, widgetPanelWidthDp(1688f))
-        assertEquals(340f, cleanCardWidthDp(1688f))
+        assertEquals(520f, cleanCardWidthDp(1688f))
+    }
+
+    @Test
+    fun `q4 all presets pass contrast in both themes`() {
+        for (preset in 0..15) {
+            for (dark in listOf(false, true)) {
+                for (tone in WidgetFaceTone.entries) {
+                    val c = widgetFaceColours(
+                        WidgetColourSpec(preset = preset, tone = tone),
+                        appDarkTheme = dark
+                    )
+                    val where = "preset=$preset dark=$dark tone=$tone"
+                    assertTrue(
+                        "$where text ${argbContrast(c.textArgb, c.faceArgb)}",
+                        argbContrast(c.textArgb, c.faceArgb) >= 4.5
+                    )
+                    assertTrue(
+                        "$where muted",
+                        argbContrast(c.mutedArgb, c.faceArgb) >= 4.5
+                    )
+                    assertTrue(
+                        "$where done chip " + argbContrast(
+                            c.doneChipTextArgb,
+                            c.doneChipBackgroundArgb
+                        ),
+                        argbContrast(
+                            c.doneChipTextArgb,
+                            c.doneChipBackgroundArgb
+                        ) >= 4.5
+                    )
+                    assertTrue(
+                        "$where failed chip",
+                        argbContrast(
+                            c.failedChipTextArgb,
+                            c.failedChipBackgroundArgb
+                        ) >= 4.5
+                    )
+                    assertTrue(
+                        "$where accentText " +
+                            argbContrast(c.accentTextArgb, c.faceArgb),
+                        argbContrast(c.accentTextArgb, c.faceArgb) >= 4.5
+                    )
+                    assertTrue(
+                        "$where accentGraphic",
+                        argbContrast(c.accentGraphicArgb, c.faceArgb) >= 3.0
+                    )
+                    assertTrue(
+                        "$where fadeGraphic",
+                        argbContrast(c.fadeGraphicArgb, c.faceArgb) >= 3.0
+                    )
+                    // Words on the filled accent, scrim applied.
+                    val scrim = if (
+                        c.onAccentArgb == 0xFFFFFFFF.toInt()
+                    ) {
+                        0xFF000000.toInt()
+                    } else {
+                        0xFFFFFFFF.toInt()
+                    }
+                    fun blended(argb: Int): Int {
+                        fun mix(shift: Int): Int {
+                            val a = (argb shr shift) and 0xFF
+                            val b = (scrim shr shift) and 0xFF
+                            return (a + (b - a) * c.accentScrimAlpha)
+                                .toInt()
+                        }
+                        return 0xFF000000.toInt() or
+                            (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
+                    }
+                    // Every sampled point, midpoint included:
+                    // ends-only passed teal-to-pink at 3.6:1
+                    // in the middle (guardian HOLD).
+                    val worstSample = gradientSampleArgb(
+                        c.accentArgb, c.fadeArgb
+                    ).minOf { sample ->
+                        argbContrast(c.onAccentArgb, blended(sample))
+                    }
+                    assertTrue(
+                        "$where onAccent worst gradient sample " +
+                            worstSample,
+                        worstSample >= 4.5
+                    )
+                }
+            }
+        }
+        // Custom extremes and a worst-case white-to-black fade.
+        for (spec in listOf(
+            WidgetColourSpec(preset = -1, customArgb = 0xFFFFFF00.toInt()),
+            WidgetColourSpec(preset = -1, customArgb = 0xFF0000FF.toInt()),
+            WidgetColourSpec(
+                preset = 15, fadeArgb = 0xFF1C1917.toInt()
+            ),
+            WidgetColourSpec(
+                preset = -1, customArgb = 0xFF808080.toInt(),
+                fadeArgb = 0xFF7F7F7F.toInt()
+            )
+        )) {
+            for (dark in listOf(false, true)) {
+                val c = widgetFaceColours(spec, appDarkTheme = dark)
+                assertTrue(
+                    argbContrast(c.accentTextArgb, c.faceArgb) >= 4.5
+                )
+                assertTrue(
+                    argbContrast(c.accentGraphicArgb, c.faceArgb) >= 3.0
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `q4 counts partition and staged is not active`() {
+        // 6 running (2 moving, 4 staged) + 22 waiting + 3 picks.
+        val s = summary(
+            active = 28, running = 6, uploading = 6,
+            preparing = 4, enqueueing = 3
+        )
+        val counts = widgetCounts(s)
+        assertEquals(2, counts.active)
+        assertEquals(7, counts.preparing)
+        assertEquals(22, counts.waiting)
+        assertEquals(
+            28 + 3, counts.active + counts.preparing + counts.waiting
+        )
+        assertEquals(
+            listOf("2 active", "22 waiting", "7 preparing"),
+            widgetChips(s)
+        )
+        // All staged: stage headline, never "Uploading".
+        val staged = summary(
+            active = 6, running = 6, uploading = 6, preparing = 6,
+            stage = "Sealing…"
+        )
+        assertEquals(WidgetMoment.WAITING_STAGE, widgetMoment(staged))
+        // Failed outranks paused, paused still named.
+        val failedPaused = summary(paused = 4, failed = 2, completed = 9)
+        assertEquals(WidgetMoment.FAILED, widgetMoment(failedPaused))
+        assertTrue(
+            widgetHeadline(failedPaused, null, null).subtitle
+                .contains("4 paused")
+        )
+    }
+
+    @Test
+    fun `q4 idle has no news and corner tab words are honest`() {
+        assertFalse(widgetHasNews(summary()))
+        assertFalse(widgetHasNews(summary(completed = 140)))
+        assertTrue(widgetHasNews(summary(active = 1)))
+        assertTrue(widgetHasNews(summary(paused = 1)))
+        assertTrue(widgetHasNews(summary(failed = 1)))
+        assertTrue(widgetHasNews(summary(enqueueing = 1)))
+        assertEquals(
+            "Card · 2 failed · 5",
+            cornerTabLabel(
+                TransferWidgetKind.CLEAN_CARD,
+                summary(active = 3, paused = 2, failed = 2)
+            )
+        )
+        assertEquals(
+            "Island · 1 failed",
+            cornerTabLabel(
+                TransferWidgetKind.ISLAND, summary(failed = 1)
+            )
+        )
+        assertEquals(
+            "Capsule",
+            cornerTabLabel(TransferWidgetKind.CAPSULE, summary())
+        )
+    }
+
+    @Test
+    fun `q4 drag settles clamped and snaps only near an edge`() {
+        // Mid-screen drop rests where dropped.
+        assertEquals(
+            400f to 300f,
+            settleWidgetOffset(
+                400f, 300f, 380f, 90f, 1280f, 800f,
+                margin = 12f, snapWithinPx = 24f
+            )
+        )
+        // Within 24 of the left/top edges: snap.
+        assertEquals(
+            12f to 12f,
+            settleWidgetOffset(
+                30f, 20f, 380f, 90f, 1280f, 800f,
+                margin = 12f, snapWithinPx = 24f
+            )
+        )
+        // Beyond the right/bottom: clamp to the margin box.
+        assertEquals(
+            (1280f - 380f - 12f) to (800f - 90f - 12f),
+            settleWidgetOffset(
+                5000f, 5000f, 380f, 90f, 1280f, 800f,
+                margin = 12f, snapWithinPx = 24f
+            )
+        )
+        // Narrow content: faces shrink below the old floor.
+        assertTrue(cleanCardWidthDp(300f) <= 276f)
+        assertTrue(widgetPanelWidthDp(300f) <= 276f)
+        assertTrue(pillWidthDp(300f) <= 276f)
+    }
+
+    @Test
+    fun `q4 suppression reasons name every holder`() {
+        assertTrue(
+            widgetSuppressions(
+                Route.Files(), enabled = true, miniPlayerActive = false,
+                fullscreen = false, preferencesLoaded = true,
+                viewerOpen = false
+            ).isEmpty()
+        )
+        assertEquals(
+            setOf(WidgetSuppression.VIEWER_OPEN),
+            widgetSuppressions(
+                Route.Files(), enabled = true, miniPlayerActive = false,
+                fullscreen = false, preferencesLoaded = true,
+                viewerOpen = true
+            )
+        )
+        assertEquals(
+            setOf(
+                WidgetSuppression.ROUTE,
+                WidgetSuppression.MINI_PLAYER,
+                WidgetSuppression.FULLSCREEN
+            ),
+            widgetSuppressions(
+                Route.Preview("v"), enabled = true,
+                miniPlayerActive = true, fullscreen = true,
+                preferencesLoaded = true
+            )
+        )
+    }
+
+    @Test
+    fun `guardian split pane route suppresses like main route`() {
+        fun suppressions(
+            splitOpen: Boolean,
+            paneRoute: Route?
+        ) = widgetSuppressions(
+            Route.Files(), enabled = true, miniPlayerActive = false,
+            fullscreen = false, preferencesLoaded = true,
+            viewerOpen = false,
+            splitOpen = splitOpen, paneRoute = paneRoute
+        )
+        // Pane on a shell route: widgets may paint.
+        assertTrue(suppressions(true, Route.Files()).isEmpty())
+        assertTrue(suppressions(true, Route.Settings).isEmpty())
+        // Pane on Transfers/Gallery/viewer/editor: suppressed,
+        // named as the split pane, main route still Files.
+        for (pane in listOf(
+            Route.Transfers, Route.Gallery, Route.Preview("v"),
+            Route.NoteEditor(fileId = "n"), Route.Recent
+        )) {
+            assertEquals(
+                "pane=$pane",
+                setOf(WidgetSuppression.SPLIT_PANE),
+                suppressions(true, pane)
+            )
+        }
+        // Split just opened, pane route unknown: suppress.
+        assertEquals(
+            setOf(WidgetSuppression.SPLIT_PANE),
+            suppressions(true, null)
+        )
+        // Closed split ignores the stale pane route.
+        assertTrue(suppressions(false, Route.Transfers).isEmpty())
+        assertFalse(
+            transferWidgetVisible(
+                Route.Files(), enabled = true,
+                miniPlayerActive = false, fullscreen = false,
+                preferencesLoaded = true,
+                splitOpen = true, paneRoute = Route.Transfers
+            )
+        )
+    }
+
+    @Test
+    fun `guardian active excludes stale and staged direction truth`() {
+        // Staged upload + moving download: Downloading only.
+        val stagedUp = summary(
+            active = 2, running = 2, uploading = 1, downloading = 1,
+            moving = 1, movingUploading = 0, movingDownloading = 1,
+            preparing = 1, stage = "Sealing…"
+        )
+        assertEquals(WidgetMoment.DOWNLOADING, widgetMoment(stagedUp))
+        assertEquals(
+            listOf("1 active", "1 preparing"), widgetChips(stagedUp)
+        )
+        // Stale upload + moving download: Downloading only,
+        // stale named stalled, never active.
+        val staleUp = summary(
+            active = 2, running = 2, uploading = 1, downloading = 1,
+            moving = 1, movingUploading = 0, movingDownloading = 1,
+            stalled = 1
+        )
+        assertEquals(WidgetMoment.DOWNLOADING, widgetMoment(staleUp))
+        assertEquals(
+            listOf("1 active", "1 stalled"), widgetChips(staleUp)
+        )
+        // Only stale work: no direction, no active chip.
+        val onlyStale = summary(
+            active = 3, running = 3, uploading = 3,
+            moving = 0, movingUploading = 0, stalled = 3
+        )
+        assertEquals(WidgetMoment.STALLED, widgetMoment(onlyStale))
+        assertEquals(
+            "No recent progress",
+            widgetHeadline(onlyStale, null, null).title
+        )
+        assertEquals(listOf("3 stalled"), widgetChips(onlyStale))
+        val counts = widgetCounts(onlyStale)
+        assertEquals(
+            3, counts.active + counts.preparing + counts.stalled +
+                counts.waiting
+        )
+        // Both directions genuinely moving still says both.
+        val both = summary(
+            active = 2, running = 2, uploading = 1, downloading = 1,
+            moving = 2, movingUploading = 1, movingDownloading = 1
+        )
+        assertEquals(WidgetMoment.BOTH_WAYS, widgetMoment(both))
+    }
+
+    @Test
+    fun `guardian snapshot active ages out on the clock`() {
+        val now = 1_000_000L
+        val snapshot =
+            com.drdisagree.teledrive.domain.model
+                .TransferWidgetSnapshot(
+                    activeCount = 3, runningCount = 3,
+                    uploadingCount = 2, downloadingCount = 1,
+                    stagedCount = 0, stalledCount = 0,
+                    speedBytesPerSecond = 5_000,
+                    speedFreshUntilMs = now + 3_000,
+                    movingUploadingCount = 2,
+                    movingDownloadingCount = 1,
+                    // One upload expires first, then download,
+                    // then the second upload.
+                    movingUploadFreshUntilMs = listOf(
+                        now + 1_000, now + 3_000
+                    ),
+                    movingDownloadFreshUntilMs = listOf(now + 2_000)
+                )
+        val atStart = transferStripSummary(snapshot, nowMs = now)
+        assertEquals(3, atStart.movingCount)
+        assertEquals(0, atStart.stalledCount)
+        assertEquals(WidgetMoment.BOTH_WAYS, widgetMoment(atStart))
+        // First upload stale: active drops, stalled grows,
+        // partition holds, direction still both.
+        val aged1 = transferStripSummary(snapshot, nowMs = now + 1_500)
+        assertEquals(2, aged1.movingCount)
+        assertEquals(1, aged1.movingUploadingCount)
+        assertEquals(1, aged1.stalledCount)
+        // Download stale too: only Uploading headlines.
+        val aged2 = transferStripSummary(snapshot, nowMs = now + 2_500)
+        assertEquals(1, aged2.movingCount)
+        assertEquals(0, aged2.movingDownloadingCount)
+        assertEquals(WidgetMoment.UPLOADING, widgetMoment(aged2))
+        // All stale: nothing active, everything stalled.
+        val aged3 = transferStripSummary(snapshot, nowMs = now + 4_000)
+        assertEquals(0, aged3.movingCount)
+        assertEquals(3, aged3.stalledCount)
+        assertEquals(WidgetMoment.STALLED, widgetMoment(aged3))
+        assertEquals(0L, aged3.speedBytesPerSecond)
+    }
+
+    @Test
+    fun `guardian gradient midpoint and done chip pass contrast`() {
+        // Every preset accent into every preset fade, both
+        // faces: words + scrim pass at every sampled point.
+        for (accent in WIDGET_PRESET_COLOURS) {
+            for (fade in WIDGET_PRESET_COLOURS) {
+                for (dark in listOf(false, true)) {
+                    val c = widgetFaceColours(
+                        WidgetColourSpec(
+                            preset = WIDGET_PRESET_COLOURS
+                                .indexOf(accent),
+                            fadeArgb = fade.argb
+                        ),
+                        appDarkTheme = dark
+                    )
+                    val scrim = if (
+                        c.onAccentArgb == 0xFFFFFFFF.toInt()
+                    ) {
+                        0xFF000000.toInt()
+                    } else {
+                        0xFFFFFFFF.toInt()
+                    }
+                    fun blended(argb: Int): Int {
+                        fun mix(shift: Int): Int {
+                            val a = (argb shr shift) and 0xFF
+                            val b = (scrim shr shift) and 0xFF
+                            return (a + (b - a) *
+                                c.accentScrimAlpha).toInt()
+                        }
+                        return 0xFF000000.toInt() or
+                            (mix(16) shl 16) or (mix(8) shl 8) or
+                            mix(0)
+                    }
+                    val worst = gradientSampleArgb(
+                        c.accentArgb, c.fadeArgb
+                    ).minOf { sample ->
+                        argbContrast(c.onAccentArgb, blended(sample))
+                    }
+                    assertTrue(
+                        "${accent.name}->${fade.name} dark=$dark " +
+                            "worst=$worst",
+                        worst >= 4.5
+                    )
+                    assertTrue(
+                        "${accent.name} done chip dark=$dark",
+                        argbContrast(
+                            c.doneChipTextArgb,
+                            c.doneChipBackgroundArgb
+                        ) >= 4.5
+                    )
+                }
+            }
+        }
+        // The named dip: teal into pink.
+        val tealPink = widgetFaceColours(
+            WidgetColourSpec(
+                preset = 5,
+                fadeArgb = WIDGET_PRESET_COLOURS[10].argb
+            ),
+            appDarkTheme = false
+        )
+        assertTrue(
+            gradientSampleArgb(
+                tealPink.accentArgb, tealPink.fadeArgb
+            ).size == 21
+        )
+    }
+
+    @Test
+    fun `guardian session state survives suppression`() {
+        val session = TransferWidgetSessionState()
+        fun data(active: Int, completed: Int) = TransferWidgetData(
+            summary(
+                active = active, running = active,
+                uploading = active, completed = completed
+            ),
+            emptyList()
+        )
+        // Activity starts visible: announce deadline set.
+        session.observe(data(2, 0), suppressed = false, nowMs = 1_000)
+        assertTrue(session.announceUntilMs > 1_000)
+        session.setPanelOpen(TransferWidgetKind.CLEAN_CARD, true)
+        // Batch finishes inside a viewer, long past the flash
+        // window: no deadline yet, panel still open.
+        session.observe(data(0, 2), suppressed = true, nowMs = 2_000)
+        assertEquals(0L, session.doneUntilMs)
+        assertTrue(
+            TransferWidgetKind.CLEAN_CARD in session.panelOpenKinds
+        )
+        // Return a minute later: All done flashes from return,
+        // session done count intact.
+        session.observe(data(0, 2), suppressed = false, nowMs = 62_000)
+        assertTrue(session.doneUntilMs > 62_000)
+        assertEquals(2, session.data!!.summary.completedCount)
+        // New work starts suppressed, still running on return:
+        // announce from return, not expired unseen.
+        session.observe(data(1, 2), suppressed = true, nowMs = 63_000)
+        session.observe(data(1, 2), suppressed = false, nowMs = 90_000)
+        assertTrue(session.announceUntilMs > 90_000)
+        // Started and finished suppressed: All done wins.
+        session.observe(data(0, 3), suppressed = true, nowMs = 91_000)
+        session.observe(data(1, 3), suppressed = true, nowMs = 92_000)
+        session.observe(data(0, 4), suppressed = true, nowMs = 93_000)
+        session.observe(data(0, 4), suppressed = false, nowMs = 120_000)
+        assertTrue(session.doneUntilMs > 120_000)
+        assertTrue(session.announceUntilMs <= 120_000)
     }
 
     @Test
     fun `words appear only when the shape has settled`() {
-        assertEquals(0f, widgetMorphWordsAlpha(0f))
-        assertEquals(0f, widgetMorphWordsAlpha(0.5f))
-        assertTrue(widgetMorphWordsAlpha(0.8f) in 0f..1f)
-        assertEquals(1f, widgetMorphWordsAlpha(1f))
-        assertEquals(1f, widgetMorphBackgroundAlpha(0.5f))
+        assertEquals(0f, settledTextAlpha(0f))
+        assertEquals(0f, settledTextAlpha(0.5f))
+        assertTrue(settledTextAlpha(0.8f) in 0f..1f)
+        assertEquals(1f, settledTextAlpha(1f))
+        assertEquals(1f, settledTextAlpha(2f))
     }
 }

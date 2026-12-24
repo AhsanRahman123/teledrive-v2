@@ -57,6 +57,104 @@ fun widgetAccentArgb(spec: WidgetColourSpec): Int =
 fun widgetFadeArgb(spec: WidgetColourSpec): Int =
     if (spec.fadeArgb != 0) spec.fadeArgb else widgetAccentArgb(spec)
 
+/** WCAG relative luminance of an opaque ARGB colour. */
+fun argbLuminance(argb: Int): Double {
+    fun channel(value: Int): Double {
+        val s = value / 255.0
+        return if (s <= 0.04045) s / 12.92
+        else Math.pow((s + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * channel((argb shr 16) and 0xFF) +
+        0.7152 * channel((argb shr 8) and 0xFF) +
+        0.0722 * channel(argb and 0xFF)
+}
+
+/** WCAG contrast ratio between two opaque ARGB colours. */
+fun argbContrast(a: Int, b: Int): Double {
+    val la = argbLuminance(a)
+    val lb = argbLuminance(b)
+    return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
+}
+
+/**
+ * The same hue made readable on [faceArgb]: blended toward
+ * black on a light face / white on a dark face until it
+ * reaches [minContrast]. Only words/thin graphics use this.
+ */
+fun readableOnFace(argb: Int, faceArgb: Int, minContrast: Double): Int {
+    if (argbContrast(argb, faceArgb) >= minContrast) return argb
+    val target = if (argbLuminance(faceArgb) > 0.5) {
+        0xFF000000.toInt()
+    } else {
+        0xFFFFFFFF.toInt()
+    }
+    var step = 0.05f
+    while (step < 1f) {
+        val candidate = mixArgb(argb, target, step)
+        if (argbContrast(candidate, faceArgb) >= minContrast) {
+            return candidate
+        }
+        step += 0.05f
+    }
+    return target
+}
+
+/**
+ * Every sampled point of the accent-to-fade gradient (21
+ * samples): the midpoint can be darker than both ends, so an
+ * ends-only contrast check is not the worst point.
+ */
+fun gradientSampleArgb(accentArgb: Int, fadeArgb: Int): List<Int> =
+    (0..20).map { step -> mixArgb(accentArgb, fadeArgb, step / 20f) }
+
+/** Worst contrast of [textArgb] anywhere on the gradient. */
+fun gradientWorstContrast(
+    accentArgb: Int,
+    fadeArgb: Int,
+    textArgb: Int
+): Double = gradientSampleArgb(accentArgb, fadeArgb)
+    .minOf { argbContrast(textArgb, it) }
+
+/** Words on a filled accent/fade surface: black or white,
+ *  whichever survives the worst sampled gradient point. */
+fun onGradientArgb(accentArgb: Int, fadeArgb: Int): Int {
+    val black = 0xFF000000.toInt()
+    val white = 0xFFFFFFFF.toInt()
+    return if (
+        gradientWorstContrast(accentArgb, fadeArgb, black) >=
+        gradientWorstContrast(accentArgb, fadeArgb, white)
+    ) black else white
+}
+
+/**
+ * Scrim alpha (0 = none) making [textArgb] reach 4.6:1 at
+ * every sampled gradient point (4.6 so drawn interpolation
+ * never dips under 4.5).
+ */
+fun gradientScrimAlpha(
+    accentArgb: Int,
+    fadeArgb: Int,
+    textArgb: Int
+): Float {
+    val scrim = if (textArgb == 0xFFFFFFFF.toInt()) {
+        0xFF000000.toInt()
+    } else {
+        0xFFFFFFFF.toInt()
+    }
+    fun worst(alpha: Float): Double =
+        gradientSampleArgb(accentArgb, fadeArgb).minOf { sample ->
+            argbContrast(textArgb, mixArgb(sample, scrim, alpha))
+        }
+    if (worst(0f) >= 4.6) return 0f
+    var step = 1
+    while (step < 20) {
+        val alpha = step / 20f
+        if (worst(alpha) >= 4.6) return alpha
+        step++
+    }
+    return 1f
+}
+
 fun widgetHasFade(spec: WidgetColourSpec): Boolean =
     spec.fadeArgb != 0 && spec.fadeArgb != widgetAccentArgb(spec)
 
@@ -71,7 +169,21 @@ data class WidgetFaceColours(
     /** Gradient partner of [faceArgb] (two-colour fade paints
      *  the whole face, not just a chip). Equals [faceArgb]
      *  when no fade is chosen. */
-    val faceFadeArgb: Int = faceArgb
+    val faceFadeArgb: Int = faceArgb,
+    /** Accent hue at 4.5:1 on the face, for words. */
+    val accentTextArgb: Int = accentArgb,
+    /** Accent/fade at 3:1 on the face, for bars/rings/dots. */
+    val accentGraphicArgb: Int = accentArgb,
+    val fadeGraphicArgb: Int = fadeArgb,
+    /** Words on a filled accent surface (worst gradient point). */
+    val onAccentArgb: Int = 0xFFFFFFFF.toInt(),
+    val accentScrimAlpha: Float = 0f,
+    /** Done/failed chips: opaque blended background + words
+     *  at 4.5:1 on the colour actually painted. */
+    val doneChipBackgroundArgb: Int = faceArgb,
+    val doneChipTextArgb: Int = textArgb,
+    val failedChipBackgroundArgb: Int = faceArgb,
+    val failedChipTextArgb: Int = textArgb
 )
 
 /**
@@ -167,6 +279,9 @@ fun widgetFaceColours(
         readableFade = mixArgb(readableFade, pushTarget, 0.14f)
         steps++
     }
+    val onAccent = onGradientArgb(readableAccent, readableFade)
+    val doneChipBg = mixArgb(face, 0xFF16A34A.toInt(), 0.16f)
+    val failedChipBg = mixArgb(face, 0xFFDC2626.toInt(), 0.16f)
     return WidgetFaceColours(
         faceArgb = face,
         textArgb = text,
@@ -174,7 +289,24 @@ fun widgetFaceColours(
         accentArgb = readableAccent,
         fadeArgb = readableFade,
         darkFace = darkFace,
-        faceFadeArgb = faceFade
+        faceFadeArgb = faceFade,
+        accentTextArgb = readableOnFace(readableAccent, face, 4.5),
+        accentGraphicArgb = readableOnFace(readableAccent, face, 3.0),
+        fadeGraphicArgb = readableOnFace(readableFade, face, 3.0),
+        onAccentArgb = onAccent,
+        accentScrimAlpha = gradientScrimAlpha(
+            readableAccent, readableFade, onAccent
+        ),
+        doneChipBackgroundArgb = doneChipBg,
+        doneChipTextArgb = readableOnFace(
+            if (darkFace) 0xFF4ADE80.toInt() else 0xFF15803D.toInt(),
+            doneChipBg, 4.5
+        ),
+        failedChipBackgroundArgb = failedChipBg,
+        failedChipTextArgb = readableOnFace(
+            if (darkFace) 0xFFF87171.toInt() else 0xFFB91C1C.toInt(),
+            failedChipBg, 4.5
+        )
     )
 }
 
@@ -189,18 +321,49 @@ data class WidgetCounts(
     val done: Int,
     val failed: Int,
     val paused: Int,
-    /** Picked files still being prepared/enqueued (slice E). */
-    val preparing: Int = 0
+    /** Staged running rows + picked files being enqueued. */
+    val preparing: Int = 0,
+    /** Running rows with no recent progress, not active. */
+    val stalled: Int = 0
 )
 
 fun widgetCounts(summary: TransferStripSummary): WidgetCounts = WidgetCounts(
-    active = summary.runningCount,
+    // Active truth: bytes actually moving — never queued,
+    // staged or stale rows dressed as uploading.
+    active = summary.movingCount,
     waiting = summary.queuedCount,
     done = summary.completedCount,
     failed = summary.failedCount,
     paused = summary.pausedCount,
-    preparing = summary.enqueueingCount
+    preparing = summary.preparingCount + summary.enqueueingCount,
+    stalled = summary.stalledCount
 )
+
+/** Whether the widgets have anything to say. */
+fun widgetHasNews(summary: TransferStripSummary): Boolean =
+    summary.activeCount > 0 || summary.pausedCount > 0 ||
+        summary.enqueueingCount > 0 || summary.failedCount > 0
+
+/** Corner-tab words: failed first, then unfinished count. */
+fun cornerTabLabel(
+    kind: TransferWidgetKind,
+    summary: TransferStripSummary
+): String {
+    val name = when (kind) {
+        TransferWidgetKind.CLEAN_CARD -> "Card"
+        TransferWidgetKind.CAPSULE -> "Capsule"
+        TransferWidgetKind.ISLAND -> "Island"
+    }
+    val unfinished = summary.activeCount + summary.pausedCount +
+        summary.enqueueingCount
+    return when {
+        summary.failedCount > 0 && unfinished > 0 ->
+            "$name · ${summary.failedCount} failed · $unfinished"
+        summary.failedCount > 0 -> "$name · ${summary.failedCount} failed"
+        unfinished > 0 -> "$name · $unfinished"
+        else -> name
+    }
+}
 
 /** Chips for the Clean Card: only facts that exist, labelled. */
 fun widgetChips(summary: TransferStripSummary): List<String> {
@@ -209,6 +372,7 @@ fun widgetChips(summary: TransferStripSummary): List<String> {
         if (counts.active > 0) add("${counts.active} active")
         if (counts.waiting > 0) add("${counts.waiting} waiting")
         if (counts.preparing > 0) add("${counts.preparing} preparing")
+        if (counts.stalled > 0) add("${counts.stalled} stalled")
         if (counts.paused > 0) add("${counts.paused} paused")
         if (counts.done > 0) add("${counts.done} done")
         if (counts.failed > 0) add("${counts.failed} failed")
@@ -249,6 +413,7 @@ enum class WidgetMoment {
     DOWNLOADING,
     BOTH_WAYS,
     WAITING_STAGE,
+    STALLED,
     WAITING_QUEUE,
     PREPARING,
     PAUSED,
@@ -258,19 +423,23 @@ enum class WidgetMoment {
 }
 
 fun widgetMoment(summary: TransferStripSummary): WidgetMoment = when {
-    summary.uploadingCount > 0 && summary.downloadingCount > 0 ->
-        WidgetMoment.BOTH_WAYS
-    summary.uploadingCount > 0 -> WidgetMoment.UPLOADING
-    summary.downloadingCount > 0 -> WidgetMoment.DOWNLOADING
-    summary.stageLabel != null && summary.activeCount > 0 ->
+    // A stage holding every running row is the headline.
+    summary.stageLabel != null && summary.runningCount > 0 &&
+        summary.movingCount == 0 ->
         WidgetMoment.WAITING_STAGE
+    // Direction truth: only rows whose bytes are moving name
+    // a direction; staged/stale rows never headline.
+    summary.movingUploadingCount > 0 &&
+        summary.movingDownloadingCount > 0 ->
+        WidgetMoment.BOTH_WAYS
+    summary.movingUploadingCount > 0 -> WidgetMoment.UPLOADING
+    summary.movingDownloadingCount > 0 -> WidgetMoment.DOWNLOADING
+    summary.stalledCount > 0 -> WidgetMoment.STALLED
     summary.queuedCount > 0 -> WidgetMoment.WAITING_QUEUE
-    // Slice E honesty: never idle/paused/done while an import
-    // is still preparing files that have no transfer row yet.
     summary.enqueueingCount > 0 -> WidgetMoment.PREPARING
-    summary.pausedCount > 0 -> WidgetMoment.PAUSED
     summary.failedCount > 0 && summary.activeCount == 0 ->
         WidgetMoment.FAILED
+    summary.pausedCount > 0 -> WidgetMoment.PAUSED
     summary.completedCount > 0 && summary.activeCount == 0 ->
         WidgetMoment.ALL_DONE
     else -> WidgetMoment.IDLE
@@ -308,6 +477,10 @@ fun widgetHeadline(
         WidgetMoment.WAITING_STAGE -> WidgetHeadline(
             title = summary.stageLabel ?: "Waiting…",
             subtitle = "Starts again by itself · $percent"
+        )
+        WidgetMoment.STALLED -> WidgetHeadline(
+            title = "No recent progress",
+            subtitle = "${counts.stalled} stalled · $percent"
         )
         WidgetMoment.WAITING_QUEUE -> WidgetHeadline(
             title = "Waiting to start",

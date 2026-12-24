@@ -118,18 +118,37 @@ class TransferWidgetGateTest {
     fun `moving and preparing counts are said separately`() {
         // "2 running" while one file moved and one sat in
         // Preparing read as a lie (2.1.6 addendum).
+        val now = 1_000_000L
         val moving = task("a", TransferType.UPLOAD, TransferState.RUNNING, 50, 100)
+            .copy(updatedAt = now)
         val preparing = task("b", TransferType.UPLOAD, TransferState.RUNNING, 0, 100)
-            .copy(stage = com.drdisagree.teledrive.domain.model.TransferStage.PREPARING)
-        assertEquals(1, transferMovingCount(listOf(moving, preparing)))
-        val summary = transferStripSummary(
-            activeTasks = listOf(moving, preparing),
-            activeCount = 2,
-            pausedCount = 0
+            .copy(
+                stage = com.drdisagree.teledrive.domain.model
+                    .TransferStage.PREPARING,
+                updatedAt = now
+            )
+        // Stale unstaged: running, but not moving/active.
+        val stale = task("c", TransferType.DOWNLOAD, TransferState.RUNNING, 10, 100)
+            .copy(updatedAt = now - 60_000)
+        assertEquals(
+            1, transferMovingCount(listOf(moving, preparing), now)
         )
-        assertEquals(2, summary.runningCount)
+        assertEquals(
+            1,
+            transferMovingCount(listOf(moving, preparing, stale), now)
+        )
+        val summary = transferStripSummary(
+            activeTasks = listOf(moving, preparing, stale),
+            activeCount = 3,
+            pausedCount = 0,
+            nowMs = now
+        )
+        assertEquals(3, summary.runningCount)
         assertEquals(1, summary.movingCount)
+        assertEquals(1, summary.movingUploadingCount)
+        assertEquals(0, summary.movingDownloadingCount)
         assertEquals(1, summary.preparingCount)
+        assertEquals(1, summary.stalledCount)
     }
 
     @Test

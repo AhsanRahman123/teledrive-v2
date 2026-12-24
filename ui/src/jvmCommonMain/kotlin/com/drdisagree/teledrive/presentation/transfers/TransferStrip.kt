@@ -66,8 +66,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
-import com.drdisagree.teledrive.domain.model.TransferSnapshot
-import com.drdisagree.teledrive.domain.model.batchPercent
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferWidgetStyle
@@ -130,13 +128,25 @@ data class TransferStripSummary(
      *  say what stage it is in instead of sitting on 0%
      *  (Android bubble behaviour, 2.1.6). */
     val stageLabel: String? = null,
-    /** Running tasks whose bytes are actually moving. */
+    /** Running tasks whose bytes are actually moving: fresh
+     *  progress and no stage holding them. Stale unstaged rows
+     *  are stalled, staged rows are preparing — neither is
+     *  active (guardian HOLD 2026-12-25). */
     val movingCount: Int = 0,
+    /** Moving rows by direction; only these name the headline
+     *  direction. [uploadingCount]/[downloadingCount] count
+     *  every running row in that direction, staged and stale
+     *  included, and must never headline on their own. */
+    val movingUploadingCount: Int = 0,
+    val movingDownloadingCount: Int = 0,
     /** Running tasks still in a stage (preparing, sealing…)
      *  with no bytes moving yet. "2 running" while one file
      *  moves and one prepares read as a lie (2.1.6 addendum);
      *  the counts say which is which. */
     val preparingCount: Int = 0,
+    /** Running rows committing (post landed, mapping landing);
+     *  never also counted as preparing. */
+    val committingCount: Int = 0,
     /** Fresh upload speed only (Island shows up and down apart). */
     val uploadSpeedBytesPerSecond: Long = 0,
     /** Fresh download speed only. */
@@ -162,15 +172,11 @@ data class TransferStripSummary(
         }
     val percent: Int
         get() {
-            // Never 100% until every commit lands (Q5): bytes can
-            // all be in while a file is still committing.
-            if (totalBytes <= 0L) return 0
-            val raw = batchPercent(
-                transferredBytes, totalBytes,
-                activeCount + enqueueingCount
-            )
-            return maxOf(raw, percentFloor.coerceAtMost(99))
-                .coerceIn(0, if (activeCount + enqueueingCount > 0) 99 else 100)
+            val raw = maxOf((progress * 100).toInt(), percentFloor)
+                .coerceIn(0, 100)
+            // Never 100 while anything is active/committing (Q5):
+            // bytes landed is not done until the commit lands.
+            return if (activeCount > 0) raw.coerceAtMost(99) else raw
         }
 }
 
@@ -240,8 +246,20 @@ class TransferSessionHonesty {
             )
         }
         if (inSession) {
-            // Session just ended: freeze its counts for the
-            // idle face, reset the percent floor for the next.
+            // Session just ended. The final completion lands
+            // in this same idle emission (active empties as
+            // completed increments), so capture it before
+            // freezing — otherwise the last files of every
+            // batch vanish from the done count and a batch
+            // finishing inside a viewer never says All done.
+            sessionDone = maxOf(
+                sessionDone,
+                summary.completedCount - baselineCompleted
+            ).coerceAtLeast(0)
+            sessionFailed = maxOf(
+                sessionFailed,
+                summary.failedCount - baselineFailed
+            ).coerceAtLeast(0)
             inSession = false
             peakPercent = 0
         }
@@ -284,8 +302,7 @@ fun transferStripSummary(
     completedCount: Int = 0,
     failedCount: Int = 0,
     totals: TransferByteTotals? = null,
-    enqueueingCount: Int = 0,
-    snapshot: TransferSnapshot? = null
+    enqueueingCount: Int = 0
 ): TransferStripSummary {
     val running = activeTasks.filter { it.state == TransferState.RUNNING }
     val fresh = running.filter { nowMs - it.updatedAt <= STRIP_STALE_MS }
@@ -299,41 +316,49 @@ fun transferStripSummary(
             .filter { it.type.isIncoming }
             .sumOf { it.transferredBytes }
     )
-    // One snapshot wins for every count/byte (Q5): the task list
-    // is capped for display and must never be counted from.
-    val snapTotals = snapshot?.let {
-        TransferByteTotals(
-            it.transferredBytes, it.totalBytes,
-            it.uploadedBytes, it.downloadedBytes
-        )
-    }
-    val bytes = snapTotals ?: overall
     return TransferStripSummary(
-        activeCount = snapshot?.activeCount ?: activeCount,
-        pausedCount = snapshot?.pausedCount ?: pausedCount,
-        runningCount = snapshot?.runningCount ?: running.size,
-        uploadingCount = snapshot?.uploadingCount
-            ?: running.count { !it.type.isIncoming },
-        downloadingCount = snapshot?.downloadingCount
-            ?: running.count { it.type.isIncoming },
-        transferredBytes = bytes.transferredBytes,
-        totalBytes = bytes.totalBytes,
+        activeCount = activeCount,
+        pausedCount = pausedCount,
+        runningCount = running.size,
+        uploadingCount = running.count { !it.type.isIncoming },
+        downloadingCount = running.count { it.type.isIncoming },
+        transferredBytes = overall.transferredBytes,
+        totalBytes = overall.totalBytes,
         speedBytesPerSecond = fresh.sumOf { it.speedBytesPerSecond },
-        retryingCount = snapshot?.retryingCount ?: running.count {
+        retryingCount = running.count {
             it.stage == com.drdisagree.teledrive.domain.model.TransferStage.RETRYING
         },
         stalledCount = running.count {
             it.stage == null && nowMs - it.updatedAt > STRIP_STALE_MS
         },
-        completedCount = snapshot?.completedCount ?: completedCount,
-        failedCount = snapshot?.failedCount ?: failedCount,
-        uploadedBytes = bytes.uploadedBytes,
-        downloadedBytes = bytes.downloadedBytes,
+        completedCount = completedCount,
+        failedCount = failedCount,
+        uploadedBytes = overall.uploadedBytes,
+        downloadedBytes = overall.downloadedBytes,
         stageLabel = transferStageLabel(running),
-        movingCount = snapshot?.movingCount
-            ?: transferMovingCount(running),
-        preparingCount = snapshot?.preparingCount
-            ?: (running.size - transferMovingCount(running)),
+        movingCount = transferMovingCount(running, nowMs),
+        movingUploadingCount = running.count {
+            it.stage == null && !it.type.isIncoming &&
+                nowMs - it.updatedAt <= STRIP_STALE_MS
+        },
+        movingDownloadingCount = running.count {
+            it.stage == null && it.type.isIncoming &&
+                nowMs - it.updatedAt <= STRIP_STALE_MS
+        },
+        // Preparing excludes retrying/committing (own counts,
+        // never double-counted); stale unstaged rows are
+        // stalled, not preparing, so the counts partition.
+        preparingCount = running.count {
+            it.stage != null &&
+                it.stage != com.drdisagree.teledrive.domain.model
+                    .TransferStage.RETRYING &&
+                it.stage != com.drdisagree.teledrive.domain.model
+                    .TransferStage.COMMITTING
+        },
+        committingCount = running.count {
+            it.stage == com.drdisagree.teledrive.domain.model
+                .TransferStage.COMMITTING
+        },
         uploadSpeedBytesPerSecond = fresh
             .filter { !it.type.isIncoming }
             .sumOf { it.speedBytesPerSecond },
@@ -350,12 +375,95 @@ private const val STRIP_STALE_MS = 3_000L
 
 /**
  * A running task is "moving" only when no stage is holding it
- * back: preparing/sealing/joining/verifying/retrying tasks are
- * working, but their bytes are not moving, and the counts must
- * not claim they are.
+ * back AND its progress is fresh: preparing/sealing/joining/
+ * verifying/retrying tasks are working but their bytes are not
+ * moving, and a stale unstaged row has shown no progress
+ * inside the stale window — neither may count as active.
  */
-fun transferMovingCount(running: List<TransferTask>): Int =
-    running.count { it.stage == null }
+fun transferMovingCount(
+    running: List<TransferTask>,
+    nowMs: Long = System.currentTimeMillis()
+): Int = running.count {
+    it.stage == null && nowMs - it.updatedAt <= STRIP_STALE_MS
+}
+
+/** Why the widgets are suppressed right now (Q4 overlay host). */
+enum class WidgetSuppression {
+    VIEWER_OPEN,
+    /** The split pane is on a non-shell route (viewer,
+     *  Transfers, Gallery…) or its route is not known yet:
+     *  the overlay spans both panes, so either pane can
+     *  suppress (guardian HOLD 2026-12-25). */
+    SPLIT_PANE,
+    PREFERENCES_LOADING,
+    DISABLED,
+    MINI_PLAYER,
+    FULLSCREEN,
+    ROUTE
+}
+
+/** Routes the widgets may paint over (shell/file-list only). */
+fun isWidgetShellRoute(route: Route?): Boolean = when (route) {
+    // Never Gallery either (2.1.5 verdict): the widget lives
+    // on file-list/shell routes, not over media surfaces.
+    is Route.Home, is Route.Files,
+    is Route.Trash, is Route.Channels,
+    is Route.Settings, is Route.SettingsSection,
+    is Route.Collection, is Route.Search,
+    is Route.DuplicateManager, is Route.EmptyItems,
+    is Route.Exclusions, is Route.Proxy -> true
+
+    else -> false
+}
+
+/**
+ * The suppression set for the overlay host: empty means the
+ * widgets may compose. Any reason at all means the widget
+ * subtree is NOT composed — it cannot paint, take input, or
+ * sit over a heavyweight viewer surface (WebView2/video).
+ */
+fun widgetSuppressions(
+    route: Route?,
+    enabled: Boolean,
+    miniPlayerActive: Boolean,
+    fullscreen: Boolean,
+    preferencesLoaded: Boolean,
+    viewerOpen: Boolean = false,
+    splitOpen: Boolean = false,
+    paneRoute: Route? = null
+): Set<WidgetSuppression> {
+    val reasons = mutableSetOf<WidgetSuppression>()
+    // Never inside any viewer (2026-12-24 rule): video, photo,
+    // PDF, HTML, TXT and archive viewers all raise a suppression
+    // token (or live on the Preview/Gallery routes below); the
+    // widgets wait outside and return when the viewer closes.
+    if (viewerOpen) reasons += WidgetSuppression.VIEWER_OPEN
+    // Cold start (guardian F6): render nothing until the
+    // persisted preferences have loaded. Default preferences
+    // say hidden=false at the bottom, so a first frame from
+    // defaults flashed the wide strip before jumping to the
+    // saved Show pill / position. No frame beats a wrong frame.
+    if (!preferencesLoaded) {
+        reasons += WidgetSuppression.PREFERENCES_LOADING
+    }
+    if (!enabled) reasons += WidgetSuppression.DISABLED
+    if (miniPlayerActive) reasons += WidgetSuppression.MINI_PLAYER
+    if (fullscreen) reasons += WidgetSuppression.FULLSCREEN
+    if (!isWidgetShellRoute(route)) reasons += WidgetSuppression.ROUTE
+    // Split view: the overlay host spans BOTH panes, so the
+    // pane's route suppresses exactly like the main route. A
+    // Preview/Transfers/Gallery in the pane while the main
+    // pane sits in Files used to leave the widgets painting
+    // over it (the pane Preview's viewer token covered only
+    // Preview). An unknown pane route (split just opened, its
+    // first entry not composed yet) suppresses too — no frame
+    // beats a frame over an unknown surface. A closed split
+    // ignores the pane controller's stale route entirely.
+    if (splitOpen && !isWidgetShellRoute(paneRoute)) {
+        reasons += WidgetSuppression.SPLIT_PANE
+    }
+    return reasons
+}
 
 /**
  * The widget's hard gate (his 2.1.4 rule): shell/file-list routes
@@ -368,31 +476,29 @@ fun transferWidgetVisible(
     miniPlayerActive: Boolean,
     fullscreen: Boolean,
     preferencesLoaded: Boolean,
-    viewerOpen: Boolean = false
-): Boolean {
-    // Never inside any viewer (2026-12-24 rule): video, photo,
-    // PDF, HTML, TXT and archive viewers all raise this signal
-    // (or live on the Preview/Gallery routes below); the
-    // widgets wait outside and return when the viewer closes.
-    if (viewerOpen) return false
-    // Cold start (guardian F6): render nothing until the
-    // persisted preferences have loaded. Default preferences
-    // say hidden=false at the bottom, so a first frame from
-    // defaults flashed the wide strip before jumping to the
-    // saved Show pill / position. No frame beats a wrong frame.
-    if (!preferencesLoaded) return false
-    if (!enabled || miniPlayerActive || fullscreen) return false
-    return when (route) {
-        // Never Gallery either (2.1.5 verdict): the widget lives
-        // on file-list/shell routes, not over media surfaces.
-        is Route.Home, is Route.Files,
-        is Route.Trash, is Route.Channels,
-        is Route.Settings, is Route.SettingsSection,
-        is Route.Collection, is Route.Search,
-        is Route.DuplicateManager, is Route.EmptyItems,
-        is Route.Exclusions, is Route.Proxy -> true
+    viewerOpen: Boolean = false,
+    splitOpen: Boolean = false,
+    paneRoute: Route? = null
+): Boolean = widgetSuppressions(
+    route, enabled, miniPlayerActive, fullscreen,
+    preferencesLoaded, viewerOpen, splitOpen, paneRoute
+).isEmpty()
 
-        else -> false
+/**
+ * The one overlay host (Q4): above screens, below dialogs,
+ * menus and toasts (those compose in their own windows/popups
+ * after this host). While any suppression reason holds, the
+ * widget content lambda is never invoked — not composed at
+ * all, so no semantics, no input, no paint over a viewer.
+ */
+@Composable
+fun WidgetOverlayHost(
+    suppressions: Set<WidgetSuppression>,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    if (suppressions.isEmpty()) {
+        Box(modifier = modifier) { content() }
     }
 }
 
@@ -435,7 +541,7 @@ fun transferStageLabel(
         com.drdisagree.teledrive.domain.model.TransferStage.RETRYING ->
             "Retrying…"
         com.drdisagree.teledrive.domain.model.TransferStage.COMMITTING ->
-            "Finishing…"
+            "Committing…"
         null -> null
     }
 }
@@ -697,6 +803,34 @@ fun snapWidgetOffsetToNearestEdge(
     }
 }
 
+/**
+ * Release position (Q4 drag): clamp inside the content rect,
+ * snap to an edge only when dropped within [snapWithinPx] of
+ * it (24 dp at the call site) — a widget dropped mid-screen
+ * rests where it was dropped instead of jumping to the nearest
+ * edge. Each axis snaps independently.
+ */
+fun settleWidgetOffset(
+    offsetX: Float,
+    offsetY: Float,
+    width: Float,
+    height: Float,
+    containerWidth: Float,
+    containerHeight: Float,
+    margin: Float,
+    snapWithinPx: Float
+): Pair<Float, Float> {
+    val maxX = (containerWidth - width - margin).coerceAtLeast(margin)
+    val maxY = (containerHeight - height - margin).coerceAtLeast(margin)
+    var x = offsetX.coerceIn(margin, maxX)
+    var y = offsetY.coerceIn(margin, maxY)
+    if (x - margin <= snapWithinPx) x = margin
+    if (maxX - x <= snapWithinPx) x = maxX
+    if (y - margin <= snapWithinPx) y = margin
+    if (maxY - y <= snapWithinPx) y = maxY
+    return x to y
+}
+
 fun encodeWidgetAnchor(centreX: Float, centreY: Float): String =
     "${centreX.coerceIn(0f, 1f)},${centreY.coerceIn(0f, 1f)}"
 
@@ -913,9 +1047,131 @@ internal data class TransferWidgetData(
     val failedRows: List<TransferTask> = emptyList()
 )
 
+/**
+ * Summary from the one snapshot (Q4): counts/totals/speeds all
+ * describe the same database moment. Speeds zero out once the
+ * clock passes the snapshot's freshness deadline, so a stalled
+ * transfer never keeps its last burst speed on screen.
+ */
+fun transferStripSummary(
+    snapshot: com.drdisagree.teledrive.domain.model.TransferWidgetSnapshot,
+    nowMs: Long = System.currentTimeMillis(),
+    enqueueingCount: Int = 0
+): TransferStripSummary {
+    val fresh = nowMs <= snapshot.speedFreshUntilMs
+    // Active truth ages with the clock (guardian HOLD
+    // 2026-12-25): each moving row carries its freshness
+    // expiry from the one snapshot read, so a row that stops
+    // progressing drops out of active (into stalled) on the
+    // next clock tick without another database read, and its
+    // direction stops headlining. Constructed snapshots
+    // without expiries fall back to their read-time counts
+    // while their speed window is still fresh.
+    fun movingFresh(expiries: List<Long>, readTimeCount: Int): Int =
+        if (expiries.isNotEmpty()) {
+            expiries.count { nowMs <= it }
+        } else if (fresh) {
+            readTimeCount
+        } else {
+            0
+        }
+    val movingUploading = movingFresh(
+        snapshot.movingUploadFreshUntilMs,
+        snapshot.movingUploadingCount
+    )
+    val movingDownloading = movingFresh(
+        snapshot.movingDownloadFreshUntilMs,
+        snapshot.movingDownloadingCount
+    )
+    val moving = movingUploading + movingDownloading
+    val unstagedRunning = (snapshot.runningCount -
+        snapshot.stagedCount).coerceAtLeast(0)
+    return TransferStripSummary(
+        activeCount = snapshot.activeCount,
+        pausedCount = snapshot.pausedCount,
+        runningCount = snapshot.runningCount,
+        uploadingCount = snapshot.uploadingCount,
+        downloadingCount = snapshot.downloadingCount,
+        transferredBytes = snapshot.transferredBytes,
+        totalBytes = snapshot.totalBytes,
+        speedBytesPerSecond = if (fresh) {
+            snapshot.speedBytesPerSecond
+        } else {
+            0
+        },
+        retryingCount = snapshot.retryingCount,
+        // Stalled grows as moving rows age out, so active +
+        // preparing + stalled + waiting always partitions.
+        stalledCount = maxOf(
+            snapshot.stalledCount,
+            (unstagedRunning - moving).coerceAtLeast(0)
+        ),
+        completedCount = snapshot.completedCount,
+        failedCount = snapshot.failedCount,
+        uploadedBytes = snapshot.uploadedBytes,
+        downloadedBytes = snapshot.downloadedBytes,
+        stageLabel = transferStageLabel(snapshot.stage, fresh &&
+            snapshot.speedBytesPerSecond > 0),
+        movingCount = moving,
+        movingUploadingCount = movingUploading,
+        movingDownloadingCount = movingDownloading,
+        preparingCount = snapshot.preparingCount,
+        committingCount = snapshot.committingCount,
+        uploadSpeedBytesPerSecond = if (fresh) {
+            snapshot.uploadSpeedBytesPerSecond
+        } else {
+            0
+        },
+        downloadSpeedBytesPerSecond = if (fresh) {
+            snapshot.downloadSpeedBytesPerSecond
+        } else {
+            0
+        },
+        enqueueingCount = enqueueingCount
+    )
+}
+
+/** Stage word for a snapshot stage, or null while bytes move. */
+fun transferStageLabel(
+    stage: com.drdisagree.teledrive.domain.model.TransferStage?,
+    bytesMoving: Boolean
+): String? {
+    if (stage == null || bytesMoving) return null
+    return when (stage) {
+        com.drdisagree.teledrive.domain.model.TransferStage.PREPARING ->
+            "Preparing…"
+        com.drdisagree.teledrive.domain.model.TransferStage.CHECKING ->
+            "Checking file…"
+        com.drdisagree.teledrive.domain.model.TransferStage.THUMBNAIL ->
+            "Making thumbnail…"
+        com.drdisagree.teledrive.domain.model.TransferStage
+            .WAITING_TELEGRAM -> "Waiting for Telegram…"
+        com.drdisagree.teledrive.domain.model.TransferStage.WAITING_DISK ->
+            "Waiting for disk space…"
+        com.drdisagree.teledrive.domain.model.TransferStage.SEALING ->
+            "Sealing…"
+        com.drdisagree.teledrive.domain.model.TransferStage.JOINING ->
+            "Joining parts…"
+        com.drdisagree.teledrive.domain.model.TransferStage.VERIFYING ->
+            "Verifying…"
+        com.drdisagree.teledrive.domain.model.TransferStage.RETRYING ->
+            "Retrying…"
+        com.drdisagree.teledrive.domain.model.TransferStage.COMMITTING ->
+            "Committing…"
+    }
+}
+
 @Composable
 internal fun rememberTransferWidgetData(
-    transferRepository: TransferRepository
+    transferRepository: TransferRepository,
+    honesty: TransferSessionHonesty,
+    /**
+     * Last session data when collection restarts (the overlay
+     * moves between shell branches on a viewer route): the
+     * placeholder all-zero summary must never poison the
+     * session's transition tracking.
+     */
+    initialData: TransferWidgetData? = null
 ): TransferWidgetData {
     val dataFlow: Flow<TransferWidgetData> = remember(transferRepository) {
         // The clock tick matters: without it the summary only
@@ -927,47 +1183,49 @@ internal fun rememberTransferWidgetData(
                 kotlinx.coroutines.delay(1_000)
             }
         }
-        // Counts/percent from ONE snapshot query (Q5); the capped
-        // lists are display rows only, never counted from.
+        // One snapshot for every number (Q4); the bounded row
+        // lists only fill the panel and never feed a count.
         combine(
-            transferRepository.observeSection(TransferSection.ACTIVE, PANEL_TASK_LIMIT),
-            transferRepository.observeSection(TransferSection.PAUSED, PANEL_TASK_LIMIT),
-            transferRepository.observeSnapshot(),
-            transferRepository.observeSection(TransferSection.FAILED, PANEL_TASK_LIMIT),
+            transferRepository.observeWidgetSnapshot(),
+            transferRepository.observeSection(
+                TransferSection.ACTIVE, PANEL_TASK_LIMIT
+            ),
+            transferRepository.observeSection(
+                TransferSection.PAUSED, PANEL_TASK_LIMIT
+            ),
+            transferRepository.observeSection(
+                TransferSection.FAILED, PANEL_TASK_LIMIT
+            ),
             clock,
             TransferEnqueueingState.count
         ) { values ->
             @Suppress("UNCHECKED_CAST")
-            val active = values[0] as List<TransferTask>
+            val active = values[1] as List<TransferTask>
             @Suppress("UNCHECKED_CAST")
-            val paused = values[1] as List<TransferTask>
-            val snapshot = values[2] as TransferSnapshot
-            @Suppress("UNCHECKED_CAST")
-            val failed = values[3] as List<TransferTask>
+            val paused = values[2] as List<TransferTask>
             TransferWidgetData(
                 summary = transferStripSummary(
-                    activeTasks = active,
-                    activeCount = snapshot.activeCount,
-                    pausedCount = snapshot.pausedCount,
+                    snapshot = values[0] as com.drdisagree.teledrive
+                        .domain.model.TransferWidgetSnapshot,
                     nowMs = values[4] as Long,
-                    completedCount = snapshot.completedCount,
-                    failedCount = snapshot.failedCount,
-                    enqueueingCount = values[5] as Int,
-                    snapshot = snapshot
+                    enqueueingCount = values[5] as Int
                 ),
                 rows = panelRows(active, paused),
-                failedRows = failed
+                failedRows = values[3] as List<TransferTask>
             )
         }
     }
     val data by dataFlow.collectAsStateWithLifecycle(
-        initialValue = TransferWidgetData(
+        initialValue = initialData ?: TransferWidgetData(
             TransferStripSummary(0, 0, 0, 0, 0, 0, 0),
             emptyList()
         )
     )
     // Session honesty: batch done counts + monotonic percent.
-    val honesty = remember { TransferSessionHonesty() }
+    // The holder lives in the session state ABOVE the overlay
+    // host, so suppression (which disposes the widget faces)
+    // can never reset the batch baseline (guardian HOLD
+    // 2026-12-25).
     return data.copy(summary = honesty.apply(data.summary))
 }
 
@@ -1071,7 +1329,8 @@ fun TransferWidget(
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
 ) {
-    val data = rememberTransferWidgetData(transferRepository)
+    val honesty = remember { TransferSessionHonesty() }
+    val data = rememberTransferWidgetData(transferRepository, honesty)
     val summary = data.summary
     // Hidden state is the persisted preference (2.1.11):
     // permanent across restart, navigation and any app
@@ -2028,12 +2287,12 @@ private fun TransferStrip(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             when {
-                                summary.downloadingCount > 0 &&
-                                    summary.uploadingCount == 0 ->
+                                summary.movingDownloadingCount > 0 &&
+                                    summary.movingUploadingCount == 0 ->
                                     Icons.Filled.ArrowDownward
 
-                                summary.uploadingCount > 0 &&
-                                    summary.downloadingCount == 0 ->
+                                summary.movingUploadingCount > 0 &&
+                                    summary.movingDownloadingCount == 0 ->
                                     Icons.Filled.ArrowUpward
 
                                 else -> Icons.Filled.SwapVert
@@ -2451,12 +2710,12 @@ private fun TransferBubble(
                     Icon(
                         when {
                             idle -> Icons.Filled.SwapVert
-                            summary.downloadingCount > 0 &&
-                                summary.uploadingCount == 0 ->
+                            summary.movingDownloadingCount > 0 &&
+                                summary.movingUploadingCount == 0 ->
                                 Icons.Filled.ArrowDownward
 
-                            summary.uploadingCount > 0 &&
-                                summary.downloadingCount == 0 ->
+                            summary.movingUploadingCount > 0 &&
+                                summary.movingDownloadingCount == 0 ->
                                 Icons.Filled.ArrowUpward
 
                             else -> Icons.Filled.SwapVert

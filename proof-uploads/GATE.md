@@ -41,3 +41,20 @@ Residual risks: kill between Telegram post and the marker write
 search before resend; flood/disk waits still hold their slot while
 waiting (named RETRYING, counts truthful) — releasing needs a
 not-before column (schema, serialised per Q7).
+
+## Integration update 2026-12-25 (2.1.17 round, guardian HOLD fixes)
+
+- Snapshot ownership resolved: ONE snapshot only —
+  TransferWidgetSnapshot (widgets Q4) wins; uploads
+  TransferSnapshot/observeSnapshot removed, percent +
+  committing/cancelled fields folded into the widget snapshot,
+  TransferStrip rewired to observeWidgetSnapshot.
+- preparingCount no longer double-counts RETRYING/COMMITTING
+  rows (SQL + task-list summary both exclude them; committing
+  has its own count).
+- Android TdLibTelegramClient now uses pacedWithFloodRetry
+  (parity with desktop; 429 recorded account-wide at once).
+- Honesty: the 500-file simulation and screenshot tests are
+  still UNVERIFIED until the 2.1.17 CI run on the round branch
+  is green — this file does not claim them run. Real-path
+  upload on his PC/phone remains his test; nothing installed.

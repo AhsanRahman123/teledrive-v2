@@ -306,7 +306,7 @@ class UploadQ5SimulationTest {
         ) // running, percent, retrying
         val sampler = async(Dispatchers.IO) {
             while (true) {
-                val row = transfers.observeSnapshot().first()
+                val row = transfers.observeWidgetSnapshot().first()
                 samples += Triple(
                     row.runningCount,
                     batchPercent(
@@ -352,7 +352,7 @@ class UploadQ5SimulationTest {
             samples.any { it.third > 0 }
         )
 
-        val end = transfers.observeSnapshot().first()
+        val end = transfers.observeWidgetSnapshot().first()
         // 470 queued: 465 done, 5 failed with reason. Plus the 10
         // pre-cancelled. Zero-byte 20 have no transfer rows at all.
         assertEquals("completed end=$end", 465, end.completedCount)

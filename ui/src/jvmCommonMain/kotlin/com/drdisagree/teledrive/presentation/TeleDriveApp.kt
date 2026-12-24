@@ -1183,8 +1183,13 @@ private fun MainScaffold(
     // Transfers itself, nothing before preferences load.
     val viewerOpenState = com.drdisagree.teledrive.presentation.platform
         .LocalViewerOpenState.current
-    val widgetsGateOpen = com.drdisagree.teledrive.presentation.transfers
-        .transferWidgetVisible(
+    // Split pane (guardian HOLD 2026-12-25): the overlay spans
+    // both panes, so the pane's own route suppresses too — a
+    // Transfers/Gallery/viewer in the pane while the main pane
+    // sits in Files must not get widgets painted over it. A
+    // closed split ignores the pane controller's stale route.
+    val widgetSuppressions = com.drdisagree.teledrive.presentation
+        .transfers.widgetSuppressions(
             route = currentShellRoute,
             enabled = appPreferences.showTransferWidget,
             miniPlayerActive = com.drdisagree.teledrive.presentation
@@ -1192,24 +1197,52 @@ private fun MainScaffold(
             fullscreen = com.drdisagree.teledrive.presentation
                 .platform.LocalWindowFullscreen.current,
             preferencesLoaded = loadedPreferences != null,
-            viewerOpen = viewerOpenState.open
+            viewerOpen = viewerOpenState.open,
+            splitOpen = splitOpen,
+            paneRoute = if (splitOpen) {
+                shellRouteOf(paneEntry)
+            } else {
+                null
+            }
         )
+    // Widget session state lives above the overlay host
+    // (guardian HOLD 2026-12-25): suppression disposes the
+    // faces, never the batch baseline, announce/done deadlines
+    // or the open panel.
+    val widgetSession = com.drdisagree.teledrive.presentation
+        .transfers.rememberTransferWidgetSession()
+    // One overlay host (Q4): while any suppression token/reason
+    // holds, the widget family is not composed at all. The host
+    // sits inside the content rect (sidebar/tab strip/status bar
+    // excluded by the shell) and below dialogs/menus/toasts.
+    // The non-visual session observer sits outside the host so
+    // the session stays truthful while the faces are away.
     val widgetOverlay: @Composable () -> Unit = {
-        if (widgetsGateOpen) {
-            com.drdisagree.teledrive.presentation.transfers
-                .TransferWidgetFamily(
-                    prefs = appPreferences,
-                    onPrefsChange = { transform ->
-                        paletteScope.launch {
-                            settingsRepository.update(transform)
-                        }
-                    },
-                    onOpenTransfers = {
-                        navController.navigateOnce(Route.Transfers)
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-        }
+        com.drdisagree.teledrive.presentation.transfers
+            .TransferWidgetSessionObserver(
+                session = widgetSession,
+                suppressed = widgetSuppressions.isNotEmpty()
+            )
+        com.drdisagree.teledrive.presentation.transfers
+            .WidgetOverlayHost(
+                suppressions = widgetSuppressions,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                com.drdisagree.teledrive.presentation.transfers
+                    .TransferWidgetFamily(
+                        prefs = appPreferences,
+                        onPrefsChange = { transform ->
+                            paletteScope.launch {
+                                settingsRepository.update(transform)
+                            }
+                        },
+                        onOpenTransfers = {
+                            navController.navigateOnce(Route.Transfers)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        session = widgetSession
+                    )
+            }
     }
 
     Box(

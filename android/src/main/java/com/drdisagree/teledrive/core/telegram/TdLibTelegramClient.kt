@@ -1256,23 +1256,13 @@ class TdLibTelegramClient(
      * A flood wait applies to the whole account, so every message-creating call waits behind one
      * pacer.
      */
+    // Retry lives inside the pacer (Q5, Android parity with
+    // desktop): a 429 is recorded account-wide the moment it
+    // lands and the retry itself is paced like any other send.
     private suspend fun <T> paced(block: suspend () -> T): T =
-        pacer.paced { withRateLimitRetry(block) }
-
-    private suspend fun <T> withRateLimitRetry(block: suspend () -> T): T {
-        var attempt = 0
-        while (true) {
-            try {
-                return block()
-            } catch (e: TelegramException) {
-                if (!e.isRateLimit || attempt++ >= RATE_LIMIT_RETRIES) throw e
-                delay(
-                    (((e.retryAfterSeconds
-                        ?: RATE_LIMIT_FALLBACK_SECONDS) + 1) * 1000L).milliseconds
-                )
-            }
-        }
-    }
+        pacer.pacedWithFloodRetry(
+            RATE_LIMIT_RETRIES, RATE_LIMIT_FALLBACK_SECONDS, block
+        )
 
     private fun TdApi.File.toInfo(): TelegramFileInfo = TelegramFileInfo(
         fileId = id,

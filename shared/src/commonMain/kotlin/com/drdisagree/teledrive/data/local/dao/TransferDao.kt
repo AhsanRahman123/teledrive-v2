@@ -151,32 +151,46 @@ interface TransferDao {
     fun observeByteTotals(): Flow<TransferByteTotalsRow>
 
     /**
-     * One snapshot for every widget number (Q5): state/stage counts
-     * and batch byte totals from a SINGLE statement, so counts and
-     * percent can never be read from different moments. Byte sums
-     * keep the batch rule of [observeByteTotals]; counts are whole
-     * table (session baselines are subtracted by the widget).
+     * The one widget snapshot (Q4+Q5, 2026-12-25): every count,
+     * batch byte total, fresh speed and the oldest staged stage
+     * from a single aggregate read over the whole table, so all
+     * widgets and the percent can never disagree and no count is
+     * summed from a capped row list. preparingCount excludes
+     * RETRYING and COMMITTING rows (they have their own counts;
+     * counting them as preparing too double-counted them).
+     * Speeds count only rows updated inside the stale window;
+     * [TransferWidgetSnapshotRow.speedFreshUntilMs] tells the UI
+     * when they stop being live.
      */
     @Query(
         """SELECT
-           COALESCE(SUM(state = 'QUEUED'), 0) AS queuedCount,
+           COALESCE(SUM(state IN ('QUEUED', 'RUNNING')), 0)
+               AS activeCount,
            COALESCE(SUM(state = 'RUNNING'), 0) AS runningCount,
+           COALESCE(SUM(state = 'QUEUED'), 0) AS queuedCount,
            COALESCE(SUM(state = 'PAUSED'), 0) AS pausedCount,
            COALESCE(SUM(state = 'COMPLETED'), 0) AS completedCount,
            COALESCE(SUM(state = 'FAILED'), 0) AS failedCount,
            COALESCE(SUM(state = 'CANCELLED'), 0) AS cancelledCount,
-           COALESCE(SUM(state = 'RUNNING' AND stage = 'RETRYING'), 0)
-               AS retryingCount,
-           COALESCE(SUM(state = 'RUNNING' AND stage IS NOT NULL), 0)
-               AS preparingCount,
-           COALESCE(SUM(state = 'RUNNING' AND stage IS NULL), 0)
-               AS movingCount,
            COALESCE(SUM(state = 'RUNNING'
                AND type NOT IN ('DOWNLOAD', 'RESTORE')), 0)
                AS uploadingCount,
            COALESCE(SUM(state = 'RUNNING'
                AND type IN ('DOWNLOAD', 'RESTORE')), 0)
                AS downloadingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NOT NULL), 0)
+               AS stagedCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NOT NULL
+               AND stage NOT IN ('RETRYING', 'COMMITTING')), 0)
+               AS preparingCount,
+           COALESCE(SUM(state = 'RUNNING'
+               AND stage = 'COMMITTING'), 0) AS committingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage = 'RETRYING'), 0)
+               AS retryingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NULL
+               AND updatedAt <=
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000), 0)
+               AS stalledCount,
            COALESCE(SUM(CASE
                WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED')
                    THEN transferredBytes
@@ -186,7 +200,8 @@ interface TransferDao {
                    THEN sizeBytes
                ELSE 0 END), 0) AS transferredBytes,
            COALESCE(SUM(CASE
-               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED') THEN sizeBytes
+               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED')
+                   THEN sizeBytes
                WHEN state = 'COMPLETED' AND createdAt >= (
                    SELECT MIN(createdAt) FROM transfers
                    WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
@@ -209,10 +224,58 @@ interface TransferDao {
                    SELECT MIN(createdAt) FROM transfers
                    WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
                    THEN sizeBytes
-               ELSE 0 END), 0) AS downloadedBytes
+               ELSE 0 END), 0) AS downloadedBytes,
+           COALESCE(SUM(CASE WHEN state = 'RUNNING'
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000
+               THEN speedBytesPerSecond ELSE 0 END), 0)
+               AS speedBytesPerSecond,
+           COALESCE(SUM(CASE WHEN state = 'RUNNING'
+               AND type NOT IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000
+               THEN speedBytesPerSecond ELSE 0 END), 0)
+               AS uploadSpeedBytesPerSecond,
+           COALESCE(SUM(CASE WHEN state = 'RUNNING'
+               AND type IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000
+               THEN speedBytesPerSecond ELSE 0 END), 0)
+               AS downloadSpeedBytesPerSecond,
+           COALESCE(MAX(CASE WHEN state = 'RUNNING'
+               AND speedBytesPerSecond > 0
+               THEN updatedAt + 3000 ELSE 0 END), 0)
+               AS speedFreshUntilMs,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NULL
+               AND type NOT IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000), 0)
+               AS movingUploadingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NULL
+               AND type IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000), 0)
+               AS movingDownloadingCount,
+           GROUP_CONCAT(CASE WHEN state = 'RUNNING'
+               AND stage IS NULL
+               AND type NOT IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000
+               THEN updatedAt + 3000 END)
+               AS movingUploadFreshUntilMs,
+           GROUP_CONCAT(CASE WHEN state = 'RUNNING'
+               AND stage IS NULL
+               AND type IN ('DOWNLOAD', 'RESTORE')
+               AND updatedAt >
+                   CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 3000
+               THEN updatedAt + 3000 END)
+               AS movingDownloadFreshUntilMs,
+           (SELECT stage FROM transfers
+               WHERE state = 'RUNNING' AND stage IS NOT NULL
+               ORDER BY createdAt ASC, id ASC LIMIT 1) AS stage
            FROM transfers"""
     )
-    fun observeSnapshot(): Flow<TransferSnapshotRow>
+    fun observeWidgetSnapshot(): Flow<TransferWidgetSnapshotRow>
 
     /**
      * Commit marker (Q5): the first write after Telegram confirms
@@ -389,23 +452,36 @@ interface TransferDao {
     suspend fun bySession(sessionId: String): List<TransferEntity>
 }
 
-/** Room row for [TransferDao.observeSnapshot]. */
-data class TransferSnapshotRow(
-    val queuedCount: Int,
+/** Room row for [TransferDao.observeWidgetSnapshot]. */
+data class TransferWidgetSnapshotRow(
+    val activeCount: Int,
     val runningCount: Int,
+    val queuedCount: Int,
     val pausedCount: Int,
     val completedCount: Int,
     val failedCount: Int,
     val cancelledCount: Int,
-    val retryingCount: Int,
-    val preparingCount: Int,
-    val movingCount: Int,
     val uploadingCount: Int,
     val downloadingCount: Int,
+    val stagedCount: Int,
+    val preparingCount: Int,
+    val committingCount: Int,
+    val retryingCount: Int,
+    val stalledCount: Int,
     val transferredBytes: Long,
     val totalBytes: Long,
     val uploadedBytes: Long,
-    val downloadedBytes: Long
+    val downloadedBytes: Long,
+    val speedBytesPerSecond: Long,
+    val uploadSpeedBytesPerSecond: Long,
+    val downloadSpeedBytesPerSecond: Long,
+    val speedFreshUntilMs: Long,
+    val stage: TransferStage?,
+    val movingUploadingCount: Int,
+    val movingDownloadingCount: Int,
+    /** Comma-joined freshness expiries, one per moving row. */
+    val movingUploadFreshUntilMs: String?,
+    val movingDownloadFreshUntilMs: String?
 )
 
 /** Room row for [TransferDao.observeByteTotals]. */

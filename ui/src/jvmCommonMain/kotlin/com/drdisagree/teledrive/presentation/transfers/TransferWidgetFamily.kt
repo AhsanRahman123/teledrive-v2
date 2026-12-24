@@ -133,15 +133,166 @@ import org.koin.compose.koinInject
  * pipeline, panel contents, colour model and persistence
  * encodings are the shipped ones, kept.
  */
+/**
+ * Widget session state that must survive suppression (guardian
+ * HOLD 2026-12-25). The overlay host does not compose the
+ * widget faces while a viewer/route/split-pane suppression
+ * holds, so anything remembered inside the family — the batch
+ * session honesty baseline, announce/done deadlines, the open
+ * panel — used to reset on every viewer visit: done counts
+ * fell back to the all-time baseline, a batch finishing inside
+ * a viewer never flashed All done, and an open panel closed.
+ * This holder lives ABOVE the host; a non-visual observer
+ * keeps it fed while suppressed, and the faces only paint.
+ */
+internal class TransferWidgetSessionState {
+    val honesty = TransferSessionHonesty()
+
+    var data by mutableStateOf<TransferWidgetData?>(null)
+        private set
+    var announceUntilMs by mutableLongStateOf(0L)
+        private set
+    var doneUntilMs by mutableLongStateOf(0L)
+        private set
+    var panelOpenKinds by mutableStateOf<Set<TransferWidgetKind>>(
+        emptySet()
+    )
+        private set
+    var hoverOpenedKinds by mutableStateOf<Set<TransferWidgetKind>>(
+        emptySet()
+    )
+        private set
+
+    private var previousActive = 0
+    private var pendingAnnounce = false
+    private var pendingDone = false
+
+    fun setPanelOpen(kind: TransferWidgetKind, open: Boolean) {
+        panelOpenKinds = if (open) {
+            panelOpenKinds + kind
+        } else {
+            panelOpenKinds - kind
+        }
+    }
+
+    fun setHoverOpened(kind: TransferWidgetKind, opened: Boolean) {
+        hoverOpenedKinds = if (opened) {
+            hoverOpenedKinds + kind
+        } else {
+            hoverOpenedKinds - kind
+        }
+    }
+
+    /**
+     * One observed summary, suppressed or not. Transitions
+     * while suppressed become pending and flash on return
+     * instead of expiring unseen inside a viewer; the latest
+     * transition wins (finished-then-restarted announces,
+     * started-then-finished says All done).
+     */
+    fun observe(
+        next: TransferWidgetData,
+        suppressed: Boolean,
+        nowMs: Long
+    ) {
+        data = next
+        val summary = next.summary
+        if (!suppressed) {
+            if (pendingAnnounce && summary.activeCount > 0) {
+                announceUntilMs = nowMs + ANNOUNCE_MS
+            }
+            if (pendingDone && summary.activeCount == 0 &&
+                summary.completedCount > 0
+            ) {
+                doneUntilMs = nowMs + DONE_MS
+            }
+            pendingAnnounce = false
+            pendingDone = false
+        }
+        if (activityStarted(previousActive, summary.activeCount)) {
+            if (suppressed) {
+                pendingAnnounce = true
+                pendingDone = false
+            } else {
+                announceUntilMs = nowMs + ANNOUNCE_MS
+            }
+        }
+        if (activityFinished(
+                previousActive, summary.activeCount,
+                summary.completedCount
+            )
+        ) {
+            if (suppressed) {
+                pendingDone = true
+                pendingAnnounce = false
+            } else {
+                doneUntilMs = nowMs + DONE_MS
+            }
+        }
+        previousActive = summary.activeCount
+    }
+
+    private companion object {
+        const val ANNOUNCE_MS = 2_600L
+        const val DONE_MS = 3_200L
+    }
+}
+
+@Composable
+internal fun rememberTransferWidgetSession():
+    TransferWidgetSessionState = remember {
+    TransferWidgetSessionState()
+}
+
+/**
+ * Non-visual session observer: collects the one snapshot and
+ * feeds the session holder whether or not the faces are
+ * suppressed. It paints nothing, takes no input and exposes
+ * no semantics, so composing it above the overlay host never
+ * puts a widget over a viewer — it only keeps the session
+ * truth (baseline, deadlines, panel) alive across suppression.
+ */
+@Composable
+internal fun TransferWidgetSessionObserver(
+    session: TransferWidgetSessionState,
+    suppressed: Boolean,
+    transferRepository: TransferRepository = koinInject()
+) {
+    val data = rememberTransferWidgetData(
+        transferRepository, session.honesty,
+        initialData = session.data
+    )
+    LaunchedEffect(data, suppressed) {
+        session.observe(
+            data, suppressed, System.currentTimeMillis()
+        )
+    }
+}
+
 @Composable
 fun TransferWidgetFamily(
     prefs: UserPreferences,
     onPrefsChange: ((UserPreferences) -> UserPreferences) -> Unit,
     onOpenTransfers: () -> Unit,
     modifier: Modifier = Modifier,
-    transferRepository: TransferRepository = koinInject()
+    transferRepository: TransferRepository = koinInject(),
+    /** Session holder above the overlay host (survives
+     *  suppression); null keeps a family-local session. */
+    session: TransferWidgetSessionState? = null
 ) {
-    val data = rememberTransferWidgetData(transferRepository)
+    val ownSession = remember {
+        if (session == null) TransferWidgetSessionState() else null
+    }
+    val effectiveSession = session ?: ownSession!!
+    if (session == null) {
+        TransferWidgetSessionObserver(
+            effectiveSession, suppressed = false, transferRepository
+        )
+    }
+    val data = effectiveSession.data ?: TransferWidgetData(
+        TransferStripSummary(0, 0, 0, 0, 0, 0, 0),
+        emptyList()
+    )
     val summary = data.summary
     val legacyKind = when (prefs.transferWidgetStyle) {
         TransferWidgetStyle.STRIP -> TransferWidgetKind.CLEAN_CARD
@@ -201,23 +352,23 @@ fun TransferWidgetFamily(
         }
     }
 
-    var openPanel by remember { mutableStateOf<TransferWidgetKind?>(null) }
-    var openedByHover by remember { mutableStateOf(false) }
-    var announceUntil by remember { mutableLongStateOf(0L) }
-    var doneUntil by remember { mutableLongStateOf(0L) }
-    var previousActive by remember { mutableStateOf(facts.activeCount) }
-    var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(facts.activeCount, facts.doneCount) {
-        val now = System.currentTimeMillis()
-        if (activityStarted(previousActive, facts.activeCount)) {
-            announceUntil = now + 2_600L
+    // Panel/hover/announce/done live in the session holder
+    // above the overlay host: suppression disposes the faces,
+    // never this state. One open panel (coordinator rule):
+    // opening a kind closes any other in the session set.
+    val openPanel = effectiveSession.panelOpenKinds.firstOrNull()
+    fun setOpenPanel(kind: TransferWidgetKind?) {
+        for (other in TransferWidgetKind.entries) {
+            effectiveSession.setPanelOpen(other, other == kind)
         }
-        if (activityFinished(previousActive, facts.activeCount, facts.doneCount)) {
-            doneUntil = now + WIDGET_DONE_MS
-        }
-        previousActive = facts.activeCount
-        clockMs = now
     }
+    val openedByHover = effectiveSession.hoverOpenedKinds.isNotEmpty()
+    fun setOpenedByHover(kind: TransferWidgetKind, opened: Boolean) {
+        effectiveSession.setHoverOpened(kind, opened)
+    }
+    val announceUntil = effectiveSession.announceUntilMs
+    val doneUntil = effectiveSession.doneUntilMs
+    var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(announceUntil, doneUntil) {
         while (System.currentTimeMillis() < maxOf(announceUntil, doneUntil)) {
             delay(200L)
@@ -321,7 +472,9 @@ fun TransferWidgetFamily(
                     kind = kind,
                     data = data,
                     facts = facts,
-                    colours = widgetFaceColours(spec, appDark),
+                    colours = remember(spec, appDark) {
+                        widgetFaceColours(spec, appDark)
+                    },
                     form = forms.getValue(kind),
                     announcing = announcing &&
                         kind == TransferWidgetKind.ISLAND,
@@ -334,13 +487,13 @@ fun TransferWidgetFamily(
                     ) {
                         { hovering ->
                             if (hovering && openPanel == null) {
-                                openedByHover = true
-                                openPanel = kind
+                                setOpenedByHover(kind, true)
+                                setOpenPanel(kind)
                             } else if (!hovering && openedByHover &&
                                 openPanel == kind
                             ) {
-                                openedByHover = false
-                                openPanel = null
+                                setOpenedByHover(kind, false)
+                                setOpenPanel(null)
                             }
                         }
                     } else {
@@ -356,14 +509,14 @@ fun TransferWidgetFamily(
                         if (target[kind] != next) target[kind] = next
                     },
                     onTogglePanel = {
-                        openedByHover = false
-                        openPanel = toggleWidgetPanel(openPanel, kind)
+                        setOpenedByHover(kind, false)
+                        setOpenPanel(toggleWidgetPanel(openPanel, kind))
                     },
                     onClosePanel = {
-                        if (openPanel == kind) openPanel = null
+                        if (openPanel == kind) setOpenPanel(null)
                     },
                     onHide = {
-                        if (openPanel == kind) openPanel = null
+                        if (openPanel == kind) setOpenPanel(null)
                         savePlacement(kind, placement.copy(hidden = true))
                     },
                     onShow = {
@@ -389,7 +542,7 @@ fun TransferWidgetFamily(
                         ).getValue(kind)
                     },
                     onOpenTransfers = {
-                        openPanel = null
+                        setOpenPanel(null)
                         onOpenTransfers()
                     }
                 )
@@ -408,6 +561,13 @@ private data class WidgetSummaryFacts(
     val doneCount: Int = 0,
     val uploadingRunning: Int = 0,
     val downloadingRunning: Int = 0,
+    /** Bytes actually moving, by direction (active truth). */
+    val movingUploading: Int = 0,
+    val movingDownloading: Int = 0,
+    val movingCount: Int = 0,
+    val preparingCount: Int = 0,
+    val stalledCount: Int = 0,
+    val percentValue: Int = 0,
     val progress: Float = 0f,
     val hasProgress: Boolean = false,
     val transferredBytes: Long = 0,
@@ -417,7 +577,7 @@ private data class WidgetSummaryFacts(
     val downloadSpeedBytesPerSecond: Long = 0,
     val stageLabel: String? = null
 ) {
-    val percent: Int get() = (progress.coerceIn(0f, 1f) * 100).toInt()
+    val percent: Int get() = percentValue
     val anyCancellable: Boolean
         get() = activeCount > 0 || pausedCount > 0
 }
@@ -433,6 +593,12 @@ private fun TransferStripSummary.toWidgetFacts(): WidgetSummaryFacts =
         doneCount = completedCount,
         uploadingRunning = uploadingCount,
         downloadingRunning = downloadingCount,
+        movingUploading = movingUploadingCount,
+        movingDownloading = movingDownloadingCount,
+        movingCount = movingCount,
+        preparingCount = preparingCount + enqueueingCount,
+        stalledCount = stalledCount,
+        percentValue = percent,
         progress = progress,
         hasProgress = totalBytes > 0,
         transferredBytes = transferredBytes,
@@ -921,8 +1087,8 @@ private fun CornerTabContent(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            Color(colours.accentArgb),
-                            Color(colours.fadeArgb)
+                            Color(colours.accentGraphicArgb),
+                            Color(colours.fadeGraphicArgb)
                         )
                     )
                 )
@@ -962,8 +1128,8 @@ private fun GradientProgress(
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            Color(colours.accentArgb),
-                            Color(colours.fadeArgb)
+                            Color(colours.accentGraphicArgb),
+                            Color(colours.fadeGraphicArgb)
                         )
                     )
                 )
@@ -979,11 +1145,11 @@ private fun DirectionChip(
     sizeDp: Int = 42
 ) {
     val icon = when {
-        facts.downloadingRunning > 0 && facts.uploadingRunning == 0 ->
+        facts.movingDownloading > 0 && facts.movingUploading == 0 ->
             Icons.Filled.ArrowDownward
         facts.doneCount > 0 && facts.activeCount == 0 ->
             Icons.Filled.Check
-        facts.uploadingRunning > 0 && facts.downloadingRunning > 0 ->
+        facts.movingUploading > 0 && facts.movingDownloading > 0 ->
             Icons.Filled.SwapVert
         facts.failedCount > 0 && facts.activeCount == 0 ->
             Icons.Filled.Refresh
@@ -993,11 +1159,7 @@ private fun DirectionChip(
         else -> Icons.Filled.ArrowUpward
     }
     val accent = Color(colours.accentArgb)
-    val onAccent = if (accent.luminance() > 0.45f) {
-        Color(0xFF14202E)
-    } else {
-        Color.White
-    }
+    val onAccent = Color(colours.onAccentArgb)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -1007,6 +1169,13 @@ private fun DirectionChip(
                 Brush.horizontalGradient(
                     listOf(accent, Color(colours.fadeArgb))
                 )
+            )
+            .background(
+                (if (colours.onAccentArgb == 0xFFFFFFFF.toInt()) {
+                    Color.Black
+                } else {
+                    Color.White
+                }).copy(alpha = colours.accentScrimAlpha)
             )
     ) {
         Icon(
@@ -1071,13 +1240,18 @@ private fun headlineFor(facts: WidgetSummaryFacts): WidgetHeadline {
         }
     ).joinToString(" · ").ifEmpty { "Starting…" }
     return when {
-        facts.uploadingRunning > 0 && facts.downloadingRunning > 0 ->
+        facts.movingUploading > 0 && facts.movingDownloading > 0 ->
             WidgetHeadline("Upload + Download", moving())
-        facts.uploadingRunning > 0 -> WidgetHeadline("Uploading", moving())
-        facts.downloadingRunning > 0 ->
+        facts.movingUploading > 0 -> WidgetHeadline("Uploading", moving())
+        facts.movingDownloading > 0 ->
             WidgetHeadline("Downloading", moving())
-        facts.stageLabel != null && facts.activeCount > 0 ->
+        facts.stageLabel != null && facts.runningCount > 0 &&
+            facts.movingCount == 0 ->
             WidgetHeadline(facts.stageLabel, "Starts again by itself")
+        facts.stalledCount > 0 -> WidgetHeadline(
+            "No recent progress",
+            "${facts.stalledCount} stalled · ${facts.percent}%"
+        )
         facts.queuedCount > 0 -> WidgetHeadline(
             "Waiting to start",
             "${facts.queuedCount} waiting · starts by itself"
@@ -1109,7 +1283,11 @@ private fun CountChips(
     colours: WidgetFaceColours
 ) {
     val chips = buildList {
-        if (facts.runningCount > 0) add("${facts.runningCount} active")
+        if (facts.movingCount > 0) add("${facts.movingCount} active")
+        if (facts.preparingCount > 0) {
+            add("${facts.preparingCount} preparing")
+        }
+        if (facts.stalledCount > 0) add("${facts.stalledCount} stalled")
         if (facts.queuedCount > 0) add("${facts.queuedCount} waiting")
         if (facts.pausedCount > 0) add("${facts.pausedCount} paused")
         if (facts.doneCount > 0) add("${facts.doneCount} done")
@@ -1124,21 +1302,13 @@ private fun CountChips(
             val isDone = chip.endsWith(" done")
             val isFailed = chip.endsWith(" failed")
             val bg = when {
-                isDone -> Color(0xFF16A34A).copy(alpha = 0.16f)
-                isFailed -> Color(0xFFDC2626).copy(alpha = 0.16f)
+                isDone -> Color(colours.doneChipBackgroundArgb)
+                isFailed -> Color(colours.failedChipBackgroundArgb)
                 else -> Color(colours.accentArgb).copy(alpha = 0.14f)
             }
             val fg = when {
-                isDone -> if (colours.darkFace) {
-                    Color(0xFF4ADE80)
-                } else {
-                    Color(0xFF15803D)
-                }
-                isFailed -> if (colours.darkFace) {
-                    Color(0xFFF87171)
-                } else {
-                    Color(0xFFB91C1C)
-                }
+                isDone -> Color(colours.doneChipTextArgb)
+                isFailed -> Color(colours.failedChipTextArgb)
                 else -> Color(colours.textArgb)
             }
             Box(
@@ -1200,8 +1370,8 @@ private fun WidgetFace(
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
-                                    Color(colours.accentArgb),
-                                    Color(colours.fadeArgb)
+                                    Color(colours.accentGraphicArgb),
+                                    Color(colours.fadeGraphicArgb)
                                 )
                             )
                         )
@@ -1345,7 +1515,7 @@ private fun WidgetFace(
                             "${facts.percent}%",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(colours.accentArgb)
+                            color = Color(colours.accentTextArgb)
                         )
                     }
                     HideButton(colours, onHide)
@@ -1378,8 +1548,8 @@ private fun ProgressRing(
                 drawArc(
                     brush = Brush.sweepGradient(
                         listOf(
-                            Color(colours.accentArgb),
-                            Color(colours.fadeArgb)
+                            Color(colours.accentGraphicArgb),
+                            Color(colours.fadeGraphicArgb)
                         )
                     ),
                     startAngle = -90f, sweepAngle = sweep,
@@ -1484,7 +1654,7 @@ private fun SpaciousPanel(
                     "${facts.percent}%",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(colours.accentArgb)
+                    color = Color(colours.accentTextArgb)
                 )
                 Spacer(Modifier.width(6.dp))
             }
@@ -1619,7 +1789,7 @@ private fun PillAction(
         shape = RoundedCornerShape(999.dp),
         color = if (filled) accent else Color.Transparent,
         contentColor = if (filled) {
-            if (accent.luminance() > 0.45f) Color(0xFF14202E) else Color.White
+            Color(colours.onAccentArgb)
         } else {
             Color(colours.textArgb)
         },

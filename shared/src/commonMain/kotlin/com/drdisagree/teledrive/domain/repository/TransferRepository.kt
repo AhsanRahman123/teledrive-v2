@@ -3,7 +3,7 @@ package com.drdisagree.teledrive.domain.repository
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
-import com.drdisagree.teledrive.domain.model.TransferSnapshot
+import com.drdisagree.teledrive.domain.model.TransferWidgetSnapshot
 import com.drdisagree.teledrive.domain.model.TransferSection
 import kotlinx.coroutines.flow.Flow
 
@@ -20,9 +20,13 @@ interface TransferRepository {
     fun observeByteTotals(): Flow<TransferByteTotals> =
         kotlinx.coroutines.flow.flowOf(TransferByteTotals())
 
-    /** One-snapshot counts + byte totals (Q5); see [TransferSnapshot]. */
-    fun observeSnapshot(): Flow<TransferSnapshot> =
-        kotlinx.coroutines.flow.flowOf(TransferSnapshot())
+    /**
+     * The one transfer snapshot (Q4+Q5): every count, total,
+     * speed and percent from a single aggregate read. Widgets
+     * render this and keep no counts of their own.
+     */
+    fun observeWidgetSnapshot(): Flow<TransferWidgetSnapshot> =
+        kotlinx.coroutines.flow.flowOf(TransferWidgetSnapshot())
 
     fun observeActiveForFile(fileId: String): Flow<TransferTask?>
 

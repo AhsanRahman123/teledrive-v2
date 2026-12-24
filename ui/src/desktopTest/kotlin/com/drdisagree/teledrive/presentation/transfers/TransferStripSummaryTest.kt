@@ -95,6 +95,15 @@ class TransferStripSummaryTest {
         assertEquals(2_000L, summary.speedBytesPerSecond)
         assertEquals(1, summary.stalledCount)
         assertEquals(1, summary.retryingCount)
+        // Direction truth: only the fresh download moves; the
+        // stale + retrying uploads never headline Uploading.
+        assertEquals(1, summary.movingCount)
+        assertEquals(0, summary.movingUploadingCount)
+        assertEquals(1, summary.movingDownloadingCount)
+        assertEquals(1, summary.preparingCount)
+        assertEquals(
+            WidgetMoment.DOWNLOADING, widgetMoment(summary)
+        )
     }
 
     @Test
@@ -126,6 +135,8 @@ class TransferStripSummaryTest {
         )
         assertEquals(0L, summary.speedBytesPerSecond)
         assertEquals(1, summary.stalledCount)
+        assertEquals(0, summary.movingCount)
+        assertEquals(WidgetMoment.STALLED, widgetMoment(summary))
     }
 
     @Test
