@@ -15,7 +15,7 @@ import org.junit.Test
  * Single+Continuous both lit, screenshot arm stealing the
  * Hand drag, Double+Continuous right-page selection,
  * indicator flip-flop, stale tile set blank/ghost, toolbar
- * groups withheld beside empty space, HTML blank-on-return /
+ * group lost when the window widens, HTML blank-on-return /
  * stuck Page-paused / watchdog reset under rapid switching.
  */
 class ViewerFixRound20261224Test {
@@ -244,28 +244,108 @@ class ViewerFixRound20261224Test {
     // ---- Toolbar measured plan ----
 
     @Test
-    fun toolbarNeverWithholdsGroupBesideEmptySpace() {
-        for (width in 480..2000 step 20) {
+    fun toolbarPlanIsMonotonicWithBoundedSlack() {
+        // Monotonic prefix plan (integration decision
+        // 2026-12-24): widening never loses a group. The
+        // greedy fill that maximised row use broke that —
+        // Screenshot fit at 440dp, then Fit claimed the space
+        // at 480dp and Screenshot fell into More. Strict
+        // no-empty-space and monotonicity cannot both hold
+        // while Layout joins by 1100dp: just below its entry
+        // the row must hold only what can stay beside Layout,
+        // so the slack there is bounded by Layout's own width,
+        // not by the smallest group. What this pins instead:
+        // monotonic at every step, the row always fits, and
+        // slack is always less than the next priority group
+        // waiting to join (plus the spacer minimum) — empty
+        // space only ever waits for that one group, never
+        // for a hand-raised threshold beyond its true width.
+        val priority = listOf(
+            PdfToolbarGroup.PAGE_NAV, PdfToolbarGroup.ZOOM,
+            PdfToolbarGroup.TOOLS, PdfToolbarGroup.SCREENSHOT,
+            PdfToolbarGroup.LAYOUT, PdfToolbarGroup.PANELS,
+            PdfToolbarGroup.FIT, PdfToolbarGroup.FIND,
+            PdfToolbarGroup.AUTOSCROLL,
+            PdfToolbarGroup.SLIDESHOW, PdfToolbarGroup.ROTATE,
+            PdfToolbarGroup.SAVE, PdfToolbarGroup.UNDO,
+            PdfToolbarGroup.INVERT,
+            PdfToolbarGroup.ANNOTATIONS, PdfToolbarGroup.HIDE,
+            PdfToolbarGroup.FULLSCREEN
+        )
+        var previous = emptySet<PdfToolbarGroup>()
+        for (width in 400..2000 step 20) {
             val plan = pdfToolbarPlan(
                 width, hasFullscreen = true, hasSave = true
             )
-            val used = 16 + 44 + plan.inRow.sumOf {
-                (pdfToolbarGroupWidthsDp[it] ?: 44) + 4
+            assertTrue(
+                "width $width lost ${previous - plan.inRow}",
+                plan.inRow.containsAll(previous)
+            )
+            previous = plan.inRow
+            // Prefix: no overflow group outranks an in-row
+            // group (Select/Hand below 560dp excepted).
+            val firstOverflow = priority.firstOrNull {
+                it in plan.inOverflow &&
+                    !(it == PdfToolbarGroup.TOOLS && width < 560)
             }
-            val slack = width - used
-            for (group in plan.inOverflow) {
-                if (group == PdfToolbarGroup.TOOLS &&
-                    width < 560
-                ) {
-                    continue
-                }
-                val w = (pdfToolbarGroupWidthsDp[group] ?: 44) + 4
+            if (firstOverflow != null) {
+                val laterInRow = priority.drop(
+                    priority.indexOf(firstOverflow) + 1
+                ).filter { it in plan.inRow }
                 assertTrue(
-                    "width=$width group=$group w=$w slack=$slack",
-                    w > slack
+                    "width=$width $laterInRow jumped ahead of " +
+                        "$firstOverflow",
+                    laterInRow.isEmpty()
+                )
+                // Bounded slack: the reserved row (full widths,
+                // Select/Hand reserved below 560dp) plus the
+                // waiting group and spacer minimum exceeds the
+                // width — it joins the moment it truly fits.
+                val reserved = 16 + 44 + priority
+                    .take(priority.indexOf(firstOverflow))
+                    .sumOf {
+                        (pdfToolbarGroupWidthsDp[it] ?: 44) + 4
+                    }
+                val waiting =
+                    (pdfToolbarGroupWidthsDp[firstOverflow]
+                        ?: 44) + 4
+                assertTrue(
+                    "width=$width reserved=$reserved " +
+                        "waiting=$firstOverflow/$waiting",
+                    reserved + waiting + 12 > width
                 )
             }
         }
+        // Entry widths are the cumulative true widths, not
+        // thresholds: Screenshot 644, Layout 1100, Panels
+        // 1336, Save 1708, Fullscreen 1948.
+        for ((group, entry) in listOf(
+            PdfToolbarGroup.SCREENSHOT to 644,
+            PdfToolbarGroup.LAYOUT to 1100,
+            PdfToolbarGroup.PANELS to 1336,
+            PdfToolbarGroup.SAVE to 1708,
+            PdfToolbarGroup.FULLSCREEN to 1948
+        )) {
+            assertTrue(
+                "$group in row at $entry",
+                group in pdfToolbarPlan(entry, true, true).inRow
+            )
+            assertTrue(
+                "$group in More at ${entry - 1}",
+                group in pdfToolbarPlan(
+                    entry - 1, true, true
+                ).inOverflow
+            )
+        }
+        // The original loss, pinned: whatever the row holds
+        // at 440dp it still holds at 480dp, and the core row
+        // fits the 480dp minimum (Select/Hand in More).
+        val at440 = pdfToolbarPlan(440, true, true)
+        val at480 = pdfToolbarPlan(480, true, true)
+        assertTrue(at480.inRow.containsAll(at440.inRow))
+        assertTrue(PdfToolbarGroup.PAGE_NAV in at480.inRow)
+        assertTrue(PdfToolbarGroup.ZOOM in at480.inRow)
+        assertTrue(PdfToolbarGroup.TOOLS in at480.inOverflow)
         // His pane (~1600dp): layout, panels, tools, screenshot,
         // autoscroll, slideshow all in the row.
         val his = pdfToolbarPlan(1600, true, true)

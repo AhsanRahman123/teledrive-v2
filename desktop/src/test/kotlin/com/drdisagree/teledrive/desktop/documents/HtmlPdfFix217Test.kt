@@ -231,10 +231,11 @@ class HtmlPdfFix217Test {
             1100, hasFullscreen = true, hasSave = true
         )
         assertTrue(PdfToolbarGroup.SAVE in common.inOverflow)
-        // Measured cumulative plan (2026-12-24): at 1100 the
+        // Monotonic cumulative plan (2026-12-24): at 1100 the
         // layout segments claim the row and Panels overflow to
-        // More instead of groups being withheld beside empty
-        // space; at 1600 both fit.
+        // More; at 1600 both fit. Groups join in priority
+        // order at their true cumulative widths, so widening
+        // never moves one back into More (pinned below).
         assertTrue(PdfToolbarGroup.LAYOUT in common.inRow)
         assertTrue(
             PdfToolbarGroup.PANELS in pdfToolbarPlan(

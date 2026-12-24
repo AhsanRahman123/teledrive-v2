@@ -260,11 +260,12 @@ data class PdfToolbarPlan(
  * Real group widths in dp, from the fixed control sizes the
  * row is built from (icon button 40, segment text + 20 padding,
  * page box 56, zoom cluster with fixed-width percent, gaps 4).
- * The plan is cumulative over these widths — a group joins the
- * row only while the summed row still fits — instead of the
- * hand-raised per-group thresholds that withheld groups while
- * empty space sat beside the row (2026-12-24). Runtime-measured
- * widths (onSizeChanged in the viewer) override these defaults
+ * The plan is cumulative over these widths in priority order —
+ * a group joins the row only once every higher-priority group
+ * plus itself fits — instead of the hand-raised per-group
+ * thresholds that withheld groups while empty space sat beside
+ * the row (2026-12-24). Runtime-measured widths
+ * (onSizeChanged in the viewer) override these defaults
  * through [pdfToolbarPlan] measuredWidths, so a font/locale
  * change re-plans from the true row, not an estimate.
  */
@@ -288,15 +289,21 @@ val pdfToolbarGroupWidthsDp: Map<PdfToolbarGroup, Int> = mapOf(
     PdfToolbarGroup.FULLSCREEN to 44
 )
 
-/** Priority order groups claim row space in. */
+/**
+ * Priority order groups claim row space in. Screenshot sits
+ * ahead of the wide layout segments on purpose: it is the one
+ * small group that fits the reservation gap before Layout, so
+ * Layout still joins by 1100dp and Screenshot is never the
+ * group a wider window takes away.
+ */
 private val pdfToolbarPriority = listOf(
     PdfToolbarGroup.PAGE_NAV,
     PdfToolbarGroup.ZOOM,
     PdfToolbarGroup.TOOLS,
+    PdfToolbarGroup.SCREENSHOT,
     PdfToolbarGroup.LAYOUT,
     PdfToolbarGroup.PANELS,
     PdfToolbarGroup.FIT,
-    PdfToolbarGroup.SCREENSHOT,
     PdfToolbarGroup.FIND,
     PdfToolbarGroup.AUTOSCROLL,
     PdfToolbarGroup.SLIDESHOW,
@@ -309,6 +316,13 @@ private val pdfToolbarPriority = listOf(
     PdfToolbarGroup.FULLSCREEN
 )
 
+/**
+ * Minimum total width kept for the two distribution spacers
+ * either side of the centre groups, so a group joining the row
+ * never squeezes the centre flush against its neighbours.
+ */
+private const val PDF_TOOLBAR_SPACER_MIN_DP = 12
+
 fun pdfToolbarPlan(
     widthDp: Int,
     hasFullscreen: Boolean,
@@ -319,33 +333,53 @@ fun pdfToolbarPlan(
         (it != PdfToolbarGroup.FULLSCREEN || hasFullscreen) &&
             (it != PdfToolbarGroup.SAVE || hasSave)
     }.toSet()
-    // Row padding 16 + More button 44 + gaps. Core (page nav +
-    // zoom + More) is always in the row; at the 480dp minimum
-    // Reset and "/ N" hide inside those groups (viewer-side),
-    // which is what makes the core fit there.
-    var used = 16 + 44
+    // Monotonic prefix plan (2026-12-24): groups join in
+    // priority order and the first group that does not fit
+    // stops the row — later groups never jump the queue into
+    // the leftover. The greedy fill this replaced was not
+    // monotonic: at 440dp Screenshot fit the leftover, at
+    // 480dp Fit claimed the space first and Screenshot fell
+    // back into More, so widening the window lost a group.
+    // Reserving each group's space for the groups ahead of it
+    // makes widening only ever add groups. The price is
+    // bounded empty space while the next priority group is
+    // still too wide (worst case just below Layout's entry);
+    // that trade is deliberate — a group vanishing on widen
+    // is the worse defect.
+    //
+    // Accounting uses full group widths (measured where the
+    // viewer has reported them), never the narrow-core trims:
+    // "/ N" returning at 560dp and Reset 100% at 760dp must
+    // not displace a group that joined while they were hidden.
+    // Core (page nav + zoom + More) is always in the row; at
+    // the 480dp minimum those trims are what make the actual
+    // core fit there (372dp of the 480). Select/Hand joins at
+    // 560dp and its width is reserved below that too, so its
+    // arrival displaces nothing either.
+    var used = 16 + 44 // row padding + More button
     val inRow = mutableSetOf<PdfToolbarGroup>()
     for (group in pdfToolbarPriority) {
         if (group !in all) continue
-        // Narrow-core trims the viewer itself applies: "/ N"
-        // hides below 560dp, Reset 100% below 760dp.
-        val base = measuredWidthsDp[group] ?: when {
-            group == PdfToolbarGroup.PAGE_NAV && widthDp < 560 ->
-                148
-            group == PdfToolbarGroup.ZOOM && widthDp < 760 -> 156
-            else -> pdfToolbarGroupWidthsDp[group] ?: 44
-        }
-        val w = base + 4
-        // Select/Hand stays in More below 560dp (proven core
-        // fit at the 480dp minimum window).
-        if (group == PdfToolbarGroup.TOOLS && widthDp < 560) {
-            continue
-        }
-        val core = group == PdfToolbarGroup.PAGE_NAV ||
-            group == PdfToolbarGroup.ZOOM
-        if (core || used + w <= widthDp) {
-            inRow += group
-            used += w
+        val w = (measuredWidthsDp[group]
+            ?: pdfToolbarGroupWidthsDp[group] ?: 44) + 4
+        when (group) {
+            PdfToolbarGroup.PAGE_NAV, PdfToolbarGroup.ZOOM -> {
+                inRow += group
+                used += w
+            }
+            PdfToolbarGroup.TOOLS -> {
+                if (widthDp >= 560) inRow += group
+                used += w
+            }
+            else -> {
+                if (used + w + PDF_TOOLBAR_SPACER_MIN_DP >
+                    widthDp
+                ) {
+                    break
+                }
+                inRow += group
+                used += w
+            }
         }
     }
     return PdfToolbarPlan(inRow, all - inRow)
