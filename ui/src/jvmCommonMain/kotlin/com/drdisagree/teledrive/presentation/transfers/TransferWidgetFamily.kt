@@ -1068,7 +1068,7 @@ private fun headlineFor(facts: WidgetSummaryFacts): WidgetHeadline {
         facts.pausedCount > 0 -> WidgetHeadline(
             "Paused",
             if (facts.hasProgress) {
-                "$percent · tap play to continue"
+                "$percent · paused"
             } else {
                 "Tap play to continue"
             }

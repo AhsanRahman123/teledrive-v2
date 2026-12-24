@@ -319,7 +319,7 @@ fun widgetHeadline(
         )
         WidgetMoment.PAUSED -> WidgetHeadline(
             title = "Paused",
-            subtitle = "$percent · tap play to continue"
+            subtitle = "$percent · paused"
         )
         WidgetMoment.ALL_DONE -> WidgetHeadline(
             title = "All done",
