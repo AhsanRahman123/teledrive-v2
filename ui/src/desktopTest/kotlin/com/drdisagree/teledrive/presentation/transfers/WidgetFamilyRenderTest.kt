@@ -20,7 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.drdisagree.teledrive.domain.model.AppResult
+import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferState
