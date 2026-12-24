@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.gallery
 
+import com.drdisagree.teledrive.domain.model.AlbumSortField
+import com.drdisagree.teledrive.domain.model.AudioGalleryMode
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.MediaAlbum
 import com.drdisagree.teledrive.domain.model.SortDirection
@@ -39,10 +41,20 @@ data class GalleryUiState(
     val sortDirection: SortDirection = SortDirection.DESCENDING,
     val filters: GalleryFilters = GalleryFilters(),
     val selection: Set<String> = emptySet(),
+    /** Audio folder card selection (separate from song selection). */
+    val albumSelection: Set<String> = emptySet(),
+    val audioMode: AudioGalleryMode = AudioGalleryMode.ALL,
+    val audioTree: AudioFolderTree? = null,
+    val audioFoldersLoaded: Boolean = false,
+    val audioFolderSortField: AlbumSortField = AlbumSortField.DATE_MODIFIED,
+    val audioFolderSortDirection: SortDirection = SortDirection.DESCENDING,
+    val isAudioFolderView: Boolean = false,
+    val audioFolderId: String? = null,
     /** vc233 manual Hide/Show filters strip, persistent. */
     val headerCollapsed: Boolean = false
 ) {
-    val selectionMode: Boolean get() = selection.isNotEmpty()
+    val selectionMode: Boolean
+        get() = selection.isNotEmpty() || albumSelection.isNotEmpty()
     val allSelectedFavorite: Boolean get() = selectionMode && !capabilities.anyUnfavorited
     val allSelectedAvailableOffline: Boolean get() = selectionMode && !capabilities.anyNotAvailableOffline
     val hasActiveFilters: Boolean get() =
