@@ -244,13 +244,16 @@ fun TransferWidgetFamily(
             .fillMaxSize()
             .zIndex(10f)
     ) {
-        // Safe rect: the whole content window. Resize re-clamps
-        // every widget inside it before the next frame paints.
+        // Safe rect: content window minus shell chrome. The top
+        // bar/title zone is reserved (guardian: Island covered the
+        // Files title when this was the whole window); resize
+        // re-clamps every widget inside before the next frame.
         val safe = widgetSafeRect(
             windowWidthDp = maxWidth.value,
             windowHeightDp = maxHeight.value,
             insetLeftDp = 0f, insetTopDp = 0f,
-            insetRightDp = 0f, insetBottomDp = 0f
+            insetRightDp = 0f, insetBottomDp = 0f,
+            chromeTopDp = PC_WIDGET_TOP_CHROME_DP
         )
         val measuredFace = remember {
             mutableStateMapOf<TransferWidgetKind, Pair<Float, Float>>()
@@ -1067,11 +1070,7 @@ private fun headlineFor(facts: WidgetSummaryFacts): WidgetHeadline {
         )
         facts.pausedCount > 0 -> WidgetHeadline(
             "Paused",
-            if (facts.hasProgress) {
-                "$percent · paused"
-            } else {
-                "Tap play to continue"
-            }
+            "Tap play to continue"
         )
         facts.failedCount > 0 -> WidgetHeadline(
             if (facts.failedCount == 1) {
@@ -1757,3 +1756,5 @@ private fun panelTaskSublabel(task: TransferTask): String =
         else -> task.state.name.lowercase()
             .replaceFirstChar { it.uppercase() }
     }
+
+private const val PC_WIDGET_TOP_CHROME_DP = 56f
