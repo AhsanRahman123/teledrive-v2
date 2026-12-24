@@ -146,7 +146,7 @@ class WidgetPresetContrastMatrixTest {
                     )
                     Row(Modifier.padding(top = 12.dp)) {
                         Box(
-                            Modifier.width(120.dp).height(36.dp)
+                            Modifier.width(120.dp).height(44.dp)
                                 .background(
                                     Color(
                                         colours.doneChipBackgroundArgb
@@ -162,7 +162,7 @@ class WidgetPresetContrastMatrixTest {
                             )
                         }
                         Box(
-                            Modifier.width(120.dp).height(36.dp)
+                            Modifier.width(120.dp).height(44.dp)
                                 .background(
                                     Color(
                                         colours.failedChipBackgroundArgb
@@ -179,8 +179,8 @@ class WidgetPresetContrastMatrixTest {
                         }
                     }
                     Box(
-                        Modifier.width(240.dp).height(44.dp)
-                            .padding(top = 12.dp)
+                        Modifier.padding(top = 12.dp)
+                            .width(240.dp).height(52.dp)
                             .background(
                                 Brush.horizontalGradient(
                                     listOf(
