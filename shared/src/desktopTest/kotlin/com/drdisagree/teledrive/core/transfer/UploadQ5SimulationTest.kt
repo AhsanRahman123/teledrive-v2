@@ -376,8 +376,10 @@ class UploadQ5SimulationTest {
                 expected, telegram.posts["file-$i"]?.get() ?: 0
             )
         }
-        // Duplicates kept both: all 30 dup.bin files backed up.
+        // Duplicates kept both: every dup.bin file backed up
+        // (file-11 is a permanent failure, asserted FAILED above).
         for (i in 0 until 30) {
+            if (i in PERMANENT_FAIL) continue
             assertEquals(
                 "dup file-$i backed up",
                 BackupState.BACKED_UP, files.byId("file-$i")!!.backupState
