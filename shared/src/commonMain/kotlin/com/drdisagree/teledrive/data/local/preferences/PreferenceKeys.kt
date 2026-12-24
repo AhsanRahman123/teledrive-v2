@@ -78,6 +78,9 @@ object PreferenceKeys {
     val TRANSFER_SHOW_TAB_POSITION = stringPreferencesKey("transfer_show_tab_position")
     val TRANSFER_WIDGET_HIDDEN = booleanPreferencesKey("transfer_widget_hidden")
     val TRANSFER_STRIP_POSITION = stringPreferencesKey("transfer_strip_position")
+    val TRANSFER_WIDGETS_ENABLED = stringPreferencesKey("transfer_widgets_enabled")
+    val TRANSFER_WIDGET_COLOURS = stringPreferencesKey("transfer_widget_colours")
+    val TRANSFER_WIDGET_PLACEMENTS = stringPreferencesKey("transfer_widget_placements")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
     val UPLOAD_CONCURRENCY = intPreferencesKey("upload_concurrency")

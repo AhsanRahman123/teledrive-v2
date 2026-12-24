@@ -107,6 +107,17 @@ data class UserPreferences(
      * legacy migration inputs only and are no longer written.
      */
     val transferStripPosition: String = "",
+    /**
+     * Transfer-widget family (2026-12-24): which of Clean Card /
+     * Capsule / Pranto Island are enabled, encoded by
+     * [encodeEnabledWidgets]. Empty = migrate the legacy single
+     * style above; "NONE" = explicitly all off.
+     */
+    val transferWidgetsEnabled: String = "",
+    /** Per-widget colours, encoded by [encodeWidgetColours]. */
+    val transferWidgetColours: String = "",
+    /** Per-widget anchor + hidden, encoded by [encodeWidgetPlacements]. */
+    val transferWidgetPlacements: String = "",
 
     /** Legacy combined limit; migrated into the split limits below on read. */
     val transferConcurrency: Int = 2,

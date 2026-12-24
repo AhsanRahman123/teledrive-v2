@@ -136,7 +136,11 @@ data class TransferStripSummary(
      *  with no bytes moving yet. "2 running" while one file
      *  moves and one prepares read as a lie (2.1.6 addendum);
      *  the counts say which is which. */
-    val preparingCount: Int = 0
+    val preparingCount: Int = 0,
+    /** Fresh upload speed only (Island shows up and down apart). */
+    val uploadSpeedBytesPerSecond: Long = 0,
+    /** Fresh download speed only. */
+    val downloadSpeedBytesPerSecond: Long = 0
 ) {
     val visible: Boolean get() = activeCount > 0 || pausedCount > 0
     val queuedCount: Int get() = (activeCount - runningCount).coerceAtLeast(0)
@@ -199,7 +203,13 @@ fun transferStripSummary(
         downloadedBytes = overall.downloadedBytes,
         stageLabel = transferStageLabel(running),
         movingCount = transferMovingCount(running),
-        preparingCount = running.size - transferMovingCount(running)
+        preparingCount = running.size - transferMovingCount(running),
+        uploadSpeedBytesPerSecond = fresh
+            .filter { !it.type.isIncoming }
+            .sumOf { it.speedBytesPerSecond },
+        downloadSpeedBytesPerSecond = fresh
+            .filter { it.type.isIncoming }
+            .sumOf { it.speedBytesPerSecond }
     )
 }
 
@@ -226,8 +236,14 @@ fun transferWidgetVisible(
     enabled: Boolean,
     miniPlayerActive: Boolean,
     fullscreen: Boolean,
-    preferencesLoaded: Boolean
+    preferencesLoaded: Boolean,
+    viewerOpen: Boolean = false
 ): Boolean {
+    // Never inside any viewer (2026-12-24 rule): video, photo,
+    // PDF, HTML, TXT and archive viewers all raise this signal
+    // (or live on the Preview/Gallery routes below); the
+    // widgets wait outside and return when the viewer closes.
+    if (viewerOpen) return false
     // Cold start (guardian F6): render nothing until the
     // persisted preferences have loaded. Default preferences
     // say hidden=false at the bottom, so a first frame from
@@ -755,13 +771,15 @@ fun widgetIdleCompact(
     panelOpen: Boolean
 ): Boolean = !panelOpen && !summary.visible
 
-private data class TransferWidgetData(
+internal data class TransferWidgetData(
     val summary: TransferStripSummary,
-    val rows: List<TransferTask>
+    val rows: List<TransferTask>,
+    /** Failed rows (bounded) so Retry is one tap on the widget. */
+    val failedRows: List<TransferTask> = emptyList()
 )
 
 @Composable
-private fun rememberTransferWidgetData(
+internal fun rememberTransferWidgetData(
     transferRepository: TransferRepository
 ): TransferWidgetData {
     val dataFlow: Flow<TransferWidgetData> = remember(transferRepository) {
@@ -782,6 +800,7 @@ private fun rememberTransferWidgetData(
             transferRepository.observeSectionCount(TransferSection.COMPLETED),
             transferRepository.observeSectionCount(TransferSection.FAILED),
             transferRepository.observeByteTotals(),
+            transferRepository.observeSection(TransferSection.FAILED, PANEL_TASK_LIMIT),
             clock
         ) { values ->
             @Suppress("UNCHECKED_CAST")
@@ -793,12 +812,13 @@ private fun rememberTransferWidgetData(
                     activeTasks = active,
                     activeCount = values[2] as Int,
                     pausedCount = values[3] as Int,
-                    nowMs = values[7] as Long,
+                    nowMs = values[8] as Long,
                     completedCount = values[4] as Int,
                     failedCount = values[5] as Int,
                     totals = values[6] as TransferByteTotals
                 ),
-                rows = panelRows(active, paused)
+                rows = panelRows(active, paused),
+                failedRows = values[7] as List<TransferTask>
             )
         }
     }

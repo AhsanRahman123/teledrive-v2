@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -263,7 +264,12 @@ fun TeleDriveApp(
             LocalShowThumbnailPills provides state.showThumbnailPills,
             com.drdisagree.teledrive.presentation.common
                 .LocalTransferWidgetEnabled provides state.showTransferWidget,
-            LocalFileIconColors provides state.fileIconColors
+            LocalFileIconColors provides state.fileIconColors,
+            com.drdisagree.teledrive.presentation.platform
+                .LocalViewerOpenState provides remember {
+                    com.drdisagree.teledrive.presentation.platform
+                        .ViewerOpenState()
+                }
         ) {
             when {
                 state.loading -> Box(
@@ -352,8 +358,17 @@ internal fun RailShell(
     hasLastFilesPlace: Boolean = false,
     shelfCount: Int = 0,
     onOpenShelf: () -> Unit = {},
-    /** Reports the live sidebar width so overlays clamp beside it. */
-    onSidebarWidthChange: (Dp) -> Unit = {}
+    /**
+     * Transfer-widget overlay, hosted INSIDE the content column
+     * (right of the sidebar, below the tab strip, above the
+     * status bar) so widget anchors can never park over the
+     * sidebar/tab strip/status bar (empty-space D1/D4). Hosting
+     * inside the column excludes the sidebar by construction, so
+     * the video slice's sidebar-width reporting / leftInset clamp
+     * for the old full-shell widget is no longer needed here;
+     * TransferWidget.leftInset stays for any full-shell host.
+     */
+    widgetOverlay: @Composable () -> Unit = {}
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -379,10 +394,6 @@ internal fun RailShell(
         // Narrow window: the sidebar becomes an icon column on its
         // own, so panes keep a readable title (field test #16).
         val effectiveExpanded = sidebarExpanded && maxWidth >= 760.dp
-        // ShellSidebar's fixed widths (232 expanded / 64 collapsed).
-        LaunchedEffect(effectiveExpanded) {
-            onSidebarWidthChange(if (effectiveExpanded) 232.dp else 64.dp)
-        }
     Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
@@ -446,8 +457,9 @@ internal fun RailShell(
                 )
             }
             var splitRowWidthPx by remember { mutableFloatStateOf(0f) }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Row(
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
                     .onGloballyPositioned { splitRowWidthPx = it.size.width.toFloat() }
             ) {
                 // Each pane is a drop target for its own current
@@ -556,6 +568,8 @@ internal fun RailShell(
                         }
                     }
                 }
+            }
+            widgetOverlay()
             }
             ShellStatusBar(shellStatusState)
         }
@@ -740,10 +754,6 @@ private fun MainScaffold(
     // pinned destinations and leave Transfers, Trash and the collections
     // unreachable, and the desktop window can be 480dp wide.
     val useRail = !LocalAndroidLayout.current
-    // Live sidebar width (reported by RailShell): the floating
-    // transfer widget clamps inside the content area only, never
-    // over the sidebar (2026-12-24 Show-pill overlap).
-    var sidebarWidth by remember { mutableStateOf(232.dp) }
 
     val startDestination: Route = if (onboardingComplete) Route.Home else Route.Onboarding
 
@@ -1153,6 +1163,41 @@ private fun MainScaffold(
         }
     }
 
+    // Transfer-widget family gate (2026-12-24): shell routes
+    // only, never inside any viewer (route gate + viewer-open
+    // signal), never over a mini player or fullscreen, never on
+    // Transfers itself, nothing before preferences load.
+    val viewerOpenState = com.drdisagree.teledrive.presentation.platform
+        .LocalViewerOpenState.current
+    val widgetsGateOpen = com.drdisagree.teledrive.presentation.transfers
+        .transferWidgetVisible(
+            route = currentShellRoute,
+            enabled = appPreferences.showTransferWidget,
+            miniPlayerActive = com.drdisagree.teledrive.presentation
+                .platform.LocalMiniPlayerActive.current,
+            fullscreen = com.drdisagree.teledrive.presentation
+                .platform.LocalWindowFullscreen.current,
+            preferencesLoaded = loadedPreferences != null,
+            viewerOpen = viewerOpenState.open
+        )
+    val widgetOverlay: @Composable () -> Unit = {
+        if (widgetsGateOpen) {
+            com.drdisagree.teledrive.presentation.transfers
+                .TransferWidgetFamily(
+                    prefs = appPreferences,
+                    onPrefsChange = { transform ->
+                        paletteScope.launch {
+                            settingsRepository.update(transform)
+                        }
+                    },
+                    onOpenTransfers = {
+                        navController.navigateOnce(Route.Transfers)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+        }
+    }
+
     Box(
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (!useRail || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -1203,7 +1248,7 @@ private fun MainScaffold(
             hasLastFilesPlace = hasLastFilesPlace,
             shelfCount = shelfFiles.size,
             onOpenShelf = { showShelfPanel = true },
-            onSidebarWidthChange = { sidebarWidth = it },
+            widgetOverlay = widgetOverlay
         )
     } else {
         Box(
@@ -1219,6 +1264,16 @@ private fun MainScaffold(
                     startDestination = startDestination,
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+            // Android parity: same widget family, same gate,
+            // territory above the floating navigation bar.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(bottom = BottomBarHeight)
+            ) {
+                widgetOverlay()
             }
             var navSlots by remember { mutableStateOf(emptyMap<Int, DpRect>()) }
             val bottomDestinations = remember {
@@ -1250,54 +1305,6 @@ private fun MainScaffold(
                 )
             }
         }
-    }
-    // Floating transfer widget (desktop shell only): tap opens
-    // the mobile summary panel. Hard gate (2.1.4): shell routes
-    // only — never inside any player (Preview), never over a mini
-    // player, never fullscreen, never on Transfers itself.
-    if (useRail && com.drdisagree.teledrive.presentation.transfers
-            .transferWidgetVisible(
-                route = currentShellRoute,
-                enabled = appPreferences.showTransferWidget,
-                miniPlayerActive = com.drdisagree.teledrive.presentation
-                    .platform.LocalMiniPlayerActive.current,
-                fullscreen = com.drdisagree.teledrive.presentation
-                    .platform.LocalWindowFullscreen.current,
-                preferencesLoaded = loadedPreferences != null
-            )
-    ) {
-        com.drdisagree.teledrive.presentation.transfers.TransferWidget(
-            style = appPreferences.transferWidgetStyle,
-            colorIndex = appPreferences.transferWidgetColor,
-            customColorArgb = appPreferences.transferWidgetCustomColorArgb,
-            // Legacy per-face positions: migration inputs only.
-            position = appPreferences.transferWidgetPosition,
-            stripXFraction = appPreferences.transferStripXFraction,
-            onPositionChange = {},
-            hidden = appPreferences.transferWidgetHidden,
-            onHiddenChange = { hidden ->
-                paletteScope.launch {
-                    settingsRepository.update {
-                        it.copy(transferWidgetHidden = hidden)
-                    }
-                }
-            },
-            stripPosition = appPreferences.transferStripPosition,
-            showTabPosition = appPreferences.transferShowTabPosition,
-            // Single persisted anchor key (2.1.12): strip, Show,
-            // bubble and panel share this centre anchor.
-            anchorPosition = appPreferences.transferStripPosition,
-            onAnchorPositionChange = { encoded ->
-                paletteScope.launch {
-                    settingsRepository.update {
-                        it.copy(transferStripPosition = encoded)
-                    }
-                }
-            },
-            onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
-            leftInset = sidebarWidth,
-            modifier = Modifier.fillMaxSize()
-        )
     }
         if (showShelfPanel) {
             ShelfPanel(onDismiss = { showShelfPanel = false })
