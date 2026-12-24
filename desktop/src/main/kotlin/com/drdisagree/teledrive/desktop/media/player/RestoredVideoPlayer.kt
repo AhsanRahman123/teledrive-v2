@@ -7,6 +7,8 @@ import com.drdisagree.teledrive.desktop.media.player.audio.queuePageTarget
 import com.drdisagree.teledrive.desktop.media.player.audio.queueRestorePosition
 import com.drdisagree.teledrive.desktop.ui.reportTextInputFocus
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
@@ -168,6 +170,7 @@ import com.drdisagree.teledrive.resources.preview_previous
 import com.drdisagree.teledrive.resources.player_unmute
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.collectAsState
 import com.drdisagree.teledrive.domain.model.PlayerIconColor
 import com.drdisagree.teledrive.domain.model.PlayerTheme
@@ -323,7 +326,12 @@ internal fun RestoredVideoPlayer(
     // the restoration). See VideoResumeStore for the position rules.
     var showSubtitleSettings by remember { mutableStateOf(false) }
     var subtitleTrackActive by remember { mutableStateOf(false) }
-    var scalePreset by remember(mrl) { mutableStateOf(VideoScalePreset.BEST_FIT) }
+    // Fill/zoom persists per user (2026-12-24): his last choice
+    // opens every video, instead of resetting to Best fit/FIT
+    // per video. Setters below write it back on every change.
+    var scalePreset by remember {
+        mutableStateOf(PlayerSettings.videoScalePreset)
+    }
     var stageSize by remember { mutableStateOf(IntSize.Zero) }
     // Playback intent (2.1.4): every press toggles what the user
     // asked for, even before the engine event returns; the icon
@@ -338,9 +346,35 @@ internal fun RestoredVideoPlayer(
     var lastObservedTimeMs by remember(mrl) { mutableLongStateOf(0L) }
     // Last manual seek target, for the stall watchdog's one re-seek.
     var seekTargetMs by remember(mrl) { mutableStateOf<Long?>(null) }
-    var scaling by remember { mutableStateOf(VideoScaling.FIT) }
+    var scaling by remember {
+        mutableStateOf(PlayerSettings.videoScaling)
+    }
+    fun applyScaling(mode: VideoScaling) {
+        scaling = mode
+        PlayerSettings.videoScaling = mode
+    }
+    fun applyScalePreset(preset: VideoScalePreset) {
+        scalePreset = preset
+        PlayerSettings.videoScalePreset = preset
+    }
     var controlsVisible by remember { mutableStateOf(true) }
     var pipOpen by remember { mutableStateOf(false) }
+    // Measured tray (+ open look-panel) height in px, reported by
+    // the controls bar: the subtitle-safe picture inset. While
+    // controls are up and subtitles are on, the picture renders
+    // into the area above the tray so burned-in white cues never
+    // sit under the (possibly white Light/Strong) tray unreadable
+    // (2026-12-24). The inset ANIMATES, so showing/hiding the
+    // controls glides the picture instead of the instant jump
+    // PC-14 rejected; with subtitles off it stays zero and the
+    // picture never moves.
+    var chromeInsetPx by remember { mutableIntStateOf(0) }
+    // Brightness honesty (2026-12-24): what the monitor actually
+    // did with his saved value, verified by readback after each
+    // write. His saved value itself is never overridden.
+    var brightnessApplyState by remember {
+        mutableStateOf(BrightnessApplyState.UNKNOWN)
+    }
     // Items 14/16 player customisation + contrast guard, live from
     // Settings -> Playback. Auto follows the app theme; the tint is
     // guarded to read on white and black scenes alike.
@@ -386,6 +420,19 @@ internal fun RestoredVideoPlayer(
     var controlsPinned by remember { mutableStateOf(false) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
     var seekFeedbackTick by remember { mutableIntStateOf(0) }
+    val subtitleInsetTargetPx = if (
+        !isAudio && subtitleTrackActive &&
+        (controlsVisible || seekFeedbackVisible)
+    ) {
+        chromeInsetPx.toFloat()
+    } else {
+        0f
+    }
+    val subtitleInsetPx by animateFloatAsState(
+        targetValue = subtitleInsetTargetPx,
+        animationSpec = tween(durationMillis = 220),
+        label = "subtitleInset"
+    )
     var hKeyPressed by remember { mutableStateOf(false) }
     var lastVisibilityInteractionTick by remember { mutableIntStateOf(0) }
     // MediaPlayerEventAdapter outlives individual recompositions; use updated state so
@@ -774,7 +821,18 @@ internal fun RestoredVideoPlayer(
             configurePlayer = { nativePlayer ->
                 if (!isAudio) {
                     nativePlayer.videoSurface().set(
-                        composeVideoSurface { emitter, image ->
+                        // Stage-capped frame copy (2026-12-24):
+                        // VLC scales into the picture's on-stage
+                        // size before the copy, not full source
+                        // resolution. Providers read live state at
+                        // format negotiation; loading/streaming
+                        // itself is untouched.
+                        composeVideoSurface(
+                            stageSize = {
+                                stageSize.width to stageSize.height
+                            },
+                            scaling = { scaling to scalePreset }
+                        ) { emitter, image ->
                             val generation = eventGate.generation()
                             // Frames count only from the player the gate
                             // calls current: a swap candidate renders
@@ -922,10 +980,25 @@ internal fun RestoredVideoPlayer(
     }
     LaunchedEffect(brightnessUpdates) {
         for (requested in brightnessUpdates) {
-            val applied = withContext(Dispatchers.IO) {
-                WindowsMonitorBrightness.setPercent(requested)
+            // Write, then READ BACK and say what happened: his
+            // saved value stays exactly as he set it (0% stays
+            // 0%), but the label no longer pretends an ignored
+            // DDC write landed (2026-12-24).
+            val (applied, readback) = withContext(Dispatchers.IO) {
+                val wrote = WindowsMonitorBrightness.setPercent(requested)
+                val reading = if (wrote) {
+                    WindowsMonitorBrightness.read()
+                } else {
+                    null
+                }
+                wrote to reading?.percent?.roundToInt()
             }
             if (applied) brightnessAvailable = true
+            brightnessApplyState = resolveBrightnessApplyState(
+                requestedPercent = requested.roundToInt(),
+                writeSucceeded = applied,
+                readbackPercent = readback
+            )
         }
     }
     DisposableEffect(brightnessUpdates) {
@@ -2342,29 +2415,31 @@ internal fun RestoredVideoPlayer(
                         true
                     }
                     key == Key.Z && shift && !ctrl && !alt -> {
-                        scaling = VideoScaling.FIT
+                        applyScaling(VideoScaling.FIT)
                         interactionTick++
                         true
                     }
                     key == Key.Z && !ctrl && !alt && !shift -> {
-                        scaling = VideoScaling.ZOOM
+                        applyScaling(VideoScaling.ZOOM)
                         interactionTick++
                         true
                     }
                     // VLC uses A to cycle aspect ratio. The embedded Compose player
                     // exposes the matching fit/zoom/fill display modes.
                     key == Key.A && !ctrl && !alt && !shift -> {
-                        scaling = scaling.next()
+                        applyScaling(scaling.next())
                         interactionTick++
                         true
                     }
                     // VLC's O shortcut toggles automatic scaling.
                     key == Key.O && !ctrl && !alt && !shift -> {
-                        scaling = if (scaling == VideoScaling.FIT) {
-                            VideoScaling.FILL
-                        } else {
-                            VideoScaling.FIT
-                        }
+                        applyScaling(
+                            if (scaling == VideoScaling.FIT) {
+                                VideoScaling.FILL
+                            } else {
+                                VideoScaling.FIT
+                            }
+                        )
                         interactionTick++
                         true
                     }
@@ -2442,6 +2517,34 @@ internal fun RestoredVideoPlayer(
                         ?: ""
                 }
             )
+        } else if (pipOpen) {
+            // PiP single copy (2026-12-24): while the PiP window
+            // shows the frame, the main stage shows a placeholder
+            // instead of drawing the same frame (and the same
+            // burned-in subtitles) a second time behind it. One
+            // engine, one stream, one visible copy; Return brings
+            // the picture back here. Playback itself never pauses.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 32.dp)
+            ) {
+                ChromeIcon(
+                    imageVector = Icons.Filled.PictureInPictureAlt,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(48.dp)
+                )
+                Text(
+                    text = "Playing in picture-in-picture",
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center
+                )
+                TextButton(onClick = { pipOpen = false }) {
+                    Text("Return to player", color = Color.White)
+                }
+            }
         } else {
             frame?.let { current ->
                 Image(
@@ -2456,7 +2559,11 @@ internal fun RestoredVideoPlayer(
                         // same pass that knows the controls are visible — no
                         // measured size can lag behind and overflow the stage.
                         .fillMaxSize()
-                        .pointerInput(subtitleTrackActive, subtitleAppearance.verticalPosition) {
+                        .pointerInput(
+                            subtitleTrackActive,
+                            subtitleAppearance.verticalPosition,
+                            subtitleInsetPx.roundToInt()
+                        ) {
                             var dragActive = false
                             var startY = 0f
                             var lastY = 0f
@@ -2466,8 +2573,12 @@ internal fun RestoredVideoPlayer(
                                     dragActive = false
                                     if (subtitleTrackActive && size.height > 0) {
                                         val bandHalf = 21.dp.toPx()
+                                        // Cue line inside the draw
+                                        // area above the tray inset.
                                         val centreY =
-                                            subtitleAppearance.verticalPosition * size.height
+                                            subtitleAppearance.verticalPosition *
+                                                (size.height - subtitleInsetPx)
+                                                    .coerceAtLeast(0f)
                                         if (kotlin.math.abs(offset.y - centreY) <= bandHalf) {
                                             dragActive = true
                                             startY = offset.y
@@ -2515,15 +2626,18 @@ internal fun RestoredVideoPlayer(
                             // analytically from the stage size (see
                             // videoPictureTransform), so it cannot jump or
                             // spill over the stage edge when the bar toggles.
-                            // The transform NEVER depends on the controls'
-                            // visibility (PC-14): the bar overlays the
-                            // picture, and the picture stays exactly where
-                            // it is when the bar shows or hides. (An earlier
-                            // design shifted the picture up by a subtitle
-                            // safe area while the bar was visible; on
-                            // screen that shift IS the jump the user
-                            // recorded, so the inset is permanently zero.)
-                            val insetPx = 0f
+                            // Subtitle-safe inset (2026-12-24): the
+                            // old permanently-zero inset (PC-14's
+                            // instant shift read as a jump) left
+                            // white cues under the white Light tray
+                            // unreadable. The inset now ANIMATES
+                            // (subtitleInsetPx) and only applies
+                            // while subtitles are actually on, so
+                            // the picture glides above the tray and
+                            // cues stay readable on every backing;
+                            // subtitles off = zero inset, picture
+                            // never moves.
+                            val insetPx = subtitleInsetPx
                             val transform = videoPictureTransform(
                                 preset = scalePreset,
                                 stageWidth = stageSize.width,
@@ -2706,22 +2820,54 @@ internal fun RestoredVideoPlayer(
             )
         }
 
+        // Tray follows the picture width (2026-12-24 portrait
+        // fix): a 9:16 reel's tray no longer spans the full stage
+        // over the black bars. Floor keeps the rows unclipped;
+        // audio and landscape keep the full width.
+        val trayDensity = androidx.compose.ui.platform.LocalDensity.current
+        val pictureWidthPx = if (isAudio) {
+            stageSize.width
+        } else {
+            pictureBoxWidthPx(
+                preset = scalePreset,
+                stageWidth = stageSize.width,
+                stageHeight = stageSize.height,
+                bottomInsetPx = subtitleInsetPx.roundToInt(),
+                videoWidth = frame?.width ?: 0,
+                videoHeight = frame?.height ?: 0,
+                resizeMode = scaling
+            )
+        }
+        val trayWidthDp = with(trayDensity) {
+            trayWidthPx(
+                pictureWidthPx = pictureWidthPx,
+                stageWidthPx = stageSize.width,
+                minTrayWidthPx = MIN_TRAY_WIDTH_DP.dp.roundToPx()
+            ).toDp()
+        }
+
         // The black overlay/shadow he likes, as a settings option:
         // a gradient scrim behind the controls, switchable off and
-        // back on from the player settings sheet.
+        // back on from the player settings sheet. Sized to the
+        // tray (not a fixed 120dp slab washing the picture) and
+        // lighter, so tray + gradient no longer stack into the
+        // grey block over bright scenes.
         if (controlPreferences.showBlackOverlay &&
             (controlsVisible || seekFeedbackVisible)
         ) {
+            val gradientHeightDp = with(trayDensity) {
+                (chromeInsetPx.coerceAtLeast(0)).toDp()
+            }.coerceAtLeast(64.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(120.dp)
+                    .width(trayWidthDp)
+                    .height(gradientHeightDp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.35f)
+                                Color.Black.copy(alpha = 0.22f)
                             )
                         )
                     )
@@ -2730,13 +2876,21 @@ internal fun RestoredVideoPlayer(
 
         AnimatedVisibility(
             visible = controlsVisible || seekFeedbackVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            // Short fade: the default 300ms fade was the ghost
+            // double-row look while the tray came and went.
+            enter = fadeIn(tween(durationMillis = 120)),
+            exit = fadeOut(tween(durationMillis = 120)),
             // Anchor the complete control surface to the player viewport, independent of
             // window focus changes, top-bar visibility, and responsive FlowRow wrapping.
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
+                .then(
+                    if (stageSize.width > 0) {
+                        Modifier.width(trayWidthDp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                )
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
@@ -2758,6 +2912,7 @@ internal fun RestoredVideoPlayer(
                 brightness = brightness,
                 brightnessAvailable = brightnessAvailable,
                 brightnessMonitor = brightnessMonitor,
+                brightnessApplyState = brightnessApplyState,
                 rate = rate,
                 repeatOne = repeatOne,
                 repeatAll = repeatAll,
@@ -2824,6 +2979,7 @@ internal fun RestoredVideoPlayer(
                     if (!dragging) brightnessLastInputAt = System.currentTimeMillis()
                 },
                 onControlsKeepVisible = { controlsPinned = it },
+                onChromeInsetChange = { chromeInsetPx = it },
                 onToggleControlsVisibility = {
                     persistControlPreferences(
                         controlPreferences.copy(showPlayerControls = false)
@@ -2842,7 +2998,7 @@ internal fun RestoredVideoPlayer(
                 onSetSleepTimer = onSetSleepTimer,
                 onSleepAtTrackEnd = onSleepAtTrackEnd,
                 onClearSleepTimer = onClearSleepTimer,
-                onScaling = { scaling = it },
+                onScaling = { applyScaling(it) },
                 controlPreferences = controlPreferences,
                 onControlPreferencesChange = { updated ->
                     // Setting changes are infrequent, so persist them normally. Enabling
@@ -2857,7 +3013,7 @@ internal fun RestoredVideoPlayer(
                 onOpenSubtitleSettings = { showSubtitleSettings = true },
                 onSubtitlesOnChange = { subtitleTrackActive = it },
                 scalePreset = scalePreset,
-                onScalePresetChange = { scalePreset = it },
+                onScalePresetChange = { applyScalePreset(it) },
                 chromeTint = chromeTint,
                 chromeText = chromeText,
                 chromeAccent = chromeAccent,
@@ -2957,6 +3113,8 @@ private fun PlayerControlsBar(
     brightness: Int,
     brightnessAvailable: Boolean,
     brightnessMonitor: String,
+    brightnessApplyState: BrightnessApplyState =
+        BrightnessApplyState.UNKNOWN,
     rate: Float,
     repeatOne: Boolean,
     repeatAll: Boolean,
@@ -2981,6 +3139,8 @@ private fun PlayerControlsBar(
     onBrightnessChange: (Int) -> Unit,
     onBrightnessDragging: (Boolean) -> Unit,
     onControlsKeepVisible: (Boolean) -> Unit,
+    /** Tray (+ open look panel) height px, for the subtitle inset. */
+    onChromeInsetChange: (Int) -> Unit = {},
     onToggleControlsVisibility: () -> Unit,
     onRate: (Float) -> Unit,
     onCycleLoop: () -> Unit,
@@ -3062,6 +3222,7 @@ private fun PlayerControlsBar(
                 showMoreMenu = false
                 showQueueMenu = false
                 showSleepMenu = false
+                showLookPanel = false
                 true
             } else {
                 false
@@ -3200,9 +3361,85 @@ private fun PlayerControlsBar(
         )
     }
 
+    // Measured chrome heights for the subtitle-safe inset: tray
+    // alone, or tray + look panel while it is open above it.
+    var trayHeightPx by remember { mutableIntStateOf(0) }
+    var trayWidthPx by remember { mutableIntStateOf(0) }
+    var lookPanelHeightPx by remember { mutableIntStateOf(0) }
+    val barDensity = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(trayHeightPx, lookPanelHeightPx, showLookPanel) {
+        val panelPx = if (showLookPanel) {
+            lookPanelHeightPx + with(barDensity) { 8.dp.roundToPx() }
+        } else {
+            0
+        }
+        if (trayHeightPx > 0) {
+            // + the tray's vertical padding around the bar.
+            onChromeInsetChange(
+                trayHeightPx + panelPx +
+                    with(barDensity) { 12.dp.roundToPx() }
+            )
+        }
+    }
+    // Player look as a bounded overlay ABOVE the tray
+    // (2026-12-24): it used to be extra rows INSIDE the tray, so
+    // opening it grew the tray over the lower half of the picture
+    // and over the subtitles. Now the tray height never changes;
+    // the panel floats above it, width/height capped and
+    // scrollable, and the subtitle inset grows by its height so
+    // cues clear it too.
+    if (showLookPanel) {
+        androidx.compose.ui.window.Popup(
+            alignment = Alignment.BottomEnd,
+            offset = androidx.compose.ui.unit.IntOffset(
+                x = 0,
+                y = -(trayHeightPx +
+                    with(barDensity) { 14.dp.roundToPx() })
+            ),
+            onDismissRequest = { showLookPanel = false },
+            properties = androidx.compose.ui.window.PopupProperties(
+                focusable = false
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(340.dp)
+                    .heightIn(max = 300.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(chromeBacking)
+                    .onSizeChanged {
+                        lookPanelHeightPx = it.height
+                    }
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                PlayerLookPanel(
+                    chromeTint = chromeTint,
+                    chromeText = chromeText,
+                    chromeAccent = chromeAccent,
+                    chromeOnAccent = chromeOnAccent,
+                    chromeAccentEdge = chromeAccentEdge,
+                    playerTheme = playerTheme,
+                    playerIconColor = playerIconColor,
+                    playerBacking = playerBacking,
+                    customIconArgb = customIconArgb,
+                    onPlayerThemeChange = onPlayerThemeChange,
+                    onPlayerIconColorChange = onPlayerIconColorChange,
+                    onPlayerBackingChange = onPlayerBackingChange,
+                    onCustomIconColorChange = onCustomIconColorChange,
+                    onClose = { showLookPanel = false }
+                )
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .onSizeChanged {
+                trayHeightPx = it.height
+                trayWidthPx = it.width
+            }
             .clip(RoundedCornerShape(14.dp))
             // One fill layer only (guardian F3): Transparent's
             // backing alpha IS the effective alpha (0.45/0.65);
@@ -3531,24 +3768,6 @@ private fun PlayerControlsBar(
                 }
             }
         }
-        if (showLookPanel) {
-            PlayerLookPanel(
-                chromeTint = chromeTint,
-                chromeText = chromeText,
-                chromeAccent = chromeAccent,
-                chromeOnAccent = chromeOnAccent,
-                chromeAccentEdge = chromeAccentEdge,
-                playerTheme = playerTheme,
-                playerIconColor = playerIconColor,
-                playerBacking = playerBacking,
-                customIconArgb = customIconArgb,
-                onPlayerThemeChange = onPlayerThemeChange,
-                onPlayerIconColorChange = onPlayerIconColorChange,
-                onPlayerBackingChange = onPlayerBackingChange,
-                onCustomIconColorChange = onCustomIconColorChange,
-                onClose = { showLookPanel = false }
-            )
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -3675,18 +3894,40 @@ private fun PlayerControlsBar(
             brightnessSliderActive,
             subtitleSettingsOpen,
             showScaleMenu,
-            showMoreMenu
+            showMoreMenu,
+            showLookPanel
         ) {
             onControlsKeepVisible(
                 showSliderSettings || showRateMenu || showAudioMenu || showSubtitleMenu ||
                     showQueueMenu || showSleepMenu || showCustomSleepDialog ||
                     showCustomSeekDialog ||
                     volumeSliderActive || brightnessSliderActive || subtitleSettingsOpen ||
-                    showScaleMenu || showMoreMenu
+                    showScaleMenu || showMoreMenu || showLookPanel
             )
         }
         DisposableEffect(Unit) {
             onDispose { onControlsKeepVisible(false) }
+        }
+        // Menu timeout (2026-12-24): an open dropdown used to pin
+        // the tray over the video forever (audio menu left open
+        // across the recording, grey-washed player). Dropdowns
+        // now dismiss themselves after MENU_AUTO_DISMISS_MS;
+        // panels he browses (queue, look) and dialogs stay until
+        // he closes them, and any menu choice closes at once as
+        // before. Reopening restarts the clock.
+        val anyDropdownOpen = showSliderSettings || showRateMenu ||
+            showAudioMenu || showSubtitleMenu || showScaleMenu ||
+            showMoreMenu || showSleepMenu
+        LaunchedEffect(anyDropdownOpen) {
+            if (!anyDropdownOpen) return@LaunchedEffect
+            delay(MENU_AUTO_DISMISS_MS)
+            showSliderSettings = false
+            showRateMenu = false
+            showAudioMenu = false
+            showSubtitleMenu = false
+            showScaleMenu = false
+            showMoreMenu = false
+            showSleepMenu = false
         }
 
         // Sleep menu contents shared between the wide control row and the
@@ -3730,6 +3971,10 @@ private fun PlayerControlsBar(
             }
         }
 
+        // Narrow (portrait picture-width) tray: compact sliders
+        // so the row fits without clipping (2026-12-24).
+        val compactSliders = trayWidthPx > 0 &&
+            trayWidthPx < with(barDensity) { 700.dp.roundToPx() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3769,16 +4014,19 @@ private fun PlayerControlsBar(
                 tint = chromeTint,
                 textColor = chromeText,
                 accent = chromeAccent,
-                accentEdge = chromeAccentEdge
+                accentEdge = chromeAccentEdge,
+                compact = compactSliders
             )
 
             if (!isAudio && brightnessAvailable) {
                 PlayerAutoHideSlider(
                     icon = Icons.Filled.Brightness6,
-                    contentDescription = if (brightnessMonitor.isBlank()) {
-                        "Display brightness"
+                    contentDescription = brightnessValueLabel(
+                        brightnessApplyState
+                    ) + if (brightnessMonitor.isBlank()) {
+                        ""
                     } else {
-                        "Display brightness: $brightnessMonitor"
+                        ": $brightnessMonitor"
                     },
                     value = brightness.toFloat(),
                     valueRange = 0f..MAX_BRIGHTNESS.toFloat(),
@@ -3792,11 +4040,14 @@ private fun PlayerControlsBar(
                     onDraggingChange = onBrightnessDragging,
                     onActiveChange = { brightnessSliderActive = it },
                     expandOnClick = true,
-                    valueLabel = "Brightness",
+                    valueLabel = brightnessValueLabel(
+                        brightnessApplyState
+                    ),
                     tint = chromeTint,
                     textColor = chromeText,
                     accent = chromeAccent,
-                    accentEdge = chromeAccentEdge
+                    accentEdge = chromeAccentEdge,
+                    compact = compactSliders
                 )
             }
 
@@ -4011,7 +4262,7 @@ private fun PlayerControlsBar(
                     ChromeIcon(
                         imageVector = Icons.Filled.SkipPrevious,
                         contentDescription = stringResource(Res.string.preview_previous),
-                        tint = if (hasPrevious) chromeTint else chromeText.copy(alpha = 0.35f)
+                        tint = if (hasPrevious) chromeTint else chromeText.copy(alpha = 0.45f)
                     )
                 }
                 TooltipIconButton(
@@ -4090,7 +4341,7 @@ private fun PlayerControlsBar(
                     ChromeIcon(
                         imageVector = Icons.Filled.SkipNext,
                         contentDescription = stringResource(Res.string.preview_next),
-                        tint = if (hasNext) chromeTint else chromeText.copy(alpha = 0.35f)
+                        tint = if (hasNext) chromeTint else chromeText.copy(alpha = 0.45f)
                     )
                 }
             }
@@ -4111,6 +4362,10 @@ private fun PlayerControlsBar(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                // Edge breathing room: the first visible icon is
+                // never half-clipped against the tray edge (the
+                // ghost-row look, 2026-12-24).
+                Spacer(Modifier.width(8.dp))
                 Box {
                     TextButton(onClick = {
                         onInteraction()
@@ -4158,7 +4413,7 @@ private fun PlayerControlsBar(
                             LoopMode.ONE -> "Loop one"
                         },
                         tint = if (loopMode == LoopMode.OFF) {
-                            chromeTint.copy(alpha = 0.55f)
+                            chromeTint.copy(alpha = 0.65f)
                         } else {
                             chromeAccent
                         }
@@ -4200,7 +4455,7 @@ private fun PlayerControlsBar(
                         imageVector = Icons.Filled.QueueMusic,
                         contentDescription = "Open playback queue (${queueItems.size} items)",
                         tint = when {
-                            queueItems.isEmpty() -> chromeTint.copy(alpha = 0.4f)
+                            queueItems.isEmpty() -> chromeTint.copy(alpha = 0.5f)
                             showQueueMenu -> chromeAccent
                             else -> chromeTint
                         }
@@ -4238,7 +4493,7 @@ private fun PlayerControlsBar(
                                     if (subtitlesOn) Res.string.player_hide_subtitles
                                     else Res.string.player_show_subtitles
                                 ),
-                                tint = if (textTracks.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
+                                tint = if (textTracks.isEmpty()) chromeTint.copy(alpha = 0.5f) else chromeTint
                             )
                         }
                         DropdownMenu(
@@ -4293,7 +4548,7 @@ private fun PlayerControlsBar(
                         ChromeIcon(
                             imageVector = Icons.Filled.Audiotrack,
                             contentDescription = stringResource(Res.string.player_audio_track),
-                            tint = if (audioTracks.isEmpty()) chromeTint.copy(alpha = 0.4f) else chromeTint
+                            tint = if (audioTracks.isEmpty()) chromeTint.copy(alpha = 0.5f) else chromeTint
                         )
                     }
                     DropdownMenu(
@@ -4563,6 +4818,12 @@ private const val SEEK_FEEDBACK_DURATION_MS = 1_500L
 private const val VOLUME_STEP = 5
 private const val MAX_VOLUME = MAX_PLAYER_VOLUME
 private const val MAX_BRIGHTNESS = 100
+
+/** Tray width floor: below this the slider rows would clip. */
+private const val MIN_TRAY_WIDTH_DP = 440
+
+/** Open dropdown menus dismiss themselves after this long. */
+private const val MENU_AUTO_DISMISS_MS = 20_000L
 private const val BRIGHTNESS_POLL_INTERVAL_MS = 2_500L
 private const val BRIGHTNESS_READ_GUARD_MS = 1_800L
 private const val STALL_BUFFERING_MS = 4_000L
@@ -4828,14 +5089,25 @@ private fun PlayerLookPanel(
 
 
 /**
- * Picture-in-picture (2.1.12): a second always-on-top,
- * undecorated window rendering the SAME frame state as the
- * main player — one engine, one stream, main keeps playing.
- * Hover reveals play/pause, seek -/+ labelled with the
- * configured interval, and close-return (closes PiP only,
- * playback continues in the main window). Drag moves it
- * (clamped on screen); the right-edge strip resizes with
- * aspect locked; x/y/width persist in [PlayerSettings].
+ * Picture-in-picture (2.1.12, reworked 2026-12-24): a second
+ * always-on-top, undecorated window rendering the SAME frame
+ * state as the main player — one engine, one stream. The main
+ * stage shows a placeholder while PiP is open, so the frame
+ * (and its burned-in subtitles) is drawn exactly once.
+ *
+ * Placement: bottom-right of the screen WORK AREA (taskbar
+ * excluded) when never placed — not the platform-default
+ * top-left over the title bar; a saved spot is clamped into
+ * the work area on open. Size is bounded by the work area so
+ * a portrait video cannot open taller than the screen.
+ *
+ * Drag: position follows the pointer, but preferences persist
+ * ONCE on drag/resize end — the old per-event LaunchedEffect
+ * flushed three preference writes per move step while the CPU
+ * was already saturated, feeding the ghost trails.
+ *
+ * Hover controls sit at the TOP, clear of the burned-in cue
+ * line at the picture bottom.
  */
 @Composable
 private fun PipWindow(
@@ -4850,22 +5122,49 @@ private fun PipWindow(
     val aspect = frame?.let {
         if (it.height > 0) it.width.toFloat() / it.height else null
     } ?: (16f / 9f)
-    val initialWidth = remember { PlayerSettings.pipWidth }
-    val windowState = rememberWindowState(
-        width = initialWidth.dp,
-        height = pipHeightForWidth(initialWidth, aspect).dp,
-        position = if (PlayerSettings.pipX >= 0 &&
-            PlayerSettings.pipY >= 0
-        ) {
-            WindowPosition(
-                PlayerSettings.pipX.dp, PlayerSettings.pipY.dp
+    // Work area (screen minus taskbar) of the default display.
+    val workArea = remember {
+        runCatching {
+            java.awt.GraphicsEnvironment
+                .getLocalGraphicsEnvironment()
+                .maximumWindowBounds
+        }.getOrNull()
+    }
+    val initialSize = remember(aspect, workArea) {
+        pipSizeForWidth(
+            width = PlayerSettings.pipWidth,
+            aspect = aspect,
+            workWidth = workArea?.width ?: 0,
+            workHeight = workArea?.height ?: 0
+        )
+    }
+    val initialPosition = remember(initialSize, workArea) {
+        val savedX = PlayerSettings.pipX
+        val savedY = PlayerSettings.pipY
+        val (x, y) = if (workArea != null && savedX >= 0 && savedY >= 0) {
+            clampPipToWorkArea(
+                savedX, savedY,
+                initialSize.first, initialSize.second,
+                workArea.x, workArea.y,
+                workArea.width, workArea.height
+            )
+        } else if (workArea != null) {
+            pipDefaultPosition(
+                workArea.x, workArea.y,
+                workArea.width, workArea.height,
+                initialSize.first, initialSize.second
             )
         } else {
-            WindowPosition.PlatformDefault
+            24 to 24
         }
+        WindowPosition(x.dp, y.dp)
+    }
+    val windowState = rememberWindowState(
+        width = initialSize.first.dp,
+        height = initialSize.second.dp,
+        position = initialPosition
     )
-    // Persist spot/size as they settle.
-    LaunchedEffect(windowState.position, windowState.size) {
+    fun persistPipSpot() {
         val pos = windowState.position
         if (pos is WindowPosition.Absolute) {
             PlayerSettings.pipX = pos.x.value.toInt()
@@ -4875,7 +5174,10 @@ private fun PipWindow(
             windowState.size.width.value.toInt()
     }
     Window(
-        onCloseRequest = onCloseReturn,
+        onCloseRequest = {
+            persistPipSpot()
+            onCloseReturn()
+        },
         title = title.ifBlank { "Picture-in-picture" },
         alwaysOnTop = true,
         undecorated = true,
@@ -4888,9 +5190,10 @@ private fun PipWindow(
             modifier = Modifier.fillMaxSize()
                 .background(Color.Black)
                 .hoverable(hoverSource)
-                .pointerInput(Unit) {
+                .pointerInput(workArea) {
                     // Drag anywhere moves the window, clamped
-                    // fully on screen.
+                    // fully inside the work area. No preference
+                    // writes during the drag — persist on end.
                     var startX = 0
                     var startY = 0
                     var totalX = 0f
@@ -4919,22 +5222,39 @@ private fun PipWindow(
                             change.consume()
                             totalX += drag.x / density
                             totalY += drag.y / density
-                            val screen = Toolkit.getDefaultToolkit()
-                                .screenSize
-                            val clamped = clampPipPosition(
-                                x = startX + totalX.toInt(),
-                                y = startY + totalY.toInt(),
-                                width = windowState.size.width
-                                    .value.toInt(),
-                                height = windowState.size.height
-                                    .value.toInt(),
-                                screenWidth = screen.width,
-                                screenHeight = screen.height
-                            )
+                            val clamped = if (workArea != null) {
+                                clampPipToWorkArea(
+                                    x = startX + totalX.toInt(),
+                                    y = startY + totalY.toInt(),
+                                    width = windowState.size.width
+                                        .value.toInt(),
+                                    height = windowState.size.height
+                                        .value.toInt(),
+                                    workX = workArea.x,
+                                    workY = workArea.y,
+                                    workWidth = workArea.width,
+                                    workHeight = workArea.height
+                                )
+                            } else {
+                                val screen = Toolkit.getDefaultToolkit()
+                                    .screenSize
+                                clampPipPosition(
+                                    x = startX + totalX.toInt(),
+                                    y = startY + totalY.toInt(),
+                                    width = windowState.size.width
+                                        .value.toInt(),
+                                    height = windowState.size.height
+                                        .value.toInt(),
+                                    screenWidth = screen.width,
+                                    screenHeight = screen.height
+                                )
+                            }
                             windowState.position = WindowPosition(
                                 clamped.first.dp, clamped.second.dp
                             )
-                        }
+                        },
+                        onDragEnd = { persistPipSpot() },
+                        onDragCancel = { persistPipSpot() }
                     )
                 }
         ) {
@@ -4947,8 +5267,11 @@ private fun PipWindow(
                 )
             }
             if (hovered) {
+                // Top, not bottom: the cue line lives at the
+                // picture bottom and controls must never sit
+                // on the subtitles.
                 Row(
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    modifier = Modifier.align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .background(Color.Black.copy(alpha = 0.55f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -4982,7 +5305,10 @@ private fun PipWindow(
                             color = Color.White
                         )
                     }
-                    IconButton(onClick = onCloseReturn) {
+                    IconButton(onClick = {
+                        persistPipSpot()
+                        onCloseReturn()
+                    }) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription =
@@ -4994,12 +5320,13 @@ private fun PipWindow(
                 }
             }
             // Right-edge resize strip: horizontal drag,
-            // aspect locked, width clamped + persisted.
+            // aspect locked, bounded by the work area,
+            // persisted once on drag end.
             Box(
                 modifier = Modifier.align(Alignment.CenterEnd)
                     .width(14.dp)
                     .fillMaxHeight()
-                    .pointerInput(aspect) {
+                    .pointerInput(aspect, workArea) {
                         var startWidth = 0
                         var totalX = 0f
                         detectDragGestures(
@@ -5011,17 +5338,22 @@ private fun PipWindow(
                             onDrag = { change, drag ->
                                 change.consume()
                                 totalX += drag.x / density
-                                val newWidth = pipResizeWidth(
-                                    startWidth, totalX.toInt()
-                                )
+                                val (newWidth, newHeight) =
+                                    pipSizeForWidth(
+                                        width = pipResizeWidth(
+                                            startWidth, totalX.toInt()
+                                        ),
+                                        aspect = aspect,
+                                        workWidth = workArea?.width ?: 0,
+                                        workHeight = workArea?.height ?: 0
+                                    )
                                 windowState.size =
                                     androidx.compose.ui.unit.DpSize(
-                                        newWidth.dp,
-                                        pipHeightForWidth(
-                                            newWidth, aspect
-                                        ).dp
+                                        newWidth.dp, newHeight.dp
                                     )
-                            }
+                            },
+                            onDragEnd = { persistPipSpot() },
+                            onDragCancel = { persistPipSpot() }
                         )
                     }
             )

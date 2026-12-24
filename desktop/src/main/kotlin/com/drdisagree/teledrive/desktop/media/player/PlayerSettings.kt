@@ -126,6 +126,32 @@ internal object PlayerSettings {
             }
         }
 
+    /**
+     * Fill/zoom choice, remembered per user across videos and
+     * restarts (2026-12-24: it reset to FIT/Best-fit on every
+     * video, so portrait reels always opened small-centred with
+     * huge black sides until he re-picked Zoom/Fill each time).
+     */
+    var videoScaling: VideoScaling
+        get() = parseVideoScaling(preferences.get("video_scaling", null))
+        set(value) {
+            runCatching {
+                preferences.put("video_scaling", value.name)
+                preferences.flush()
+            }
+        }
+
+    var videoScalePreset: VideoScalePreset
+        get() = parseVideoScalePreset(
+            preferences.get("video_scale_preset", null)
+        )
+        set(value) {
+            runCatching {
+                preferences.put("video_scale_preset", value.name)
+                preferences.flush()
+            }
+        }
+
     const val DEFAULT_PIP_WIDTH = 480
     const val MIN_PIP_WIDTH = 240
     const val MAX_PIP_WIDTH = 1280
@@ -199,3 +225,102 @@ internal fun pipResizeWidth(startWidth: Int, deltaX: Int): Int =
     (startWidth + deltaX).coerceIn(
         PlayerSettings.MIN_PIP_WIDTH, PlayerSettings.MAX_PIP_WIDTH
     )
+
+/**
+ * What the monitor did with his saved brightness (2026-12-24
+ * honesty fix): the readout used to be "last asked", so 0%
+ * showed forever whether the DDC write landed, was ignored, or
+ * the monitor was simply at its minimum. His saved value is
+ * never overridden — only the label tells the truth.
+ */
+internal enum class BrightnessApplyState {
+    UNKNOWN, APPLIED, NOT_APPLIED, UNVERIFIED
+}
+
+internal fun resolveBrightnessApplyState(
+    requestedPercent: Int,
+    writeSucceeded: Boolean,
+    readbackPercent: Int?
+): BrightnessApplyState = when {
+    !writeSucceeded -> BrightnessApplyState.NOT_APPLIED
+    readbackPercent == null -> BrightnessApplyState.UNVERIFIED
+    kotlin.math.abs(readbackPercent - requestedPercent) <= 2 ->
+        BrightnessApplyState.APPLIED
+    else -> BrightnessApplyState.NOT_APPLIED
+}
+
+/** Slider label naming the verified state, value untouched. */
+internal fun brightnessValueLabel(state: BrightnessApplyState): String =
+    when (state) {
+        BrightnessApplyState.APPLIED,
+        BrightnessApplyState.UNKNOWN -> "Brightness"
+        BrightnessApplyState.NOT_APPLIED -> "Brightness (not applied)"
+        BrightnessApplyState.UNVERIFIED -> "Brightness (unverified)"
+    }
+
+/** Stored scaling name -> mode; anything unknown is FIT. */
+internal fun parseVideoScaling(name: String?): VideoScaling =
+    VideoScaling.entries.firstOrNull { it.name == name }
+        ?: VideoScaling.FIT
+
+/** Stored preset name -> preset; anything unknown is Best fit. */
+internal fun parseVideoScalePreset(name: String?): VideoScalePreset =
+    VideoScalePreset.entries.firstOrNull { it.name == name }
+        ?: VideoScalePreset.BEST_FIT
+
+/**
+ * PiP size for a requested [width] at [aspect], bounded by the
+ * screen work area: a portrait video at the default 480 wide is
+ * 853 tall and used to open taller than the screen. Height caps
+ * at 80% of the work area (width shrinks with it, aspect kept);
+ * width caps at 90% of the work area.
+ */
+internal fun pipSizeForWidth(
+    width: Int,
+    aspect: Float,
+    workWidth: Int,
+    workHeight: Int
+): Pair<Int, Int> {
+    val safeAspect = aspect.takeIf { it > 0.1f } ?: (16f / 9f)
+    var w = width.coerceIn(
+        PlayerSettings.MIN_PIP_WIDTH, PlayerSettings.MAX_PIP_WIDTH
+    )
+    if (workWidth > 0) {
+        w = minOf(w, (workWidth * 0.9f).toInt())
+            .coerceAtLeast(PlayerSettings.MIN_PIP_WIDTH)
+    }
+    var h = pipHeightForWidth(w, safeAspect)
+    if (workHeight > 0 && h > workHeight * 0.8f) {
+        h = (workHeight * 0.8f).toInt().coerceAtLeast(90)
+        w = (h * safeAspect).toInt()
+            .coerceAtLeast(PlayerSettings.MIN_PIP_WIDTH)
+        h = pipHeightForWidth(w, safeAspect)
+    }
+    return w to h
+}
+
+/**
+ * Where PiP opens when he has never placed it (2026-12-24: it
+ * opened at the platform-default top-left, over the title bar):
+ * bottom-right of the work area with a margin, clear of the
+ * taskbar because the caller passes the work area, not the raw
+ * screen size. [workX]/[workY] are the work area's origin.
+ */
+internal fun pipDefaultPosition(
+    workX: Int, workY: Int, workWidth: Int, workHeight: Int,
+    width: Int, height: Int, margin: Int = 24
+): Pair<Int, Int> {
+    val x = workX + (workWidth - width - margin).coerceAtLeast(0)
+    val y = workY + (workHeight - height - margin).coerceAtLeast(0)
+    return x to y
+}
+
+/** Clamps a saved PiP spot fully inside the work area on open. */
+internal fun clampPipToWorkArea(
+    x: Int, y: Int, width: Int, height: Int,
+    workX: Int, workY: Int, workWidth: Int, workHeight: Int
+): Pair<Int, Int> {
+    val maxX = workX + (workWidth - width).coerceAtLeast(0)
+    val maxY = workY + (workHeight - height).coerceAtLeast(0)
+    return x.coerceIn(workX, maxX) to y.coerceIn(workY, maxY)
+}

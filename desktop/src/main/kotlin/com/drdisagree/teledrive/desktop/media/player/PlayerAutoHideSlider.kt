@@ -77,7 +77,14 @@ internal fun PlayerAutoHideSlider(
     /** Chosen tint for slider fill/thumb; never fixed primary. */
     accent: Color = Color.White,
     /** Contrasting edge for a same-pole accent (F3). */
-    accentEdge: Color = Color.Black
+    accentEdge: Color = Color.Black,
+    /**
+     * Narrow-tray form (2026-12-24 portrait tray): the word
+     * label drops (the readout % stays) and the slider shortens,
+     * so volume + brightness + settings fit a picture-width tray
+     * without clipping. The full form is unchanged.
+     */
+    compact: Boolean = false
 ) {
     val groupInteraction = remember { MutableInteractionSource() }
     val isHovered by groupInteraction.collectIsHoveredAsState()
@@ -164,7 +171,7 @@ internal fun PlayerAutoHideSlider(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (valueLabel.isNotBlank()) {
+                if (valueLabel.isNotBlank() && !compact) {
                     // Fixed-width slot: the applied readout
                     // ("Vol 120% of" vs "Volume") must never
                     // resize the row mid-drag (2.1.12 flicker).
@@ -209,7 +216,7 @@ internal fun PlayerAutoHideSlider(
                     valueRange = valueRange,
                     interactionSource = sliderInteraction,
                     modifier = Modifier
-                        .width(108.dp)
+                        .width(if (compact) 84.dp else 108.dp)
                         .height(36.dp)
                         .onFocusChanged { hasFocus = it.isFocused }
                         .semantics {
@@ -259,7 +266,9 @@ internal fun PlayerAutoHideSlider(
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    modifier = Modifier.width(48.dp)
+                    modifier = Modifier.width(
+                        if (compact) 44.dp else 48.dp
+                    )
                 )
             }
         }

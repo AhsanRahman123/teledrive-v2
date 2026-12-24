@@ -36,12 +36,102 @@ internal data class VideoFramePixels(
     }
 }
 
+/**
+ * The buffer size VLC should scale into before the frame copy
+ * (2026-12-24 CPU fix): previously RV32 at FULL source resolution
+ * every frame — a 1080x1920 portrait clip copied ~474 MiB/s
+ * through Java/Skia at 60fps whatever the window size, saturating
+ * his PC during playback. Now the callback buffer is capped at
+ * the size the picture actually occupies on stage, so VLC scales
+ * before the copy and the displayed quality is unchanged.
+ *
+ * - FIT/Best-fit: the letterboxed picture box inside the stage.
+ * - ZOOM/Fit-screen (cover): the cover box (the visible crop is
+ *   at cover resolution; capping to the fit box would blur it),
+ *   never above source size.
+ * - FILL: each axis capped at the stage axis (the display
+ *   stretches it back, exactly as Fill already does).
+ * - Stage not measured yet: long edge capped at 1920 so a
+ *   4K source still cannot start at full-resolution copy.
+ *
+ * Never upscales, preserves aspect (except FILL), even
+ * dimensions for the scaler. Pure, so the cap maths is pinned
+ * by unit tests. Note: VLC negotiates the format when the media
+ * (or its resolution) starts; enlarging the window or switching
+ * to Zoom mid-video keeps the negotiated cap until the next
+ * media — a slight upscale then, never a loading-path change.
+ */
+internal fun cappedVideoBufferSize(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    stageWidth: Int,
+    stageHeight: Int,
+    scaling: VideoScaling,
+    preset: VideoScalePreset
+): Pair<Int, Int> {
+    if (sourceWidth <= 0 || sourceHeight <= 0) {
+        return sourceWidth.coerceAtLeast(2) to sourceHeight.coerceAtLeast(2)
+    }
+    fun even(value: Float, cap: Int): Int =
+        (value.toInt().coerceIn(2, cap) / 2 * 2).coerceAtLeast(2)
+    if (stageWidth <= 0 || stageHeight <= 0) {
+        val scale = minOf(
+            1f,
+            MAX_UNMEASURED_LONG_EDGE.toFloat() /
+                maxOf(sourceWidth, sourceHeight)
+        )
+        return even(sourceWidth * scale, sourceWidth) to
+            even(sourceHeight * scale, sourceHeight)
+    }
+    if (scaling == VideoScaling.FILL ||
+        preset == VideoScalePreset.FILL
+    ) {
+        return even(
+            minOf(sourceWidth, stageWidth).toFloat(), sourceWidth
+        ) to even(
+            minOf(sourceHeight, stageHeight).toFloat(), sourceHeight
+        )
+    }
+    val cover = scaling == VideoScaling.ZOOM ||
+        preset == VideoScalePreset.FIT_SCREEN
+    val scale = if (cover) {
+        minOf(
+            1f,
+            maxOf(
+                stageWidth.toFloat() / sourceWidth,
+                stageHeight.toFloat() / sourceHeight
+            )
+        )
+    } else {
+        minOf(
+            1f,
+            stageWidth.toFloat() / sourceWidth,
+            stageHeight.toFloat() / sourceHeight
+        )
+    }
+    return even(sourceWidth * scale, sourceWidth) to
+        even(sourceHeight * scale, sourceHeight)
+}
+
+private const val MAX_UNMEASURED_LONG_EDGE = 1920
+
 internal fun composeVideoSurface(
+    stageSize: () -> Pair<Int, Int> = { 0 to 0 },
+    scaling: () -> Pair<VideoScaling, VideoScalePreset> = {
+        VideoScaling.FIT to VideoScalePreset.BEST_FIT
+    },
     onFrame: (MediaPlayer, VideoFramePixels) -> Unit
 ): CallbackVideoSurface {
     val bufferFormat = object : BufferFormatCallbackAdapter() {
-        override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat =
-            RV32BufferFormat(sourceWidth, sourceHeight)
+        override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
+            val (stageWidth, stageHeight) = stageSize()
+            val (mode, preset) = scaling()
+            val (width, height) = cappedVideoBufferSize(
+                sourceWidth, sourceHeight,
+                stageWidth, stageHeight, mode, preset
+            )
+            return RV32BufferFormat(width, height)
+        }
     }
 
     val render = object : RenderCallback {

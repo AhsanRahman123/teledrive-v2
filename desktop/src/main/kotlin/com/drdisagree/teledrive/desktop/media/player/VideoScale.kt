@@ -130,6 +130,47 @@ private fun pictureBoxes(
     return base to target
 }
 
+/**
+ * The rendered picture's width in px on this stage (2026-12-24
+ * portrait fix): the control tray follows the picture width
+ * instead of spanning the full stage over the black pillarbox
+ * bars. Uses the same target box the transform renders, against
+ * the draw area above [bottomInsetPx]. Degenerate input (no
+ * frame yet, audio) answers the full stage width.
+ */
+internal fun pictureBoxWidthPx(
+    preset: VideoScalePreset,
+    stageWidth: Int,
+    stageHeight: Int,
+    bottomInsetPx: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    resizeMode: VideoScaling
+): Int {
+    val drawHeight = stageHeight - bottomInsetPx.coerceAtLeast(0)
+    val boxes = pictureBoxes(
+        preset, stageWidth, drawHeight, videoWidth, videoHeight,
+        resizeMode
+    ) ?: return stageWidth.coerceAtLeast(0)
+    return boxes.second.first.toInt()
+        .coerceIn(0, stageWidth.coerceAtLeast(0))
+}
+
+/**
+ * Tray width from picture width: follows the picture, with a
+ * floor so the control rows never clip on a narrow portrait
+ * picture, and never wider than the stage.
+ */
+internal fun trayWidthPx(
+    pictureWidthPx: Int,
+    stageWidthPx: Int,
+    minTrayWidthPx: Int
+): Int {
+    if (stageWidthPx <= 0) return 0
+    return pictureWidthPx.coerceAtLeast(minTrayWidthPx)
+        .coerceAtMost(stageWidthPx)
+}
+
 /** A centre scale plus a vertical shift for the video picture layer. */
 internal data class VideoPictureTransform(
     val scaleX: Float,

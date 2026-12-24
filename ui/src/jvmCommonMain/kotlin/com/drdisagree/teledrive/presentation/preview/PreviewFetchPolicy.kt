@@ -95,6 +95,25 @@ internal fun isAutoFetchable(
 }
 
 /**
+ * Whether resolving this file is guaranteed metadata-only, so a
+ * neighbour video may be resolve-warmed while the current one
+ * plays (2026-12-24 next-video Preparing): the resolver answers
+ * StreamedMedia / RequiresDownload / LocalMedia from prefs,
+ * parts and key checks alone and never fetches bytes, because
+ * [isAutoFetchable] is false for a true video MIME under every
+ * policy. Archive-named or document-kind files are excluded —
+ * those CAN auto-fetch under the desktop policies. Byte
+ * warm-up (serving/priming the next stream) is deliberately
+ * NOT done here: it enters the locked one-stream loading path
+ * and needs the user's explicit word.
+ */
+fun isResolveOnlyVideoWarmable(mimeType: String, fileName: String?): Boolean =
+    MimeTypes.isVideo(mimeType) &&
+        !isArchiveFile(mimeType, fileName) &&
+        MimeTypes.documentKindOf(mimeType, fileName) == null &&
+        !MimeTypes.isApk(mimeType, fileName)
+
+/**
  * Honest progress: a percent exists ONLY when the total is truly known.
  * Unknown/zero total -> null, and the UI shows true counts climbing.
  */

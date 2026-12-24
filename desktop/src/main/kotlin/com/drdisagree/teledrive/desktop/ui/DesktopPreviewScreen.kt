@@ -184,6 +184,7 @@ import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
+import com.drdisagree.teledrive.presentation.preview.isResolveOnlyVideoWarmable
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioSwitchOutcome
 import com.drdisagree.teledrive.desktop.window.PreviewArrowAction
@@ -383,6 +384,43 @@ fun DesktopPreviewScreen(
                             it is PreviewContent.RequiresDownload ||
                             it is PreviewContent.Unsupported
                     }
+            }
+        }
+    }
+    // Next/previous VIDEO resolve-only warm-up (2026-12-24):
+    // switching videos cold-opened every time (resolve + serve +
+    // prime + first frame behind black Preparing). Warming the
+    // neighbours' RESOLVE only — same policy the pane will use,
+    // so the cached StateFlow is reused on switch — pays the
+    // metadata cost (prefs/parts/key) while the current video
+    // plays. isResolveOnlyVideoWarmable guarantees the resolver
+    // cannot fetch bytes for these files; serving/priming the
+    // next stream (byte warm-up) stays held back: it enters the
+    // locked one-stream loading path and needs his word.
+    LaunchedEffect(file?.id, state.files) {
+        val current = file ?: return@LaunchedEffect
+        if (!isResolveOnlyVideoWarmable(current.mimeType, current.name)) {
+            return@LaunchedEffect
+        }
+        for (neighbour in listOfNotNull(
+            state.files.getOrNull(index + 1),
+            state.files.getOrNull(index - 1)
+        )) {
+            if (!isResolveOnlyVideoWarmable(
+                    neighbour.mimeType, neighbour.name
+                )
+            ) continue
+            runCatching {
+                viewModel.contentFor(
+                    neighbour,
+                    PreviewFetchPolicy.DESKTOP_VIEWER
+                ).first {
+                    it is PreviewContent.StreamedMedia ||
+                        it is PreviewContent.LocalMedia ||
+                        it is PreviewContent.Failed ||
+                        it is PreviewContent.RequiresDownload ||
+                        it is PreviewContent.Unsupported
+                }
             }
         }
     }

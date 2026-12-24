@@ -116,4 +116,45 @@ class PreviewFetchPolicyTest {
             PreviewFetchPolicy.DEFAULT.downloadPriority
         )
     }
+
+    @Test
+    fun `resolve-only video warm-up can never fetch bytes`() {
+        // True videos are warmable and not auto-fetchable under
+        // any policy, including the desktop viewer's.
+        assertTrue(isResolveOnlyVideoWarmable("video/mp4", "a.mp4"))
+        assertTrue(
+            isResolveOnlyVideoWarmable("video/x-matroska", "a.mkv")
+        )
+        for (policy in listOf(
+            PreviewFetchPolicy.DEFAULT,
+            PreviewFetchPolicy.DESKTOP_VIEWER,
+            PreviewFetchPolicy(
+                autoFetchLimitBytes = Long.MAX_VALUE,
+                streamMediaWithoutPreference = true,
+                autoFetchArchives = true,
+                openDirectly = true,
+                deferArchivesToSurface = true
+            )
+        )) {
+            assertFalse(
+                isAutoFetchable("video/mp4", "a.mp4", 1, policy)
+            )
+            assertFalse(
+                isAutoFetchable(
+                    "video/x-matroska", "a.mkv", 1, policy
+                )
+            )
+        }
+        // Anything that could auto-fetch is not warmable.
+        assertFalse(isResolveOnlyVideoWarmable("image/png", "a.png"))
+        assertFalse(
+            isResolveOnlyVideoWarmable("application/zip", "a.zip")
+        )
+        assertFalse(isResolveOnlyVideoWarmable("video/mp4", "a.zip"))
+        assertFalse(
+            isResolveOnlyVideoWarmable(
+                "application/octet-stream", "a.mkv"
+            )
+        )
+    }
 }
