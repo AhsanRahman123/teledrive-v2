@@ -83,3 +83,9 @@ CI run 51672289580: plan now SEARCH USING COVERING INDEX (exact Q2
 index); test string "SEARCH files USING INDEX" rejected COVERING.
 Assertion fixed to SEARCH USING + exact index name (no weakening:
 SCAN and temp-b-tree checks unchanged).
+CI run 51673210048: Linux/Windows/Android/AppImage success;
+Windows test-results 1609 tests, 0 failures, 1 skipped
+(FolderOpenPlan 1, FirstPaint 3, FolderStatesRender 1,
+ReleaseUpgradeMigration 1 — all pass). macOS failed at
+setup-java (infra), rerun attempt 2. Room 25.json taken from
+room-schemas-windows artifact and committed.
