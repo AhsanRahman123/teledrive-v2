@@ -281,6 +281,14 @@ internal fun RestoredVideoPlayer(
     // backstop to the session's own track restoration.
     var appearanceReloadTick by remember { mutableIntStateOf(0) }
     var frame by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Ambient backdrop for pillarboxed portrait video
+    // (2.1.16): tiny sampled frame, refreshed ~2x/s, drawn
+    // stretched behind the picture so the sides carry the
+    // picture's colours instead of huge flat black.
+    var backdropFrame by remember {
+        mutableStateOf<ImageBitmap?>(null)
+    }
+    var backdropUpdatedAtMs by remember { mutableLongStateOf(0L) }
     var hasCurrentMediaFrame by remember { mutableStateOf(false) }
     var playing by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
@@ -420,8 +428,15 @@ internal fun RestoredVideoPlayer(
     var controlsPinned by remember { mutableStateOf(false) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
     var seekFeedbackTick by remember { mutableIntStateOf(0) }
+    // Tray ends the video area (2.1.16 spec): whenever the
+    // tray is visible the picture renders above its top edge,
+    // so subtitles — external cues AND burned-in text the app
+    // cannot detect — are never under the tray. The old
+    // subtitle-track-only inset left burned-in cues covered.
+    // Tray hidden restores full height; the inset animates
+    // and the surface layout never resizes (PC-8).
     val subtitleInsetTargetPx = if (
-        !isAudio && subtitleTrackActive &&
+        !isAudio &&
         (controlsVisible || seekFeedbackVisible)
     ) {
         chromeInsetPx.toFloat()
@@ -476,15 +491,23 @@ internal fun RestoredVideoPlayer(
     // per-media :volume option.
     val volumeGuard = remember(isAudio) { VolumeStartGuard() }
 
-    // VLC calls its render callback from a native thread. Conflate pending frames before
-    // publishing them to Compose so a slow UI frame cannot build an unbounded render backlog.
-    // Each ImageBitmap already owns an independent pixel buffer (see ComposeVideoSurface).
+    // VLC calls its render callback from a native thread.
+    // Frames land in the session-owned pooled latest-frame
+    // slot (superseded dropped before copy, see
+    // ComposeVideoSurface); this conflated channel is only
+    // the wakeup, tagged with generation + emitting player.
+    // Each ImageBitmap owns an independent pixel buffer.
     val frameUpdates = remember(isAudio) {
-        Channel<Pair<Long, VideoFramePixels>>(capacity = Channel.CONFLATED)
+        Channel<Pair<Long, MediaPlayer>>(
+            capacity = Channel.CONFLATED
+        )
     }
     LaunchedEffect(frameUpdates) {
-        for ((generation, nextFrame) in frameUpdates) {
+        for ((generation, emitter) in frameUpdates) {
             if (generation != eventGate.generation()) continue
+            if (!eventGate.isCurrent(emitter)) continue
+            val nextFrame = VideoFrameSinkRegistry
+                .takeFrame(emitter) ?: continue
             // Bitmap installation can be expensive for full-resolution frames. Keep that work
             // off the UI dispatcher; only publish a frame if it still belongs to this MRL.
             val image = withContext(Dispatchers.Default) {
@@ -494,6 +517,16 @@ internal fun RestoredVideoPlayer(
                 frame = image
                 hasCurrentMediaFrame = true
                 buffering = false
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - backdropUpdatedAtMs >= 500L) {
+                    backdropUpdatedAtMs = nowMs
+                    backdropFrame = withContext(
+                        Dispatchers.Default
+                    ) {
+                        sampleFramePixels(nextFrame)
+                            ?.toImageBitmap()
+                    }
+                }
             }
         }
     }
@@ -820,30 +853,70 @@ internal fun RestoredVideoPlayer(
             eventGate = eventGate,
             configurePlayer = { nativePlayer ->
                 if (!isAudio) {
-                    nativePlayer.videoSurface().set(
-                        // Stage-capped frame copy (2026-12-24):
-                        // VLC scales into the picture's on-stage
-                        // size before the copy, not full source
-                        // resolution. Providers read live state at
-                        // format negotiation; loading/streaming
-                        // itself is untouched.
-                        composeVideoSurface(
-                            stageSize = {
-                                stageSize.width to stageSize.height
-                            },
-                            scaling = { scaling to scalePreset }
-                        ) { emitter, image ->
-                            val generation = eventGate.generation()
-                            // Frames count only from the player the gate
-                            // calls current: a swap candidate renders
-                            // into the void until the facade flips to it.
-                            if (eventGate.isCurrent(emitter) &&
-                                eventGate.acceptsFrames()
-                            ) {
-                                frameUpdates.trySend(generation to image)
-                            }
+                    // One surface per native player for its
+                    // whole life (2.1.16): set only on first
+                    // configuration. On mini-bar expand the
+                    // adopted player is already playing and
+                    // libVLC never renegotiates a swapped
+                    // callback surface — frames kept flowing
+                    // to the old viewer's dead channel and the
+                    // expanded player was black. Adoption now
+                    // only repoints the sink/providers.
+                    val firstSurface = VideoFrameSinkRegistry.attach(
+                        player = nativePlayer,
+                        stageSize = {
+                            stageSize.width to stageSize.height
+                        },
+                        scaling = { scaling to scalePreset }
+                    ) { emitter ->
+                        val generation = eventGate.generation()
+                        // Frames count only from the player the gate
+                        // calls current: a swap candidate renders
+                        // into its own slot until the facade flips
+                        // to it; its wakeups are gated out here.
+                        if (eventGate.isCurrent(emitter) &&
+                            eventGate.acceptsFrames()
+                        ) {
+                            frameUpdates.trySend(
+                                generation to emitter
+                            )
                         }
-                    )
+                    }
+                    if (firstSurface) {
+                        nativePlayer.videoSurface().set(
+                            // Stage-capped frame copy (2026-12-24):
+                            // VLC scales into the picture's on-stage
+                            // size before the copy, not full source
+                            // resolution. Providers read the
+                            // registry, so an adopting viewer
+                            // supplies its own stage/scaling;
+                            // loading/streaming itself untouched.
+                            composeVideoSurface(
+                                stageSize = {
+                                    VideoFrameSinkRegistry
+                                        .stageSize(nativePlayer)
+                                },
+                                scaling = {
+                                    VideoFrameSinkRegistry
+                                        .scaling(nativePlayer)
+                                },
+                                offerFrame = {
+                                    emitter, source,
+                                    width, height, rowBytes ->
+                                    VideoFrameSinkRegistry
+                                        .offerFrame(
+                                            emitter, source,
+                                            width, height,
+                                            rowBytes
+                                        )
+                                },
+                                onFrameReady = { emitter ->
+                                    VideoFrameSinkRegistry
+                                        .wake(emitter)
+                                }
+                            )
+                        )
+                    }
                 }
                 nativePlayer.events().addMediaPlayerEventListener(playerEventListener)
             },
@@ -878,6 +951,7 @@ internal fun RestoredVideoPlayer(
                         .removeMediaPlayerEventListener(playerEventListener)
                 }
                 runCatching { nativePlayer.videoSurface().set(null) }
+                VideoFrameSinkRegistry.detach(nativePlayer)
             }
         ).also { session -> sessionRef.set(session) }
     }
@@ -963,7 +1037,17 @@ internal fun RestoredVideoPlayer(
                     // Once DDC/CI has been detected for this video, keep the slider visible
                     // through temporary monitor-read failures (sleep/wake, focus, hot-plug).
                     brightnessAvailable = true
-                    brightness = reading.percent.roundToInt().coerceIn(0, MAX_BRIGHTNESS)
+                    // Auto (never set): a readback is never
+                    // shown as his choice and never persisted;
+                    // a DDC read of 0 (unsupported/ignored DDC
+                    // reporting minimum) must not paint the
+                    // slider 0% — Auto keeps the last sane
+                    // display value until he sets one (2.1.16).
+                    brightness = autoBrightnessDisplay(
+                        currentDisplay = brightness,
+                        readbackPercent = reading.percent
+                            .roundToInt()
+                    )
                     brightnessMonitor = reading.monitorDescription
                 }
             }
@@ -1032,6 +1116,18 @@ internal fun RestoredVideoPlayer(
             bufferCachePercent = null
             timeMs = adopted.positionMs.coerceAtLeast(0L)
             durationMs = adopted.durationMs.coerceAtLeast(0L)
+            // Picture at once on expand (2.1.16): seed the
+            // newest frame the parked player rendered (waiting
+            // slot first, else retained last frame — the same
+            // frame the mini bar was drawing), so a paused
+            // adoption is not black until play/seek.
+            (VideoFrameSinkRegistry.takeFrame(adopted.player)
+                ?: VideoFrameSinkRegistry
+                    .lastFrame(adopted.player))
+                ?.toImageBitmap()?.let { seeded ->
+                    frame = seeded
+                    hasCurrentMediaFrame = true
+                }
             resumeSavedPosition = null
             resumeTarget = null
             resumeSettled = true
@@ -1067,6 +1163,15 @@ internal fun RestoredVideoPlayer(
         intendedPlaying = null
         val mediaGeneration = eventGate.beginMedia()
         hasCurrentMediaFrame = false
+        if (!isRestart) {
+            // Different media: a waiting frame from the
+            // outgoing item must never be taken as the
+            // incoming item's first frame. Replay (restart)
+            // keeps it — same media, picture stays.
+            player.currentPlayerOrNull()?.let { current ->
+                VideoFrameSinkRegistry.clearWaiting(current)
+            }
+        }
         while (frameUpdates.tryReceive().isSuccess) Unit
         while (timeUpdates.tryReceive().isSuccess) Unit
         // Keep the last completed frame visible under the buffering overlay until the
@@ -2546,6 +2651,32 @@ internal fun RestoredVideoPlayer(
                 }
             }
         } else {
+            // Ambient sides (2.1.16): only while the fitted
+            // picture leaves bars and no fill/zoom preset is
+            // covering the stage anyway.
+            val backdrop = backdropFrame
+            val currentForBars = frame
+            if (backdrop != null && currentForBars != null &&
+                scaling == VideoScaling.FIT &&
+                scalePreset == VideoScalePreset.BEST_FIT &&
+                stageHasBars(
+                    stageSize.width, stageSize.height,
+                    currentForBars.width, currentForBars.height
+                )
+            ) {
+                Image(
+                    bitmap = backdrop,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize()
+                        .background(
+                            Color.Black.copy(alpha = 0.45f)
+                        )
+                )
+            }
             frame?.let { current ->
                 Image(
                     bitmap = current,
@@ -2910,6 +3041,7 @@ internal fun RestoredVideoPlayer(
                 muted = muted,
                 volume = volume,
                 brightness = brightness,
+                brightnessSetByUser = brightnessSetByUser,
                 brightnessAvailable = brightnessAvailable,
                 brightnessMonitor = brightnessMonitor,
                 brightnessApplyState = brightnessApplyState,
@@ -3111,6 +3243,7 @@ private fun PlayerControlsBar(
     muted: Boolean,
     volume: Int,
     brightness: Int,
+    brightnessSetByUser: Boolean = true,
     brightnessAvailable: Boolean,
     brightnessMonitor: String,
     brightnessApplyState: BrightnessApplyState =
@@ -3170,7 +3303,7 @@ private fun PlayerControlsBar(
     chromeAccentEdge: Color = Color.Black,
     chromeAccentText: Color = Color.White,
     chromeScrim: Color = Color.Transparent,
-    chromeBacking: Color = Color.Black.copy(alpha = 0.72f),
+    chromeBacking: Color = Color.Black.copy(alpha = 0.90f),
     // Player look, changeable inside the player (2.1.7): he made
     // ~5 Settings round trips to compare looks; the same choices
     // live here and write the same preferences.
@@ -4042,6 +4175,10 @@ private fun PlayerControlsBar(
                     expandOnClick = true,
                     valueLabel = brightnessValueLabel(
                         brightnessApplyState
+                    ),
+                    readoutOverride = brightnessReadout(
+                        setByUser = brightnessSetByUser,
+                        value = brightness
                     ),
                     tint = chromeTint,
                     textColor = chromeText,

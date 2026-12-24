@@ -31,7 +31,10 @@ internal data class PlayerControlPreferences(
      * one. Once set it is HIS value: it survives videos and restarts
      * exactly (0% stays 0%), and monitor polling must never overwrite
      * it with whatever the display reports back (2.1.6: set 0%, next
-     * video showed 100%).
+     * video showed 100%). A stored 0 with no explicit-set marker is
+     * migrated to -1 on load (2.1.16, see migrateStoredBrightness):
+     * builds before the marker could persist a DDC read of 0 as if
+     * he had chosen it, and the slider then showed 0% forever.
      */
     val brightness: Int = -1
 ) {
@@ -111,7 +114,11 @@ internal object PlayerControlPreferencesStore {
             rememberVolume = bool(KEY_REMEMBER_VOLUME, true),
             volume = int(KEY_VOLUME, 100),
             showBlackOverlay = bool(KEY_BLACK_OVERLAY, true),
-            brightness = int(KEY_BRIGHTNESS, -1)
+            brightness = migrateStoredBrightness(
+                stored = int(KEY_BRIGHTNESS, -1),
+                explicitSetMarker =
+                    source.getBoolean(KEY_BRIGHTNESS_EXPLICIT, false)
+            )
         ).normalized()
     }.getOrDefault(PlayerControlPreferences())
 
@@ -123,10 +130,16 @@ internal object PlayerControlPreferencesStore {
      */
     fun saveVolume(value: Int) = saveVolume(preferences, value)
 
-    /** Persist only the last brightness; debounced writer, like volume. */
+    /**
+     * Persist only the last brightness; debounced writer, like
+     * volume. This is the user-set path, so it also writes the
+     * explicit-set marker: a 0 saved here is HIS 0 and is never
+     * migrated away.
+     */
     fun saveBrightness(value: Int) {
         runCatching {
             preferences.putInt(KEY_BRIGHTNESS, value.coerceIn(0, 100))
+            preferences.putBoolean(KEY_BRIGHTNESS_EXPLICIT, true)
             preferences.flush()
         }
     }
@@ -150,6 +163,18 @@ internal object PlayerControlPreferencesStore {
             target.putInt(KEY_VOLUME, normalized.volume)
             target.putBoolean(KEY_BLACK_OVERLAY, normalized.showBlackOverlay)
             target.putInt(KEY_BRIGHTNESS, normalized.brightness)
+            // A snapshot brightness >= 0 is his live chosen
+            // value (persistControlPreferences carries it only
+            // when set by user; in Auto the snapshot carries
+            // the loaded -1 and a monitor readback never
+            // enters preferences at all), so a snapshot 0 is
+            // deliberate and mints the marker — 0% stays 0%
+            // (VideoFix217 regression). Legacy stored 0 with
+            // no marker still migrates to Auto on load.
+            target.putBoolean(
+                KEY_BRIGHTNESS_EXPLICIT,
+                normalized.brightness >= 0
+            )
             target.flush()
         }
     }
@@ -163,4 +188,24 @@ internal object PlayerControlPreferencesStore {
     private const val KEY_VOLUME = "last_player_volume"
     private const val KEY_BLACK_OVERLAY = "show_black_overlay"
     private const val KEY_BRIGHTNESS = "last_player_brightness"
+    private const val KEY_BRIGHTNESS_EXPLICIT =
+        "last_player_brightness_explicit"
 }
+
+/**
+ * Stored-brightness migration (2.1.16, noted not silent):
+ * a stored 0% with no explicit-set marker is treated as
+ * never-set (-1), because pre-marker builds could persist a
+ * monitor DDC read of 0 (unsupported/ignored DDC reporting
+ * minimum) as if he had dragged the slider there — after
+ * which polling stood down forever and every video opened
+ * at Brightness 0%. The slider then starts at 100 and syncs
+ * from the monitor until he sets a value; the first value
+ * he sets (including a deliberate 0) writes the marker and
+ * is preserved exactly from then on. Any stored value above
+ * 0 is his and is never touched.
+ */
+internal fun migrateStoredBrightness(
+    stored: Int,
+    explicitSetMarker: Boolean
+): Int = if (stored == 0 && !explicitSetMarker) -1 else stored

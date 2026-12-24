@@ -228,7 +228,9 @@ fun playerChromeTintArgb(
  *   composited to 0.82-0.93, a panel, not transparent). The
  *   pole NEVER flips because of the icon colour.
  * - Backing decides alpha only, fixed: Dark/Light/Auto panel
- *   0.72 Soft / 0.92 Strong, Transparent effective
+ *   0.90 Soft / 0.97 Strong (2.1.16: at 0.72 the white tray
+ *   over a bright portrait reel ghosted the video's text
+ *   through the controls), Transparent effective
  *   0.45 / 0.65 (single layer, scrim alpha 0), glyph halo
  *   0.90 / 0.95. Never auto-deepened.
  * - Icon colour is exact, always: Theme (= panel foreground),
@@ -298,7 +300,7 @@ fun playerChromeTokens(
     val backingAlpha = when (theme) {
         // Single layer at the documented effective alpha.
         PlayerTheme.TRANSPARENT -> if (strong) 0.65f else 0.45f
-        else -> if (strong) 0.92f else 0.72f
+        else -> if (strong) 0.97f else 0.90f
     }
     val tintArgb = customIconArgb ?: when (iconColor) {
         PlayerIconColor.BLACK -> ARGB_BLACK
@@ -309,7 +311,7 @@ fun playerChromeTokens(
         iconColor == PlayerIconColor.THEME_DEFAULT
     val accentArgb = if (themeDefault) textArgb else tintArgb
     // Edge/halo pole (F3): a mid tint on a mid-grey effective
-    // panel (Soft 0.72 dark over bright scene) reads with
+    // panel (Soft 0.90 dark over bright scene) reads with
     // neither itself nor a tint-contrasting black halo. Pick
     // the pole maximising the worst of (edge vs glyph) and
     // (glyph-or-edge vs panel over bright/dark scenes).

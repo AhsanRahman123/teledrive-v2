@@ -157,6 +157,32 @@ internal fun pictureBoxWidthPx(
 }
 
 /**
+ * The rendered picture's height in px on this stage, against
+ * the draw area above [bottomInsetPx] (tray visible => video
+ * area ends at tray top; tray hidden => inset 0 and a
+ * portrait Fit picture fills the stage height). Same target
+ * box the transform renders. Degenerate input answers the
+ * draw height.
+ */
+internal fun pictureBoxHeightPx(
+    preset: VideoScalePreset,
+    stageWidth: Int,
+    stageHeight: Int,
+    bottomInsetPx: Int,
+    videoWidth: Int,
+    videoHeight: Int,
+    resizeMode: VideoScaling
+): Int {
+    val drawHeight = stageHeight - bottomInsetPx.coerceAtLeast(0)
+    val boxes = pictureBoxes(
+        preset, stageWidth, drawHeight, videoWidth, videoHeight,
+        resizeMode
+    ) ?: return drawHeight.coerceAtLeast(0)
+    return kotlin.math.round(boxes.second.second).toInt()
+        .coerceIn(0, drawHeight.coerceAtLeast(0))
+}
+
+/**
  * Tray width from picture width: follows the picture, with a
  * floor so the control rows never clip on a narrow portrait
  * picture, and never wider than the stage.

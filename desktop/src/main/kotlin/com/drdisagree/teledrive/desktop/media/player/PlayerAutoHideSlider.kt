@@ -70,6 +70,12 @@ internal fun PlayerAutoHideSlider(
     onActiveChange: (Boolean) -> Unit = {},
     expandOnClick: Boolean = false,
     valueLabel: String = "",
+    /**
+     * Readout text replacing the percent (2.1.16 brightness
+     * Auto: never-set shows "Auto", never a readback 0%).
+     * Null = the usual percent readout.
+     */
+    readoutOverride: String? = null,
     /** Exact chosen icon colour (2.1.11 independent controls). */
     tint: Color = Color.White,
     /** Neutral panel foreground for label/readout text. */
@@ -140,7 +146,8 @@ internal fun PlayerAutoHideSlider(
     }
 
     val displayedValue = dragValue ?: value
-    val readout = "${displayedValue.roundToInt()}%"
+    val readout = readoutOverride
+        ?: "${displayedValue.roundToInt()}%"
     Row(
         modifier = Modifier.hoverable(groupInteraction),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
