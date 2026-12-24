@@ -25,7 +25,10 @@ coroutines = "1.11.0"
 serializationJson = "1.11.0"
 koinBom = "4.2.2"
 room = "2.8.5"
-sqlite = "2.7.1"
+# 2.8.0-rc01 ships SQLite 3.53.4 (verified in linux_x64 + windows_x64
+# natives); 2.7.1 shipped 3.50.1, inside the WAL-reset corruption range
+# (fixed 3.51.3 / backport 3.50.7). No stable 2.8 yet at 2026-12-24.
+sqlite = "2.8.0-rc01"
 workManager = "2.11.2"
 datastore = "1.2.1"
 paging = "3.5.1"

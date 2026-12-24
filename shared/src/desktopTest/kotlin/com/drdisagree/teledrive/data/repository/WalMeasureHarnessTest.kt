@@ -4,10 +4,20 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.useReaderConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import com.drdisagree.teledrive.core.common.throttleLatest
+import com.drdisagree.teledrive.core.common.coalescedQuery
+import com.drdisagree.teledrive.core.crypto.StreamCrypto
+import com.drdisagree.teledrive.core.crypto.WrappedKeyRepository
+import com.drdisagree.teledrive.core.files.FileImporter
+import com.drdisagree.teledrive.core.files.LocalCopyDeleter
+import com.drdisagree.teledrive.core.files.NoteStore
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.data.local.database.WalMeasure
+import com.drdisagree.teledrive.data.local.database.JournalSizeLimitedDriver
 import com.drdisagree.teledrive.data.local.database.WalMeasureDriver
+import com.drdisagree.teledrive.data.local.database.WalPolicy
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
+import com.drdisagree.teledrive.domain.model.UserPreferences
+import com.drdisagree.teledrive.testing.unused
 import com.drdisagree.teledrive.data.local.database.WalSampler
 import com.drdisagree.teledrive.data.local.database.inImmediateTransaction
 import com.drdisagree.teledrive.data.local.entity.FileEntity
@@ -26,13 +36,14 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * WAL measurement harness (measure/pc2116-wal). Gated: runs only with
- * -Dwal.measure=1. Prints EVIDENCE lines; asserts nothing about pass
- * marks (measurement only, no fix). Seeded shape: 19,000 files /
- * 400 folders, sync writes = 100-row immediate transactions (the real
- * SyncRepositoryImpl PAGE_SIZE), Home collectors = aggregates +
- * usage-by-category throttled 300 ms downstream (as HomeViewModel
- * does) + recent(60).
+ * WAL harness (measure/pc2116-wal, adapted for fix/pc2116-wal).
+ * Gated: runs only with WAL_MEASURE=1. Same seeded shape as the
+ * measurement: 19,000 files / 400 folders, sync writes = 100-row
+ * immediate transactions (real PAGE_SIZE). Collectors are now the
+ * production fix shapes: aggregates coalesced upstream (HomeViewModel
+ * shape), usage + recent through the real FileRepositoryImpl
+ * (coalesced upstream), decoration trigger. Driver is the production
+ * JournalSizeLimitedDriver inside the measurement wrap.
  */
 class WalMeasureHarnessTest {
     private val chat = -1001234567890L
@@ -40,7 +51,7 @@ class WalMeasureHarnessTest {
 
     private fun openDb(file: File): TeleDriveDatabase =
         Room.databaseBuilder<TeleDriveDatabase>(name = file.absolutePath)
-            .setDriver(WalMeasureDriver(BundledSQLiteDriver()))
+            .setDriver(WalMeasureDriver(JournalSizeLimitedDriver(BundledSQLiteDriver())))
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
             .setQueryCoroutineContext(Dispatchers.IO)
             .build()
@@ -111,20 +122,50 @@ class WalMeasureHarnessTest {
             .incrementAndGet()
     }
 
-    private fun homeCollectors(db: TeleDriveDatabase, scope: CoroutineScope): List<Job> = listOf(
-        scope.launch {
-            db.fileDao().observeHomeAggregates(chat).throttleLatest(300)
-                .collect { count("aggregatesDownstream") }
-        },
-        scope.launch {
-            db.fileDao().observeUsageByCategory(chat).throttleLatest(300)
-                .collect { count("usageDownstream") }
-        },
-        scope.launch { db.fileDao().observeRecent(60, chat).collect { count("recent") } },
-        scope.launch {
-            db.fileDao().observeDecorationInvalidation().collect { count("decoration") }
-        }
-    )
+    private fun repository(db: TeleDriveDatabase): FileRepositoryImpl {
+        val settings = FakeSettings(UserPreferences(storageChatId = chat))
+        val activeChannel = ActiveChannel(settings)
+        val storagePaths = FakeStoragePaths()
+        val codec = com.drdisagree.teledrive.data.remote.telegram.ManifestCodec(
+            StreamCrypto(), unused<WrappedKeyRepository>()
+        )
+        return FileRepositoryImpl(
+            fileDao = db.fileDao(),
+            folderDao = db.folderDao(),
+            filePartDao = db.filePartDao(),
+            publishScheduler = CountingScheduler(),
+            localCopyDeleter = unused<LocalCopyDeleter>(),
+            telegramClient = FakeTelegram(),
+            manifestCodec = codec,
+            folderPathResolver = FolderPathResolver(
+                db.folderDao(), activeChannel, db.folderTombstoneDao()
+            ),
+            activeChannel = activeChannel,
+            noteStore = NoteStore(storagePaths),
+            streamCrypto = StreamCrypto(),
+            wrappedKeyRepository = unused<WrappedKeyRepository>(),
+            settingsRepository = settings,
+            fileImporter = unused<FileImporter>()
+        )
+    }
+
+    private fun homeCollectors(db: TeleDriveDatabase, scope: CoroutineScope): List<Job> {
+        val repo = repository(db)
+        return listOf(
+            scope.launch {
+                coalescedQuery(db.fileDao().observeDecorationInvalidation(), 300) {
+                    db.fileDao().homeAggregatesOnce(chat)
+                }.collect { count("aggregates") }
+            },
+            scope.launch {
+                repo.observeStorageByCategory().collect { count("usage") }
+            },
+            scope.launch { repo.observeRecent(60).collect { count("recent") } },
+            scope.launch {
+                db.fileDao().observeDecorationInvalidation().collect { count("decoration") }
+            }
+        )
+    }
 
     @Test
     fun measure() = runBlocking {
@@ -175,9 +216,16 @@ class WalMeasureHarnessTest {
         ev("B registry:\n${WalMeasure.summary()}")
         ev("B oldReaders=${WalMeasure.dumpOldReaders()}")
 
-        // ---- C: idle 60 s, collectors still on, no writes
+        // ---- C: idle 60 s, collectors still on, no writes.
+        // Production idle tick (30 s in Main) applied at 0/30/60 s.
         val idleStartWal = sampler.walBytes()
-        delay(60_000)
+        repeat(2) {
+            val r = db.walCheckpoint(WalPolicy.Event.IDLE, sampler.walBytes())
+            ev("C idleTick checkpoint=$r wal=${mb(sampler.walBytes())}")
+            delay(30_000)
+        }
+        val rIdle = db.walCheckpoint(WalPolicy.Event.IDLE, sampler.walBytes())
+        ev("C idleTick60 checkpoint=$rIdle wal=${mb(sampler.walBytes())}")
         ev("C idle60s collectorsOn: wal ${mb(idleStartWal)} -> ${mb(sampler.walBytes())} " +
             "probe=${checkpointProbe(fileA)} walAfterProbe=${mb(sampler.walBytes())}")
         jobs.forEach { it.cancel() }; delay(1_000)
@@ -186,7 +234,7 @@ class WalMeasureHarnessTest {
         sampler.stop()
 
         // ---- D: never-truncated check: checkpoint fully, file size stays?
-        ev("D truncate probe=${checkpointProbe(fileA, "TRUNCATE")} " +
+        ev("D postBulk policy=${db.walCheckpoint(WalPolicy.Event.POST_BULK)} " +
             "walAfter=${mb(File(fileA.path + "-wal").length())}")
         // grow again with one sync page, checkpoint passive: log==checkpointed?
         syncInsert(db, 19_000, 2_000)
@@ -194,15 +242,18 @@ class WalMeasureHarnessTest {
             "probe=${checkpointProbe(fileA)} " +
             "walAfterPassive=${mb(File(fileA.path + "-wal").length())}")
 
-        // ---- E: oversized single txn (detach-shaped): update all rows at once
+        // ---- E: detach-shaped update, chunked PAGE_SIZE txns (fix)
         val walBefore = File(fileA.path + "-wal").length()
         val tE = System.nanoTime()
-        db.inImmediateTransaction {
-            for (i in 0 until 21_000) db.fileDao().upsert(
-                fileEntity(i).copy(name = "renamed $i " + "z".repeat(40))
-            )
+        WalMeasure.reset()
+        for (chunk in (0 until 21_000).chunked(100)) {
+            db.inImmediateTransaction {
+                for (i in chunk) db.fileDao().upsert(
+                    fileEntity(i).copy(name = "renamed $i " + "z".repeat(40))
+                )
+            }
         }
-        ev("E oversizedTxn 21000 upserts one txn: ${(System.nanoTime() - tE) / 1_000_000}ms " +
+        ev("E chunkedDetach 21000 upserts PAGE_SIZE txns: ${(System.nanoTime() - tE) / 1_000_000}ms " +
             "wal ${mb(walBefore)} -> ${mb(File(fileA.path + "-wal").length())} " +
             "probe=${checkpointProbe(fileA)}")
         ev("E registry tail:\n${WalMeasure.summary()}")

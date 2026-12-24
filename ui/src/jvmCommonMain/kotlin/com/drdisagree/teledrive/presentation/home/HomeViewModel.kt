@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
-import com.drdisagree.teledrive.core.common.throttleLatest
+import com.drdisagree.teledrive.core.common.coalescedQuery
 import com.drdisagree.teledrive.core.network.NetworkMonitor
 import com.drdisagree.teledrive.core.network.NetworkStatus
 import com.drdisagree.teledrive.core.permissions.PermissionChecker
@@ -107,9 +107,14 @@ class HomeViewModel(
         }
     }
 
+    // WAL fix: coalescing upstream of SQL. The old throttleLatest sat
+    // downstream of the Room flow, so the aggregate re-ran on every
+    // sync write and readers re-pinned the WAL (28-74 MB peak).
     private val counts: Flow<HomeCounts> = activeChannel.observe().flatMapLatest { chatId ->
-        fileDao.observeHomeAggregates(chatId)
-            .throttleLatest(COUNTS_THROTTLE_MS)
+        coalescedQuery(
+            invalidation = fileDao.observeDecorationInvalidation(),
+            quietMs = COUNTS_THROTTLE_MS
+        ) { fileDao.homeAggregatesOnce(chatId) }
             .distinctUntilChanged()
             .map { aggregates ->
                 HomeCounts(
@@ -187,8 +192,9 @@ class HomeViewModel(
             }
         }
         viewModelScope.launch {
+            // Coalesced upstream in the repository (WAL fix); no
+            // downstream throttle, it only hid re-queries already run.
             fileRepository.observeStorageByCategory()
-                .throttleLatest(COUNTS_THROTTLE_MS)
                 .distinctUntilChanged()
                 .collect { slices ->
                     logFirstArrival("storage")

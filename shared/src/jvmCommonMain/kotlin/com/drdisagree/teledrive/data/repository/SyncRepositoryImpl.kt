@@ -15,7 +15,9 @@ import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.PendingDeleteDao
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.WalPolicy
 import com.drdisagree.teledrive.data.local.database.inImmediateTransaction
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FilePartEntity
 import com.drdisagree.teledrive.data.remote.telegram.ExtraFields
@@ -121,6 +123,16 @@ class SyncRepositoryImpl(
             }
             try {
                 doSync(incremental, quiet).also { result ->
+                    if (result is AppResult.Success && !incremental) {
+                        // WAL policy: TRUNCATE only after bulk sync.
+                        // Bounded by busy_timeout; a pinned reader
+                        // returns busy and the idle tick retries.
+                        runCatching {
+                            database.walCheckpoint(WalPolicy.Event.POST_BULK)
+                        }.onFailure {
+                            SafeLog.w(TAG, "Post-sync WAL checkpoint failed", it)
+                        }
+                    }
                     if (result is AppResult.Success) {
                         lastSyncFinishedAt = System.currentTimeMillis()
                         if (!incremental) {
@@ -308,12 +320,21 @@ class SyncRepositoryImpl(
 
     private suspend fun detach(stale: List<FileEntity>): Int {
         if (stale.isEmpty()) return 0
-        database.inImmediateTransaction {
-            val (orphaned, localOnly) = stale.partition { it.localPath == null }
-            if (orphaned.isNotEmpty()) {
-                fileDao.deleteByIds(orphaned.map { it.id })
+        // WAL fix: chunked into PAGE_SIZE transactions like sync
+        // pages. One unbounded detach txn measured +27.7 MB WAL in a
+        // single commit (21,000 rows); each chunk here is the same
+        // shape as a sync page and checkpoints can land between them.
+        // Per-chunk atomicity only: a crash mid-detach leaves later
+        // chunks still bound, and the next full sync re-detaches them
+        // (they are stale by the same mappedBeforeScan test).
+        stale.chunked(PAGE_SIZE).forEach { chunk ->
+            database.inImmediateTransaction {
+                val (orphaned, localOnly) = chunk.partition { it.localPath == null }
+                if (orphaned.isNotEmpty()) {
+                    fileDao.deleteByIds(orphaned.map { it.id })
+                }
+                localOnly.forEach { entity -> fileDao.detachRemote(entity.id) }
             }
-            localOnly.forEach { entity -> fileDao.detachRemote(entity.id) }
         }
         return stale.size
     }

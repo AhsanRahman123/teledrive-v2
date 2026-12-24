@@ -5,7 +5,10 @@ import androidx.room.RoomDatabase
 import androidx.room.useReaderConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.JournalSizeLimitedDriver
 import com.drdisagree.teledrive.data.local.database.WalMeasureDriver
+import com.drdisagree.teledrive.data.local.database.WalPolicy
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
 import com.drdisagree.teledrive.data.local.database.inImmediateTransaction
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.domain.model.BackupState
@@ -21,7 +24,9 @@ import kotlinx.coroutines.runBlocking
  * process boundary (measure/pc2116-wal, removable with the harness):
  *   cold <db>            process/db-open/first-query/first-list timings
  *   exit-no-close <db>   write, exit WITHOUT db.close() (current app shape)
- *   exit-close <db>      write, db.close(), exit (spec close shape)
+ *   exit-close <db>      write, db.close(), exit
+ *   exit-clean <db>      write, bounded TRUNCATE + close, exit
+ *                        (production Main shutdown shape)
  *   sync-forever <db>    sync-shaped writes until killed (kill test)
  *   integrity <db>       integrity_check + row count on reopen
  */
@@ -31,7 +36,7 @@ fun main(args: Array<String>) {
     val file = File(args[1])
     fun ms(since: Long) = (System.nanoTime() - since) / 1_000_000
     val db = Room.databaseBuilder<TeleDriveDatabase>(name = file.absolutePath)
-        .setDriver(WalMeasureDriver(BundledSQLiteDriver()))
+        .setDriver(WalMeasureDriver(JournalSizeLimitedDriver(BundledSQLiteDriver())))
         .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()
@@ -53,11 +58,18 @@ fun main(args: Array<String>) {
                     "walBytes=${File(file.path + "-wal").length()}")
                 db.close()
             }
-            "exit-no-close", "exit-close" -> {
+            "exit-no-close", "exit-close", "exit-clean" -> {
                 writeBatch(db, 50_000, 2_000)
                 println("WROTE walBytes=${File(file.path + "-wal").length()}")
                 System.out.flush()
-                if (mode == "exit-close") db.close()
+                if (mode == "exit-clean") {
+                    val r = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                        db.walCheckpoint(WalPolicy.Event.SHUTDOWN)
+                    }
+                    println("SHUTDOWN checkpoint=$r walBytes=" +
+                        File(file.path + "-wal").length())
+                    db.close()
+                } else if (mode == "exit-close") db.close()
                 // exit-no-close deliberately mirrors Main.kt: no db.close()
             }
             "sync-forever" -> {

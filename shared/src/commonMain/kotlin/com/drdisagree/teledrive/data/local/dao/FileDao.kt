@@ -51,6 +51,18 @@ interface FileDao {
     )
     fun observeUsageByCategory(chatId: Long?): Flow<List<CategoryUsage>>
 
+    /** One-shot twin for upstream-coalesced Home query (WAL fix). */
+    @Query(
+        """SELECT category, COUNT(*) AS fileCount, SUM(sizeBytes) AS totalBytes
+             FROM files
+            WHERE chatId IS :chatId AND trashedAt IS NULL
+              AND messageId IS NOT NULL
+              AND isHidden = 0 AND isArchived = 0
+            GROUP BY category
+            ORDER BY totalBytes DESC"""
+    )
+    suspend fun usageByCategoryOnce(chatId: Long?): List<CategoryUsage>
+
     /** Item 22: per-channel kind usage with the trash split out. */
     @Query(
         """SELECT chatId AS chatId, category AS category,
@@ -369,6 +381,14 @@ interface FileDao {
     )
     fun observeRecent(limit: Int, chatId: Long?): Flow<List<FileEntity>>
 
+    /** One-shot twin for upstream-coalesced Home query (WAL fix). */
+    @Query(
+"""SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
+           WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0
+           ORDER BY MAX(lastOpenedAt, addedAt) DESC, id ASC LIMIT :limit"""
+    )
+    suspend fun recentOnce(limit: Int, chatId: Long?): List<FileEntity>
+
     @Query(
 """SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
            WHERE trashedAt IS NULL AND isFavorite = 1 AND chatId IS :chatId
@@ -444,6 +464,36 @@ interface FileDao {
            WHERE trashedAt IS NULL AND chatId IS :chatId"""
     )
     fun observeHomeAggregates(chatId: Long?): Flow<HomeAggregates>
+
+    /** One-shot twin for upstream-coalesced Home query (WAL fix). */
+    @Query(
+        """WITH RECURSIVE offline_folders(id) AS (
+               SELECT id FROM folders WHERE isAvailableOffline = 1
+               UNION
+               SELECT folders.id FROM folders
+               JOIN offline_folders ON folders.parentId = offline_folders.id
+           )
+           SELECT COUNT(*) AS total,
+                  COALESCE(SUM(CASE WHEN messageId IS NOT NULL THEN sizeBytes END), 0)
+                      AS remoteBytes,
+                  COALESCE(SUM(CASE WHEN backupState = 'BACKED_UP' THEN 1 END), 0)
+                      AS backedUp,
+                  COALESCE(SUM(CASE WHEN backupState = 'QUEUED' THEN 1 END), 0) AS queued,
+                  COALESCE(SUM(CASE WHEN backupState = 'FAILED' THEN 1 END), 0) AS failed,
+                  COALESCE(SUM(
+                      CASE WHEN localPath IS NOT NULL AND messageId IS NULL
+                                AND backupState IN ('NONE', 'FAILED') THEN 1 END
+                  ), 0) AS localOnly,
+                  COALESCE(SUM(
+                      CASE WHEN localPath IS NOT NULL
+                                AND (isAvailableOffline = 1
+                                     OR folderId IN (SELECT id FROM offline_folders))
+                           THEN sizeBytes END
+                  ), 0) AS offlineBytes
+           FROM files
+           WHERE trashedAt IS NULL AND chatId IS :chatId"""
+    )
+    suspend fun homeAggregatesOnce(chatId: Long?): HomeAggregates
 
     @Query("UPDATE files SET name = :name, modifiedAt = :modifiedAt WHERE id = :id")
     suspend fun rename(id: String, name: String, modifiedAt: Long)

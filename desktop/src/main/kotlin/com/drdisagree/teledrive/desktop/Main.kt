@@ -38,6 +38,8 @@ import com.drdisagree.teledrive.core.media.ThumbnailStore
 import com.drdisagree.teledrive.core.media.thumbnailCacheKey
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.database.WalPolicy
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
 import com.drdisagree.teledrive.desktop.di.desktopModule
 import com.drdisagree.teledrive.desktop.startup.DeferredStartupAction
 import com.drdisagree.teledrive.desktop.startup.readJournalMode
@@ -92,10 +94,15 @@ import java.awt.Dimension
 import java.awt.EventQueue
 import java.awt.Frame
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -125,6 +132,50 @@ fun main() {
         exitProcess(0)
     }
     val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // WAL policy (2026-12-24): the app never checkpointed or closed
+    // the DB, so the -wal high-water mark survived every restart.
+    // One policy: idle PASSIVE tick (TRUNCATE only idle >32 MB),
+    // post-bulk TRUNCATE in SyncRepositoryImpl, and shutdown =
+    // stop writers -> bounded TRUNCATE -> close -> exit.
+    val walFile = File(storagePaths.filesDir, "teledrive.db-wal")
+    val dbOpened = AtomicBoolean(false)
+    val shuttingDown = AtomicBoolean(false)
+    fun shutdownDatabase() {
+        if (!dbOpened.get() || !shuttingDown.compareAndSet(false, true)) return
+        val db = getKoin().get<TeleDriveDatabase>()
+        runBlocking {
+            withTimeoutOrNull(4_000) {
+                runCatching { db.walCheckpoint(WalPolicy.Event.SHUTDOWN) }
+                    .onFailure { SafeLog.w("WalPolicy", "shutdown checkpoint failed", it) }
+            }
+        }
+        runCatching { db.close() }
+            .onFailure { SafeLog.w("WalPolicy", "db close failed", it) }
+        SafeLog.d("WalPolicy", "shutdown walBytes=" +
+            if (walFile.exists()) walFile.length() else -1L)
+    }
+    // OS shutdown / SIGTERM backstop; the window-close path below is
+    // the normal route and the guard makes the second call a no-op.
+    Runtime.getRuntime().addShutdownHook(Thread { shutdownDatabase() })
+    backgroundScope.launch {
+        while (true) {
+            delay(30_000)
+            if (!dbOpened.get() || shuttingDown.get()) continue
+            val walBytes = if (walFile.exists()) walFile.length() else 0L
+            if (walBytes <= 0L) continue
+            runCatching {
+                getKoin().get<TeleDriveDatabase>()
+                    .walCheckpoint(WalPolicy.Event.IDLE, walBytes)
+            }.onSuccess { result ->
+                if (result != null &&
+                    result.checkpoint == WalPolicy.Checkpoint.TRUNCATE
+                ) {
+                    SafeLog.d("WalPolicy", "idle truncate walBytes=$walBytes " +
+                        "busy=${result.busy}")
+                }
+            }.onFailure { SafeLog.w("WalPolicy", "idle checkpoint failed", it) }
+        }
+    }
     getKoin().get<DebugLogController>().start(backgroundScope, alwaysVerbose = true)
     // Ported from the modified line (Phase 1 item 8): log the live journal
     // mode once at startup. The read opens the database if nothing else has
@@ -132,6 +183,7 @@ fun main() {
     backgroundScope.launch {
         runCatching {
             val mode = getKoin().get<TeleDriveDatabase>().readJournalMode()
+            dbOpened.set(true)
             SafeLog.d("Startup", "journal_mode=$mode")
         }
     }
@@ -193,7 +245,13 @@ fun main() {
         // it is the same OS machinery. A saved material migrates
         // to NONE on load (SettingsRepositoryImpl).
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                // Stop background writers, bounded TRUNCATE + close,
+                // then exit. Never delete -wal by hand.
+                backgroundScope.cancel()
+                shutdownDatabase()
+                exitApplication()
+            },
             // Desktop window identity is "Pranto Drive v2" (Phase 1 item 9's
             // separate-install rule). The shared app_name stays "TeleDrive":
             // it is also Android's label, so the v2 name is a desktop-layer
