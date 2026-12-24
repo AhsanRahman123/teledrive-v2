@@ -331,17 +331,17 @@ class UploadQ5SimulationTest {
             )
         }
         withTimeout(10.seconds) { sampler.await() }
-        assertEquals(TransferDrainResult.COMPLETED, result)
+        assertEquals("drain result, samples=${samples.size}", TransferDrainResult.COMPLETED, result)
 
         // Slots: never above the user's 6, and parallelism used.
         assertTrue(
             "max in flight ${telegram.maxInFlight.get()}",
             telegram.maxInFlight.get() in 2..6
         )
-        assertTrue(samples.all { it.first <= 6 })
+        assertTrue("running<=6 max=${samples.maxOfOrNull { it.first }}", samples.all { it.first <= 6 })
         // Percent: never 100 while active; with the session floor
         // it never falls; raw falls only while retrying announces.
-        assertTrue(samples.all { it.second <= 99 })
+        assertTrue("percent<=99 max=${samples.maxOfOrNull { it.second }}", samples.all { it.second <= 99 })
         var floor = 0
         for ((_, percent, _) in samples) {
             floor = maxOf(floor, percent)
@@ -355,10 +355,10 @@ class UploadQ5SimulationTest {
         val end = transfers.observeSnapshot().first()
         // 470 queued: 465 done, 5 failed with reason. Plus the 10
         // pre-cancelled. Zero-byte 20 have no transfer rows at all.
-        assertEquals(465, end.completedCount)
-        assertEquals(5, end.failedCount)
-        assertEquals(10, end.cancelledCount)
-        assertEquals(0, end.queuedCount + end.runningCount)
+        assertEquals("completed end=$end", 465, end.completedCount)
+        assertEquals("failed end=$end", 5, end.failedCount)
+        assertEquals("cancelled end=$end", 10, end.cancelledCount)
+        assertEquals("active end=$end", 0, end.queuedCount + end.runningCount)
         for (i in PERMANENT_FAIL) {
             val row = transfers.byId("t-$i")!!
             assertEquals(TransferState.FAILED, row.state)
@@ -379,12 +379,13 @@ class UploadQ5SimulationTest {
         // Duplicates kept both: all 30 dup.bin files backed up.
         for (i in 0 until 30) {
             assertEquals(
+                "dup file-$i backed up",
                 BackupState.BACKED_UP, files.byId("file-$i")!!.backupState
             )
         }
         // Placeholders still visible, still unqueued.
         for (i in 0 until 20) {
-            assertEquals(0L, files.byId("zero-$i")!!.sizeBytes)
+            assertEquals("zero-$i placeholder", 0L, files.byId("zero-$i")!!.sizeBytes)
         }
         println(
             "Q5-SIM samples=${samples.size} " +

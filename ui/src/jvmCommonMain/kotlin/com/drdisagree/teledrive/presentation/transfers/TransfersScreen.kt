@@ -118,6 +118,7 @@ import com.drdisagree.teledrive.resources.common_resume
 import com.drdisagree.teledrive.resources.common_retry
 import com.drdisagree.teledrive.resources.transfer_stage_joining
 import com.drdisagree.teledrive.resources.transfer_stage_retrying
+import com.drdisagree.teledrive.resources.transfer_stage_committing
 import com.drdisagree.teledrive.resources.transfer_stage_preparing
 import com.drdisagree.teledrive.resources.transfer_stage_checking
 import com.drdisagree.teledrive.resources.transfer_stage_thumbnail

@@ -942,6 +942,8 @@ internal fun rememberTransferWidgetData(
             @Suppress("UNCHECKED_CAST")
             val paused = values[1] as List<TransferTask>
             val snapshot = values[2] as TransferSnapshot
+            @Suppress("UNCHECKED_CAST")
+            val failed = values[3] as List<TransferTask>
             TransferWidgetData(
                 summary = transferStripSummary(
                     activeTasks = active,
@@ -954,8 +956,7 @@ internal fun rememberTransferWidgetData(
                     snapshot = snapshot
                 ),
                 rows = panelRows(active, paused),
-                @Suppress("UNCHECKED_CAST")
-                failedRows = values[3] as List<TransferTask>
+                failedRows = failed
             )
         }
     }
