@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import androidx.compose.foundation.focusable
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.horizontalScroll
@@ -265,7 +266,7 @@ private fun AddExclusionDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Row(

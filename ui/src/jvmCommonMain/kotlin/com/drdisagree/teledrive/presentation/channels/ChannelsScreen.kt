@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.channels
 
 import androidx.compose.animation.AnimatedVisibility
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.animateColorAsState
@@ -480,7 +481,7 @@ private fun DeleteChannelDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -548,7 +549,7 @@ private fun ChannelNameDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(

@@ -3,6 +3,8 @@ package com.drdisagree.teledrive.presentation.components
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -35,7 +37,16 @@ fun UpdateDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.about_update_title, release.version)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            val updateScrollState = rememberScrollState()
+            VerticalScrollbarMirror(
+                scrollbar = { DesktopVerticalScrollbar(state = updateScrollState) }
+            ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = dialogContentMaxHeight())
+                    .verticalScroll(updateScrollState)
+                    .padding(end = 14.dp)
+            ) {
                 Text(
                     text = stringResource(
                         Res.string.about_update_from,
@@ -52,6 +63,7 @@ fun UpdateDialog(
                         onOpenUrl = onOpenUrl
                     )
                 }
+            }
             }
         },
         confirmButton = {

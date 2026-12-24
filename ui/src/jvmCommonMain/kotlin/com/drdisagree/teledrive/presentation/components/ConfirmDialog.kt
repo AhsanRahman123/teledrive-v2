@@ -49,7 +49,7 @@ fun ConfirmDialog(
             Text(
                 message,
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.6f, max = 640.dp))
                     .verticalScroll(rememberScrollState())
             )
         },

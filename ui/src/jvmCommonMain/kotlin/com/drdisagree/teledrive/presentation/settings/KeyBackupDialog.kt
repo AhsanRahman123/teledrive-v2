@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import androidx.compose.foundation.layout.Column
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,7 +66,7 @@ fun KeyBackupDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(
@@ -151,7 +152,7 @@ fun KeyRestoreDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(

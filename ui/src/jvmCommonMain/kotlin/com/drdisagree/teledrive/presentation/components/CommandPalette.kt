@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -33,6 +36,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.drdisagree.teledrive.resources.Res
+import com.drdisagree.teledrive.resources.app_no_results
 import com.drdisagree.teledrive.resources.palette_hint
 import org.jetbrains.compose.resources.stringResource
 
@@ -66,7 +70,11 @@ fun CommandPalette(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainer
         ) {
-            Column(modifier = Modifier.widthIn(min = 280.dp, max = 520.dp).padding(12.dp)) {
+            // Fixed engaged width (A6/R3): the old widthIn hugged the
+            // longest label, so the palette changed width while typing.
+            val paletteWidth = minOf(520.dp, windowWidthDp() - 32.dp)
+                .coerceAtLeast(280.dp)
+            Column(modifier = Modifier.width(paletteWidth).padding(12.dp)) {
                 AppSearchField(
                     value = query,
                     onValueChange = { query = it },
@@ -87,7 +95,26 @@ fun CommandPalette(
                         }
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                if (filtered.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.app_no_results),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                val paletteListState = rememberLazyListState()
+                VerticalScrollbarMirror(
+                    scrollbar = { DesktopVerticalScrollbar(state = paletteListState) }
+                ) {
+                LazyColumn(
+                    state = paletteListState,
+                    modifier = Modifier.heightIn(max = dialogListMaxHeight(fraction = 0.55f))
+                ) {
                     items(filtered, key = { it.id }) { command ->
                         Row(
                             modifier = Modifier
@@ -113,6 +140,8 @@ fun CommandPalette(
                             }
                         }
                     }
+                }
+                }
                 }
             }
         }

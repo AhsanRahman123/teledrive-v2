@@ -53,7 +53,7 @@ fun ActionMenu(
         onDismissRequest = onDismissRequest,
         offset = EDGE_INSET,
         modifier = modifier.widthIn(min = 220.dp, max = 340.dp)
-            .heightIn(max = 560.dp)
+            .heightIn(max = dialogListMaxHeight(fraction = 0.72f, max = 720.dp))
     ) {
         if (parent != null) {
             CompactMenuItem(

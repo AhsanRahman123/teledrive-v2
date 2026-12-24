@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.onboarding
 
 import androidx.compose.animation.AnimatedContent
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
@@ -27,6 +28,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.VerticalScrollbarMirror
+import com.drdisagree.teledrive.presentation.components.dialogListMaxHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -709,7 +715,7 @@ private fun ApiGuideDialog(onDismiss: () -> Unit) {
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 InstructionCard(number = 1) {
@@ -1093,7 +1099,15 @@ private fun CountryPickerSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+        // Capped centred column + bounded list (A20/R1/R4): 200+
+        // countries in an unbounded LazyColumn stretched full width.
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
             Text(
                 text = stringResource(Res.string.onboarding_choose_country),
                 style = MaterialTheme.typography.titleLarge
@@ -1113,7 +1127,15 @@ private fun CountryPickerSheet(
                     modifier = Modifier.padding(vertical = 24.dp)
                 )
             }
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+            val countryListState = rememberLazyListState()
+            VerticalScrollbarMirror(
+                scrollbar = { DesktopVerticalScrollbar(state = countryListState) }
+            ) {
+            LazyColumn(
+                state = countryListState,
+                modifier = Modifier.fillMaxWidth()
+                    .heightIn(max = dialogListMaxHeight(fraction = 0.58f))
+            ) {
                 items(matches, key = { "${it.isoCode}_${it.callingCode}" }) { country ->
                     Row(
                         modifier = Modifier
@@ -1140,6 +1162,7 @@ private fun CountryPickerSheet(
                         )
                     }
                 }
+            }
             }
         }
     }

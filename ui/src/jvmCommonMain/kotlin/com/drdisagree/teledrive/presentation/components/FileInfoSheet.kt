@@ -105,19 +105,7 @@ private fun FileInfoContent(
     onComputeHash: () -> Unit,
     onDismiss: () -> Unit = {}
 ) {
-    Column(
-        modifier = Modifier
-            .widthIn(min = 320.dp, max = 560.dp)
-            .fillMaxWidth()
-            .heightIn(max = 640.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        Text(
-            text = file.name,
-            style = MaterialTheme.typography.titleLarge
-        )
-        Spacer(Modifier.height(16.dp))
+    InfoSheetScaffold(title = file.name, onDismiss = onDismiss) {
 
         folderPath?.takeIf { it.isNotBlank() }?.let { path ->
             InfoRow(stringResource(Res.string.info_folder_path), path)
@@ -239,11 +227,6 @@ private fun FileInfoContent(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
     }
 }
 

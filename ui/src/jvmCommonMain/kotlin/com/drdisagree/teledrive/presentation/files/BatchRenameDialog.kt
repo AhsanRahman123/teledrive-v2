@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
 import androidx.compose.foundation.layout.Arrangement
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -48,7 +49,7 @@ fun BatchRenameDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.6f, max = 640.dp))
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

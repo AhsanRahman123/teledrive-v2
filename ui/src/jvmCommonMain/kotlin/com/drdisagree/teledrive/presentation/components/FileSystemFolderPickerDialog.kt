@@ -235,7 +235,14 @@ fun FileSystemFolderPickerDialog(
                         } else {
                             val listState = remember(currentPath) { LazyListState() }
                             val keyboard = rememberKeyboardCollection(listState)
-                            Box(modifier = Modifier.heightIn(max = 260.dp)) {
+                            // Window-fraction cap + mirroring scrollbar
+                            // (A3/R1/R2; same root fix as A1).
+                            VerticalScrollbarMirror(
+                                scrollbar = {
+                                    DesktopVerticalScrollbar(state = listState)
+                                }
+                            ) {
+                            Box(modifier = Modifier.heightIn(max = dialogListMaxHeight())) {
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.keyboardCollection(keyboard, subfolders.size)
@@ -276,6 +283,7 @@ fun FileSystemFolderPickerDialog(
                                     top = false,
                                     modifier = Modifier.align(Alignment.BottomCenter)
                                 )
+                            }
                             }
                         }
                     }

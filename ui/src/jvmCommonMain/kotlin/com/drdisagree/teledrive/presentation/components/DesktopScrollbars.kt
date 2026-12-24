@@ -2,21 +2,31 @@ package com.drdisagree.teledrive.presentation.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 
 /**
  * Desktop mouse scrollbar. Android supplies a no-op actual; desktop renders a draggable bar.
+ *
+ * Geometry contract (empty-space audit A26/R2, 2026-12-24): the
+ * content decides the container size and the scrollbar is measured
+ * to mirror it exactly. A fillMaxHeight scrollbar inside a
+ * wrap-content parent inflates it to the window height — that was
+ * the Move-to picker's tall-dialog/empty-below defect (A1), and
+ * matchParentSize would stretch the bar's width across the content.
+ * These containers are therefore safe in dialogs whose list is
+ * capped by heightIn(max = …): the list decides the height, the
+ * scrollbar follows it, few items hug and many items fill.
  */
 @Composable
 expect fun DesktopVerticalScrollbar(
@@ -30,6 +40,81 @@ expect fun DesktopHorizontalScrollbar(
     modifier: Modifier = Modifier
 )
 
+/**
+ * Measures [content] first, then the vertical [scrollbar] at exactly
+ * the content height (its own intrinsic width), placed at the end
+ * edge. Optional [edgeControls] sit at the top end.
+ */
+@Composable
+fun VerticalScrollbarMirror(
+    modifier: Modifier = Modifier,
+    scrollbar: @Composable () -> Unit,
+    edgeControls: (@Composable () -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box { content() }
+            scrollbar()
+            if (edgeControls != null) edgeControls()
+        }
+    ) { measurables, constraints ->
+        val contentPlaceable = measurables[0].measure(constraints)
+        val scrollbarPlaceable = measurables[1].measure(
+            Constraints(
+                minWidth = 0,
+                maxWidth = constraints.maxWidth,
+                minHeight = contentPlaceable.height,
+                maxHeight = contentPlaceable.height
+            )
+        )
+        val edgePlaceable = measurables.getOrNull(2)?.measure(
+            Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
+        )
+        layout(contentPlaceable.width, contentPlaceable.height) {
+            contentPlaceable.placeRelative(0, 0)
+            scrollbarPlaceable.placeRelative(
+                contentPlaceable.width - scrollbarPlaceable.width, 0
+            )
+            edgePlaceable?.placeRelative(
+                contentPlaceable.width - edgePlaceable.width, 0
+            )
+        }
+    }
+}
+
+/** Horizontal twin of [VerticalScrollbarMirror]. */
+@Composable
+fun HorizontalScrollbarMirror(
+    modifier: Modifier = Modifier,
+    scrollbar: @Composable () -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box { content() }
+            scrollbar()
+        }
+    ) { measurables, constraints ->
+        val contentPlaceable = measurables[0].measure(constraints)
+        val scrollbarPlaceable = measurables[1].measure(
+            Constraints(
+                minWidth = contentPlaceable.width,
+                maxWidth = contentPlaceable.width,
+                minHeight = 0,
+                maxHeight = constraints.maxHeight
+            )
+        )
+        layout(contentPlaceable.width, contentPlaceable.height) {
+            contentPlaceable.placeRelative(0, 0)
+            scrollbarPlaceable.placeRelative(
+                0, contentPlaceable.height - scrollbarPlaceable.height
+            )
+        }
+    }
+}
 
 /** Wrap any vertical scrollable so the desktop mouse scrollbar is always available. */
 @Composable
@@ -38,13 +123,11 @@ fun DesktopVerticalScrollContainer(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier) {
-        content()
-        DesktopVerticalScrollbar(
-            state = state,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-        )
-    }
+    VerticalScrollbarMirror(
+        modifier = modifier,
+        scrollbar = { DesktopVerticalScrollbar(state = state) },
+        content = content
+    )
 }
 
 /**
@@ -69,24 +152,27 @@ fun DesktopVerticalScrollContainer(
     edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier) {
+    VerticalScrollbarMirror(
+        modifier = modifier,
+        scrollbar = { DesktopVerticalScrollbar(state = state) },
+        edgeControls = if (showEdgeControls) {
+            {
+                DesktopScrollEdgeControls(
+                    state = state,
+                    vertical = true,
+                    modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+                )
+            }
+        } else {
+            null
+        }
+    ) {
         // Reserved gutter (live F10): content ends before the
         // chevron pill/scrollbar, never under them.
         Box(
             modifier = Modifier.fillMaxWidth()
-                .fillMaxHeight()
                 .padding(end = if (showEdgeControls) 44.dp else 14.dp)
         ) { content() }
-        DesktopVerticalScrollbar(
-            state = state,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-        )
-        if (showEdgeControls) DesktopScrollEdgeControls(
-            state = state,
-            vertical = true,
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 2.dp, top = edgeControlsTopPadding)
-        )
     }
 }
 
@@ -99,24 +185,25 @@ fun DesktopVerticalScrollContainer(
     edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier) {
-        // Reserved gutter (live F10): content ends before the
-        // chevron pill/scrollbar, never under them.
+    VerticalScrollbarMirror(
+        modifier = modifier,
+        scrollbar = { DesktopVerticalScrollbar(state = state) },
+        edgeControls = if (showEdgeControls) {
+            {
+                DesktopScrollEdgeControls(
+                    state = state,
+                    vertical = true,
+                    modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+                )
+            }
+        } else {
+            null
+        }
+    ) {
         Box(
             modifier = Modifier.fillMaxWidth()
-                .fillMaxHeight()
                 .padding(end = if (showEdgeControls) 44.dp else 14.dp)
         ) { content() }
-        DesktopVerticalScrollbar(
-            state = state,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-        )
-        if (showEdgeControls) DesktopScrollEdgeControls(
-            state = state,
-            vertical = true,
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 2.dp, top = edgeControlsTopPadding)
-        )
     }
 }
 
@@ -128,22 +215,21 @@ fun DesktopVerticalScrollContainer(
     edgeControlsTopPadding: Dp = 8.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier) {
+    VerticalScrollbarMirror(
+        modifier = modifier,
+        scrollbar = { DesktopVerticalScrollbar(state = state) },
+        edgeControls = {
+            DesktopScrollEdgeControls(
+                state = state,
+                vertical = true,
+                modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+            )
+        }
+    ) {
         Box(
             modifier = Modifier.fillMaxWidth()
-                .fillMaxHeight()
                 .padding(end = 44.dp)
         ) { content() }
-        DesktopVerticalScrollbar(
-            state = state,
-            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-        )
-        DesktopScrollEdgeControls(
-            state = state,
-            vertical = true,
-            modifier = Modifier.align(Alignment.TopEnd)
-                .padding(end = 2.dp, top = edgeControlsTopPadding)
-        )
     }
 }
 
@@ -154,11 +240,9 @@ fun DesktopHorizontalScrollContainer(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    Box(modifier = modifier) {
-        content()
-        DesktopHorizontalScrollbar(
-            state = state,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-        )
-    }
+    HorizontalScrollbarMirror(
+        modifier = modifier,
+        scrollbar = { DesktopHorizontalScrollbar(state = state) },
+        content = content
+    )
 }

@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.settings
 
 import kotlinx.coroutines.launch
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.foundation.layout.Column
 import com.drdisagree.teledrive.resources.settings_transfer_widget_colour_theme
 import com.drdisagree.teledrive.resources.settings_transfer_widget_color_accent
@@ -1019,7 +1020,7 @@ private fun DiagnosticsSection(viewModel: SettingsViewModel) {
             text = {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = dialogContentMaxHeight(fraction = 0.6f, max = 640.dp))
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(stringResource(Res.string.settings_report_explainer))
@@ -3170,7 +3171,7 @@ private fun CustomAccentDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 520.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.68f, max = 720.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Box(

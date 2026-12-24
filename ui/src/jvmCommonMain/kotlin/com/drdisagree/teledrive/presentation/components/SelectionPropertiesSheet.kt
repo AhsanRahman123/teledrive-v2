@@ -71,19 +71,10 @@ private fun SelectionPropertiesContent(
     properties: SelectionProperties?,
     onDismiss: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .widthIn(min = 320.dp, max = 560.dp)
-            .fillMaxWidth()
-            .heightIn(max = 640.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+    InfoSheetScaffold(
+        title = stringResource(Res.string.properties_title),
+        onDismiss = onDismiss
     ) {
-        Text(
-            text = stringResource(Res.string.properties_title),
-            style = MaterialTheme.typography.titleLarge
-        )
-        Spacer(Modifier.height(16.dp))
         if (properties == null) {
             Text(stringResource(Res.string.properties_counting))
         } else {
@@ -122,10 +113,6 @@ private fun SelectionPropertiesContent(
                     PropertyRow(file.name, Formatters.bytes(file.sizeBytes))
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onDismiss) {
-            Text(stringResource(Res.string.common_close))
         }
     }
 }

@@ -161,6 +161,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import com.drdisagree.teledrive.presentation.components.dialogListMaxHeight
+import com.drdisagree.teledrive.presentation.components.windowHeightDp
+import com.drdisagree.teledrive.presentation.components.windowWidthDp
 import com.drdisagree.teledrive.presentation.components.rememberSelectionAnchor
 import com.drdisagree.teledrive.presentation.components.selectionClick
 import androidx.compose.ui.input.pointer.isCtrlPressed as pointerCtrlPressed
@@ -608,10 +611,16 @@ internal fun DesktopUploadPickerDialog(
         }
     }
 
+    // Window-fraction geometry (A2/R1/R3): the fixed 760x720 dialog
+    // with a 360dp list clipped narrow windows and left empty space
+    // under few files on tall ones.
+    val pickerWidth = minOf(960.dp, windowWidthDp() - 32.dp)
+        .coerceAtLeast(minOf(560.dp, windowWidthDp() - 32.dp))
     AlertDialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.width(760.dp).heightIn(max = 720.dp)
+        modifier = Modifier.width(pickerWidth)
+            .heightIn(max = windowHeightDp() * 0.88f)
             .onPreviewKeyEvent { event ->
                 // Esc closes and Ctrl+N creates a folder wherever
                 // focus sits inside the picker (field test 7/10:
@@ -1007,7 +1016,11 @@ internal fun DesktopUploadPickerDialog(
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(360.dp)
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(
+                            min = 180.dp,
+                            max = dialogListMaxHeight(fraction = 0.52f, max = 640.dp)
+                        )
                         .onSizeChanged { containerWidthPx = it.width }
                         .focusRequester(listFocusRequester)
                         .focusable()
@@ -1265,12 +1278,14 @@ internal fun DesktopUploadPickerDialog(
                     when {
                         entries == null -> Text(
                             stringResource(Res.string.common_loading),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.Center)
                         )
 
                         visible.isEmpty() -> Text(
                             stringResource(Res.string.picker_no_items),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.Center)
                         )
 
                         gridView -> LazyVerticalGrid(

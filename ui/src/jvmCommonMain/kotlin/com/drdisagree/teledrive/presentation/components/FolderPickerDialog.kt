@@ -1,6 +1,5 @@
 package com.drdisagree.teledrive.presentation.components
 
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -128,19 +127,36 @@ fun FolderPickerDialog(
                     )
                 }
                 if (children.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.common_no_subfolders),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // Stable minimum so the dialog does not jump size
+                    // between empty and non-empty folders (A1).
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 96.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.common_no_subfolders),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     val listState = remember(currentId) { LazyListState() }
                     val keyboard = rememberKeyboardCollection(listState)
-                    Box(modifier = Modifier.fillMaxWidth()) {
+                    // List fills the dialog body up to a window-fraction
+                    // cap and hugs below it; the scrollbar mirrors the
+                    // list instead of inflating the dialog (A1/R1/R2 —
+                    // the filmed Move-to empty-space defect, every host:
+                    // Move/Copy/Restore/Share/Shelf/Empty-items).
+                    VerticalScrollbarMirror(
+                        modifier = Modifier.fillMaxWidth(),
+                        scrollbar = { DesktopVerticalScrollbar(state = listState) }
+                    ) {
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
-                                .heightIn(max = 280.dp)
+                                .fillMaxWidth()
+                                .heightIn(max = dialogListMaxHeight())
                                 .keyboardCollection(keyboard, children.size)
                         ) {
                             itemsIndexed(children, key = { _, it -> it.id }) { index, folder ->
@@ -167,10 +183,6 @@ fun FolderPickerDialog(
                                 }
                             }
                         }
-                        DesktopVerticalScrollbar(
-                            state = listState,
-                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
-                        )
                     }
                 }
             }

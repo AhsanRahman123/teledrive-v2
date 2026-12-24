@@ -50,7 +50,7 @@ fun FolderInfoSheet(
 ) {
     if (LocalAndroidLayout.current) {
         ModalBottomSheet(onDismissRequest = onDismiss) {
-            FolderInfoContent(folder, breakdown)
+            FolderInfoContent(folder, breakdown, onDismiss)
         }
     } else {
         Dialog(onDismissRequest = onDismiss) {
@@ -58,24 +58,19 @@ fun FolderInfoSheet(
                 shape = MaterialTheme.shapes.large,
                 tonalElevation = 6.dp
             ) {
-                FolderInfoContent(folder, breakdown)
+                FolderInfoContent(folder, breakdown, onDismiss)
             }
         }
     }
 }
 
 @Composable
-private fun FolderInfoContent(folder: DriveFolder, breakdown: FolderSpaceBreakdown?) {
-    Column(
-        modifier = Modifier
-            .widthIn(min = 320.dp, max = 560.dp)
-            .fillMaxWidth()
-            .heightIn(max = 640.dp)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        Text(text = folder.name, style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(16.dp))
+private fun FolderInfoContent(
+    folder: DriveFolder,
+    breakdown: FolderSpaceBreakdown?,
+    onDismiss: () -> Unit
+) {
+    InfoSheetScaffold(title = folder.name, onDismiss = onDismiss) {
 
         FolderInfoRow(
             label = stringResource(Res.string.info_contents),
@@ -134,7 +129,6 @@ private fun FolderInfoContent(folder: DriveFolder, breakdown: FolderSpaceBreakdo
             }
         }
 
-        Spacer(Modifier.height(24.dp))
     }
 }
 

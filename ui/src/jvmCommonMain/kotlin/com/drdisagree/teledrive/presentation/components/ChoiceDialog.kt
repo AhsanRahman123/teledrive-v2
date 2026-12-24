@@ -50,9 +50,14 @@ fun <T> ChoiceDialog(
             LaunchedEffect(Unit) {
                 if (selectedIndex > 0) listState.scrollToItem(selectedIndex)
             }
+            // Window-fraction cap + mirroring scrollbar (A4/R1/R2):
+            // a fixed 420dp box scrolled invisibly on a tall window.
+            VerticalScrollbarMirror(
+                scrollbar = { DesktopVerticalScrollbar(state = listState) }
+            ) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.heightIn(max = 420.dp)
+                modifier = Modifier.heightIn(max = dialogListMaxHeight())
             ) {
                 items(options) { (value, label) ->
                     Row(
@@ -76,6 +81,7 @@ fun <T> ChoiceDialog(
                         )
                     }
                 }
+            }
             }
         },
         confirmButton = {},

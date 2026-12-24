@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
@@ -35,6 +37,9 @@ import com.drdisagree.teledrive.domain.repository.FileRepository
 import com.drdisagree.teledrive.domain.repository.ShelfRepository
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
+import com.drdisagree.teledrive.presentation.components.DesktopVerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.VerticalScrollbarMirror
+import com.drdisagree.teledrive.presentation.components.dialogListMaxHeight
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_close
@@ -105,13 +110,26 @@ internal fun ShelfPanel(onDismiss: () -> Unit) {
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (files.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.shelf_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.shelf_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                    // Window-fraction cap + scrollbar (A5/R1/R2).
+                    val shelfListState = rememberLazyListState()
+                    VerticalScrollbarMirror(
+                        scrollbar = { DesktopVerticalScrollbar(state = shelfListState) }
+                    ) {
+                    LazyColumn(
+                        state = shelfListState,
+                        modifier = Modifier.heightIn(max = dialogListMaxHeight())
+                    ) {
                         items(files, key = { it.id }) { file ->
                             Row(
                                 modifier = Modifier.fillMaxWidth()
@@ -148,6 +166,7 @@ internal fun ShelfPanel(onDismiss: () -> Unit) {
                                 }
                             }
                         }
+                    }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

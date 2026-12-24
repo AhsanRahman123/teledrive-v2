@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
 import androidx.compose.foundation.layout.Arrangement
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,7 +54,14 @@ fun StorageAuditDialog(
             onDismissRequest = { confirmRemoval = false },
             title = { Text("Remove $deletableCount Pranto Drive-managed copies?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Bounded + scrolling: many managed copies used to push
+                // the destructive Remove/Keep buttons off-window (A12).
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = dialogContentMaxHeight(fraction = 0.62f))
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text("Pranto Drive-managed database copies and TDLib cache files inside managed folders will be removed. External TDLib paths, original files outside Pranto Drive-managed folders, and Telegram cloud backups will be preserved.")
                     snapshot.files.filter { file ->
                         file.localPath != null && file.localExists &&
@@ -94,8 +102,8 @@ fun StorageAuditDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .heightIn(max = 620.dp)
+                    .widthIn(min = 480.dp, max = 760.dp)
+                    .heightIn(max = dialogContentMaxHeight())
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
