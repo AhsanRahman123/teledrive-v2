@@ -18,49 +18,28 @@ import org.junit.Test
  */
 class HtmlPdfFix217Test {
 
-    // ---- HTML page cache: back/forward instant, reuse beyond ----
+    // ---- HTML controller contract (2.1.16): one controller,
+    // skip-reload on return, generation-matched reports ----
 
     @Test
-    fun htmlCacheHitOnSwitchBackAndReuseBeyondCapacity() {
-        HtmlEngineCache.clearForTest()
-        try {
-            val a = HtmlEngineCache.acquire("v217-a.html")
-            val b = HtmlEngineCache.acquire("v217-b.html")
-            val c = HtmlEngineCache.acquire("v217-c.html")
-            val d = HtmlEngineCache.acquire("v217-d.html")
-            // Switch back through recent files: same live engine,
-            // no reload, no new controller.
-            assertSame(c, HtmlEngineCache.acquire("v217-c.html"))
-            assertSame(b, HtmlEngineCache.acquire("v217-b.html"))
-            assertSame(d, HtmlEngineCache.acquire("v217-d.html"))
-            // A fifth file reuses the eldest detached engine
-            // (a, least recently used) instead of creating one.
-            val e = HtmlEngineCache.acquire("v217-e.html")
-            assertSame(a, e)
-            // And the recent pages are still cached afterwards.
-            assertSame(d, HtmlEngineCache.acquire("v217-d.html"))
-            assertSame(e, HtmlEngineCache.acquire("v217-e.html"))
-        } finally {
-            HtmlEngineCache.clearForTest()
-        }
+    fun htmlReturnToLoadedDocumentSkipsReload() {
+        assertTrue(htmlSkipReload("a", loadedPainted = true, askedKey = "a"))
+        assertFalse(htmlSkipReload("a", loadedPainted = false, askedKey = "a"))
+        assertFalse(htmlSkipReload("a", loadedPainted = true, askedKey = "b"))
+        assertFalse(htmlSkipReload(null, loadedPainted = true, askedKey = "a"))
     }
 
     @Test
-    fun htmlCacheNeverReusesAttachedEngine() {
-        HtmlEngineCache.clearForTest()
-        try {
-            val holders = (1..4).map {
-                HtmlEngineCache.acquire("v217-attached-$it.html")
-            }
-            holders.forEach { it.markAttachedForTest(true) }
-            // Every cached engine is composed: a new file gets its
-            // own holder rather than stealing a live page.
-            val extra = HtmlEngineCache.acquire("v217-attached-5.html")
-            holders.forEach { assertNotSame(it, extra) }
-            holders.forEach { it.markAttachedForTest(false) }
-        } finally {
-            HtmlEngineCache.clearForTest()
-        }
+    fun htmlGenerationTokenRoundTripsAndStaleIsDistinct() {
+        val url = htmlVirtualUrl("my page.html", generation = 7)
+        assertEquals(7L, htmlGenerationOf(url))
+        assertTrue(url.startsWith("prantohtml://doc/my%20page.html?"))
+        assertEquals(
+            3L,
+            htmlGenerationOf("file:///x/a.html?y=1&__pdg=3#frag")
+        )
+        assertNull(htmlGenerationOf("prantohtml://doc/a.html"))
+        assertNull(htmlGenerationOf(null))
     }
 
     // ---- HTML zoom: per file, finer steps, smooth wheel ----

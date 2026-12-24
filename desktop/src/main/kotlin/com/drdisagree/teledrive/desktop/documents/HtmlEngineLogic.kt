@@ -244,6 +244,7 @@ internal fun htmlNavigationDecision(
     val target = trimmed.lowercase()
     return when {
         target.startsWith("file:") ||
+            target.startsWith("$HTML_VIRTUAL_SCHEME:") ||
             target == "about:blank" ||
             target == "about:srcdoc" ||
             target.startsWith("data:") ||
@@ -301,7 +302,9 @@ internal enum class HtmlPopupDecision {
 internal fun htmlPopupDecision(url: String): HtmlPopupDecision {
     val target = url.trim().lowercase()
     return when {
-        target.startsWith("file:") -> HtmlPopupDecision.OPEN_IN_VIEWER
+        target.startsWith("file:") ||
+            target.startsWith("$HTML_VIRTUAL_SCHEME:") ->
+            HtmlPopupDecision.OPEN_IN_VIEWER
         isOpenableWebUrl(url) -> HtmlPopupDecision.ASK_EXTERNAL
         else -> HtmlPopupDecision.REFUSE
     }
@@ -1127,3 +1130,121 @@ internal fun htmlStandDownFor(
     dialogOrMenuOpen: Boolean,
     snackbarOpen: Boolean
 ): Boolean = dialogOrMenuOpen
+
+/**
+ * Controller contract (2.1.16 HTML slice): one controller, host stays
+ * attached, hide is visibility only. Every load carries a generation
+ * in its URL; only reports matching the current generation may change
+ * UI state — the wrapper exposes no NavigationId, so the generation
+ * token is the matching key.
+ */
+internal const val HTML_VIRTUAL_SCHEME = "prantohtml"
+internal const val HTML_GENERATION_PARAM = "__pdg"
+
+internal fun htmlUrlWithGeneration(url: String, generation: Long): String {
+    val base = url.substringBefore('#')
+    val fragment = url.substringAfter('#', "")
+    val separator = if ('?' in base) '&' else '?'
+    val withGeneration = "$base$separator$HTML_GENERATION_PARAM=$generation"
+    return if (fragment.isEmpty()) withGeneration
+    else "$withGeneration#$fragment"
+}
+
+internal fun htmlGenerationOf(url: String?): Long? {
+    if (url.isNullOrEmpty()) return null
+    val query = url.substringBefore('#').substringAfter('?', "")
+    if (query.isEmpty()) return null
+    for (part in query.split('&')) {
+        val eq = part.indexOf('=')
+        if (eq > 0 && part.substring(0, eq) == HTML_GENERATION_PARAM) {
+            return part.substring(eq + 1).toLongOrNull()
+        }
+    }
+    return null
+}
+
+/** Virtual-host URL for [fileName] inside the mapped document folder. */
+internal fun htmlVirtualUrl(fileName: String, generation: Long): String =
+    htmlUrlWithGeneration(
+        "$HTML_VIRTUAL_SCHEME://doc/${htmlPercentEncodePathSegment(fileName)}",
+        generation
+    )
+
+internal fun htmlPercentEncodePathSegment(segment: String): String =
+    buildString {
+        for (byte in segment.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt().toChar()
+            if (c.isLetterOrDigit() || c in "-._~") append(c)
+            else append('%').append(
+                "%02X".format(byte.toInt() and 0xFF)
+            )
+        }
+    }
+
+/**
+ * Resolve a virtual-host request path inside [rootPath]; null when the
+ * path escapes the mapped folder (the mapping serves ONE document
+ * folder, never the disk). Pure string logic, unit-tested.
+ */
+internal fun htmlVirtualPathResolve(
+    rootPath: String,
+    requestUrl: String
+): String? {
+    val afterScheme = requestUrl.substringAfter("://", "")
+    if (afterScheme.isEmpty()) return null
+    val pathPart = afterScheme.substringAfter('/', "")
+        .substringBefore('?').substringBefore('#')
+    if (pathPart.isEmpty()) return null
+    val decoded = percentDecodeUtf8(pathPart)
+    val segments = mutableListOf<String>()
+    for (segment in decoded.split('/')) {
+        when (segment) {
+            "", "." -> Unit
+            ".." -> {
+                if (segments.isEmpty()) return null
+                segments.removeAt(segments.lastIndex)
+            }
+            else -> {
+                if (segment.contains('\\') ||
+                    segment.contains(':')
+                ) return null
+                segments += segment
+            }
+        }
+    }
+    if (segments.isEmpty()) return null
+    val root = rootPath.trimEnd('/', '\\')
+    return root + "/" + segments.joinToString("/")
+}
+
+internal fun htmlMimeFor(fileName: String): String =
+    when (fileName.substringAfterLast('.', "").lowercase()) {
+        "html", "htm" -> "text/html; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        "js", "mjs" -> "text/javascript; charset=utf-8"
+        "json" -> "application/json; charset=utf-8"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "gif" -> "image/gif"
+        "svg" -> "image/svg+xml"
+        "webp" -> "image/webp"
+        "ico" -> "image/x-icon"
+        "woff" -> "font/woff"
+        "woff2" -> "font/woff2"
+        "ttf" -> "font/ttf"
+        "otf" -> "font/otf"
+        "mp4" -> "video/mp4"
+        "webm" -> "video/webm"
+        "mp3" -> "audio/mpeg"
+        "wav" -> "audio/wav"
+        "txt" -> "text/plain; charset=utf-8"
+        "xml" -> "application/xml; charset=utf-8"
+        else -> "application/octet-stream"
+    }
+
+/** Skip-reload truth: the loaded document is already the asked one. */
+internal fun htmlSkipReload(
+    loadedKey: String?,
+    loadedPainted: Boolean,
+    askedKey: String
+): Boolean = loadedPainted && loadedKey == askedKey

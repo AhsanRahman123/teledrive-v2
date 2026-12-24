@@ -143,7 +143,17 @@ jobs:
       # on a full JDK and cannot see a missing jar/JDK module in the
       # jlink image; this can.
       - name: Verify HTML engine in packaged runtime
+        env:
+          HTML_PROOF_DIR: ${{ runner.temp }}/html-proof
         run: ./gradlew :desktop:verifyHtmlEngineRuntime -PciBuild
+
+      - name: Upload HTML contract screenshot proof
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: html-contract-proof-windows
+          path: ${{ runner.temp }}/html-proof/*.png
+          if-no-files-found: warn
 
       - uses: actions/upload-artifact@v7
         with:
