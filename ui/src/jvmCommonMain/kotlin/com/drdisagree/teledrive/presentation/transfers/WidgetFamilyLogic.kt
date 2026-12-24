@@ -589,3 +589,22 @@ fun cleanCardWidthDp(contentWidthDp: Float): Float =
 fun pillWidthDp(contentWidthDp: Float): Float =
     minOf(300f, (contentWidthDp - 32f).coerceAtLeast(220f))
 
+
+/**
+ * Words appear only when the shape has settled (Calm Fade /
+ * Calm Grow sequencing): text alpha stays 0 through the first
+ * half of the morph, then fades in over the rest.
+ */
+fun settledTextAlpha(expansionProgress: Float): Float {
+    val progress = expansionProgress.coerceIn(0f, 1f)
+    return ((progress - 0.55f) / 0.45f).coerceIn(0f, 1f)
+}
+
+/**
+ * Which widgets may paint right now: the host gate
+ * ([transferWidgetVisible]) plus the per-widget enabled set.
+ */
+fun visibleWidgetKinds(
+    gateOpen: Boolean,
+    enabled: Set<TransferWidgetKind>
+): Set<TransferWidgetKind> = if (gateOpen) enabled else emptySet()
