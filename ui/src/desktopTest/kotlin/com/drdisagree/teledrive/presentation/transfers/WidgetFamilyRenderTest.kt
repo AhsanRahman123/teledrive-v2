@@ -340,6 +340,9 @@ class WidgetFamilyRenderTest {
 
     @Test
     fun tapFaceOpensOnePanelWithWords() {
+        // Same pattern as RailShellRenderTest: Main must be set
+        // inside the compose test, not only in @Before.
+        Dispatchers.setMain(Dispatchers.Unconfined)
         val repository = FakeRepository(
             active = listOf(task("1", TransferState.RUNNING))
         )
