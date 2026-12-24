@@ -65,6 +65,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import java.io.File
 import java.net.URI
 import java.util.UUID
@@ -126,9 +131,28 @@ class FileRepositoryImpl(
                 .map { list -> list.map { it.toDomain() } }
         }
 
+    /**
+     * Shared debounced decoration (2.1.15 folder-open fix): first value
+     * immediately, then the expensive query re-runs only after a
+     * files/folders invalidation burst goes quiet for
+     * [DECORATION_QUIET_MS]. Coalescing sits upstream of the SQL: the
+     * cheap constant trigger absorbs every write, the aggregate runs
+     * once per burst instead of once per write (sync starvation).
+     */
+    private fun <T> coalescedDecoration(query: suspend () -> T): Flow<T> = flow {
+        emit(query())
+        emitAll(
+            fileDao.observeDecorationInvalidation().drop(1)
+                .debounce(DECORATION_QUIET_MS)
+                .map { query() }
+        )
+    }.distinctUntilChanged()
+
     override fun observeCount(spec: FileQuerySpec): Flow<Int> =
         activeChannel.observe().flatMapLatest { chatId ->
-            fileDao.observeCount(FileQueryBuilder.buildCount(spec.copy(chatId = chatId)))
+            coalescedDecoration {
+                fileDao.countOnce(FileQueryBuilder.buildCount(spec.copy(chatId = chatId)))
+            }
         }
 
     /**
@@ -140,9 +164,11 @@ class FileRepositoryImpl(
         spec: FileQuerySpec
     ): Flow<List<Pair<com.drdisagree.teledrive.core.files.FileKind, Int>>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            fileDao.observeKindCounts(
-                FileQueryBuilder.buildKindCounts(spec.copy(chatId = chatId))
-            )
+            coalescedDecoration {
+                fileDao.kindCountsOnce(
+                    FileQueryBuilder.buildKindCounts(spec.copy(chatId = chatId))
+                )
+            }
         }.map { rows ->
             val counts = mutableMapOf<com.drdisagree.teledrive.core.files.FileKind, Int>()
             for (row in rows) {
@@ -160,7 +186,7 @@ class FileRepositoryImpl(
 
     override fun observeFolderPaths(): Flow<Map<String, String>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observePathRows(chatId)
+            coalescedDecoration { folderDao.pathRowsOnce(chatId) }
         }.map { rows ->
             val byId = rows.associateBy { it.id }
             val memo = mutableMapOf<String, String>()
@@ -290,25 +316,49 @@ class FileRepositoryImpl(
         }
 
     /**
-     * Attaches recursive total sizes (parity restore, 2026-12-10: folder
-     * rows show counts AND size, as the previous PC app did). Totals are
-     * computed only for the folders actually listed.
+     * Attaches recursive total sizes as async decoration (parity
+     * restore, 2026-12-10: folder rows show counts AND size).
+     *
+     * 2.1.15 folder-open fix: children emit IMMEDIATELY with the
+     * last-known totals (unknown, never false-zero, for new rows);
+     * the recursive totals query then runs once the children stream
+     * goes quiet. The old shape gated first paint on the totals CTE
+     * and flatMapLatest restarted it on every sync write, so folders
+     * never opened while sync wrote. A write burst now only delays
+     * the size text, never the rows. Size sort applies to whatever
+     * totals are known and re-sorts when decoration lands.
      */
     private fun Flow<List<FolderWithCount>>.withTotalSizes(
         chatId: Long?
-    ): Flow<List<DriveFolder>> =
-        flatMapLatest { list ->
-            val ids = list.map { it.folder.id }
-            val totalsFlow = if (ids.isEmpty()) {
-                flowOf(emptyList())
-            } else {
-                folderDao.observeFolderTotalSizesForRoots(chatId, ids)
+    ): Flow<List<DriveFolder>> = flow {
+        var lastTotals: Map<String, Long> = emptyMap()
+        var firstList = true
+        emitAll(
+            this@withTotalSizes.flatMapLatest { list ->
+                flow {
+                    fun decorated() = list.map {
+                        it.toDomain().copy(
+                            totalSizeBytes = lastTotals[it.folder.id]
+                                ?: DriveFolder.UNKNOWN_TOTAL_SIZE
+                        )
+                    }
+                    emit(decorated())
+                    val ids = list.map { it.folder.id }
+                    if (ids.isNotEmpty()) {
+                        // First paint's totals run at once; later bursts
+                        // coalesce — each new children emission cancels
+                        // the pending wait (flatMapLatest), so the CTE
+                        // runs once per quiet period, not per write.
+                        val immediate = firstList; firstList = false
+                        if (!immediate) delay(DECORATION_QUIET_MS)
+                        val sizes = folderDao.folderTotalSizesForRootsOnce(chatId, ids)
+                        lastTotals = sizes.associate { it.folderId to it.totalBytes }
+                        emit(decorated())
+                    }
+                }
             }
-            totalsFlow.map { sizes ->
-                val totals = sizes.associate { it.folderId to it.totalBytes }
-                list.map { it.toDomain().copy(totalSizeBytes = totals[it.folder.id] ?: 0L) }
-            }
-        }.distinctUntilChanged()
+        )
+    }.distinctUntilChanged()
 
     /**
      * Folders carry a recursive total size; type and backup state fall back
@@ -1084,6 +1134,7 @@ class FileRepositoryImpl(
         private const val MAX_FOLDER_DEPTH = 64
         private const val SQL_BATCH = 500
         private const val FOLDER_SEARCH_LIMIT = 200
+        private const val DECORATION_QUIET_MS = 300L
         private const val NOTE_TITLE_LIMIT = 60
     }
 

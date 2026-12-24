@@ -322,10 +322,36 @@ interface FolderDao {
     )
     fun observeFolderTotalSizesForRoots(chatId: Long?, rootIds: List<String>): Flow<List<FolderTotalSize>>
 
+    /** One-shot twin of [observeFolderTotalSizesForRoots] for coalesced decoration (2.1.15). */
+    @Query(
+        """WITH RECURSIVE folder_tree(rootId, id) AS (
+               SELECT id, id FROM folders
+                WHERE chatId IS :chatId AND trashedAt IS NULL AND id IN (:rootIds)
+               UNION
+               SELECT folder_tree.rootId, child.id FROM folders AS child
+               JOIN folder_tree ON child.parentId = folder_tree.id
+               WHERE child.trashedAt IS NULL
+           )
+           SELECT folder_tree.rootId AS folderId,
+                  COALESCE(SUM(files.sizeBytes), 0) AS totalBytes
+             FROM folder_tree
+             LEFT JOIN files ON files.folderId = folder_tree.id
+               AND files.trashedAt IS NULL AND files.chatId IS :chatId
+            GROUP BY folder_tree.rootId"""
+    )
+    suspend fun folderTotalSizesForRootsOnce(chatId: Long?, rootIds: List<String>): List<FolderTotalSize>
+
     /** Every live folder's (id, parent, name) in one query, for path maps. */
     @Query(
         "SELECT id, parentId, name FROM folders " +
             "WHERE chatId IS :chatId AND trashedAt IS NULL"
     )
     fun observePathRows(chatId: Long?): Flow<List<FolderPathRow>>
+
+    /** One-shot twin of [observePathRows] for coalesced decoration (2.1.15). */
+    @Query(
+        "SELECT id, parentId, name FROM folders " +
+            "WHERE chatId IS :chatId AND trashedAt IS NULL"
+    )
+    suspend fun pathRowsOnce(chatId: Long?): List<FolderPathRow>
 }

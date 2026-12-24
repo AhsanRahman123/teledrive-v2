@@ -344,6 +344,24 @@ interface FileDao {
     @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
     fun observeKindCounts(query: RoomRawQuery): Flow<List<KindCountRow>>
 
+    /** One-shot twins for coalesced decoration (2.1.15): the expensive
+     * aggregate runs only after an invalidation burst goes quiet. */
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    suspend fun countOnce(query: RoomRawQuery): Int
+
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    suspend fun kindCountsOnce(query: RoomRawQuery): List<KindCountRow>
+
+    /**
+     * Cheap invalidation trigger (2.1.15): Room re-runs this on any
+     * files/folders write; the constant result costs nothing, and the
+     * debounced consumer decides when the real decoration query runs.
+     */
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM files) OR EXISTS(SELECT 1 FROM folders)"
+    )
+    fun observeDecorationInvalidation(): Flow<Int>
+
     @Query(
 """SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files
            WHERE trashedAt IS NULL AND chatId IS :chatId AND isHidden = 0 AND isArchived = 0

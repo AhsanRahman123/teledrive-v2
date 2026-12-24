@@ -186,6 +186,9 @@ class SearchViewModel(
         }
     }
 
+    // Async decoration (2.1.15): folder rows (recursive totals behind
+    // them) must never gate the search state or the file results.
+    // Empty start paints immediately; folders land when ready.
     private val folderResults = inputs.flatMapLatest { input ->
         val nameQuery = input.parsed.folderName ?: input.parsed.text.ifBlank { null }
         val fileOnlyFilterActive = input.filterValues.category != null ||
@@ -197,7 +200,7 @@ class SearchViewModel(
         } else {
             fileRepository.searchFolders(nameQuery, showArchived = true)
         }
-    }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val base: Flow<SearchUiState> = combine(
         query,

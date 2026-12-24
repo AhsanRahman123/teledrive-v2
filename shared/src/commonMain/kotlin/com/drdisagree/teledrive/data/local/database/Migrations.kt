@@ -136,6 +136,22 @@ val MIGRATION_22_23 = object : Migration(22, 23) {
     }
 }
 
+// Folder-open covering index (PC 2.1.15, 2026-12-24): recursive
+// folder totals + direct child counts read (chatId, folderId,
+// trashedAt, sizeBytes) index-only. Purely additive; no row touched.
+// MERGE NOTE: Android vc262 tree already carries DB v25 (its own
+// 23->24/24->25); when this lands there, renumber this migration to
+// the next free version — the index statement itself is unchanged
+// and IF NOT EXISTS makes a double-apply harmless.
+val MIGRATION_23_24 = object : Migration(23, 24) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_sizeBytes` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `sizeBytes`)"
+        )
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")

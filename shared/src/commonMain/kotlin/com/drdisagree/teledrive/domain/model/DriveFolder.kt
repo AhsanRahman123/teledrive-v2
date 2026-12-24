@@ -13,8 +13,17 @@ data class DriveFolder(
     val modifiedAt: Long,
     val fileCount: Int = 0,
     val folderCount: Int = 0,
-    /** Recursive size of everything inside (restored parity, 2026-12-10). */
-    val totalSizeBytes: Long = 0
+    /**
+     * Recursive size of everything inside (restored parity, 2026-12-10).
+     * [UNKNOWN_TOTAL_SIZE] until the async totals decoration lands
+     * (2.1.15 folder-open fix): unknown is never shown as a false zero;
+     * rows paint first and the size appears when known.
+     */
+    val totalSizeBytes: Long = UNKNOWN_TOTAL_SIZE
 ) {
     val isTrashed: Boolean get() = trashedAt != null
+
+    companion object {
+        const val UNKNOWN_TOTAL_SIZE: Long = -1L
+    }
 }

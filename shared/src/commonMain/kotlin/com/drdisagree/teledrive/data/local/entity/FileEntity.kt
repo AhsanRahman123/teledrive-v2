@@ -37,7 +37,11 @@ import com.drdisagree.teledrive.domain.model.FileCategory
         Index(value = ["chatId", "isAvailableOffline", "trashedAt"]),
         Index(value = ["chatId", "isHidden", "trashedAt"]),
         Index(value = ["chatId", "isArchived", "trashedAt"]),
-        Index(value = ["folderId", "trashedAt", "name"])
+        Index(value = ["folderId", "trashedAt", "name"]),
+        // 2.1.15 folder-open fix: covering index for the recursive
+        // folder-totals CTE join + direct child counts
+        // (chatId, folderId, trashedAt, sizeBytes) — index-only.
+        Index(value = ["chatId", "folderId", "trashedAt", "sizeBytes"])
     ]
 )
 data class FileEntity(
