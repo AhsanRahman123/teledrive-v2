@@ -496,12 +496,20 @@ fun widgetContentDescription(
     paused: Int,
     failed: Int,
     percent: Int,
-    hasProgress: Boolean
+    hasProgress: Boolean,
+    waiting: Int = 0,
+    preparing: Int = 0,
+    stalled: Int = 0,
+    done: Int = 0
 ): String {
     val name = widgetKindDisplayName(kind)
     val counts = buildList {
         if (active > 0) add("$active moving")
+        if (waiting > 0) add("$waiting waiting")
+        if (preparing > 0) add("$preparing preparing")
+        if (stalled > 0) add("$stalled stalled")
         if (paused > 0) add("$paused paused")
+        if (done > 0) add("$done done")
         if (failed > 0) add("$failed failed")
     }.joinToString(", ")
     val pct = if (hasProgress && active > 0) ", $percent percent" else ""
@@ -511,6 +519,8 @@ fun widgetContentDescription(
                 (if (counts.isEmpty()) "" else ", $counts") +
                 ". Activate to show it."
         WidgetForm.IDLE_MINIMAL -> "$name, nothing moving. Activate to open transfers."
+        WidgetForm.DONE -> "$name, all done" +
+            (if (counts.isEmpty()) "" else ", $counts") + "."
         WidgetForm.PANEL -> "$name panel open" +
             (if (counts.isEmpty()) "" else ", $counts") + pct + "."
         else -> "$name, $counts$pct. Activate to open transfers."

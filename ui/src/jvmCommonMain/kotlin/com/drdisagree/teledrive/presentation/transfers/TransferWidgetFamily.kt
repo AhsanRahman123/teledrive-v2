@@ -746,11 +746,15 @@ private fun WidgetSurface(
     val description = widgetContentDescription(
         kind = kind,
         form = form,
-        active = facts.activeCount,
+        active = facts.movingCount,
         paused = facts.pausedCount,
         failed = facts.failedCount,
         percent = facts.percent,
-        hasProgress = facts.hasProgress
+        hasProgress = facts.hasProgress,
+        waiting = facts.queuedCount,
+        preparing = facts.preparingCount,
+        stalled = facts.stalledCount,
+        done = facts.doneCount
     )
     val hideLabel = "Hide"
     val customActions = buildList {

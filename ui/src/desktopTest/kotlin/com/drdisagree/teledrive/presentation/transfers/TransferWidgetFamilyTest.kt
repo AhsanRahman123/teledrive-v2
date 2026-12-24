@@ -495,7 +495,9 @@ class TransferWidgetFamilyTest {
         assertTrue(cleanCardWidthDp(416f) <= 416f - 24f)
         assertTrue(pillWidthDp(416f) <= 416f - 24f)
         assertEquals(480f, widgetPanelWidthDp(1688f))
-        assertEquals(520f, cleanCardWidthDp(1688f))
+        // Round coordinator widths (vc263 parity): card 340, pill 300.
+        assertEquals(340f, cleanCardWidthDp(1688f))
+        assertEquals(300f, pillWidthDp(1688f))
     }
 
     @Test

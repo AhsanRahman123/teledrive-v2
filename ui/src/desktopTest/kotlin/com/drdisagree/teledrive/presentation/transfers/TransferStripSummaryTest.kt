@@ -100,7 +100,8 @@ class TransferStripSummaryTest {
         assertEquals(1, summary.movingCount)
         assertEquals(0, summary.movingUploadingCount)
         assertEquals(1, summary.movingDownloadingCount)
-        assertEquals(1, summary.preparingCount)
+        // Preparing excludes retrying (own count, never double).
+        assertEquals(0, summary.preparingCount)
         assertEquals(
             WidgetMoment.DOWNLOADING, widgetMoment(summary)
         )

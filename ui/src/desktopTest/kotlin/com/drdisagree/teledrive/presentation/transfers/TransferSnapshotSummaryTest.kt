@@ -14,6 +14,7 @@ class TransferWidgetSnapshotSummaryTest {
     @Test
     fun `counts come from the snapshot not the capped list`() {
         val snapshot = TransferWidgetSnapshot(
+            activeCount = 500,
             queuedCount = 494,
             runningCount = 6,
             pausedCount = 2,

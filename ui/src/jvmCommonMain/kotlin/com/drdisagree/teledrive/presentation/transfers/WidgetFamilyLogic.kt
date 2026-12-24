@@ -83,7 +83,12 @@ fun argbContrast(a: Int, b: Int): Double {
  */
 fun readableOnFace(argb: Int, faceArgb: Int, minContrast: Double): Int {
     if (argbContrast(argb, faceArgb) >= minContrast) return argb
-    val target = if (argbLuminance(faceArgb) > 0.5) {
+    // Whichever pole actually contrasts more with this face
+    // (mid-tone faces defeat a luminance threshold guess).
+    val target = if (
+        argbContrast(0xFF000000.toInt(), faceArgb) >=
+        argbContrast(0xFFFFFFFF.toInt(), faceArgb)
+    ) {
         0xFF000000.toInt()
     } else {
         0xFFFFFFFF.toInt()
@@ -260,9 +265,9 @@ fun widgetFaceColours(
         minOf(
             contrastRatioArgb(muted, face),
             contrastRatioArgb(muted, faceFade)
-        ) < 3.0 && mutedMix > 0.05f
+        ) < 4.5 && mutedMix > 0.02f
     ) {
-        mutedMix -= 0.06f
+        mutedMix -= 0.04f
         muted = mixArgb(text, face, mutedMix)
     }
     // Ring/bar accent must read against the painted face.
@@ -492,7 +497,7 @@ fun widgetHeadline(
         )
         WidgetMoment.PAUSED -> WidgetHeadline(
             title = "Paused",
-            subtitle = "Tap play to continue"
+            subtitle = "$percent · tap play to continue"
         )
         WidgetMoment.ALL_DONE -> WidgetHeadline(
             title = "All done",
@@ -504,11 +509,11 @@ fun widgetHeadline(
             } else {
                 "${counts.failed} files could not finish"
             },
-            subtitle = if (counts.done > 0) {
-                "${counts.done} done · tap Retry for the ${counts.failed}"
-            } else {
-                "Tap Retry to try again"
-            }
+            subtitle = listOfNotNull(
+                "${counts.done} done".takeIf { counts.done > 0 },
+                "${counts.paused} paused".takeIf { counts.paused > 0 },
+                "tap Retry for the ${counts.failed}"
+            ).joinToString(" · ")
         )
         WidgetMoment.IDLE -> WidgetHeadline(
             title = "Transfers",
