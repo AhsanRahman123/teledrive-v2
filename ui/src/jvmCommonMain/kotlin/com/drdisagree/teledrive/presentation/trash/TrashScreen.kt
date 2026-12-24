@@ -434,7 +434,9 @@ fun TrashScreen(
             }
         }
     ) { padding ->
-        if (state.items.isEmpty() && !state.loading) {
+        // Filtered-zero keeps the search field + no-results text;
+        // only a truly empty trash gets the empty state (B29/R6).
+        if (state.items.isEmpty() && !state.loading && state.query.isBlank()) {
             EmptyState(
                 icon = Icons.Outlined.Delete,
                 title = stringResource(Res.string.trash_empty),

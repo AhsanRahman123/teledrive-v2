@@ -19,7 +19,10 @@ const val MAX_GRID_COLUMNS = 12
  * count). Tiles cap at about [maxTileDp]; on a phone the chosen
  * count always wins.
  */
-fun galleryColumns(gridSize: Int, widthDp: Int, maxTileDp: Int = 320): Int {
+/** One tile band for every grid (R5): tiles never exceed ~260dp. */
+const val MAX_TILE_DP = 260
+
+fun galleryColumns(gridSize: Int, widthDp: Int, maxTileDp: Int = MAX_TILE_DP): Int {
     if (widthDp <= 0) return gridSize.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
     val floor = (widthDp + maxTileDp - 1) / maxTileDp
     return maxOf(gridSize, floor).coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)

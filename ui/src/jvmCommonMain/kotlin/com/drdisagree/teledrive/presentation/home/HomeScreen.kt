@@ -14,6 +14,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -376,12 +377,18 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             edgeControlsTopPadding = padding.calculateTopPadding() + 8.dp
         ) {
+        // Centred max-width column (B08/R4): cards/tiles stretched
+        // the full 1920dp with a dead middle. Phone width unchanged.
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val homeSidePadding = maxOf(
+            16.dp, (maxWidth - 1100.dp) / 2
+        )
         LazyColumn(
             state = homeListState,
             modifier = Modifier.fillMaxSize()
                 .middleMouseAutoscroll(homeListState),
             contentPadding = padding.add(
-                horizontal = 16.dp,
+                horizontal = homeSidePadding,
                 top = 8.dp,
                 bottom = 24.dp + LocalBottomBarInset.current
             ),
@@ -838,6 +845,7 @@ fun HomeScreen(
                     )
                 }
             }
+        }
         }
         }
     }

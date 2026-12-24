@@ -89,7 +89,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -168,6 +171,7 @@ import com.drdisagree.teledrive.resources.gallery_albums_appear_organise_media
 import com.drdisagree.teledrive.resources.gallery_no_albums
 import com.drdisagree.teledrive.resources.gallery_no_media
 import com.drdisagree.teledrive.resources.gallery_photos_videos_appear_here
+import com.drdisagree.teledrive.resources.app_no_results
 import com.drdisagree.teledrive.resources.gallery_clear_filters
 import com.drdisagree.teledrive.resources.gallery_clear_search
 import com.drdisagree.teledrive.resources.gallery_filter_backed_up
@@ -349,7 +353,7 @@ private fun AlbumGrid(
     val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val effectiveColumns = galleryColumns(columns, maxWidth.value.toInt(), 360)
+        val effectiveColumns = galleryColumns(columns, maxWidth.value.toInt())
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
@@ -1219,7 +1223,7 @@ fun GalleryScreen(
             }
 
             if (state.tab == GalleryTab.ALBUMS && !state.isAlbumView) {
-                if (!state.loaded) {
+                if (!state.loaded || !state.albumsLoaded) {
                     CollectionSkeleton(
                         columns = state.albumGridSize,
                         contentPadding = PaddingValues(
@@ -1368,11 +1372,24 @@ fun GalleryScreen(
                         )
                     }
 
-                    media.itemCount == 0 -> EmptyState(
-                        icon = Icons.Outlined.Photo,
-                        title = stringResource(Res.string.gallery_no_media),
-                        description = stringResource(Res.string.gallery_photos_videos_appear_here)
-                    )
+                    media.itemCount == 0 -> if (state.hasActiveFilters) {
+                        EmptyState(
+                            icon = Icons.Outlined.Photo,
+                            title = stringResource(Res.string.app_no_results),
+                            actionLabel = stringResource(
+                                Res.string.gallery_clear_filters
+                            ),
+                            onAction = viewModel::clearFilters
+                        )
+                    } else {
+                        EmptyState(
+                            icon = Icons.Outlined.Photo,
+                            title = stringResource(Res.string.gallery_no_media),
+                            description = stringResource(
+                                Res.string.gallery_photos_videos_appear_here
+                            )
+                        )
+                    }
 
                     state.viewMode != ViewMode.GRID ->
                         com.drdisagree.teledrive.presentation.components.LayoutZoomDensity(
@@ -1515,7 +1532,10 @@ fun GalleryScreen(
                                     )
                                 }
 
-                                null -> Unit
+                                null -> Box(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .height(64.dp)
+                                )
                             }
                         }
                     }
@@ -1623,7 +1643,14 @@ fun GalleryScreen(
                                     )
                                 }
 
-                                null -> Unit
+                                null -> Box(
+                                    modifier = Modifier.fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .background(
+                                            MaterialTheme.colorScheme
+                                                .surfaceContainerLow
+                                        )
+                                )
                             }
                         }
                     }

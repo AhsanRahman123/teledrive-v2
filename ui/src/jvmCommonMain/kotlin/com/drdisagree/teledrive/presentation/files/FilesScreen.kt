@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.presentation.files
 
 import androidx.compose.animation.AnimatedVisibility
+import com.drdisagree.teledrive.presentation.components.dialogContentMaxHeight
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -206,7 +207,11 @@ import com.drdisagree.teledrive.presentation.components.isRowMoveZone
 import com.drdisagree.teledrive.presentation.components.isTileMoveZone
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
+import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
+import com.drdisagree.teledrive.presentation.components.windowWidthDp
+import com.drdisagree.teledrive.resources.app_no_results
+import com.drdisagree.teledrive.resources.gallery_clear_filters
 import com.drdisagree.teledrive.presentation.navigation.FabBottomBarInset
 import com.drdisagree.teledrive.presentation.navigation.LocalBottomBarInset
 import com.drdisagree.teledrive.presentation.platform.FileDropArea
@@ -1392,6 +1397,16 @@ fun FilesScreen(
                                 horizontalSpacing = 10.dp,
                                 verticalSpacing = 10.dp
                             )
+                        } else if (isEmpty && state.kindFilter != null) {
+                            EmptyState(
+                                icon = Icons.Outlined.FolderOff,
+                                title = stringResource(Res.string.app_no_results),
+                                description = state.kindFilter?.pluralLabel,
+                                actionLabel = stringResource(
+                                    Res.string.gallery_clear_filters
+                                ),
+                                onAction = { viewModel.setKindFilter(null) }
+                            )
                         } else if (isEmpty) {
                             EmptyState(
                                 icon = Icons.Outlined.FolderOff,
@@ -1736,7 +1751,14 @@ private fun FilesContent(
     viewModel: FilesViewModel,
     selectionMode: Boolean = state.selectionMode
 ) {
-    val columns = if (state.viewMode == ViewMode.GRID) state.gridSize else 1
+    // One tile band (R5/B12): Files grid had no cap, so a saved
+    // 2-3 column choice made ~540dp tiles on a wide window. Phone
+    // widths keep the chosen count (band floor is below it).
+    val columns = if (state.viewMode == ViewMode.GRID) {
+        galleryColumns(state.gridSize, windowWidthDp().value.toInt())
+    } else {
+        1
+    }
     val keyboard = rememberKeyboardCollection(gridState, columns)
     val itemCount = state.folders.size + files.itemCount
     val toggleAt: (Int) -> Unit = { index ->
@@ -2375,7 +2397,7 @@ internal fun NameConflictDialog(
             // off the window.
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = dialogContentMaxHeight(fraction = 0.6f, max = 640.dp))
                     .verticalScroll(rememberScrollState())
             ) {
                 Text(

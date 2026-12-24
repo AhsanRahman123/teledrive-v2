@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.presentation.gallery
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.skeleton.GridItemSkeleton
 import com.drdisagree.teledrive.presentation.components.skeleton.ListItemSkeleton
 import com.drdisagree.teledrive.presentation.components.skeleton.SkeletonBlock
@@ -35,8 +37,13 @@ fun GallerySkeleton(
     val brush = rememberShimmerBrush()
     val loading = stringResource(Res.string.common_loading)
     val spacing = if (list) 0.dp else 6.dp
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    // Same column function as the real media grid (R5/B21).
+    val effectiveColumns = if (list) 1 else galleryColumns(
+        columns, maxWidth.value.toInt()
+    )
     LazyVerticalGrid(
-        columns = GridCells.Fixed(if (list) 1 else columns),
+        columns = GridCells.Fixed(effectiveColumns),
         modifier = modifier
             .fillMaxSize()
             .clearAndSetSemantics { contentDescription = loading },
@@ -53,6 +60,7 @@ fun GallerySkeleton(
                 if (list) ListItemSkeleton(brush) else GridItemSkeleton(brush, compact = true)
             }
         }
+    }
     }
 }
 

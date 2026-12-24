@@ -3,7 +3,12 @@ package com.drdisagree.teledrive.presentation.collection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +42,7 @@ import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -60,6 +66,8 @@ import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import com.drdisagree.teledrive.presentation.common.CollectSnackbarMessages
 import com.drdisagree.teledrive.presentation.components.BottomBarSnackbarHost
 import com.drdisagree.teledrive.presentation.components.pinchZoom
+import com.drdisagree.teledrive.resources.app_no_results
+import com.drdisagree.teledrive.resources.gallery_clear_filters
 import com.drdisagree.teledrive.presentation.components.RegisterWindowSelectAll
 import com.drdisagree.teledrive.presentation.components.collectionCommandShortcuts
 import com.drdisagree.teledrive.presentation.components.rememberCollectionCommandFocusRequester
@@ -556,26 +564,43 @@ fun CollectionScreen(
     ) { padding ->
         if (files.isInitialLoad) {
             CollectionSkeleton(
-                columns = 1,
+                columns = if (gridView) viewState.gridSize else 1,
                 contentPadding = PaddingValues(
-                    start = 8.dp,
-                    end = 8.dp,
-                    top = 8.dp + padding.calculateTopPadding(),
-                    bottom = 8.dp + padding.calculateBottomPadding()
-                )
+                    start = if (gridView) 12.dp else 8.dp,
+                    end = if (gridView) 12.dp else 8.dp,
+                    top = (if (gridView) 12.dp else 8.dp) +
+                        padding.calculateTopPadding(),
+                    bottom = (if (gridView) 12.dp else 8.dp) +
+                        padding.calculateBottomPadding()
+                ),
+                horizontalSpacing = if (gridView) 10.dp else 0.dp,
+                verticalSpacing = if (gridView) 10.dp else 0.dp
             )
             return@Scaffold
         }
-        if (files.itemCount == 0 && folders.isEmpty() && subtype == null) {
-            EmptyState(
-                icon = viewModel.type.icon,
-                title = stringResource(
-                    Res.string.collection_empty_title,
-                    stringResource(viewModel.type.titleRes).lowercase()
-                ),
-                description = stringResource(viewModel.type.emptyMessageRes),
-                modifier = Modifier.padding(padding)
-            )
+        if (files.itemCount == 0 && folders.isEmpty()) {
+            if (subtype != null) {
+                EmptyState(
+                    icon = Icons.Filled.Search,
+                    title = stringResource(Res.string.app_no_results),
+                    description = subtype?.label,
+                    actionLabel = stringResource(
+                        Res.string.gallery_clear_filters
+                    ),
+                    onAction = { viewModel.setSubtype(null) },
+                    modifier = Modifier.padding(padding)
+                )
+            } else {
+                EmptyState(
+                    icon = viewModel.type.icon,
+                    title = stringResource(
+                        Res.string.collection_empty_title,
+                        stringResource(viewModel.type.titleRes).lowercase()
+                    ),
+                    description = stringResource(viewModel.type.emptyMessageRes),
+                    modifier = Modifier.padding(padding)
+                )
+            }
             return@Scaffold
         }
         // A subtype filter narrows to files of that kind; folders
@@ -625,7 +650,6 @@ fun CollectionScreen(
                 viewState.gridSize,
                 (gridWidthPx / androidx.compose.ui.platform.LocalDensity
                     .current.density).toInt(),
-                maxTileDp = 220
             )
         val gridKeyboard = rememberKeyboardCollection(gridState, gridColumns)
         val gridDragSelect = rememberDragSelect(
@@ -835,7 +859,23 @@ fun CollectionScreen(
                     count = files.itemCount,
                     key = files.itemKey { it.id }
                 ) { index ->
-                    val file = files[index] ?: return@items
+                    val file = files[index]
+                    if (file == null) {
+                        // Paging placeholder keeps tile geometry (R6):
+                        // composing nothing collapsed the cell.
+                        Column {
+                            Box(
+                                modifier = Modifier.fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .background(
+                                        MaterialTheme.colorScheme
+                                            .surfaceContainerLow
+                                    )
+                            )
+                            Spacer(Modifier.height(36.dp))
+                        }
+                        return@items
+                    }
                     FileGridItem(
                         file = file,
                         pillNumber = visibleFolders.size + index + 1,
@@ -937,7 +977,14 @@ fun CollectionScreen(
                 count = files.itemCount,
                 key = files.itemKey { it.id }
             ) { index ->
-                val file = files[index] ?: return@items
+                val file = files[index]
+                if (file == null) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .height(if (detailsView) 84.dp else 64.dp)
+                    )
+                    return@items
+                }
                 if (detailsView) {
                     FileDetailsItem(
                         file = file,

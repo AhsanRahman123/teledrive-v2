@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,11 +52,20 @@ internal fun CategoryTiles(
     modifier: Modifier = Modifier
 ) {
     val byCategory = slices.associateBy { it.category }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+    // Adaptive tile band (B09/R5): phone keeps 3 per row exactly;
+    // wide windows add columns so tiles stay ~220-300dp instead of
+    // stretching to ~600dp with a dead middle.
+    val tilesPerRow = if (maxWidth < 700.dp) {
+        TILES_PER_ROW
+    } else {
+        (maxWidth / 260.dp).toInt().coerceIn(TILES_PER_ROW, 6)
+    }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FileCategory.entries.chunked(TILES_PER_ROW).forEach { row ->
+        FileCategory.entries.chunked(tilesPerRow).forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -69,11 +79,12 @@ internal fun CategoryTiles(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                repeat(TILES_PER_ROW - row.size) {
+                repeat(tilesPerRow - row.size) {
                     Spacer(Modifier.weight(1f))
                 }
             }
         }
+    }
     }
 }
 

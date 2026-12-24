@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_loading
 import org.jetbrains.compose.resources.stringResource
@@ -37,12 +38,12 @@ fun CollectionSkeleton(
     val brush = rememberShimmerBrush()
     val loading = stringResource(Res.string.common_loading)
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-    // Skeleton tiles matched the (possibly 2-3 column) grid setting
-    // and read oversized on a wide window; cap tile width ~190dp
-    // and fill four rows so the placeholder looks like the listing.
-    val effectiveColumns = if (columns <= 1) 1 else maxOf(
-        columns, (maxWidth / 190.dp).toInt()
-    ).coerceAtMost(12)
+    // First frame = final geometry (R5/B13/B21/B27): the skeleton
+    // uses the exact same column function as the real grid, so
+    // tiles do not resize/reflow when content lands.
+    val effectiveColumns = if (columns <= 1) 1 else galleryColumns(
+        columns, maxWidth.value.toInt()
+    )
     LazyVerticalGrid(
         columns = GridCells.Fixed(effectiveColumns),
         modifier = Modifier
