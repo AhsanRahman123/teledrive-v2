@@ -289,7 +289,11 @@ fun TextViewer(
     truncated: Boolean = false,
     truncatedNote: String? = null,
     modifier: Modifier = Modifier,
-    fileKey: String = ""
+    fileKey: String = "",
+    // Extra side inset when previous/next arrows overlay the
+    // page edges (16dp edge + 48dp disc = text must start past
+    // 64dp; base padding is 24dp, so callers pass 56).
+    sideInsetDp: Int = 0
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val bodySmall = MaterialTheme.typography.bodySmall
@@ -299,6 +303,7 @@ fun TextViewer(
         zoomKeyPrefix = "txt",
         onOpenUrl = onOpenUrl,
         modifier = modifier,
+        sideInsetDp = sideInsetDp,
         truncatedNote = if (truncated) truncatedNote else null,
         rebuildDocumentOnZoom = false,
         baseStyle = { zoom ->
@@ -329,7 +334,8 @@ fun MarkdownViewer(
     text: String,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
-    fileKey: String = ""
+    fileKey: String = "",
+    sideInsetDp: Int = 0
 ) {
     val typography = MaterialTheme.typography
     val onSurface = MaterialTheme.colorScheme.onSurface
@@ -340,6 +346,7 @@ fun MarkdownViewer(
         zoomKeyPrefix = "md",
         onOpenUrl = onOpenUrl,
         modifier = modifier,
+        sideInsetDp = sideInsetDp,
         truncatedNote = null,
         rebuildDocumentOnZoom = true,
         baseStyle = { zoom ->
@@ -370,6 +377,7 @@ private fun PlainDocumentViewer(
     zoomKeyPrefix: String,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier,
+    sideInsetDp: Int = 0,
     truncatedNote: String?,
     rebuildDocumentOnZoom: Boolean,
     baseStyle: (Float) -> TextStyle,
@@ -692,7 +700,10 @@ private fun PlainDocumentViewer(
                                 )
                             }
                         )
-                        .padding(horizontal = 24.dp, vertical = 12.dp)
+                        .padding(
+                            horizontal = (24 + sideInsetDp).dp,
+                            vertical = 12.dp
+                        )
                 ) {
                     val annotated = remember(
                         document, matches, currentMatch, selectAllActive

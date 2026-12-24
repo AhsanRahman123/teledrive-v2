@@ -380,8 +380,12 @@ fun HomeScreen(
         // Centred max-width column (B08/R4): cards/tiles stretched
         // the full 1920dp with a dead middle. Phone width unchanged.
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Cap scales with pane size class (order 8): a fixed
+        // 1100dp left 410dp empty on each side at 1920dp.
+        val homeCap = com.drdisagree.teledrive.presentation
+            .components.LayoutMaxWidth.homeDp(maxWidth.value.toInt())
         val homeSidePadding = maxOf(
-            16.dp, (maxWidth - 1100.dp) / 2
+            16.dp, (maxWidth - homeCap.dp) / 2
         )
         LazyColumn(
             state = homeListState,

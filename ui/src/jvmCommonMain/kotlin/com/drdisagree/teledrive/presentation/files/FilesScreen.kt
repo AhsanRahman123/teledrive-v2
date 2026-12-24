@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -209,7 +210,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
-import com.drdisagree.teledrive.presentation.components.windowWidthDp
+import com.drdisagree.teledrive.presentation.components.adaptiveGridMinTileDp
 import com.drdisagree.teledrive.resources.app_no_results
 import com.drdisagree.teledrive.resources.common_retry
 import com.drdisagree.teledrive.resources.files_load_failed
@@ -1784,14 +1785,11 @@ private fun FilesContent(
     viewModel: FilesViewModel,
     selectionMode: Boolean = state.selectionMode
 ) {
-    // One tile band (R5/B12): Files grid had no cap, so a saved
-    // 2-3 column choice made ~540dp tiles on a wide window. Phone
-    // widths keep the chosen count (band floor is below it).
-    val columns = if (state.viewMode == ViewMode.GRID) {
-        galleryColumns(state.gridSize, windowWidthDp().value.toInt())
-    } else {
-        1
-    }
+    // Adaptive grid (order 8): columns come from the PANE width
+    // below, not the window — split view previously computed 8
+    // columns from a 1920dp window for a 600dp pane (63dp tiles).
+    // This is only the pre-measure keyboard seed.
+    val columns = if (state.viewMode == ViewMode.GRID) state.gridSize else 1
     val keyboard = rememberKeyboardCollection(gridState, columns)
     val itemCount = state.folders.size + files.itemCount
     val toggleAt: (Int) -> Unit = { index ->
@@ -1983,13 +1981,28 @@ private fun FilesContent(
             fontScale = baseDensity.fontScale
         )
     ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val paneDp = maxWidth.value.toInt()
+    // 44dp scrollbar/chevron gutter sits inside the pane.
+    val minTile = adaptiveGridMinTileDp(
+        paneDp, state.gridSize, paddingDp = 68
+    )
+    keyboard.columns = if (state.viewMode == ViewMode.GRID) {
+        galleryColumns(state.gridSize, paneDp, paddingDp = 68)
+    } else {
+        1
+    }
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
     ) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Fixed(columns),
+        columns = if (state.viewMode == ViewMode.GRID) {
+            GridCells.Adaptive(minTile.dp)
+        } else {
+            GridCells.Fixed(1)
+        },
         modifier = Modifier
             .fillMaxSize()
             .keyboardCollection(
@@ -2280,6 +2293,7 @@ private fun FilesContent(
                 )
             }
         }
+    }
     }
     }
     }

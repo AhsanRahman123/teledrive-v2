@@ -31,16 +31,19 @@ class ShellChromeLogicTest {
 
     @Test
     fun `gallery columns never make giant tiles on a wide window`() {
-        // Saved 2-per-row on a wide pane floors to sane tiles (#24).
-        // One tile band (R5, 2026-12-24): tiles cap at ~260dp, so
-        // 1600dp floors to 7 columns and 900dp to 4.
-        assertEquals(7, galleryColumns(gridSize = 2, widthDp = 1600))
-        assertEquals(4, galleryColumns(gridSize = 2, widthDp = 900))
+        // Order 8 Adaptive: zoom-in (gridSize 2 vs default 3)
+        // raises the min tile, so 1600dp -> 5 cols of ~306dp by
+        // the user's own zoom, and 900dp -> 3 cols. At the
+        // default zoom tiles stay ~200dp at any wide pane.
+        assertEquals(5, galleryColumns(gridSize = 2, widthDp = 1600))
+        assertEquals(3, galleryColumns(gridSize = 2, widthDp = 900))
+        assertEquals(9, galleryColumns(gridSize = 3, widthDp = 1920))
+        assertEquals(18, galleryColumns(gridSize = 3, widthDp = 3840))
         // Phone width: the chosen count wins.
         assertEquals(3, galleryColumns(gridSize = 3, widthDp = 400))
         assertEquals(6, galleryColumns(gridSize = 6, widthDp = 400))
-        // Zooming out past the floor still works.
-        assertEquals(10, galleryColumns(gridSize = 10, widthDp = 1600))
+        // Zooming out still works.
+        assertEquals(14, galleryColumns(gridSize = 10, widthDp = 1600))
     }
 
     @Test

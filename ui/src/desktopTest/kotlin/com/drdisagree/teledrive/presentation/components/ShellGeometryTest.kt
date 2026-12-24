@@ -10,24 +10,29 @@ import org.junit.Test
 class ShellGeometryTest {
 
     @Test
-    fun `tile band caps wide windows and keeps phone choice`() {
-        // Wide window, saved 3 columns: tiles would be ~640dp.
-        assertEquals(8, galleryColumns(3, 1920))
-        assertEquals(5, galleryColumns(3, 1100))
-        // Phone width: chosen count wins, layout does not move.
+    fun `adaptive grid fills pane and keeps phone choice`() {
+        // Order 8: Adaptive min 200 at 1920 -> 9 cols (~202dp
+        // tiles, no empty right); min 160 at 1100 -> 6 cols.
+        assertEquals(9, galleryColumns(3, 1920))
+        assertEquals(6, galleryColumns(3, 1100))
+        // Compact pane: chosen count wins, phone does not move.
         assertEquals(3, galleryColumns(3, 400))
         assertEquals(2, galleryColumns(2, 400))
-        // Chosen denser count always wins.
-        assertEquals(10, galleryColumns(10, 1100))
+        assertEquals(6, galleryColumns(6, 400, defaultGridSize = 6))
+        // Zoom steps move the min tile both ways (no dead zoom).
+        assertEquals(6, galleryColumns(2, 1920))
+        assertEquals(17, galleryColumns(12, 1920))
         // Unknown width falls back to the chosen count.
         assertEquals(3, galleryColumns(3, 0))
     }
 
     @Test
     fun `dialog list cap is a clamped window fraction`() {
-        assertEquals(220.dp, dialogListMaxHeightFor(300.dp))
-        assertEquals(496.dp, dialogListMaxHeightFor(800.dp))
-        assertEquals(720.dp, dialogListMaxHeightFor(2000.dp))
+        // Hug to 90% of window minus pinned chrome (Q3).
+        assertEquals(200.dp, dialogListMaxHeightFor(300.dp))
+        assertEquals(580.dp, dialogListMaxHeightFor(800.dp))
+        assertEquals(880.dp, dialogListMaxHeightFor(2000.dp))
+        assertEquals(720.dp, dialogMaxHeightFor(800.dp))
     }
 
     @Test

@@ -3376,6 +3376,7 @@ private fun PreviewPane(
                             text = current.text,
                             onOpenUrl = { url -> urlOpener.open(url) },
                             fileKey = displayFile.id,
+                            sideInsetDp = if (folderFiles.size > 1) 56 else 0,
                             modifier = Modifier.fillMaxSize()
                         )
                     // HTML is a page for the browser engine on every
@@ -3434,6 +3435,10 @@ private fun PreviewPane(
                         onTextScaleChange = viewModel::setTextScale,
                         onOpenUrl = { url -> urlOpener.open(url) },
                         fileKey = displayFile.id,
+                        // Side arrows overlay the edges when a
+                        // sequence exists; inset text past them
+                        // (measured overlap was 40dp per side).
+                        sideInsetDp = if (folderFiles.size > 1) 56 else 0,
                         truncated = current.truncated,
                         truncatedNote = stringResource(
                             Res.string.preview_truncated_download_view
