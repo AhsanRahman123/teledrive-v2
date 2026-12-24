@@ -13,6 +13,8 @@ import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.TelegramAuthRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -112,7 +114,14 @@ class AppViewModel(
                 driveReady = true
                 syncRepository.syncOnStart()
                 catchUpBackup()
-                viewModelScope.launch { syncRepository.catchUpWithRemote() }
+                // Deferred: the full catch-up resync must not land in
+                // the first section-switching window after a restart
+                // (2026-12-24 section CPU report §3). It still runs,
+                // just after the shell has settled.
+                viewModelScope.launch {
+                    delay(STARTUP_CATCH_UP_DELAY_MS.milliseconds)
+                    syncRepository.catchUpWithRemote()
+                }
                 startFollowing()
             }
             .launchIn(viewModelScope)
@@ -207,5 +216,6 @@ class AppViewModel(
 
     private companion object {
         const val UPDATE_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
+        const val STARTUP_CATCH_UP_DELAY_MS = 120_000L
     }
 }

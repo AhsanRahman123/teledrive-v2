@@ -78,6 +78,10 @@ class SyncRepositoryImpl(
     @Volatile
     private var lastFullSyncAt = 0L
 
+    /** When any sync (incremental included) last finished in this process. */
+    @Volatile
+    private var lastSyncFinishedAt = 0L
+
     override suspend fun fullResync(): AppResult<SyncStats> =
         runSync(incremental = false)
 
@@ -91,8 +95,18 @@ class SyncRepositoryImpl(
 
     override suspend fun catchUpWithRemote(): AppResult<SyncStats>? {
         if (syncMutex.isLocked) return null
-        val since = System.currentTimeMillis() - lastFullSyncAt
-        if (since in 0 until CATCH_UP_INTERVAL_MS) return null
+        val now = System.currentTimeMillis()
+        // Persisted across restarts: a cold start used to run an
+        // incremental pass and then immediately a FULL channel resync
+        // in the same window the user starts switching sections, with
+        // every sync write re-triggering the section queries
+        // (2026-12-24 section CPU report §3).
+        val persisted = settingsRepository.preferences.first().lastFullSyncAt
+        val lastFull = maxOf(lastFullSyncAt, persisted)
+        if (now - lastFull in 0 until CATCH_UP_INTERVAL_MS) return null
+        // The startup caller defers this out of the first
+        // section-switching window (AppViewModel); an explicit
+        // catch-up after an incremental sync still runs.
         return runSync(incremental = false, quiet = true)
     }
 
@@ -107,8 +121,14 @@ class SyncRepositoryImpl(
             }
             try {
                 doSync(incremental, quiet).also { result ->
-                    if (!incremental && result is AppResult.Success) {
-                        lastFullSyncAt = System.currentTimeMillis()
+                    if (result is AppResult.Success) {
+                        lastSyncFinishedAt = System.currentTimeMillis()
+                        if (!incremental) {
+                            lastFullSyncAt = lastSyncFinishedAt
+                            settingsRepository.update {
+                                it.copy(lastFullSyncAt = lastSyncFinishedAt)
+                            }
+                        }
                     }
                 }
             } catch (e: TelegramException) {

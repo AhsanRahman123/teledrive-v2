@@ -144,6 +144,9 @@ data class UserPreferences(
 
     val updateCheckEnabled: Boolean = true,
     val lastUpdateCheckAt: Long = 0L,
+    /** Last completed full channel resync; persisted so a cold start
+     *  does not immediately re-run one (section CPU report §3). */
+    val lastFullSyncAt: Long = 0L,
     val notifiedUpdateVersion: String = "",
     val skippedUpdateVersion: String = "",
 

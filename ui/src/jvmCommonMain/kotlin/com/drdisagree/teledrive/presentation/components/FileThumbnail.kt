@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.core.media.thumbnailCacheKey
 import com.drdisagree.teledrive.core.media.ThumbnailModel
 import com.drdisagree.teledrive.domain.model.DriveFile
 import com.drdisagree.teledrive.domain.model.FileCategory
@@ -58,14 +59,20 @@ fun FileThumbnail(
             MimeTypes.isApk(file.mimeType, file.name)
     var failed by remember(file.id) { mutableStateOf(false) }
     var loading by remember(file.id) { mutableStateOf(true) }
-    var attempt by remember(file.id) { mutableStateOf(0) }
+    // Retry budget is process-wide per file, not per composition:
+    // switching away and back used to reset the 12-retry cycle, so a
+    // screen of missing thumbnails sustained generation work ~30s on
+    // every visit (2026-12-24 section CPU report §6).
+    var attempt by remember(file.id) {
+        mutableStateOf(ThumbnailRetryBudget.attemptsFor(file.id))
+    }
     // A thumbnail that fails once (generation raced a download, the
     // queue was busy) retries instead of sitting grey forever while
     // the tile stays on screen (2.1.6 gallery placeholders).
     LaunchedEffect(failed, file.id) {
-        if (failed && attempt < 12) {
-            delay(2_500L)
-            attempt++
+        if (failed && ThumbnailRetryBudget.canRetry(file.id)) {
+            delay(ThumbnailRetryBudget.backoffMs(file.id))
+            attempt = ThumbnailRetryBudget.recordAttempt(file.id)
             failed = false
             loading = true
         }
@@ -88,13 +95,23 @@ fun FileThumbnail(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(ThumbnailModel(file.id))
-                    .memoryCacheKey("thumb-${file.id}-$attempt")
+                    // One cache key shared with album/transfer covers
+                    // (the old thumb-<id>-<attempt> key decoded and
+                    // retained the same image twice in the 64MB cache);
+                    // only a retry busts it.
+                    .memoryCacheKey(
+                        if (attempt == 0) thumbnailCacheKey(file.id)
+                        else "${thumbnailCacheKey(file.id)}#$attempt"
+                    )
                     .build(),
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = contentScale,
                 onLoading = { loading = true },
-                onSuccess = { loading = false },
+                onSuccess = {
+                    loading = false
+                    ThumbnailRetryBudget.clear(file.id)
+                },
                 onError = {
                     loading = false
                     failed = true
@@ -192,3 +209,56 @@ fun FileThumbnail(
 private val SCRIM = Color.Black.copy(alpha = 0.45f)
 private const val BADGE_RATIO = 0.34f
 private val DURATION_MIN_SIDE = 72.dp
+
+/**
+ * Negative cache for thumbnail generation failures: at most
+ * [MAX_ATTEMPTS] retries per file per [WINDOW_MS], with growing
+ * backoff, shared across compositions and section switches. A tile
+ * that exhausts the budget keeps its type placeholder until the
+ * window passes or a load succeeds.
+ */
+internal object ThumbnailRetryBudget {
+    const val MAX_ATTEMPTS = 12
+    const val WINDOW_MS = 10L * 60 * 1000
+
+    private data class Entry(var attempts: Int, var firstAttemptAt: Long)
+
+    private val entries = mutableMapOf<String, Entry>()
+
+    @Synchronized
+    fun attemptsFor(fileId: String, now: Long = System.currentTimeMillis()): Int {
+        val entry = entries[fileId] ?: return 0
+        if (now - entry.firstAttemptAt > WINDOW_MS) {
+            entries.remove(fileId)
+            return 0
+        }
+        return entry.attempts
+    }
+
+    @Synchronized
+    fun canRetry(fileId: String, now: Long = System.currentTimeMillis()): Boolean =
+        attemptsFor(fileId, now) < MAX_ATTEMPTS
+
+    @Synchronized
+    fun recordAttempt(fileId: String, now: Long = System.currentTimeMillis()): Int {
+        val entry = entries[fileId]
+        if (entry == null || now - entry.firstAttemptAt > WINDOW_MS) {
+            entries[fileId] = Entry(attempts = 1, firstAttemptAt = now)
+            return 1
+        }
+        entry.attempts += 1
+        return entry.attempts
+    }
+
+    /** 2.5s, 5s, 10s … capped at 30s. */
+    @Synchronized
+    fun backoffMs(fileId: String, now: Long = System.currentTimeMillis()): Long {
+        val attempts = attemptsFor(fileId, now)
+        return (2_500L shl attempts.coerceAtMost(4)).coerceAtMost(30_000L)
+    }
+
+    @Synchronized
+    fun clear(fileId: String) {
+        entries.remove(fileId)
+    }
+}

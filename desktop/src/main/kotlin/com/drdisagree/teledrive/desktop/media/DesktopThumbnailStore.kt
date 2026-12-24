@@ -62,7 +62,13 @@ class DesktopThumbnailStore(
         thumbnailDao.byFileId(fileId)?.let { cached ->
             val file = File(cached.path)
             if (file.exists()) {
-                thumbnailDao.touch(fileId, System.currentTimeMillis())
+                // LRU touch at most hourly per tile: a DB write per
+                // composed tile contended with the section's own
+                // queries on every switch (section CPU report §6).
+                val now = System.currentTimeMillis()
+                if (now - cached.lastAccessAt > TOUCH_INTERVAL_MS) {
+                    thumbnailDao.touch(fileId, now)
+                }
                 val raw = file.readBytes()
                 return if (cached.encrypted) {
                     runCatching {
@@ -452,6 +458,7 @@ class DesktopThumbnailStore(
 
     private companion object {
         const val LINK_NOTE_LIMIT = 8L * 1024
+        const val TOUCH_INTERVAL_MS = 60L * 60 * 1000
         const val MAX_DIMENSION = 512
         const val IMAGE_SCALE_MODE = Image.SCALE_SMOOTH
         const val FRAME_HEAD_BYTES = 6L * 1024 * 1024
