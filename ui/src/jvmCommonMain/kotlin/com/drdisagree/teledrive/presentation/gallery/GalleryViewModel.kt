@@ -84,6 +84,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -347,7 +351,14 @@ class GalleryViewModel(
 
     // Typing in the search / advanced-filter fields must not re-query on every
     // keystroke; the chip toggles go through the same short debounce.
-    private val debouncedFilters = filters.debounce(250.milliseconds)
+    // The FIRST value passes immediately: debouncing it put a built-in
+    // 250ms floor under every Gallery entry before queries even started
+    // (2026-12-24 section CPU report §4).
+    @OptIn(FlowPreview::class)
+    private val debouncedFilters: Flow<GalleryFilters> = flow {
+        emit(filters.value)
+        emitAll(filters.drop(1).debounce(250.milliseconds))
+    }
 
     private val spec: Flow<FileQuerySpec> = combine(
         tab,
@@ -387,15 +398,26 @@ class GalleryViewModel(
         .map { it.albumSortField to it.albumSortDirection }
         .distinctUntilChanged()
 
-    private val albums: Flow<List<MediaAlbum>> = combine(
+    // Albums load only on the Albums tab and never gate the media tabs:
+    // the GROUP BY + cover subquery + duplicate labelling used to run on
+    // every Gallery entry and hold uiState (and the whole screen) until
+    // it finished, even on All/Photos/Videos where albums are not shown
+    // (2026-12-24 section CPU report §4).
+    private val albums: StateFlow<List<MediaAlbum>?> = combine(
+        tab,
         debouncedFilters.map { it.searchQuery }.distinctUntilChanged(),
         albumSort
-    ) { query, sortValue -> query to sortValue }
-        .flatMapLatest { (query, sortValue) ->
-            if (isAlbumView) {
+    ) { currentTab, query, sortValue -> Triple(currentTab, query, sortValue) }
+        .flatMapLatest { (currentTab, query, sortValue) ->
+            if (isAlbumView || currentTab != GalleryTab.ALBUMS) {
                 flowOf(emptyList())
             } else {
-                fileRepository.observeAlbums(showHidden = false, showArchived = false)
+                // Null first: the Albums tab shows its skeleton, never a
+                // false-empty grid, while the query runs.
+                flow<List<MediaAlbum>?> {
+                    emit(null)
+                    emitAll(
+                        fileRepository.observeAlbums(showHidden = false, showArchived = false)
                     .mapLatest { rows ->
                         val filtered = rows.asSequence()
                             .filter { album ->
@@ -410,8 +432,12 @@ class GalleryViewModel(
                             }
                         labelDuplicateAlbums(filtered)
                     }
+                    )
+                }
             }
         }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val previewSequence: StateFlow<PreviewSequence> = combine(
         tab,
@@ -483,7 +509,8 @@ class GalleryViewModel(
         val (gridSize, albumGridSize, headerCollapsed) = sizes
         GalleryUiState(
             tab = currentTab,
-            albums = albumList,
+            albums = albumList.orEmpty(),
+            albumsLoaded = albumList != null,
             albumTitle = route?.title,
             viewMode = mode,
             layoutZoom = layoutZoom,

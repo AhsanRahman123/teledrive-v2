@@ -24,6 +24,7 @@ import com.drdisagree.teledrive.domain.model.migratedWindowMaterial
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -43,7 +44,11 @@ class SettingsRepositoryImpl(
     private val credentialCipher: CredentialCipher
 ) : SettingsRepository {
 
-    override val preferences: Flow<UserPreferences> = dataStore.data.map { it.toUserPreferences() }
+    // distinct: a write that changes nothing the UI reads (e.g. the shell
+    // session stamp on every section switch) must not re-emit and
+    // re-trigger every section query (2026-12-24 section CPU report §5).
+    override val preferences: Flow<UserPreferences> =
+        dataStore.data.map { it.toUserPreferences() }.distinctUntilChanged()
 
     override suspend fun update(transform: (UserPreferences) -> UserPreferences) {
         dataStore.edit { mutable ->
@@ -170,6 +175,8 @@ class SettingsRepositoryImpl(
                 ?: defaults.updateCheckEnabled,
             lastUpdateCheckAt = this[PreferenceKeys.LAST_UPDATE_CHECK_AT]
                 ?: defaults.lastUpdateCheckAt,
+            lastFullSyncAt = this[PreferenceKeys.LAST_FULL_SYNC_AT]
+                ?: defaults.lastFullSyncAt,
             notifiedUpdateVersion = this[PreferenceKeys.NOTIFIED_UPDATE_VERSION]
                 ?: defaults.notifiedUpdateVersion,
             skippedUpdateVersion = this[PreferenceKeys.SKIPPED_UPDATE_VERSION]
@@ -349,6 +356,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.LINK_PREVIEWS] = prefs.linkPreviews
         this[PreferenceKeys.UPDATE_CHECK_ENABLED] = prefs.updateCheckEnabled
         this[PreferenceKeys.LAST_UPDATE_CHECK_AT] = prefs.lastUpdateCheckAt
+        this[PreferenceKeys.LAST_FULL_SYNC_AT] = prefs.lastFullSyncAt
         this[PreferenceKeys.NOTIFIED_UPDATE_VERSION] = prefs.notifiedUpdateVersion
         this[PreferenceKeys.SKIPPED_UPDATE_VERSION] = prefs.skippedUpdateVersion
         this[PreferenceKeys.PROXY_ENABLED] = prefs.proxyEnabled

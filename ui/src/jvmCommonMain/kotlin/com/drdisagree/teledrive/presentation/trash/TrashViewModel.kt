@@ -40,6 +40,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,10 +74,16 @@ class TrashViewModel(
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
 
-    private val trashTree = trashRepository.observeTrash().map { items ->
+    // One shared subscription (2026-12-24 section CPU report §4): this
+    // cold flow was collected three times per entry (uiState + both
+    // selection flows), running both DAO queries and the child-count
+    // lookup three times. shareIn + mapLatest: one run, stale runs
+    // cancelled instead of queueing behind a newer emission.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val trashTree = trashRepository.observeTrash().mapLatest { items ->
         val folderIds = items.filterIsInstance<TrashItem.Folder>().map { it.folder.id }
         items to trashRepository.trashedChildCounts(folderIds)
-    }
+    }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     val uiState: StateFlow<TrashUiState> = combine(
         trashTree,
@@ -143,6 +151,7 @@ class TrashViewModel(
             tree.first + loaded.children.values.flatten()
         )
     }.distinctUntilChanged()
+        .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val selectionTotals:

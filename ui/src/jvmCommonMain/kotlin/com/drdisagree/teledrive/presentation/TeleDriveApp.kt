@@ -402,8 +402,17 @@ internal fun RailShell(
                     route
                 }
                 navController.navigateOnce(target) {
-                    popUpTo(Route.Home) { inclusive = target == Route.Home }
+                    // Keep-alive (2026-12-24 section-switch CPU): save the
+                    // section being left and restore it on return, in the
+                    // same single declarative transaction. Without this
+                    // every switch destroyed the section and repaid its
+                    // whole-library load.
+                    // Never inclusive: Home itself stays alive under the
+                    // sections; popping it would discard the saved state
+                    // of the section being left on the way home.
+                    popUpTo(Route.Home) { saveState = true }
                     launchSingleTop = true
+                    restoreState = true
                 }
             },
             onOpenChannel = onOpenChannel,
@@ -703,8 +712,9 @@ private fun MainScaffold(
                     currentShellRoute, lastFilesFolderId, hasLastFilesPlace
                 )
             ) {
-                popUpTo(Route.Home)
+                popUpTo(Route.Home) { saveState = true }
                 launchSingleTop = true
+                restoreState = true
             }
         } else {
             navigateTopLevel(navController, destination)
@@ -1471,9 +1481,14 @@ private fun navigateTopLevel(
     // saveState/restoreState; on device that loop fires a back-stack
     // transaction per popped entry on every tab tap and the switch felt
     // broken next to the stable build's single transaction.
+    // 2026-12-24: keep the single transaction, but declare save/restore
+    // on it — section switching was destroying each section (composition,
+    // ViewModel, loaded data) and reloading it from whole-library queries
+    // on every return (section CPU report §1).
     navController.navigateOnce(destination.route) {
-        popUpTo(Route.Home) { inclusive = destination.route == Route.Home }
+        popUpTo(Route.Home) { saveState = true }
         launchSingleTop = true
+        restoreState = true
     }
 }
 

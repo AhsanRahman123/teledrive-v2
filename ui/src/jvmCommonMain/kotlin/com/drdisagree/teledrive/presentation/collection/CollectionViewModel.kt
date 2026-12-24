@@ -63,6 +63,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -247,6 +249,12 @@ class CollectionViewModel(
     )
     val sort: StateFlow<Pair<FileSortField, SortDirection>> = _sort.asStateFlow()
 
+    // False until the remembered sort is seeded. Paging/count wait for
+    // it: seeding after the first emission used to run the whole
+    // page+count query pair twice per entry whenever the remembered
+    // sort differed from the default (2026-12-24 section CPU §4).
+    private val _sortSeeded = MutableStateFlow(false)
+
     init {
         // Seed sort from this section's memory / the global default.
         viewModelScope.launch {
@@ -256,6 +264,7 @@ class CollectionViewModel(
             if (remembered != null) {
                 _sort.value = remembered.sortField to remembered.sortDirection
             }
+            _sortSeeded.value = true
         }
     }
 
@@ -333,10 +342,12 @@ class CollectionViewModel(
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val files: Flow<PagingData<DriveFile>> = combine(_sort, _subtype) { sort, subtype ->
-        sort to subtype
+    val files: Flow<PagingData<DriveFile>> = combine(_sort, _subtype, _sortSeeded) {
+            sort, subtype, seeded -> Triple(sort, subtype, seeded)
     }
-        .flatMapLatest { (sort, subtype) ->
+        .filter { it.third }
+        .distinctUntilChanged()
+        .flatMapLatest { (sort, subtype, _) ->
             fileRepository.pagedFiles(specFor(sort, subtype))
         }
         .cachedIn(viewModelScope)
@@ -347,11 +358,14 @@ class CollectionViewModel(
      * said 483 videos while this screen said 180 loaded (2.1.7).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val totalCount: StateFlow<Int> = combine(_sort, _subtype) { sort, subtype ->
-        sort to subtype
-    }.flatMapLatest { (sort, subtype) ->
-        fileRepository.observeCount(specFor(sort, subtype))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    // The count does not depend on sort order: keying it on _sort
+    // re-ran the COUNT scan on every sort change for the same number.
+    val totalCount: StateFlow<Int> = _subtype
+        .flatMapLatest { subtype ->
+            fileRepository.observeCount(
+                specFor(FileSortField.DATE_ADDED to SortDirection.DESCENDING, subtype)
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     /** Files on their way down, keyed by id; a null progress means not started yet. */
     val downloads: StateFlow<Map<String, Float?>> =

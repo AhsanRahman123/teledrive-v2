@@ -24,6 +24,8 @@ data class GalleryFilters(
 data class GalleryUiState(
     val tab: GalleryTab = GalleryTab.ALL,
     val albums: List<MediaAlbum> = emptyList(),
+    /** False until the albums query lands; media tabs never wait for it. */
+    val albumsLoaded: Boolean = false,
     val albumTitle: String? = null,
     val viewMode: ViewMode = ViewMode.GRID,
     /** Per-layout zoom scale for List/Details rows (1 in Grid). */
