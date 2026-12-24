@@ -946,7 +946,7 @@ class GalleryViewModel(
                     tree == null -> emptySet()
                     query.isNotBlank() ->
                         tree.search(query).mapNotNull { it.folderId }.toSet()
-                    else -> tree.byId.keys.toSet()
+                    else -> tree.roots.mapNotNull { it.folderId }.toSet()
                 }
                 selection.update { emptySet() }
                 albumSelection.value = folders

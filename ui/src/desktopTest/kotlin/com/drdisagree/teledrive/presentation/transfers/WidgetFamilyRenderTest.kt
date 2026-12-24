@@ -60,7 +60,7 @@ class WidgetFamilyRenderTest {
     val rule = createComposeRule()
 
     @Before
-    fun setUpMain() { Dispatchers.setMain(Dispatchers.Unconfined) }
+    fun setUpMain() { Dispatchers.setMain(Dispatchers.Default) }
 
     @After
     fun tearDownMain() { Dispatchers.resetMain() }

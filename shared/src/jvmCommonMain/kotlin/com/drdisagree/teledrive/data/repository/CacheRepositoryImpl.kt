@@ -57,9 +57,12 @@ class CacheRepositoryImpl(
     private fun measuredLength(path: String): Long =
         File(path).takeIf { it.isFile }?.length() ?: 0L
 
+    // Bug hunt 2.1.16: unknown transfer state fails CLOSED — treat
+    // as busy so maintenance never deletes staging mid-transfer.
     private suspend fun unfinishedTransfers(): Int =
-        runCatching { transferDao?.unfinishedTransferCount() ?: 0 }
-            .getOrDefault(0)
+        runCatching {
+            transferDao?.unfinishedTransferCount() ?: Int.MAX_VALUE
+        }.getOrDefault(Int.MAX_VALUE)
 
     /** pc2116: one measured pass behind every storage number. */
     private data class Measured(
