@@ -372,6 +372,7 @@ private fun AudioFolderSortMenu(
     }
 }
 
+@Composable
 private fun AlbumGrid(
     albums: List<MediaAlbum>,
     columns: Int,
