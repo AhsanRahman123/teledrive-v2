@@ -52,8 +52,13 @@ class StorageExplorerRepositoryImpl(
                 var files = 0
                 var dirs = 0
                 if (root.exists()) {
+                    var unreadable = 0
                     val walk = if (root.isDirectory) {
-                        root.walkTopDown().asSequence()
+                        // pc2116: unreadable nodes counted + warned,
+                        // never silently undercounted or fatal.
+                        root.walkTopDown()
+                            .onFail { _, _ -> unreadable++ }
+                            .asSequence()
                     } else {
                         sequenceOf(root)
                     }
@@ -79,6 +84,10 @@ class StorageExplorerRepositoryImpl(
                     if (entries.size >= MAX_ENTRIES) {
                         warnings += "Only the first $MAX_ENTRIES items are listed; " +
                             "totals still cover everything."
+                    }
+                    if (unreadable > 0) {
+                        warnings += "$unreadable unreadable path(s) under " +
+                            "${root.path} were skipped — totals are a floor."
                     }
                 }
                 roots += StorageExplorerRoot(

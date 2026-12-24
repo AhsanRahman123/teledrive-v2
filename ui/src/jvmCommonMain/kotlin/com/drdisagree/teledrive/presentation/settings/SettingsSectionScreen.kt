@@ -1254,17 +1254,31 @@ private fun StorageSection(
         add {
             SettingsClickRow(
                 title = stringResource(Res.string.settings_clear_cache_action),
-                subtitle = stringResource(
-                    Res.string.settings_cache_current_size,
-                    Formatters.bytes(state.cacheStats.totalBytes)
-                ),
+                // pc2116: measuring first, then clearable cache AND
+                // total on this computer — never piles alone.
+                subtitle = if (state.cacheStats.measured) {
+                    "${Formatters.bytes(state.cacheStats.clearableCacheBytes)} cache · " +
+                        "${Formatters.bytes(state.cacheStats.totalOnComputerBytes)} " +
+                        "on this computer" +
+                        if (state.cacheStats.partial) {
+                            " (partial count — part could not be read)"
+                        } else {
+                            ""
+                        }
+                } else {
+                    "Measuring storage…"
+                },
                 onClick = onClearCache
             )
         }
         add {
             SettingsClickRow(
                 title = stringResource(Res.string.settings_clear_thumbnails_action),
-                subtitle = Formatters.bytes(state.cacheStats.thumbnailBytes),
+                subtitle = if (state.cacheStats.measured) {
+                    Formatters.bytes(state.cacheStats.thumbnailBytes)
+                } else {
+                    "Measuring storage…"
+                },
                 onClick = { confirmClearThumbnails = true }
             )
         }

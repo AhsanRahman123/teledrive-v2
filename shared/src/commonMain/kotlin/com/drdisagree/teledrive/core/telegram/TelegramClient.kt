@@ -145,6 +145,12 @@ interface TelegramClient {
 
     suspend fun clearDownloadedFiles()
 
+    /** pc2116: bound TDLib's downloaded pile at [maxBytes] (OptimizeStorage). */
+    suspend fun enforceStorageLimit(maxBytes: Long) = Unit
+
+    /** pc2116: TDLib's own pile accounting (logical), null when unavailable. */
+    suspend fun storageStatisticsBytes(): Long? = null
+
     suspend fun deleteLocalCopy(remoteFileId: String)
 
     fun fileUpdates(fileId: Int): Flow<TelegramFileInfo>

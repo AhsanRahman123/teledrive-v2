@@ -23,6 +23,13 @@ interface CacheRepository {
     suspend fun cacheManagerSummary(): CacheManagerSummary = CacheManagerSummary()
 
     /**
+     * pc2116 storage parity: cache page opened — other-cache
+     * maintenance + limit enforcement run now, deferred honestly
+     * while transfers are unfinished, never blocking uploads.
+     */
+    suspend fun onFreeUpSpaceOpened(limitBytes: Long) = Unit
+
+    /**
      * Folder rows honour the same type chip as the entry list (#24):
      * counts/sizes cover only matching entries, and folders with no
      * matching entry in their tree are left out when a chip is active.
@@ -56,7 +63,7 @@ interface CacheRepository {
 
     suspend fun removeCacheEntries(paths: List<String>): CacheRemovalResult = CacheRemovalResult()
 
-    suspend fun clearUntrackedCache() = Unit
+    suspend fun clearUntrackedCache(): CacheRemovalResult = CacheRemovalResult()
 
     suspend fun thumbnailManagerSummary(): ThumbnailManagerSummary =
         ThumbnailManagerSummary()

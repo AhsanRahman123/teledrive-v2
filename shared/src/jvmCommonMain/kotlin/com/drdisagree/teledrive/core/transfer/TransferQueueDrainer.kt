@@ -37,6 +37,14 @@ class TransferQueueDrainer(
     private val messages: TransferErrorMessages? = null
 ) {
 
+    /**
+     * pc2116 storage: cache-limit enforcement on drain, set by the
+     * platform entry point to a fire-and-forget launcher so uploads
+     * are never blocked or stalled by enforcement.
+     */
+    @Volatile
+    var onQueueDrained: (() -> Unit)? = null
+
     private val claimLock = Mutex()
     private val executing = mutableMapOf<String, TransferType>()
 
@@ -99,6 +107,7 @@ class TransferQueueDrainer(
             withContext(NonCancellable) { transferDao.requeueRunning() }
             return TransferDrainResult.INTERRUPTED
         }
+        runCatching { onQueueDrained?.invoke() }
         return TransferDrainResult.COMPLETED
     }
 

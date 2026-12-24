@@ -290,6 +290,11 @@ class SettingsToolsRepositoryTest {
             database.fileDao().upsert(imageFile("a", "big-old"))
             database.fileDao().upsert(imageFile("b", "big-old"))
             database.fileDao().upsert(imageFile("c", "small-new"))
+            // pc2116: folder rows are measured on disk, so the
+            // fixture plants real files at the recorded sizes.
+            File(paths.cacheDir, "a.bin").writeBytes(ByteArray(900))
+            File(paths.cacheDir, "b.bin").writeBytes(ByteArray(500))
+            File(paths.cacheDir, "c.jpg").writeBytes(ByteArray(50))
             database.cacheDao().upsert(
                 CacheEntryEntity(
                     path = File(paths.cacheDir, "a.bin").absolutePath,

@@ -35,10 +35,34 @@ data class CacheManagerSummary(
     val tempBytes: Long = 0L,
     val thumbnailBytes: Long = 0L,
     val thumbnailEntries: Int = 0,
-    val untrackedBytes: Long = 0L
-)
+    val untrackedBytes: Long = 0L,
+    /**
+     * pc2116 storage parity: measured on disk, every clearable pile
+     * inside the headline. [totalBytes] is the piles;
+     * [clearableCacheBytes] adds other cache; [totalOnComputerBytes]
+     * adds local copies and the rest of the app data folder.
+     * Windows has no per-app StorageStatsManager equivalent, so
+     * there is no platform cross-check number — the page says so.
+     */
+    val otherCacheBytes: Long = 0L,
+    val localCopiesBytes: Long = 0L,
+    val totalOnComputerBytes: Long = 0L,
+    val downloadedAllocatedBytes: Long = 0L,
+    val downloadedLogicalBytes: Long = 0L,
+    val measuredAt: Long = 0L,
+    val partial: Boolean = false,
+    val unfinishedTransfers: Int = 0,
+    val strandedLocalCopyBytes: Long = 0L,
+    val strandedLocalCopyCount: Int = 0
+) {
+    val clearableCacheBytes: Long get() = totalBytes + otherCacheBytes
+}
 
 data class CacheRemovalResult(
     val removedEntries: Int = 0,
-    val removedBytes: Long = 0L
+    val removedBytes: Long = 0L,
+    /** Plain reason when nothing was cleared (e.g. transfers running). */
+    val skippedReason: String? = null,
+    /** Plain note naming any measured remainder that survived. */
+    val note: String? = null
 )
