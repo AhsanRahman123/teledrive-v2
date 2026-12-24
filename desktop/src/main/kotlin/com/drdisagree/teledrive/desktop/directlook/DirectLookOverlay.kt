@@ -286,27 +286,17 @@ fun DirectLookHost(hostState: DirectLookHostState) {
         }
         return
     }
-    // Error boundary: if the pane ever throws during composition
-    // again, clear the request (scrim gone, list back) instead of
-    // leaving hostState.current set forever behind an error dialog
-    // with the grey layer stuck over the list.
-    var failedToken by remember { mutableStateOf<Int?>(null) }
-    if (failedToken == token) {
-        LaunchedEffect(token) { hostState.close() }
-        return
-    }
-    try {
-        DirectLookOverlay(
-            request = request,
-            files = resolved,
-            onClose = { hostState.close() }
-        )
-    } catch (failure: Throwable) {
-        com.drdisagree.teledrive.core.common.SafeLog.w(
-            "DirectLook", "overlay composition failed; closing", failure
-        )
-        failedToken = token
-    }
+    // No try/catch error boundary here: Compose forbids catching
+    // around composable invocation, so the video slice's boundary
+    // could not compile. The stuck-scrim root cause (UrlOpener
+    // provider scope) is fixed, and the loading scrim above is
+    // dismissable, so a failure can no longer grey the list with
+    // no way out.
+    DirectLookOverlay(
+        request = request,
+        files = resolved,
+        onClose = { hostState.close() }
+    )
 }
 
 @Composable

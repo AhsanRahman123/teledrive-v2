@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.drdisagree.teledrive.presentation.platform.FileShareResult
 import com.drdisagree.teledrive.presentation.platform.FileSharer
@@ -17,6 +18,7 @@ import org.junit.Test
  * stage-capped frame copy, PiP placement/size, scaling
  * persistence parsing, brightness honesty, portrait tray width.
  */
+@OptIn(ExperimentalTestApi::class)
 class VideoRound20261224Test {
 
     // (1) The pane reads both locals unconditionally; inside a

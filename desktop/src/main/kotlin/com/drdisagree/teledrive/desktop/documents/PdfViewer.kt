@@ -661,14 +661,6 @@ private fun PdfViewerContent(
             columns = if (continuousDouble) 2 else 1
         )
 
-    /** Paged spread geometry from the CURRENT zoom/fit — the
-     * one offset arithmetic every paged surface reads (2.1.9). */
-    fun pagedLayoutNow(): PdfPagedSpreadLayout =
-        pagedLayoutFor(
-            currentSpreads.getOrNull(currentSpreadIndex)
-                ?: emptyList()
-        )
-
     fun pagedLayoutFor(spread: List<Int>): PdfPagedSpreadLayout {
         return PdfPagedSpreadLayout(
             pageSizes = spread.map { page ->
@@ -680,6 +672,14 @@ private fun PdfViewerContent(
             gapPx = with(densityObj) { 16.dp.roundToPx() }
         )
     }
+
+    /** Paged spread geometry from the CURRENT zoom/fit — the
+     * one offset arithmetic every paged surface reads (2.1.9). */
+    fun pagedLayoutNow(): PdfPagedSpreadLayout =
+        pagedLayoutFor(
+            currentSpreads.getOrNull(currentSpreadIndex)
+                ?: emptyList()
+        )
 
     /**
      * Frame the paged spread from its top-left (2026-12-24):
@@ -5820,6 +5820,9 @@ private fun PdfPage(
     )
     val swap = remember(documentKey, pageIndex) { PdfPageSwap<PdfRenderedPage>() }
     val generation = remember(documentKey, pageIndex) { PdfRenderGeneration() }
+    val visibleTiles = remember(pageIndex) {
+        HashSet<PdfGeometry.PdfTile>()
+    }
     // Geometry moves during composition (guarded, idempotent) so the
     // very first frame at a new zoom already draws the underlay —
     // never one frame of old tiles at new offsets.
@@ -5831,9 +5834,6 @@ private fun PdfPage(
     var swapVersion by remember(pageIndex) { mutableIntStateOf(0) }
     var visibleVersion by remember(pageIndex) { mutableIntStateOf(0) }
     var retryTick by remember(pageIndex) { mutableIntStateOf(0) }
-    val visibleTiles = remember(pageIndex) {
-        HashSet<PdfGeometry.PdfTile>()
-    }
     // This page's window bounds, as state: the visible tile
     // set is DERIVED from page-vs-viewport geometry each time
     // (2026-12-24), never a remembered HashSet intersected
