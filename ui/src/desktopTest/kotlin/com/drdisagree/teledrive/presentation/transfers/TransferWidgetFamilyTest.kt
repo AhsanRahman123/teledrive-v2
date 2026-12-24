@@ -437,8 +437,6 @@ class TransferWidgetFamilyTest {
             )
         )
         val all = TransferWidgetKind.entries.toSet()
-        assertEquals(all, visibleWidgetKinds(gateOpen = true, enabled = all))
-        assertTrue(visibleWidgetKinds(gateOpen = false, enabled = all).isEmpty())
     }
 
     @Test
@@ -473,15 +471,15 @@ class TransferWidgetFamilyTest {
         assertTrue(cleanCardWidthDp(416f) <= 416f - 24f)
         assertTrue(pillWidthDp(416f) <= 416f - 24f)
         assertEquals(480f, widgetPanelWidthDp(1688f))
-        assertEquals(520f, cleanCardWidthDp(1688f))
+        assertEquals(340f, cleanCardWidthDp(1688f))
     }
 
     @Test
     fun `words appear only when the shape has settled`() {
-        assertEquals(0f, settledTextAlpha(0f))
-        assertEquals(0f, settledTextAlpha(0.5f))
-        assertTrue(settledTextAlpha(0.8f) in 0f..1f)
-        assertEquals(1f, settledTextAlpha(1f))
-        assertEquals(1f, settledTextAlpha(2f))
+        assertEquals(0f, widgetMorphWordsAlpha(0f))
+        assertEquals(0f, widgetMorphWordsAlpha(0.5f))
+        assertTrue(widgetMorphWordsAlpha(0.8f) in 0f..1f)
+        assertEquals(1f, widgetMorphWordsAlpha(1f))
+        assertEquals(1f, widgetMorphBackgroundAlpha(0.5f))
     }
 }

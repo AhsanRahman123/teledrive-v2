@@ -1996,17 +1996,37 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     val kindAbout = when (kind) {
                         com.drdisagree.teledrive.domain.model
                             .TransferWidgetKind.CLEAN_CARD ->
-                            "Wide flat card with progress bar and " +
-                                "counts. Tap grows it upward."
+                            "Bottom card — small and quiet when " +
+                                "idle, bar and counts while moving."
                         com.drdisagree.teledrive.domain.model
                             .TransferWidgetKind.CAPSULE ->
-                            "Round pill with ring and percent. " +
-                                "Drag it; it snaps to the edge."
+                            "Side pill — small when idle, ring " +
+                                "and percent while moving."
                         com.drdisagree.teledrive.domain.model
                             .TransferWidgetKind.ISLAND ->
-                            "Top pill: tiny dot at rest, stretches " +
-                                "when work starts, All done at the end."
+                            "Top pill — quiet dot when idle, " +
+                                "percent and speeds while moving."
                     }
+                    // 2.1.16: live state said out loud — hidden
+                    // is never a trap.
+                    val widgetForms by com.drdisagree.teledrive
+                        .presentation.transfers.WidgetChromePresence
+                        .forms.collectAsState()
+                    val placement = com.drdisagree.teledrive.domain
+                        .model.widgetPlacementFor(
+                            prefs.transferWidgetPlacements, kind,
+                            legacyHidden = prefs.transferWidgetHidden,
+                            legacyKind = legacyKind
+                        )
+                    val stateLabel = com.drdisagree.teledrive
+                        .presentation.transfers
+                        .widgetSettingsStateLabel(
+                            enabled = kind in enabledKinds,
+                            hidden = placement.hidden,
+                            form = widgetForms[kind]
+                                ?: com.drdisagree.teledrive.presentation
+                                    .transfers.WidgetForm.IDLE_MINIMAL
+                        )
                     val spec = com.drdisagree.teledrive.domain.model
                         .widgetColourFor(
                             prefs.transferWidgetColours, kind,
@@ -2015,7 +2035,7 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsSwitchRow(
                             title = kindName,
-                            subtitle = kindAbout,
+                            subtitle = kindAbout + "\n" + stateLabel,
                             checked = kind in enabledKinds,
                             onChange = { on ->
                                 viewModel.update { current ->
@@ -2034,12 +2054,163 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                                     } else {
                                                         currentEnabled - kind
                                                     }
-                                                )
+                                                ),
+                                        // Re-enabling unhides: the
+                                        // face shows, never a
+                                        // name-only corner tab.
+                                        transferWidgetPlacements =
+                                            if (on) {
+                                                com.drdisagree.teledrive
+                                                    .domain.model
+                                                    .withWidgetPlacement(
+                                                        current
+                                                            .transferWidgetPlacements,
+                                                        kind,
+                                                        placement.copy(
+                                                            hidden = false
+                                                        )
+                                                    )
+                                            } else {
+                                                current
+                                                    .transferWidgetPlacements
+                                            },
+                                        transferWidgetHidden =
+                                            if (on) {
+                                                false
+                                            } else {
+                                                current
+                                                    .transferWidgetHidden
+                                            }
                                     )
                                 }
                             }
                         )
                         if (kind in enabledKinds) {
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        viewModel.update { current ->
+                                            current.copy(
+                                                transferWidgetPlacements =
+                                                    com.drdisagree
+                                                        .teledrive.domain
+                                                        .model
+                                                        .withWidgetPlacement(
+                                                            current
+                                                                .transferWidgetPlacements,
+                                                            kind,
+                                                            placement.copy(
+                                                                hidden =
+                                                                    !placement
+                                                                        .hidden
+                                                            )
+                                                        ),
+                                                transferWidgetHidden = false
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(
+                                        if (placement.hidden) {
+                                            "Show"
+                                        } else {
+                                            "Hide"
+                                        }
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        viewModel.update { current ->
+                                            current.copy(
+                                                transferWidgetPlacements =
+                                                    com.drdisagree
+                                                        .teledrive.domain
+                                                        .model
+                                                        .withWidgetPlacement(
+                                                            current
+                                                                .transferWidgetPlacements,
+                                                            kind,
+                                                            com.drdisagree
+                                                                .teledrive
+                                                                .domain.model
+                                                                .defaultWidgetPlacement(
+                                                                    kind
+                                                                )
+                                                        ),
+                                                transferWidgetHidden = false
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Reset place")
+                                }
+                            }
+                            // Live preview of the painted face.
+                            val previewColours = com.drdisagree
+                                .teledrive.presentation.transfers
+                                .widgetFaceColours(
+                                    spec,
+                                    MaterialTheme.colorScheme.background
+                                        .relativeLuminance() < 0.5f
+                                )
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics
+                                            .Brush.horizontalGradient(
+                                                listOf(
+                                                    Color(
+                                                        previewColours
+                                                            .faceArgb
+                                                    ),
+                                                    Color(
+                                                        previewColours
+                                                            .faceFadeArgb
+                                                    )
+                                                )
+                                            )
+                                    )
+                                    .padding(16.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment =
+                                        Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "Uploading",
+                                            fontWeight =
+                                                androidx.compose.ui.text
+                                                    .font.FontWeight
+                                                    .SemiBold,
+                                            color = Color(
+                                                previewColours.textArgb
+                                            )
+                                        )
+                                        Text(
+                                            "42% · 3 active",
+                                            color = Color(
+                                                previewColours.mutedArgb
+                                            )
+                                        )
+                                    }
+                                    Text(
+                                        "42%",
+                                        fontWeight = androidx.compose.ui
+                                            .text.font.FontWeight.Bold,
+                                        color = Color(
+                                            previewColours.accentArgb
+                                        )
+                                    )
+                                }
+                            }
                             // 16 presets + own colour.
                             androidx.compose.foundation.layout.FlowRow(
                                 horizontalArrangement =

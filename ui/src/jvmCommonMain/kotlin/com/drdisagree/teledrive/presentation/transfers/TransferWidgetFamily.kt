@@ -1,19 +1,15 @@
 package com.drdisagree.teledrive.presentation.transfers
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,9 +26,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,15 +44,18 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,11 +76,19 @@ import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferWidgetKind
@@ -95,27 +103,35 @@ import com.drdisagree.teledrive.domain.model.widgetPlacementFor
 import com.drdisagree.teledrive.domain.model.withWidgetPlacement
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
 /**
- * The transfer-widget family (2026-12-24, Pranto's approved
- * picks): Clean Card (wide flat card, progress bar + chips, tap
- * grows upward Calm Grow), Capsule (round pill, ring + percent,
- * drag snaps to edge, tap blooms Dynamic-Island style Calm
- * Fade) and Pranto Island (top-centre pill, idle dot, stretch
- * announce, live percent/speed, All done, melt to dot). All
- * three share one spacious panel, are draggable with the place
- * remembered, hide by a separate button to a corner tab (tap
- * returns, hiding never pauses anything), and never paint
- * inside a viewer — the host gate decides that before this
- * composable is even called. The host also decides the content
- * rect: on PC this is hosted inside the content column, so the
- * sidebar, tab strip and status bar are outside its territory
- * by construction. Widgets only read state and call the
- * existing pause/resume/cancel/retry controls.
+ * The transfer-widget family on PC, 2.1.16 redo (parity with
+ * Android vc263). One coordinator owns all three widgets
+ * (Clean Card, Capsule, Pranto Island): the safe rect is the
+ * desktop content window the host hands us (sidebar, tab strip
+ * and status bar are outside its territory by construction),
+ * clamped on every resize; collision arbitration so faces,
+ * tabs and the panel never rest on each other; a single open
+ * panel; the host gate already keeps widgets out of viewers,
+ * mini-player and fullscreen. Idle is a quiet minimal form
+ * (never the big "Nothing moving" card, never fully gone);
+ * paused/failed stay findable; the chosen colour paints the
+ * face; the morph is one opaque shape — background alpha is 1
+ * at every frame, words only after the shape settles, no text
+ * scale or crossfade, interruptible spring. Hide is a separate
+ * 48dp target inside the widget bounds; the corner tab carries
+ * status identity and unhide also lives in Settings and in
+ * re-enabling. Hiding never pauses a transfer. Facts/counts
+ * pipeline, panel contents, colour model and persistence
+ * encodings are the shipped ones, kept.
  */
 @Composable
 fun TransferWidgetFamily(
@@ -126,6 +142,7 @@ fun TransferWidgetFamily(
     transferRepository: TransferRepository = koinInject()
 ) {
     val data = rememberTransferWidgetData(transferRepository)
+    val summary = data.summary
     val legacyKind = when (prefs.transferWidgetStyle) {
         TransferWidgetStyle.STRIP -> TransferWidgetKind.CLEAN_CARD
         TransferWidgetStyle.BUBBLE -> TransferWidgetKind.CAPSULE
@@ -143,317 +160,285 @@ fun TransferWidgetFamily(
     val enabled = decodeEnabledWidgets(
         prefs.transferWidgetsEnabled, prefs.transferWidgetStyle
     )
+    if (enabled.isEmpty()) return
     val legacyColour = legacyWidgetColourSpec(
         prefs.transferWidgetColor, prefs.transferWidgetCustomColorArgb
     )
     val appDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val facts = summary.toWidgetFacts()
+    val actions = rememberWidgetActions(data, transferRepository)
+    val placements = TransferWidgetKind.entries.associateWith { kind ->
+        widgetPlacementFor(
+            prefs.transferWidgetPlacements, kind,
+            legacyAnchor = legacyAnchor,
+            legacyHidden = prefs.transferWidgetHidden,
+            legacyKind = legacyKind
+        )
+    }
+    fun savePlacement(kind: TransferWidgetKind, next: WidgetPlacement) {
+        onPrefsChange { current ->
+            // Seed the legacy widget's placement before clearing
+            // its hidden flag, so persisting one widget never
+            // un-hides another hidden pre-family.
+            var encoded = current.transferWidgetPlacements
+            if (kind != legacyKind &&
+                legacyKind !in decodeWidgetPlacements(encoded)
+            ) {
+                encoded = withWidgetPlacement(
+                    encoded, legacyKind,
+                    WidgetPlacement(
+                        legacyAnchor.first, legacyAnchor.second,
+                        prefs.transferWidgetHidden
+                    )
+                )
+            }
+            current.copy(
+                transferWidgetPlacements = withWidgetPlacement(
+                    encoded, kind, next
+                ),
+                transferWidgetHidden = false
+            )
+        }
+    }
 
-    BoxWithConstraints(modifier = modifier) {
-        val contentWidthDp = maxWidth.value
+    var openPanel by remember { mutableStateOf<TransferWidgetKind?>(null) }
+    var openedByHover by remember { mutableStateOf(false) }
+    var announceUntil by remember { mutableLongStateOf(0L) }
+    var doneUntil by remember { mutableLongStateOf(0L) }
+    var previousActive by remember { mutableStateOf(facts.activeCount) }
+    var clockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(facts.activeCount, facts.doneCount) {
+        val now = System.currentTimeMillis()
+        if (activityStarted(previousActive, facts.activeCount)) {
+            announceUntil = now + 2_600L
+        }
+        if (activityFinished(previousActive, facts.activeCount, facts.doneCount)) {
+            doneUntil = now + WIDGET_DONE_MS
+        }
+        previousActive = facts.activeCount
+        clockMs = now
+    }
+    LaunchedEffect(announceUntil, doneUntil) {
+        while (System.currentTimeMillis() < maxOf(announceUntil, doneUntil)) {
+            delay(200L)
+            clockMs = System.currentTimeMillis()
+        }
+        clockMs = System.currentTimeMillis()
+    }
+    val doneTransient = clockMs < doneUntil && facts.doneCount > 0
+    val announcing = clockMs < announceUntil && facts.activeCount > 0
+    fun formFor(kind: TransferWidgetKind): WidgetForm = widgetFormFor(
+        active = facts.activeCount + summary.enqueueingCount,
+        paused = facts.pausedCount,
+        failed = facts.failedCount,
+        done = facts.doneCount,
+        panelOpen = openPanel == kind,
+        hidden = placements.getValue(kind).hidden,
+        doneTransient = doneTransient
+    )
+    val forms = enabled.associateWith { formFor(it) }
+    LaunchedEffect(forms) { WidgetChromePresence.publishForms(forms) }
+
+    BoxWithConstraints(
+        modifier
+            .fillMaxSize()
+            .zIndex(10f)
+    ) {
+        // Safe rect: the whole content window. Resize re-clamps
+        // every widget inside it before the next frame paints.
+        val safe = widgetSafeRect(
+            windowWidthDp = maxWidth.value,
+            windowHeightDp = maxHeight.value,
+            insetLeftDp = 0f, insetTopDp = 0f,
+            insetRightDp = 0f, insetBottomDp = 0f
+        )
+        val measuredFace = remember {
+            mutableStateMapOf<TransferWidgetKind, Pair<Float, Float>>()
+        }
+        val measuredPanel = remember {
+            mutableStateMapOf<TransferWidgetKind, Pair<Float, Float>>()
+        }
+        fun sizeFor(kind: TransferWidgetKind, form: WidgetForm): Pair<Float, Float> {
+            val width = widgetFaceWidthDp(kind, form, safe.width)
+            val estimatedHeight = when (form) {
+                WidgetForm.PANEL -> minOf(460f, safe.height - 24f)
+                WidgetForm.HIDDEN -> 52f
+                WidgetForm.IDLE_MINIMAL -> 56f
+                WidgetForm.ACTIVE -> when (kind) {
+                    TransferWidgetKind.CLEAN_CARD -> 112f
+                    TransferWidgetKind.CAPSULE -> 80f
+                    TransferWidgetKind.ISLAND -> 76f
+                }
+                else -> 68f
+            }
+            val known = if (form == WidgetForm.PANEL) {
+                measuredPanel[kind]
+            } else {
+                measuredFace[kind]
+            }
+            return if (known != null) {
+                width to known.second.coerceIn(48f, safe.height)
+            } else {
+                width to estimatedHeight
+            }
+        }
+        val requested = enabled.associateWith { kind ->
+            val form = forms.getValue(kind)
+            val (width, height) = sizeFor(kind, form)
+            val placement = placements.getValue(kind)
+            val anchor = widgetAnchorFor(
+                kind, placement.centreX, placement.centreY
+            )
+            val (x, y) = widgetTopLeftForAnchor(
+                kind, anchor, width, height, safe
+            )
+            WidgetRectDp(x, y, x + width, y + height)
+        }
+        val priority = buildList {
+            openPanel?.let { add(it) }
+            add(TransferWidgetKind.ISLAND)
+            add(TransferWidgetKind.CAPSULE)
+            add(TransferWidgetKind.CLEAN_CARD)
+        }.distinct()
+        val placed = arbitrateWidgetRects(
+            requested = requested,
+            safe = safe,
+            obstacles = emptyList(),
+            priority = priority
+        )
         for (kind in TransferWidgetKind.entries) {
             if (kind !in enabled) continue
             key(kind) {
                 val spec = widgetColourFor(
-                    prefs.transferWidgetColours, kind, legacyColour, legacyKind
+                    prefs.transferWidgetColours, kind,
+                    legacyColour, legacyKind
                 )
-                val colours = widgetFaceColours(spec, appDark)
-                val placement = widgetPlacementFor(
-                    prefs.transferWidgetPlacements, kind,
-                    legacyAnchor = legacyAnchor,
-                    legacyHidden = prefs.transferWidgetHidden,
-                    legacyKind = legacyKind
-                )
-                WidgetHost(
+                val placement = placements.getValue(kind)
+                WidgetSurface(
                     kind = kind,
                     data = data,
-                    colours = colours,
-                    placement = placement,
-                    contentWidthDp = contentWidthDp,
-                    containerWidthPx = constraints.maxWidth.toFloat(),
-                    containerHeightPx = constraints.maxHeight.toFloat(),
-                    onPlacementChange = { next ->
-                        onPrefsChange { current ->
-                            // Seed the legacy widget's placement
-                            // before clearing its hidden flag, so
-                            // persisting one widget never un-hides
-                            // another that was hidden pre-family.
-                            var encoded = current.transferWidgetPlacements
-                            if (kind != legacyKind &&
-                                legacyKind !in decodeWidgetPlacements(encoded)
+                    facts = facts,
+                    colours = widgetFaceColours(spec, appDark),
+                    form = forms.getValue(kind),
+                    announcing = announcing &&
+                        kind == TransferWidgetKind.ISLAND,
+                    rect = placed.getValue(kind),
+                    safe = safe,
+                    panelOpen = openPanel == kind,
+                    actions = actions,
+                    onHoverChange = if (
+                        kind == TransferWidgetKind.ISLAND
+                    ) {
+                        { hovering ->
+                            if (hovering && openPanel == null) {
+                                openedByHover = true
+                                openPanel = kind
+                            } else if (!hovering && openedByHover &&
+                                openPanel == kind
                             ) {
-                                encoded = withWidgetPlacement(
-                                    encoded, legacyKind,
-                                    WidgetPlacement(
-                                        legacyAnchor.first,
-                                        legacyAnchor.second,
-                                        prefs.transferWidgetHidden
-                                    )
-                                )
+                                openedByHover = false
+                                openPanel = null
                             }
-                            current.copy(
-                                transferWidgetPlacements = withWidgetPlacement(
-                                    encoded, kind, next
-                                ),
-                                // The family placement is the truth
-                                // now; clear the legacy hidden flag
-                                // so it can never resurrect a face.
-                                transferWidgetHidden = false
-                            )
                         }
+                    } else {
+                        null
                     },
-                    onOpenTransfers = onOpenTransfers,
-                    transferRepository = transferRepository
-                )
-            }
-        }
-    }
-}
-
-/** One widget: drag/snap/hide machinery around its face/panel. */
-@Composable
-private fun WidgetHost(
-    kind: TransferWidgetKind,
-    data: TransferWidgetData,
-    colours: WidgetFaceColours,
-    placement: WidgetPlacement,
-    contentWidthDp: Float,
-    containerWidthPx: Float,
-    containerHeightPx: Float,
-    onPlacementChange: (WidgetPlacement) -> Unit,
-    onOpenTransfers: () -> Unit,
-    transferRepository: TransferRepository
-) {
-    val summary = data.summary
-    val scope = rememberCoroutineScope()
-    var panelOpen by remember(kind) { mutableStateOf(false) }
-    var openedByHover by remember(kind) { mutableStateOf(false) }
-
-    // Local anchor owns the resting spot; persisted emissions are
-    // adopted only while resting (prefs-echo guard), so a late
-    // echo never moves a widget he just placed.
-    var anchor by remember(kind) {
-        mutableStateOf(placement.centreX to placement.centreY)
-    }
-    var userMoved by remember(kind) { mutableStateOf(false) }
-    var lastPersisted by remember(kind) { mutableStateOf<String?>(null) }
-    LaunchedEffect(placement.centreX, placement.centreY) {
-        val incoming = encodeWidgetAnchor(placement.centreX, placement.centreY)
-        anchor = widgetAnchorOnPersistedEmission(
-            anchor, lastPersisted, incoming, userMoved
-        ) ?: anchor
-    }
-    fun persist(next: WidgetPlacement) {
-        anchor = next.centreX to next.centreY
-        userMoved = true
-        lastPersisted = encodeWidgetAnchor(next.centreX, next.centreY)
-        onPlacementChange(next)
-    }
-
-    // Island announce/done deadlines (stretch on activity start,
-    // All done then melt). Other kinds ignore these.
-    var announceUntil by remember(kind) { mutableLongStateOf(0L) }
-    var doneUntil by remember(kind) { mutableLongStateOf(0L) }
-    var previousActive by remember(kind) { mutableStateOf(summary.activeCount) }
-    var nowMs by remember(kind) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(summary.activeCount, summary.completedCount) {
-        val now = System.currentTimeMillis()
-        if (activityStarted(previousActive, summary.activeCount)) {
-            announceUntil = now + 2_600L
-        }
-        if (activityFinished(
-                previousActive, summary.activeCount, summary.completedCount
-            )
-        ) {
-            doneUntil = now + 3_200L
-        }
-        previousActive = summary.activeCount
-        nowMs = now
-    }
-    LaunchedEffect(announceUntil, doneUntil) {
-        while (System.currentTimeMillis() <
-            maxOf(announceUntil, doneUntil)
-        ) {
-            delay(200L)
-            nowMs = System.currentTimeMillis()
-        }
-        nowMs = System.currentTimeMillis()
-    }
-    val island = islandFace(summary, panelOpen, announceUntil, doneUntil, nowMs)
-
-    val actions = rememberWidgetActions(data, transferRepository)
-
-    if (placement.hidden) {
-        CornerTab(
-            kind = kind,
-            summary = summary,
-            colours = colours,
-            corner = tuckedCorner(placement),
-            containerWidthPx = containerWidthPx,
-            containerHeightPx = containerHeightPx,
-            onReturn = { persist(placement.copy(hidden = false)) }
-        )
-        return
-    }
-
-    DraggableWidget(
-        anchor = anchor,
-        containerWidthPx = containerWidthPx,
-        containerHeightPx = containerHeightPx,
-        // Clean Card panel grows UPWARD from the card: the card
-        // (face) keeps its anchored centre, the panel stacks
-        // above it, so the thing he tapped never jumps (D6).
-        anchorAtFaceCentre = kind == TransferWidgetKind.CLEAN_CARD,
-        onAnchorPersist = { centre ->
-            persist(
-                WidgetPlacement(centre.first, centre.second, hidden = false)
-            )
-        },
-        onTap = {
-            openedByHover = false
-            panelOpen = !panelOpen
-        },
-        onHoverChange = if (kind == TransferWidgetKind.ISLAND) {
-            { hovering ->
-                if (hovering && !panelOpen) {
-                    openedByHover = true
-                    panelOpen = true
-                } else if (!hovering && openedByHover) {
-                    openedByHover = false
-                    panelOpen = false
-                }
-            }
-        } else {
-            null
-        },
-        hideButton = {
-            HideButton(colours) {
-                panelOpen = false
-                persist(placement.copy(
-                    centreX = anchor.first, centreY = anchor.second,
-                    hidden = true
-                ))
-            }
-        }
-    ) { faceMeasured ->
-        when (kind) {
-            TransferWidgetKind.CLEAN_CARD -> Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AnimatedVisibility(
-                    visible = panelOpen,
-                    enter = expandVertically(
-                        expandFrom = Alignment.Bottom,
-                        animationSpec = tween(320, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(220, delayMillis = 160)),
-                    exit = shrinkVertically(
-                        shrinkTowards = Alignment.Bottom,
-                        animationSpec = tween(240, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(120))
-                ) {
-                    SpaciousPanel(
-                        data = data, colours = colours,
-                        contentWidthDp = contentWidthDp,
-                        contentHeightDp = containerHeightPx /
-                            LocalDensity.current.density,
-                        actions = actions,
-                        onClose = { panelOpen = false },
-                        onHide = {
-                            panelOpen = false
-                            persist(placement.copy(
-                                centreX = anchor.first,
-                                centreY = anchor.second, hidden = true
-                            ))
-                        },
-                        onOpenTransfers = {
-                            panelOpen = false
-                            onOpenTransfers()
+                    onMeasured = { widthDp, heightDp ->
+                        val next = widthDp to heightDp
+                        val target = if (openPanel == kind) {
+                            measuredPanel
+                        } else {
+                            measuredFace
                         }
-                    )
-                }
-                Box(Modifier.onSizeChanged { faceMeasured(it.height.toFloat()) }) {
-                    CleanCardFace(
-                        summary = summary, colours = colours,
-                        contentWidthDp = contentWidthDp, actions = actions
-                    )
-                }
-            }
-
-            TransferWidgetKind.CAPSULE -> Box(
-                Modifier.animateContentSize(
-                    tween(320, easing = FastOutSlowInEasing)
-                )
-            ) {
-                if (panelOpen) {
-                    SettledWords {
-                    SpaciousPanel(
-                        data = data, colours = colours,
-                        contentWidthDp = contentWidthDp,
-                        contentHeightDp = containerHeightPx /
-                            LocalDensity.current.density,
-                        actions = actions,
-                        onClose = { panelOpen = false },
-                        onHide = {
-                            panelOpen = false
-                            persist(placement.copy(
-                                centreX = anchor.first,
-                                centreY = anchor.second, hidden = true
-                            ))
-                        },
-                        onOpenTransfers = {
-                            panelOpen = false
-                            onOpenTransfers()
-                        }
-                    )
-                    }
-                } else {
-                    CapsuleFace(
-                        summary = summary, colours = colours,
-                        contentWidthDp = contentWidthDp, actions = actions
-                    )
-                }
-            }
-
-            TransferWidgetKind.ISLAND -> Box(
-                Modifier.animateContentSize(
-                    tween(340, easing = FastOutSlowInEasing)
-                )
-            ) {
-                when (island) {
-                    IslandFace.PANEL -> SettledWords {
-                    SpaciousPanel(
-                        data = data, colours = colours,
-                        contentWidthDp = contentWidthDp,
-                        contentHeightDp = containerHeightPx /
-                            LocalDensity.current.density,
-                        actions = actions,
-                        onClose = { panelOpen = false },
-                        onHide = {
-                            panelOpen = false
-                            persist(placement.copy(
-                                centreX = anchor.first,
-                                centreY = anchor.second, hidden = true
-                            ))
-                        },
-                        onOpenTransfers = {
-                            panelOpen = false
-                            onOpenTransfers()
-                        }
-                    )
-                    }
-                    IslandFace.DOT -> IslandDot(colours, summary)
-                    IslandFace.ANNOUNCE, IslandFace.LIVE, IslandFace.DONE ->
-                        IslandPill(
-                            summary = summary, colours = colours,
-                            contentWidthDp = contentWidthDp,
-                            done = island == IslandFace.DONE,
-                            announce = island == IslandFace.ANNOUNCE
+                        if (target[kind] != next) target[kind] = next
+                    },
+                    onTogglePanel = {
+                        openedByHover = false
+                        openPanel = toggleWidgetPanel(openPanel, kind)
+                    },
+                    onClosePanel = {
+                        if (openPanel == kind) openPanel = null
+                    },
+                    onHide = {
+                        if (openPanel == kind) openPanel = null
+                        savePlacement(kind, placement.copy(hidden = true))
+                    },
+                    onShow = {
+                        savePlacement(kind, placement.copy(hidden = false))
+                    },
+                    onPersistCentre = { centreX, centreY ->
+                        savePlacement(
+                            kind,
+                            WidgetPlacement(
+                                centreX, centreY,
+                                hidden = placement.hidden
+                            )
                         )
-                }
+                    },
+                    arbitrate = { candidate ->
+                        val siblings = placed.filterKeys { it != kind }
+                            .values.toList()
+                        arbitrateWidgetRects(
+                            requested = mapOf(kind to candidate),
+                            safe = safe,
+                            obstacles = siblings,
+                            priority = listOf(kind)
+                        ).getValue(kind)
+                    },
+                    onOpenTransfers = {
+                        openPanel = null
+                        onOpenTransfers()
+                    }
+                )
             }
         }
     }
 }
+
+/** The plain facts every widget face renders (PC mapping). */
+private data class WidgetSummaryFacts(
+    val activeCount: Int = 0,
+    val runningCount: Int = 0,
+    val queuedCount: Int = 0,
+    val pausedCount: Int = 0,
+    val failedCount: Int = 0,
+    val doneCount: Int = 0,
+    val uploadingRunning: Int = 0,
+    val downloadingRunning: Int = 0,
+    val progress: Float = 0f,
+    val hasProgress: Boolean = false,
+    val transferredBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val speedBytesPerSecond: Long = 0,
+    val uploadSpeedBytesPerSecond: Long = 0,
+    val downloadSpeedBytesPerSecond: Long = 0,
+    val stageLabel: String? = null
+) {
+    val percent: Int get() = (progress.coerceIn(0f, 1f) * 100).toInt()
+    val anyCancellable: Boolean
+        get() = activeCount > 0 || pausedCount > 0
+}
+
+/** Summary -> the face facts every widget renders (PC mapping). */
+private fun TransferStripSummary.toWidgetFacts(): WidgetSummaryFacts =
+    WidgetSummaryFacts(
+        activeCount = activeCount,
+        runningCount = runningCount,
+        queuedCount = queuedCount,
+        pausedCount = pausedCount,
+        failedCount = failedCount,
+        doneCount = completedCount,
+        uploadingRunning = uploadingCount,
+        downloadingRunning = downloadingCount,
+        progress = progress,
+        hasProgress = totalBytes > 0,
+        transferredBytes = transferredBytes,
+        totalBytes = totalBytes,
+        speedBytesPerSecond = speedBytesPerSecond,
+        uploadSpeedBytesPerSecond = uploadSpeedBytesPerSecond,
+        downloadSpeedBytesPerSecond = downloadSpeedBytesPerSecond,
+        stageLabel = stageLabel
+    )
 
 /** Existing controls only — the engine is never touched here. */
 private class WidgetActions(
@@ -493,248 +478,387 @@ private fun rememberWidgetActions(
 }
 
 /**
- * Drag machinery shared by all three widgets: 1:1 tracking in
- * the Initial pass (buttons inside stay buttons, a press that
- * never passes slop is a tap), clamped inside the CONTENT rect
- * the host gave us, snap to the nearest content edge on
- * release, position persisted exactly once. The separate hide
- * button rides at the top-end corner, outside the drag/tap
- * surface, so hiding is never a mis-tap on the face.
+ * One widget surface: opaque morphing shape, drag/snap, hide
+ * inside bounds, corner tab when hidden. The coordinator owns
+ * where it rests; this owns how it moves and reads.
  */
 @Composable
-private fun DraggableWidget(
-    anchor: Pair<Float, Float>,
-    containerWidthPx: Float,
-    containerHeightPx: Float,
-    anchorAtFaceCentre: Boolean,
-    onAnchorPersist: (Pair<Float, Float>) -> Unit,
-    onTap: () -> Unit,
-    onHoverChange: ((Boolean) -> Unit)?,
-    hideButton: @Composable () -> Unit,
-    content: @Composable (faceMeasured: (Float) -> Unit) -> Unit
+private fun WidgetSurface(
+    kind: TransferWidgetKind,
+    data: TransferWidgetData,
+    facts: WidgetSummaryFacts,
+    colours: WidgetFaceColours,
+    form: WidgetForm,
+    announcing: Boolean,
+    rect: WidgetRectDp,
+    safe: WidgetRectDp,
+    panelOpen: Boolean,
+    actions: WidgetActions,
+    onHoverChange: ((Boolean) -> Unit)? = null,
+    onMeasured: (Float, Float) -> Unit,
+    onTogglePanel: () -> Unit,
+    onClosePanel: () -> Unit,
+    onHide: () -> Unit,
+    onShow: () -> Unit,
+    onPersistCentre: (Float, Float) -> Unit,
+    arbitrate: (WidgetRectDp) -> WidgetRectDp,
+    onOpenTransfers: () -> Unit
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    var contentWidthPx by remember { mutableFloatStateOf(0f) }
-    var contentHeightPx by remember { mutableFloatStateOf(0f) }
-    var faceHeightPx by remember { mutableFloatStateOf(0f) }
-    var dragOffset by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-    var dragging by remember { mutableStateOf(false) }
-    val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnPersist by rememberUpdatedState(onAnchorPersist)
-    val currentHover by rememberUpdatedState(onHoverChange)
-
-    val marginPx = with(density) { 12.dp.toPx() }
-    // Room reserved at top/end so the hide button never covers
-    // the face's own words or controls.
-    val reservePx = with(density) { 14.dp.toPx() }
-    val totalWidthPx = contentWidthPx + reservePx
-    val totalHeightPx = contentHeightPx + reservePx
-    val maxXPx = (containerWidthPx - totalWidthPx - marginPx)
-        .coerceAtLeast(marginPx)
-    val maxYPx = (containerHeightPx - totalHeightPx - marginPx)
-        .coerceAtLeast(marginPx)
-    // Anchor point inside the content: face centre for the card
-    // (panel grows above a stationary card), content centre for
-    // the pill/island bloom.
-    val anchorPointY = if (anchorAtFaceCentre && faceHeightPx > 0f) {
-        totalHeightPx - faceHeightPx / 2f
-    } else {
-        totalHeightPx / 2f
+    val morph = remember(kind) { Animatable(if (panelOpen) 1f else 0f) }
+    LaunchedEffect(panelOpen) {
+        val target = if (panelOpen) 1f else 0f
+        // Interruptible spring: a tap mid-morph reverses with
+        // velocity continuity, never a jump cut.
+        morph.animateTo(
+            target,
+            spring(dampingRatio = 0.85f, stiffness = 500f)
+        )
     }
-    val restingX = (anchor.first * containerWidthPx - totalWidthPx / 2f)
-        .coerceIn(marginPx, maxXPx)
-    val restingY = (anchor.second * containerHeightPx - anchorPointY)
-        .coerceIn(marginPx, maxYPx)
-    val liveX = dragOffset?.first ?: restingX
-    val liveY = dragOffset?.second ?: restingY
-    val currentLiveX by rememberUpdatedState(liveX)
-    val currentLiveY by rememberUpdatedState(liveY)
-    val currentMaxX by rememberUpdatedState(maxXPx)
-    val currentMaxY by rememberUpdatedState(maxYPx)
-    val currentTotalW by rememberUpdatedState(totalWidthPx)
-    val currentTotalH by rememberUpdatedState(totalHeightPx)
-    val currentAnchorPointY by rememberUpdatedState(anchorPointY)
+    val progress = morph.value.coerceIn(0f, 1f)
 
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                translationX = liveX
-                translationY = liveY
+    var dragOffset by remember(kind) {
+        mutableStateOf<Pair<Float, Float>?>(null)
+    }
+    var measuredWidthDp by remember(kind) { mutableFloatStateOf(rect.width) }
+    var measuredHeightDp by remember(kind) { mutableFloatStateOf(rect.height) }
+    val currentRect by rememberUpdatedState(rect)
+    val currentSafe by rememberUpdatedState(safe)
+    val currentArbitrate by rememberUpdatedState(arbitrate)
+    val currentPersist by rememberUpdatedState(onPersistCentre)
+
+    fun settleDrag(fromX: Float, fromY: Float) {
+        val width = measuredWidthDp
+        val height = measuredHeightDp
+        val snapped = snapWidgetToZone(
+            kind, fromX, fromY, width, height, currentSafe
+        )
+        val candidate = WidgetRectDp(
+            snapped.first, snapped.second,
+            snapped.first + width, snapped.second + height
+        )
+        val placedRect = currentArbitrate(candidate)
+        scope.launch {
+            val animX = Animatable(fromX)
+            val animY = Animatable(fromY)
+            launch {
+                animX.animateTo(
+                    placedRect.left,
+                    spring(dampingRatio = 0.9f, stiffness = 700f)
+                ) {
+                    dragOffset = value to (dragOffset?.second ?: placedRect.top)
+                }
             }
-            .pointerInput(Unit) {
+            animY.animateTo(
+                placedRect.top,
+                spring(dampingRatio = 0.9f, stiffness = 700f)
+            ) {
+                dragOffset = (dragOffset?.first ?: placedRect.left) to value
+            }
+            val centre = widgetCentreFractions(
+                placedRect.left, placedRect.top,
+                placedRect.width, placedRect.height, currentSafe
+            )
+            currentPersist(centre.first, centre.second)
+            dragOffset = null
+        }
+    }
+
+    // Resting top-left interpolates face rect -> panel rect with
+    // the morph, clamped so the measured shape never leaves the
+    // safe rect mid-flight. No per-frame re-centring drift: the
+    // anchor edge the coordinator chose stays the anchor.
+    val liveX = dragOffset?.first ?: rect.left
+    val liveY = dragOffset?.second ?: rect.top
+    val clamped = clampWidgetTopLeft(
+        liveX, liveY, measuredWidthDp, measuredHeightDp, safe, margin = 0f
+    )
+    val description = widgetContentDescription(
+        kind = kind,
+        form = form,
+        active = facts.activeCount,
+        paused = facts.pausedCount,
+        failed = facts.failedCount,
+        percent = facts.percent,
+        hasProgress = facts.hasProgress
+    )
+    val hideLabel = "Hide"
+    val customActions = buildList {
+        if (form == WidgetForm.HIDDEN) {
+            add(CustomAccessibilityAction("Show ${widgetKindDisplayName(kind)}") {
+                onShow(); true
+            })
+        } else {
+            add(
+                CustomAccessibilityAction(
+                    if (panelOpen) "Close panel" else "Open panel"
+                ) { onTogglePanel(); true }
+            )
+            add(CustomAccessibilityAction(hideLabel) { onHide(); true })
+            when {
+                facts.activeCount > 0 -> add(
+                    CustomAccessibilityAction("Pause all") {
+                        actions.pauseAll(); true
+                    }
+                )
+                facts.pausedCount > 0 -> add(
+                    CustomAccessibilityAction("Resume all") {
+                        actions.resumeAll(); true
+                    }
+                )
+                facts.failedCount > 0 -> add(
+                    CustomAccessibilityAction("Retry failed") {
+                        actions.retryFailed(); true
+                    }
+                )
+            }
+            add(CustomAccessibilityAction("Move to start of its zone") {
+                val anchor = widgetAnchorFor(kind, 0f, 0f)
+                val (x, y) = widgetTopLeftForAnchor(
+                    kind, anchor, measuredWidthDp, measuredHeightDp, safe
+                )
+                settleDrag(x, y); true
+            })
+            add(CustomAccessibilityAction("Move to end of its zone") {
+                val anchor = widgetAnchorFor(kind, 1f, 1f)
+                val (x, y) = widgetTopLeftForAnchor(
+                    kind, anchor, measuredWidthDp, measuredHeightDp, safe
+                )
+                settleDrag(x, y); true
+            })
+            add(CustomAccessibilityAction("Open Transfers") {
+                onOpenTransfers(); true
+            })
+        }
+    }
+
+    val cornerRadius = when {
+        form == WidgetForm.PANEL -> 26.dp
+        kind == TransferWidgetKind.CLEAN_CARD -> 24.dp
+        else -> 999.dp
+    }
+    val hoverSource = remember(kind) { MutableInteractionSource() }
+    val hovering by hoverSource.collectIsHoveredAsState()
+    LaunchedEffect(hovering) { onHoverChange?.invoke(hovering) }
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color(colours.faceArgb),
+        contentColor = Color(colours.textArgb),
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .hoverable(hoverSource)
+            .offset {
+                IntOffset(
+                    with(density) { clamped.first.dp.roundToPx() },
+                    with(density) { clamped.second.dp.roundToPx() }
+                )
+            }
+            .onSizeChanged { size ->
+                measuredWidthDp = with(density) { size.width.toDp().value }
+                measuredHeightDp = with(density) { size.height.toDp().value }
+                onMeasured(measuredWidthDp, measuredHeightDp)
+            }
+            .animateContentSize(
+                spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+            .pointerInput(kind, form, panelOpen) {
+                if (panelOpen) return@pointerInput
+                val slopPx = with(density) { 12.dp.toPx() }
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter ->
-                                currentHover?.invoke(true)
-                            PointerEventType.Exit ->
-                                currentHover?.invoke(false)
-                            PointerEventType.Press -> {
-                                if (!event.buttons.isPrimaryPressed) continue
-                                val down = event.changes.firstOrNull()
-                                    ?: continue
-                                val grabX = down.position.x
-                                val grabY = down.position.y
-                                val startX = currentLiveX
-                                val startY = currentLiveY
-                                var liveOffsetX = startX
-                                var liveOffsetY = startY
-                                val tracker = WidgetDragTracker(grabX, grabY)
-                                var released = false
-                                while (!released) {
-                                    val moveEvent = awaitPointerEvent(
-                                        PointerEventPass.Initial
-                                    )
-                                    val change = moveEvent.changes
-                                        .firstOrNull { it.id == down.id }
-                                        ?: break
-                                    if (!change.pressed) {
-                                        released = true
-                                        break
-                                    }
-                                    if (tracker.move(
-                                            change.position.x,
-                                            change.position.y
-                                        )
-                                    ) {
-                                        dragging = true
-                                        change.consume()
-                                        liveOffsetX = dragOffsetFromLocal(
-                                            start = startX,
-                                            grabLocal = grabX,
-                                            currentLocal = change.position.x,
-                                            currentTranslation = liveOffsetX,
-                                            min = marginPx,
-                                            max = currentMaxX
-                                        )
-                                        liveOffsetY = dragOffsetFromLocal(
-                                            start = startY,
-                                            grabLocal = grabY,
-                                            currentLocal = change.position.y,
-                                            currentTranslation = liveOffsetY,
-                                            min = marginPx,
-                                            max = currentMaxY
-                                        )
-                                        dragOffset = liveOffsetX to liveOffsetY
-                                    }
-                                }
-                                dragging = false
-                                when (tracker.finish(cancelled = !released)) {
-                                    WidgetDragOutcome.TAP -> {
-                                        dragOffset = null
-                                        // Buttons inside consume their
-                                        // own clicks in the Main pass;
-                                        // a tap on empty face reaches
-                                        // here only via the face's own
-                                        // clickable below.
-                                    }
-                                    WidgetDragOutcome.PERSIST -> {
-                                        val snapped =
-                                            snapWidgetOffsetToNearestEdge(
-                                                liveOffsetX, liveOffsetY,
-                                                currentTotalW, currentTotalH,
-                                                containerWidthPx,
-                                                containerHeightPx,
-                                                marginPx
-                                            )
-                                        scope.launch {
-                                            val animX = Animatable(liveOffsetX)
-                                            val animY = Animatable(liveOffsetY)
-                                            launch {
-                                                animX.animateTo(
-                                                    snapped.first,
-                                                    tween(
-                                                        200,
-                                                        easing =
-                                                            FastOutSlowInEasing
-                                                    )
-                                                ) {
-                                                    dragOffset = value to
-                                                        (dragOffset?.second
-                                                            ?: snapped.second)
-                                                }
-                                            }
-                                            animY.animateTo(
-                                                snapped.second,
-                                                tween(
-                                                    200,
-                                                    easing = FastOutSlowInEasing
-                                                )
-                                            ) {
-                                                dragOffset =
-                                                    (dragOffset?.first
-                                                        ?: snapped.first) to
-                                                        value
-                                            }
-                                            currentOnPersist(
-                                                widgetCentreFraction(
-                                                    snapped.first,
-                                                    currentTotalW,
-                                                    containerWidthPx
-                                                ) to (
-                                                    (snapped.second +
-                                                        currentAnchorPointY) /
-                                                        containerHeightPx
-                                                            .coerceAtLeast(1f)
-                                                    ).coerceIn(0f, 1f)
-                                            )
-                                            dragOffset = null
-                                        }
-                                    }
-                                    WidgetDragOutcome.RESTORE,
-                                    WidgetDragOutcome.NONE ->
-                                        dragOffset = null
-                                }
+                        if (event.type != PointerEventType.Press) continue
+                        if (!event.buttons.isPrimaryPressed) continue
+                        val down = event.changes.firstOrNull() ?: continue
+                        val grabX = down.position.x
+                        val grabY = down.position.y
+                        val startX = currentRect.left
+                        val startY = currentRect.top
+                        var liveOffsetX = startX
+                        var liveOffsetY = startY
+                        val tracker = WidgetDragTracker(grabX, grabY, slopPx)
+                        var released = false
+                        while (!released) {
+                            val moveEvent = awaitPointerEvent(
+                                PointerEventPass.Initial
+                            )
+                            val change = moveEvent.changes
+                                .firstOrNull { it.id == down.id }
+                                ?: break
+                            if (!change.pressed) {
+                                released = true
+                                break
                             }
-                            else -> Unit
+                            if (tracker.move(
+                                    change.position.x,
+                                    change.position.y
+                                )
+                            ) {
+                                change.consume()
+                                // Pointer positions are local to the
+                                // moving surface; rebuild the screen
+                                // position so tracking stays 1:1.
+                                val nextX = dragOffsetFromLocal(
+                                    start = startX,
+                                    grabLocal = with(density) {
+                                        grabX.toDp().value
+                                    },
+                                    currentLocal = with(density) {
+                                        change.position.x.toDp().value
+                                    },
+                                    currentTranslation = liveOffsetX,
+                                    min = currentSafe.left,
+                                    max = currentSafe.right - measuredWidthDp
+                                )
+                                val nextY = dragOffsetFromLocal(
+                                    start = startY,
+                                    grabLocal = with(density) {
+                                        grabY.toDp().value
+                                    },
+                                    currentLocal = with(density) {
+                                        change.position.y.toDp().value
+                                    },
+                                    currentTranslation = liveOffsetY,
+                                    min = currentSafe.top,
+                                    max = currentSafe.bottom - measuredHeightDp
+                                )
+                                val next = clampWidgetTopLeft(
+                                    nextX, nextY,
+                                    measuredWidthDp, measuredHeightDp,
+                                    currentSafe, margin = 0f
+                                )
+                                liveOffsetX = next.first
+                                liveOffsetY = next.second
+                                dragOffset = liveOffsetX to liveOffsetY
+                            }
+                        }
+                        when (tracker.finish(cancelled = !released)) {
+                            WidgetDragOutcome.PERSIST ->
+                                settleDrag(liveOffsetX, liveOffsetY)
+                            else -> dragOffset = null
                         }
                     }
                 }
             }
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 14.dp, end = 14.dp)
-                .onSizeChanged {
-                    contentWidthPx = it.width.toFloat()
-                    contentHeightPx = it.height.toFloat()
+            .clearAndSetSemantics {
+                contentDescription = description
+                role = Role.Button
+                onClick {
+                    if (form == WidgetForm.HIDDEN) onShow() else onTogglePanel()
+                    true
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    role = Role.Button,
-                    onClick = { currentOnTap() }
+                this.customActions = customActions
+            }
+    ) {
+        // Painted face gradient, opaque at every frame. Alpha is
+        // applied to words only, sequenced by the morph.
+        Box(
+            Modifier.background(
+                Brush.horizontalGradient(
+                    listOf(
+                        Color(colours.faceArgb),
+                        Color(colours.faceFadeArgb)
+                    )
                 )
+            )
         ) {
-            content { height -> faceHeightPx = height }
-        }
-        Box(modifier = Modifier.align(Alignment.TopEnd)) {
-            hideButton()
+            when {
+                form == WidgetForm.HIDDEN -> CornerTabContent(
+                    kind = kind,
+                    facts = facts,
+                    colours = colours,
+                    safeWidthDp = safe.width,
+                    onReturn = onShow
+                )
+                panelOpen -> Box(
+                    Modifier.graphicsLayer {
+                        alpha = widgetMorphWordsAlpha(progress)
+                    }
+                ) {
+                    SpaciousPanel(
+                        data = data, facts = facts,
+                        colours = colours,
+                        safe = safe,
+                        actions = actions,
+                        onHeaderDrag = { dxPx, dyPx ->
+                            val current = dragOffset
+                                ?: (currentRect.left to currentRect.top)
+                            val next = clampWidgetTopLeft(
+                                current.first + with(density) {
+                                    dxPx.toDp().value
+                                },
+                                current.second + with(density) {
+                                    dyPx.toDp().value
+                                },
+                                measuredWidthDp, measuredHeightDp,
+                                currentSafe, margin = 0f
+                            )
+                            dragOffset = next
+                        },
+                        onHeaderDragEnd = {
+                            val end = dragOffset
+                            if (end != null) {
+                                settleDrag(end.first, end.second)
+                            }
+                        },
+                        onHeaderDragCancel = { dragOffset = null },
+                        onClose = onClosePanel,
+                        onHide = onHide,
+                        onOpenTransfers = onOpenTransfers
+                    )
+                }
+                else -> Box(
+                    Modifier.graphicsLayer {
+                        alpha = widgetMorphFaceWordsAlpha(progress)
+                    }
+                ) {
+                    WidgetFace(
+                        kind = kind,
+                        form = form,
+                        facts = facts,
+                        colours = colours,
+                        safeWidthDp = safe.width,
+                        announcing = announcing,
+                        actions = actions,
+                        onTap = onTogglePanel,
+                        onHide = onHide
+                    )
+                }
+            }
         }
     }
 }
 
-/** Separate round hide button — never part of the face tap. */
+/** Separate hide button inside the bounds: 48dp target, attached. */
 @Composable
 private fun HideButton(colours: WidgetFaceColours, onHide: () -> Unit) {
-    Surface(
-        shape = CircleShape,
-        color = Color(colours.textArgb),
-        contentColor = Color(colours.faceArgb),
-        shadowElevation = 4.dp,
-        modifier = Modifier.size(28.dp)
+    val description = "Hide"
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(role = Role.Button, onClick = onHide)
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxSize()
-                .clickable(role = Role.Button, onClick = onHide)
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color(colours.faceArgb))
+                .border(
+                    1.dp,
+                    Color(colours.mutedArgb).copy(alpha = 0.55f),
+                    CircleShape
+                )
         ) {
             Icon(
                 Icons.Filled.Close,
-                contentDescription = "Hide widget to corner",
+                contentDescription = description,
+                tint = Color(colours.textArgb),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -742,98 +866,59 @@ private fun HideButton(colours: WidgetFaceColours, onHide: () -> Unit) {
 }
 
 /**
- * Hidden state: a small tab tucked into the nearest content
- * corner. One tap brings the widget back to its anchor.
- * Hiding never pauses, cancels or otherwise touches transfers.
+ * Hidden state: corner tab with status identity (direction,
+ * count, percent / paused / failed), one tap returns, drag
+ * moves it along its zone. Hiding never touches transfers.
  */
 @Composable
-private fun CornerTab(
+private fun CornerTabContent(
     kind: TransferWidgetKind,
-    summary: TransferStripSummary,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours,
-    corner: Pair<Float, Float>,
-    containerWidthPx: Float,
-    containerHeightPx: Float,
+    safeWidthDp: Float,
     onReturn: () -> Unit
 ) {
-    val density = LocalDensity.current
-    var tabWidthPx by remember { mutableFloatStateOf(0f) }
-    var tabHeightPx by remember { mutableFloatStateOf(0f) }
-    val marginPx = with(density) { 12.dp.toPx() }
-    val widthPx = if (tabWidthPx > 0f) tabWidthPx else with(density) { 110.dp.toPx() }
-    val heightPx = if (tabHeightPx > 0f) tabHeightPx else with(density) { 44.dp.toPx() }
-    val offsetX = widgetOffsetForCentre(
-        corner.first, containerWidthPx, widthPx, marginPx
+    val label = widgetTabLabel(
+        kind = kind,
+        active = facts.activeCount,
+        paused = facts.pausedCount,
+        failed = facts.failedCount,
+        done = facts.doneCount,
+        percent = facts.percent,
+        hasProgress = facts.hasProgress,
+        uploading = facts.uploadingRunning > 0,
+        downloading = facts.downloadingRunning > 0
     )
-    // Several hidden widgets tuck to the same corner: stack
-    // their tabs toward the centre instead of overlapping.
-    val stackPx = with(density) { (kind.ordinal * 54).dp.toPx() }
-    val offsetY = widgetOffsetForCentre(
-        corner.second, containerHeightPx, heightPx, marginPx
-    ) + if (corner.second < 0.5f) stackPx else -stackPx
-    val label = when (kind) {
-        TransferWidgetKind.CLEAN_CARD -> "Card"
-        TransferWidgetKind.CAPSULE -> "Capsule"
-        TransferWidgetKind.ISLAND -> "Island"
-    }
-    val count = summary.activeCount + summary.pausedCount +
-        summary.enqueueingCount
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 6.dp,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .onSizeChanged {
-                tabWidthPx = it.width.toFloat()
-                tabHeightPx = it.height.toFloat()
-            }
-            .graphicsLayer {
-                translationX = offsetX
-                translationY = offsetY
-            }
+            .width(widgetFaceWidthDp(kind, WidgetForm.HIDDEN, safeWidthDp).dp)
+            .heightIn(min = 52.dp)
+            .clickable(role = Role.Button, onClick = onReturn)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clickable(role = Role.Button, onClick = onReturn)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Box(
-                Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(Color(colours.accentArgb))
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = if (count > 0) "$label · $count" else label,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-/**
- * Words appear only when the shape has settled: panel content
- * fades in after the bloom morph is mostly done (Calm Fade
- * sequencing), never mid-stretch.
- */
-@Composable
-private fun SettledWords(content: @Composable () -> Unit) {
-    var settled by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { settled = true }
-    val alpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (settled) 1f else 0f,
-        animationSpec = tween(240, delayMillis = 170),
-        label = "settledWords"
-    )
-    Box(Modifier.graphicsLayer { this.alpha = settledTextAlpha(
-        0.55f + 0.45f * alpha
-    ) }) {
-        content()
+        Box(
+            Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(colours.accentArgb),
+                            Color(colours.fadeArgb)
+                        )
+                    )
+                )
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(colours.textArgb),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -872,15 +957,22 @@ private fun GradientProgress(
 /** Direction icon chip in the widget's accent (gradient if fade). */
 @Composable
 private fun DirectionChip(
-    summary: TransferStripSummary,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours,
     sizeDp: Int = 42
 ) {
-    val moment = widgetMoment(summary)
-    val icon = when (moment) {
-        WidgetMoment.DOWNLOADING -> Icons.Filled.ArrowDownward
-        WidgetMoment.ALL_DONE -> Icons.Filled.Check
-        WidgetMoment.BOTH_WAYS, WidgetMoment.IDLE -> Icons.Filled.SwapVert
+    val icon = when {
+        facts.downloadingRunning > 0 && facts.uploadingRunning == 0 ->
+            Icons.Filled.ArrowDownward
+        facts.doneCount > 0 && facts.activeCount == 0 ->
+            Icons.Filled.Check
+        facts.uploadingRunning > 0 && facts.downloadingRunning > 0 ->
+            Icons.Filled.SwapVert
+        facts.failedCount > 0 && facts.activeCount == 0 ->
+            Icons.Filled.Refresh
+        facts.pausedCount > 0 && facts.activeCount == 0 ->
+            Icons.Filled.Pause
+        facts.activeCount == 0 -> Icons.Filled.SwapVert
         else -> Icons.Filled.ArrowUpward
     }
     val accent = Color(colours.accentArgb)
@@ -909,40 +1001,37 @@ private fun DirectionChip(
     }
 }
 
-/** Pause / play / retry: one tap, only the control that applies. */
+/** Pause / play / retry: one tap, 48dp, only what applies. */
 @Composable
 private fun PrimaryControl(
-    summary: TransferStripSummary,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours,
     actions: WidgetActions
 ) {
     when {
-        summary.activeCount > 0 -> TooltipIconButton(
+        facts.activeCount > 0 -> IconButton(
             onClick = actions.pauseAll,
-            tooltip = "Pause all",
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Filled.Pause,
-                contentDescription = "Pause all",
+                contentDescription = "Pause",
                 tint = Color(colours.textArgb)
             )
         }
-        summary.pausedCount > 0 -> TooltipIconButton(
+        facts.pausedCount > 0 -> IconButton(
             onClick = actions.resumeAll,
-            tooltip = "Resume all",
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Filled.PlayArrow,
-                contentDescription = "Resume all",
+                contentDescription = "Resume",
                 tint = Color(colours.textArgb)
             )
         }
-        summary.failedCount > 0 -> TooltipIconButton(
+        facts.failedCount > 0 -> IconButton(
             onClick = actions.retryFailed,
-            tooltip = "Retry failed",
-            modifier = Modifier.size(44.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Filled.Refresh,
@@ -954,25 +1043,65 @@ private fun PrimaryControl(
     }
 }
 
-private fun headlineFor(summary: TransferStripSummary): WidgetHeadline =
-    widgetHeadline(
-        summary = summary,
-        speedLabel = if (summary.speedBytesPerSecond > 0) {
-            Formatters.speed(summary.speedBytesPerSecond)
+private fun headlineFor(facts: WidgetSummaryFacts): WidgetHeadline {
+    val percent = "${facts.percent}%"
+    fun moving(): String = listOfNotNull(
+        percent.takeIf { facts.hasProgress },
+        if (facts.speedBytesPerSecond > 0) {
+            Formatters.speed(facts.speedBytesPerSecond)
         } else {
             null
-        },
-        etaLabel = etaPlainWords(widgetEtaSeconds(summary))
-    )
+        }
+    ).joinToString(" · ").ifEmpty { "Starting…" }
+    return when {
+        facts.uploadingRunning > 0 && facts.downloadingRunning > 0 ->
+            WidgetHeadline("Upload + Download", moving())
+        facts.uploadingRunning > 0 -> WidgetHeadline("Uploading", moving())
+        facts.downloadingRunning > 0 ->
+            WidgetHeadline("Downloading", moving())
+        facts.stageLabel != null && facts.activeCount > 0 ->
+            WidgetHeadline(facts.stageLabel, "Starts again by itself")
+        facts.queuedCount > 0 -> WidgetHeadline(
+            "Waiting to start",
+            "${facts.queuedCount} waiting · starts by itself"
+        )
+        facts.pausedCount > 0 -> WidgetHeadline(
+            "Paused",
+            if (facts.hasProgress) {
+                "$percent · paused"
+            } else {
+                "Tap play to continue"
+            }
+        )
+        facts.failedCount > 0 -> WidgetHeadline(
+            if (facts.failedCount == 1) {
+                "1 file could not finish"
+            } else {
+                "${facts.failedCount} files could not finish"
+            },
+            "Tap Retry to try again"
+        )
+        facts.doneCount > 0 -> WidgetHeadline(
+            "All done", "${facts.doneCount} done · nothing waiting"
+        )
+        else -> WidgetHeadline("Transfers", "Nothing moving right now")
+    }
+}
 
 /** Count chips: labelled facts only, wrapping, never truncated. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CountChips(
-    summary: TransferStripSummary,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours
 ) {
-    val chips = widgetChips(summary)
+    val chips = buildList {
+        if (facts.runningCount > 0) add("${facts.runningCount} active")
+        if (facts.queuedCount > 0) add("${facts.queuedCount} waiting")
+        if (facts.pausedCount > 0) add("${facts.pausedCount} paused")
+        if (facts.doneCount > 0) add("${facts.doneCount} done")
+        if (facts.failedCount > 0) add("${facts.failedCount} failed")
+    }
     if (chips.isEmpty()) return
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1018,105 +1147,209 @@ private fun CountChips(
 }
 
 /**
- * Clean Card: wide flat card — icon, plain title/subtitle,
- * gradient progress bar, active/waiting/done chips. Tap grows
- * the panel upward (host stacks it above this card).
+ * The face for every form. Idle-minimal is small and quiet with
+ * the colour visible; active shows ring/bar + honest percent +
+ * counts on the face itself; paused/failed are minimal but
+ * findable with their control. Hide rides inside the bounds.
  */
 @Composable
-private fun CleanCardFace(
-    summary: TransferStripSummary,
+private fun WidgetFace(
+    kind: TransferWidgetKind,
+    form: WidgetForm,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours,
-    contentWidthDp: Float,
-    actions: WidgetActions
+    safeWidthDp: Float,
+    announcing: Boolean,
+    actions: WidgetActions,
+    onTap: () -> Unit,
+    onHide: () -> Unit
 ) {
-    val headline = headlineFor(summary)
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 10.dp,
-        modifier = Modifier.width(cleanCardWidthDp(contentWidthDp).dp)
+    val headline = headlineFor(facts)
+    val width = widgetFaceWidthDp(kind, form, safeWidthDp).dp
+    Box(
+        Modifier
+            .width(width)
+            .clickable(role = Role.Button, onClick = onTap)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DirectionChip(summary, colours)
-                Spacer(Modifier.width(14.dp))
+        when {
+            form == WidgetForm.IDLE_MINIMAL &&
+                kind == TransferWidgetKind.ISLAND -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(start = 16.dp, end = 2.dp)
+            ) {
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(colours.accentArgb),
+                                    Color(colours.fadeArgb)
+                                )
+                            )
+                        )
+                )
+                Spacer(Modifier.weight(1f))
+                HideButton(colours, onHide)
+            }
+
+            form == WidgetForm.IDLE_MINIMAL -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(start = 12.dp, end = 2.dp)
+            ) {
+                DirectionChip(facts, colours, sizeDp = 36)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Transfers",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(colours.textArgb),
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                HideButton(colours, onHide)
+            }
+
+            kind == TransferWidgetKind.CLEAN_CARD -> Column(
+                modifier = Modifier.padding(
+                    start = 16.dp, end = 6.dp, top = 8.dp, bottom = 14.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DirectionChip(facts, colours)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (form == WidgetForm.DONE) {
+                                "All done"
+                            } else {
+                                headline.title
+                            },
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(colours.textArgb),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            headline.subtitle,
+                            fontSize = 14.sp,
+                            color = Color(colours.mutedArgb),
+                            maxLines = 2
+                        )
+                    }
+                    PrimaryControl(facts, colours, actions)
+                    HideButton(colours, onHide)
+                }
+                if (facts.hasProgress || facts.activeCount > 0) {
+                    GradientProgress(facts.progress, colours)
+                }
+                CountChips(facts, colours)
+            }
+
+            kind == TransferWidgetKind.CAPSULE -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+            ) {
+                ProgressRing(facts, colours)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        headline.title,
-                        fontSize = 17.sp,
+                        if (form == WidgetForm.DONE) {
+                            "All done"
+                        } else {
+                            headline.title
+                        },
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(colours.textArgb)
+                        color = Color(colours.textArgb),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         headline.subtitle,
-                        fontSize = 14.sp,
-                        color = Color(colours.mutedArgb)
+                        fontSize = 13.sp,
+                        color = Color(colours.mutedArgb),
+                        maxLines = 2
                     )
                 }
-                PrimaryControl(summary, colours, actions)
+                PrimaryControl(facts, colours, actions)
+                HideButton(colours, onHide)
             }
-            if (summary.totalBytes > 0 || summary.activeCount > 0) {
-                GradientProgress(summary.progress, colours)
-            }
-            CountChips(summary, colours)
-        }
-    }
-}
 
-/**
- * Capsule: round pill with progress ring + percent and plain
- * words beside it — a rectangle for text, so nothing truncates
- * the way the old circle did. Drag snaps to the nearest edge;
- * tap blooms into the shared panel.
- */
-@Composable
-private fun CapsuleFace(
-    summary: TransferStripSummary,
-    colours: WidgetFaceColours,
-    contentWidthDp: Float,
-    actions: WidgetActions
-) {
-    val headline = headlineFor(summary)
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 10.dp,
-        modifier = Modifier.width(pillWidthDp(contentWidthDp).dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(
-                start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp
-            )
-        ) {
-            ProgressRing(summary, colours)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    headline.title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(colours.textArgb)
-                )
-                Text(
-                    headline.subtitle,
-                    fontSize = 13.sp,
-                    color = Color(colours.mutedArgb)
-                )
+            else -> Column(
+                modifier = Modifier.padding(
+                    start = 14.dp, end = 6.dp, top = 6.dp, bottom = 10.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DirectionChip(facts, colours, sizeDp = 38)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                form == WidgetForm.DONE -> "All done"
+                                announcing -> headline.title + " started"
+                                else -> headline.title
+                            },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(colours.textArgb),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when {
+                                form == WidgetForm.DONE ->
+                                    "${facts.doneCount} done"
+                                facts.uploadSpeedBytesPerSecond > 0 &&
+                                    facts.downloadSpeedBytesPerSecond > 0 ->
+                                    "Up " + Formatters.speed(
+                                        facts.uploadSpeedBytesPerSecond
+                                    ) + " · Down " + Formatters.speed(
+                                        facts.downloadSpeedBytesPerSecond
+                                    )
+                                else -> headline.subtitle
+                            },
+                            fontSize = 13.sp,
+                            color = Color(colours.mutedArgb),
+                            maxLines = 2
+                        )
+                    }
+                    if (facts.hasProgress && form != WidgetForm.DONE && !announcing) {
+                        Text(
+                            "${facts.percent}%",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(colours.accentArgb)
+                        )
+                    }
+                    HideButton(colours, onHide)
+                }
+                if (form != WidgetForm.DONE &&
+                    (facts.hasProgress || facts.activeCount > 0)
+                ) {
+                    GradientProgress(facts.progress, colours, heightDp = 6)
+                }
             }
-            PrimaryControl(summary, colours, actions)
         }
     }
 }
 
 @Composable
 private fun ProgressRing(
-    summary: TransferStripSummary,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours
 ) {
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
@@ -1127,7 +1360,7 @@ private fun ProgressRing(
                 startAngle = -90f, sweepAngle = 360f, useCenter = false,
                 style = stroke
             )
-            val sweep = 360f * summary.progress.coerceIn(0f, 1f)
+            val sweep = 360f * facts.progress.coerceIn(0f, 1f)
             if (sweep > 0f) {
                 drawArc(
                     brush = Brush.sweepGradient(
@@ -1143,9 +1376,10 @@ private fun ProgressRing(
         }
         Text(
             text = when {
-                summary.totalBytes > 0 -> "${summary.percent}%"
-                summary.failedCount > 0 && summary.activeCount == 0 ->
-                    "${summary.failedCount}"
+                facts.hasProgress -> "${facts.percent}%"
+                facts.failedCount > 0 && facts.activeCount == 0 ->
+                    "${facts.failedCount}"
+                facts.pausedCount > 0 -> "${facts.pausedCount}"
                 else -> "0%"
             },
             fontSize = 13.sp,
@@ -1153,7 +1387,7 @@ private fun ProgressRing(
             color = Color(colours.textArgb),
             maxLines = 1
         )
-        if (summary.failedCount > 0 && summary.activeCount > 0) {
+        if (facts.failedCount > 0 && facts.activeCount > 0) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1163,7 +1397,7 @@ private fun ProgressRing(
                     .background(Color(0xFFDC2626))
             ) {
                 Text(
-                    "${summary.failedCount}",
+                    "${facts.failedCount}",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -1174,278 +1408,192 @@ private fun ProgressRing(
     }
 }
 
-/** Island at rest: a tiny dot. Tap (or hover) blooms the panel. */
-@Composable
-private fun IslandDot(
-    colours: WidgetFaceColours,
-    summary: TransferStripSummary
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 6.dp
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Box(
-                Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                Color(colours.accentArgb),
-                                Color(colours.fadeArgb)
-                            )
-                        )
-                    )
-            )
-        }
-    }
-}
-
 /**
- * Island live/announce/done pill: stretch announcement on
- * activity start, live percent + up/down speeds together while
- * work moves, All done before melting back to the dot.
- */
-@Composable
-private fun IslandPill(
-    summary: TransferStripSummary,
-    colours: WidgetFaceColours,
-    contentWidthDp: Float,
-    done: Boolean,
-    announce: Boolean
-) {
-    val headline = headlineFor(summary)
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 10.dp,
-        modifier = Modifier.width(pillWidthDp(contentWidthDp).dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(
-                start = 14.dp, end = 18.dp, top = 12.dp, bottom = 12.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DirectionChip(summary, colours, sizeDp = 38)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            done -> "All done"
-                            announce -> headline.title + " started"
-                            else -> headline.title
-                        },
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(colours.textArgb)
-                    )
-                    Text(
-                        text = when {
-                            done -> "${summary.completedCount} done"
-                            summary.uploadSpeedBytesPerSecond > 0 &&
-                                summary.downloadSpeedBytesPerSecond > 0 ->
-                                "Up " + Formatters.speed(
-                                    summary.uploadSpeedBytesPerSecond
-                                ) + " · Down " + Formatters.speed(
-                                    summary.downloadSpeedBytesPerSecond
-                                )
-                            else -> headline.subtitle
-                        },
-                        fontSize = 13.sp,
-                        color = Color(colours.mutedArgb)
-                    )
-                }
-                if (summary.totalBytes > 0 && !done) {
-                    Text(
-                        "${summary.percent}%",
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(colours.accentArgb)
-                    )
-                }
-            }
-            if (!done && summary.totalBytes > 0) {
-                GradientProgress(summary.progress, colours, heightDp = 6)
-            }
-        }
-    }
-}
-
-/**
- * The one spacious panel inside all three widgets: roomy rows
- * with a progress bar under each row's words, counts as chips,
- * and bottom actions as separated pill buttons below a divider
- * that wrap instead of cramming. No blank lines when idle, no
- * ellipsised totals, "+N more" instead of a silent row cap.
+ * The one spacious panel inside all three widgets (contents kept
+ * from vc261): roomy rows with a progress bar under each row's
+ * words, counts as chips, bottom actions as separated pill
+ * buttons that wrap. Panel bounds are clamped into the safe
+ * rect by the coordinator before the morph starts; the header
+ * is the drag handle while the panel is open.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SpaciousPanel(
     data: TransferWidgetData,
+    facts: WidgetSummaryFacts,
     colours: WidgetFaceColours,
-    contentWidthDp: Float,
-    contentHeightDp: Float = 900f,
+    safe: WidgetRectDp,
     actions: WidgetActions,
+    onHeaderDrag: (Float, Float) -> Unit,
+    onHeaderDragEnd: () -> Unit,
+    onHeaderDragCancel: () -> Unit,
     onClose: () -> Unit,
     onHide: () -> Unit,
     onOpenTransfers: () -> Unit
 ) {
-    val summary = data.summary
-    val headline = headlineFor(summary)
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = Color(colours.faceArgb),
-        contentColor = Color(colours.textArgb),
-        shadowElevation = 14.dp,
-        modifier = Modifier.width(widgetPanelWidthDp(contentWidthDp).dp)
+    val headline = headlineFor(facts)
+    Column(
+        modifier = Modifier
+            .width(widgetPanelWidthDp(safe.width).dp)
+            .heightIn(max = (safe.height - 24f).coerceAtLeast(240f).dp)
+            .verticalScroll(rememberScrollState())
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = when (widgetMoment(summary)) {
-                        WidgetMoment.UPLOADING -> "Uploads"
-                        WidgetMoment.DOWNLOADING -> "Downloads"
-                        WidgetMoment.BOTH_WAYS -> "Uploads + Downloads"
-                        else -> "Transfers"
-                    },
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(colours.textArgb),
-                    modifier = Modifier.weight(1f)
-                )
-                if (summary.totalBytes > 0) {
-                    Text(
-                        "${summary.percent}%",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(colours.accentArgb)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                }
-                TooltipIconButton(
-                    onClick = onClose,
-                    tooltip = "Close panel",
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Close panel",
-                        tint = Color(colours.mutedArgb)
-                    )
-                }
-            }
-            if (summary.totalBytes > 0) {
-                GradientProgress(summary.progress, colours, heightDp = 10)
-                Text(
-                    text = buildString {
-                        append(Formatters.bytes(summary.transferredBytes))
-                        append(" of ")
-                        append(Formatters.bytes(summary.totalBytes))
-                        if (summary.speedBytesPerSecond > 0) {
-                            append(" · ")
-                            append(Formatters.speed(summary.speedBytesPerSecond))
-                        }
-                        etaPlainWords(widgetEtaSeconds(summary))?.let {
-                            append(" · ")
-                            append(it)
-                        }
-                        summary.stageLabel?.let {
-                            append(" · ")
-                            append(it)
-                        }
-                    },
-                    fontSize = 14.sp,
-                    color = Color(colours.mutedArgb)
-                )
-            } else {
-                Text(
-                    headline.subtitle,
-                    fontSize = 14.sp,
-                    color = Color(colours.mutedArgb)
-                )
-            }
-            CountChips(summary, colours)
-            if (data.rows.isNotEmpty()) {
-                HorizontalDivider(
-                    color = Color(colours.mutedArgb).copy(alpha = 0.25f)
-                )
-                val totalRows = summary.activeCount + summary.pausedCount
-                LazyColumn(
-                    modifier = Modifier.heightIn(
-                        max = minOf(
-                            380f,
-                            (contentHeightDp - 360f).coerceAtLeast(120f)
-                        ).dp
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(data.rows, key = { it.id }) { task ->
-                        PanelTaskRow(task, colours, actions)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = when {
+                    facts.uploadingRunning > 0 &&
+                        facts.downloadingRunning > 0 ->
+                        "Uploads + Downloads"
+                    facts.uploadingRunning > 0 -> "Uploads"
+                    facts.downloadingRunning > 0 -> "Downloads"
+                    else -> "Transfers"
+                },
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(colours.textArgb),
+                modifier = Modifier
+                    .weight(1f)
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragEnd = onHeaderDragEnd,
+                            onDragCancel = onHeaderDragCancel,
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onHeaderDrag(dragAmount.x, dragAmount.y)
+                            }
+                        )
                     }
-                }
-                if (totalRows > data.rows.size) {
-                    Text(
-                        "+${totalRows - data.rows.size} more in Transfers",
-                        fontSize = 13.sp,
-                        color = Color(colours.mutedArgb)
-                    )
-                }
+            )
+            if (facts.hasProgress) {
+                Text(
+                    "${facts.percent}%",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(colours.accentArgb)
+                )
+                Spacer(Modifier.width(6.dp))
             }
+            TooltipIconButton(
+                onClick = onClose,
+                tooltip = "Close panel",
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Close panel",
+                    tint = Color(colours.mutedArgb)
+                )
+            }
+        }
+        if (facts.hasProgress || facts.totalBytes > 0) {
+            GradientProgress(facts.progress, colours, heightDp = 10)
+            Text(
+                text = buildString {
+                    if (facts.totalBytes > 0) {
+                        append(Formatters.bytes(facts.transferredBytes))
+                        append(" of ")
+                        append(Formatters.bytes(facts.totalBytes))
+                    }
+                    if (facts.speedBytesPerSecond > 0) {
+                        if (isNotEmpty()) append(" · ")
+                        append(Formatters.speed(facts.speedBytesPerSecond))
+                    }
+                    facts.stageLabel?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append(it)
+                    }
+                },
+                fontSize = 14.sp,
+                color = Color(colours.mutedArgb)
+            )
+        } else {
+            Text(
+                headline.subtitle,
+                fontSize = 14.sp,
+                color = Color(colours.mutedArgb)
+            )
+        }
+        CountChips(facts, colours)
+        val listed = data.rows
+        if (listed.isNotEmpty()) {
             HorizontalDivider(
                 color = Color(colours.mutedArgb).copy(alpha = 0.25f)
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            val totalRows = facts.activeCount + facts.pausedCount
+            LazyColumn(
+                modifier = Modifier.heightIn(
+                    max = minOf(
+                        380f,
+                        (safe.height - 360f).coerceAtLeast(120f)
+                    ).dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (summary.activeCount > 0) {
-                    PillAction("Pause all", colours, filled = false) {
-                        actions.pauseAll()
-                    }
-                }
-                if (summary.pausedCount > 0) {
-                    PillAction("Resume all", colours, filled = false) {
-                        actions.resumeAll()
-                    }
-                }
-                if (summary.failedCount > 0) {
-                    PillAction(
-                        "Retry ${summary.failedCount} failed",
-                        colours, filled = false
-                    ) { actions.retryFailed() }
-                }
-                if (summary.completedCount > 0 && summary.activeCount == 0) {
-                    PillAction("Clear done", colours, filled = false) {
-                        actions.clearDone()
-                    }
-                }
-                if (summary.activeCount > 0 || summary.pausedCount > 0) {
-                    PillAction("Cancel all", colours, filled = false) {
-                        actions.cancelAll()
-                    }
-                }
-                PillAction("Hide", colours, filled = false) { onHide() }
-                PillAction("Open Transfers", colours, filled = true) {
-                    onOpenTransfers()
+                items(listed, key = { it.id }) { task ->
+                    PanelTaskRow(task, colours, actions)
                 }
             }
+            val extra = totalRows - listed.size
+            if (extra > 0) {
+                Text(
+                    text = "+$extra more in Transfers",
+                    fontSize = 13.sp,
+                    color = Color(colours.mutedArgb)
+                )
+            }
+        } else if (facts.activeCount == 0 && facts.pausedCount == 0) {
+            Text(
+                text = "No active transfers",
+                fontSize = 14.sp,
+                color = Color(colours.mutedArgb)
+            )
+        }
+        HorizontalDivider(
+            color = Color(colours.mutedArgb).copy(alpha = 0.25f)
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (facts.activeCount > 0) {
+                PillAction("Pause all", colours, filled = false) {
+                    actions.pauseAll()
+                }
+            }
+            if (facts.pausedCount > 0) {
+                PillAction("Resume all", colours, filled = false) {
+                    actions.resumeAll()
+                }
+            }
+            if (facts.failedCount > 0) {
+                PillAction(
+                    "Retry ${facts.failedCount} failed",
+                    colours, filled = false
+                ) { actions.retryFailed() }
+            }
+            if (facts.doneCount > 0 &&
+                facts.activeCount == 0 && facts.pausedCount == 0
+            ) {
+                PillAction("Clear done", colours, filled = false) {
+                    actions.clearDone()
+                }
+            }
+            if (facts.anyCancellable) {
+                PillAction("Cancel all", colours, filled = false) {
+                    actions.cancelAll()
+                }
+            }
+            PillAction("Hide", colours, filled = false) { onHide() }
+            PillAction(
+                "Open Transfers", colours, filled = true
+            ) { onOpenTransfers() }
         }
     }
 }
 
-/** Separated pill button below the panel divider. */
+/** Separated pill button below the panel divider, 48dp tall. */
 @Composable
 private fun PillAction(
     label: String,
@@ -1463,6 +1611,7 @@ private fun PillAction(
             Color(colours.textArgb)
         },
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .then(
                 if (filled) {
                     Modifier
@@ -1476,13 +1625,15 @@ private fun PillAction(
             )
             .clickable(role = Role.Button, onClick = onClick)
     ) {
-        Text(
-            label,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+            )
+        }
     }
 }
 
@@ -1531,28 +1682,7 @@ private fun PanelTaskRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = when (task.state) {
-                    TransferState.RUNNING -> {
-                        val stage = transferStageLabel(listOf(task))
-                        (if (stage != null) "$stage · " else "") +
-                            "${(task.progress * 100).toInt()}% · " +
-                            Formatters.bytes(task.transferredBytes) +
-                            " of " + Formatters.bytes(task.sizeBytes) +
-                            if (task.speedBytesPerSecond > 0) {
-                                " · " +
-                                    Formatters.speed(task.speedBytesPerSecond)
-                            } else {
-                                ""
-                            }
-                    }
-                    TransferState.QUEUED ->
-                        "Waiting · starts by itself · " +
-                            Formatters.bytes(task.sizeBytes)
-                    TransferState.PAUSED ->
-                        "Paused · ${(task.progress * 100).toInt()}%"
-                    else -> task.state.name.lowercase()
-                        .replaceFirstChar { it.uppercase() }
-                },
+                text = panelTaskSublabel(task),
                 fontSize = 13.sp,
                 color = Color(colours.mutedArgb)
             )
@@ -1565,7 +1695,7 @@ private fun PanelTaskRow(
             TransferState.RUNNING -> TooltipIconButton(
                 onClick = { actions.pauseOne(task.id) },
                 tooltip = "Pause",
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.Filled.Pause,
@@ -1573,10 +1703,13 @@ private fun PanelTaskRow(
                     tint = Color(colours.textArgb)
                 )
             }
-            TransferState.PAUSED -> TooltipIconButton(
+            // QUEUED rows get a real resume action too — resume(id)
+            // kicks the worker for them, the recovery path when a
+            // worker died with rows still queued.
+            TransferState.PAUSED, TransferState.QUEUED -> TooltipIconButton(
                 onClick = { actions.resumeOne(task.id) },
                 tooltip = "Resume",
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.Filled.PlayArrow,
@@ -1589,7 +1722,7 @@ private fun PanelTaskRow(
         TooltipIconButton(
             onClick = { actions.cancelOne(task.id) },
             tooltip = "Cancel",
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 Icons.Filled.Close,
@@ -1599,3 +1732,28 @@ private fun PanelTaskRow(
         }
     }
 }
+
+private fun panelTaskSublabel(task: TransferTask): String =
+    when (task.state) {
+        TransferState.RUNNING -> {
+            val stage = transferStageLabel(listOf(task))
+            buildString {
+                if (stage != null) append("$stage · ")
+                append("${(task.progress * 100).toInt()}% · ")
+                append(Formatters.bytes(task.transferredBytes))
+                append(" of ")
+                append(Formatters.bytes(task.sizeBytes))
+                if (task.speedBytesPerSecond > 0) {
+                    append(" · ")
+                    append(Formatters.speed(task.speedBytesPerSecond))
+                }
+            }
+        }
+        TransferState.QUEUED ->
+            "Waiting · starts by itself · " +
+                Formatters.bytes(task.sizeBytes)
+        TransferState.PAUSED ->
+            "Paused · ${(task.progress * 100).toInt()}%"
+        else -> task.state.name.lowercase()
+            .replaceFirstChar { it.uppercase() }
+    }
