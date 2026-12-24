@@ -166,6 +166,7 @@ import com.drdisagree.teledrive.presentation.preview.ApkPreview
 import com.drdisagree.teledrive.presentation.preview.PreviewContent
 import com.drdisagree.teledrive.presentation.preview.PreviewContentResolver
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
+import com.drdisagree.teledrive.presentation.preview.isResolveOnlyVideoWarmable
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_download
 import com.drdisagree.teledrive.resources.message_download_queued
@@ -268,20 +269,43 @@ fun DirectLookHost(hostState: DirectLookHostState) {
     }
     val resolved = files
     if (resolved == null) {
+        // The loading scrim is itself dismissable: a scrim with no
+        // way out is how the list stayed greyed behind the
+        // back-to-video error (2026-12-24).
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { hostState.close() }
         ) {
             LoadingState()
         }
         return
     }
-    DirectLookOverlay(
-        request = request,
-        files = resolved,
-        onClose = { hostState.close() }
-    )
+    // Error boundary: if the pane ever throws during composition
+    // again, clear the request (scrim gone, list back) instead of
+    // leaving hostState.current set forever behind an error dialog
+    // with the grey layer stuck over the list.
+    var failedToken by remember { mutableStateOf<Int?>(null) }
+    if (failedToken == token) {
+        LaunchedEffect(token) { hostState.close() }
+        return
+    }
+    try {
+        DirectLookOverlay(
+            request = request,
+            files = resolved,
+            onClose = { hostState.close() }
+        )
+    } catch (failure: Throwable) {
+        com.drdisagree.teledrive.core.common.SafeLog.w(
+            "DirectLook", "overlay composition failed; closing", failure
+        )
+        failedToken = token
+    }
 }
 
 @Composable
@@ -552,6 +576,36 @@ private fun DirectLookPane(
     val content by remember(file.id, retryTick) {
         resolver.resolve(file, DIRECT_LOOK_POLICY)
     }.collectAsState(PreviewContent.Loading)
+    // Neighbour video resolve-only warm-up (2026-12-24), same
+    // seam as the full preview: metadata resolve for next/prev
+    // videos while this one plays; the guard guarantees no byte
+    // fetch, and byte warm-up stays held back (locked loading).
+    LaunchedEffect(file.id, folderFiles) {
+        if (!isResolveOnlyVideoWarmable(file.mimeType, file.name)) {
+            return@LaunchedEffect
+        }
+        val at = folderFiles.indexOfFirst { it.id == file.id }
+        if (at < 0) return@LaunchedEffect
+        for (neighbour in listOfNotNull(
+            folderFiles.getOrNull(at + 1),
+            folderFiles.getOrNull(at - 1)
+        )) {
+            if (!isResolveOnlyVideoWarmable(
+                    neighbour.mimeType, neighbour.name
+                )
+            ) continue
+            runCatching {
+                resolver.resolve(neighbour, DIRECT_LOOK_POLICY)
+                    .first {
+                        it is PreviewContent.StreamedMedia ||
+                            it is PreviewContent.LocalMedia ||
+                            it is PreviewContent.Failed ||
+                            it is PreviewContent.RequiresDownload ||
+                            it is PreviewContent.Unsupported
+                    }
+            }
+        }
+    }
     // Serve-time stream tokens for token-guarded release.
     val streamTokens = remember { mutableMapOf<String, String?>() }
 

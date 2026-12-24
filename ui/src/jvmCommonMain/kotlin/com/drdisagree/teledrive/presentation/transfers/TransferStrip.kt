@@ -900,6 +900,14 @@ fun TransferWidget(
     anchorPosition: String = "",
     onAnchorPositionChange: (String) -> Unit = {},
     onOpenTransfers: () -> Unit,
+    /**
+     * Width of the shell sidebar the widget must never draw over
+     * (2026-12-24: the Show pill clamped only to the full-shell
+     * container, so its left anchor legitimately sat on the
+     * sidebar). Every face's anchor/drag/snap maths runs inside
+     * the inset container, so no face can cross into it.
+     */
+    leftInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     transferRepository: TransferRepository = koinInject()
 ) {
@@ -955,7 +963,7 @@ fun TransferWidget(
 
     val compactIdle = widgetIdleCompact(summary, panelOpen)
 
-    BoxWithConstraints(modifier = modifier) {
+    BoxWithConstraints(modifier = modifier.padding(start = leftInset)) {
         when (widgetFace(style, hidden, panelOpen)) {
             WidgetFace.EDGE_TAB -> {
                 EdgeTab(

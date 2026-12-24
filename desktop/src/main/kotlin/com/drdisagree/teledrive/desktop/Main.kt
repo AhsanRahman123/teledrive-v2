@@ -517,6 +517,16 @@ fun main() {
                 // fallback instead of an interop crash.
                 LocalSwingInteropHost provides true
             ) {
+              // The platform-actions provider wraps the WHOLE shell,
+              // DirectLookHost included (2026-12-24): the host used to
+              // sit as a sibling outside it, so the pane's unconditional
+              // LocalUrlOpener/LocalFileSharer reads threw
+              // "UrlOpener is not provided" on every back-to-video
+              // expand (and every Space preview) before the player
+              // could compose, leaving the grey scrim stuck over the
+              // list. The pane embeds the same viewers as the full
+              // preview and needs the full provider set.
+              ProvideDesktopPlatformActions {
               Box(modifier = Modifier.fillMaxSize()) {
                 // The mini players take real layout space at the
                 // bottom instead of floating over the app: they
@@ -531,13 +541,11 @@ fun main() {
                         modifier = Modifier.weight(1f)
                             .fillMaxSize()
                     ) {
-                        ProvideDesktopPlatformActions {
-                            TeleDriveApp(
-                                pendingShare = getKoin().get<PendingShare>(),
-                                notificationDestination = null,
-                                onDestinationHandled = {}
-                            )
-                        }
+                        TeleDriveApp(
+                            pendingShare = getKoin().get<PendingShare>(),
+                            notificationDestination = null,
+                            onDestinationHandled = {}
+                        )
                     }
                     TeleDriveTheme(
                         resolvedTheme = ThemeResolution.resolve(
@@ -555,6 +563,7 @@ fun main() {
                     }
                 }
                 DirectLookHost(directLookHost)
+              }
               }
             }
         }

@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -350,7 +351,9 @@ internal fun RailShell(
     lastFilesFolderId: String? = null,
     hasLastFilesPlace: Boolean = false,
     shelfCount: Int = 0,
-    onOpenShelf: () -> Unit = {}
+    onOpenShelf: () -> Unit = {},
+    /** Reports the live sidebar width so overlays clamp beside it. */
+    onSidebarWidthChange: (Dp) -> Unit = {}
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -376,6 +379,10 @@ internal fun RailShell(
         // Narrow window: the sidebar becomes an icon column on its
         // own, so panes keep a readable title (field test #16).
         val effectiveExpanded = sidebarExpanded && maxWidth >= 760.dp
+        // ShellSidebar's fixed widths (232 expanded / 64 collapsed).
+        LaunchedEffect(effectiveExpanded) {
+            onSidebarWidthChange(if (effectiveExpanded) 232.dp else 64.dp)
+        }
     Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
@@ -723,6 +730,10 @@ private fun MainScaffold(
     // pinned destinations and leave Transfers, Trash and the collections
     // unreachable, and the desktop window can be 480dp wide.
     val useRail = !LocalAndroidLayout.current
+    // Live sidebar width (reported by RailShell): the floating
+    // transfer widget clamps inside the content area only, never
+    // over the sidebar (2026-12-24 Show-pill overlap).
+    var sidebarWidth by remember { mutableStateOf(232.dp) }
 
     val startDestination: Route = if (onboardingComplete) Route.Home else Route.Onboarding
 
@@ -1182,6 +1193,7 @@ private fun MainScaffold(
             hasLastFilesPlace = hasLastFilesPlace,
             shelfCount = shelfFiles.size,
             onOpenShelf = { showShelfPanel = true },
+            onSidebarWidthChange = { sidebarWidth = it },
         )
     } else {
         Box(
@@ -1273,6 +1285,7 @@ private fun MainScaffold(
                 }
             },
             onOpenTransfers = { navController.navigateOnce(Route.Transfers) },
+            leftInset = sidebarWidth,
             modifier = Modifier.fillMaxSize()
         )
     }
