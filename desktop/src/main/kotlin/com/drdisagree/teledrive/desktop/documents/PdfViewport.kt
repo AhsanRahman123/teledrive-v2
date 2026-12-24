@@ -259,11 +259,23 @@ class PdfContinuousLayout(
         return PdfResumeSnapshot(page, fraction)
     }
 
-    /** Scroll offset restoring a [resumeSnapshot] in this layout. */
+    /**
+     * Scroll offset restoring a [resumeSnapshot] in this layout.
+     * A snapshot resting at a page top (fraction 0 — including
+     * the framed top, whose scroll sits paddingPx above the
+     * page and snapshots back to fraction 0) resumes through
+     * [scrollYForPageTop], so the white page top keeps its
+     * padding below the toolbar instead of landing flush
+     * under it (guardian HOLD, 2.1.16). Mid-page fractions
+     * restore exactly.
+     */
     fun scrollYForResume(snapshot: PdfResumeSnapshot): Float {
         if (pageSizes.isEmpty()) return 0f
         val page = snapshot.firstVisiblePage
             .coerceIn(0, pageSizes.lastIndex)
+        if (snapshot.offsetFraction <= 0f) {
+            return scrollYForPageTop(page)
+        }
         val height = pageSizes[page].heightPx
         return clampScrollY(
             tops[page] +

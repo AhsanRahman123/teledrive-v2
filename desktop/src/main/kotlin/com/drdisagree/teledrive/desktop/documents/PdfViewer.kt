@@ -3741,13 +3741,11 @@ private fun PdfViewerContent(
                         val layout = pagedLayoutNow()
                         val savedX = initialState.panXFraction
                         val savedY = initialState.panYFraction
-                        if (currentPage <= 0 ||
-                            (savedY != null && savedY >= 0.92f)
-                        ) {
-                            // First page / near-top pan:
-                            // frame page top (2.1.16).
-                            framePagedTopLeft()
-                        } else if (savedX != null && savedY != null) {
+                        if (savedX != null && savedY != null) {
+                            // A saved pan is the reader's place,
+                            // mid-page-1 included: restore it
+                            // exactly, never re-frame the top
+                            // over it (guardian HOLD, 2.1.16).
                             panX = layout.clampPanX(
                                 savedX * layout.maxPanX
                             )
@@ -3755,8 +3753,9 @@ private fun PdfViewerContent(
                                 savedY * layout.maxPanY
                             )
                         } else {
-                            // Legacy save: frame the page top,
-                            // never centre-crop at saved zoom.
+                            // Fresh open / legacy save with no
+                            // pan: frame the page top, never
+                            // centre-crop at saved zoom.
                             framePagedTopLeft()
                         }
                         resumeApplied = true

@@ -119,6 +119,32 @@ class Pdf2116FixTest {
         assertEquals(12, layout.pageTop(1) - scroll.toInt())
         assertEquals(0f, layout.scrollYForPageTop(0), 0.001f)
         assertEquals(12, layout.pageTop(0))
+        // Resume-at-top (guardian HOLD): a snapshot resting
+        // at a page top restores through scrollYForPageTop,
+        // keeping the padding — the plain fraction restore
+        // landed the white top flush under the toolbar.
+        // The framed top snapshots back to fraction 0, so
+        // the round trip is exact.
+        assertEquals(
+            PdfResumeSnapshot(1, 0f),
+            layout.resumeSnapshot(scroll)
+        )
+        assertEquals(
+            scroll,
+            layout.scrollYForResume(PdfResumeSnapshot(1, 0f)),
+            0.001f
+        )
+        assertEquals(
+            0f,
+            layout.scrollYForResume(PdfResumeSnapshot(0, 0f)),
+            0.001f
+        )
+        // Mid-page resume still restores exactly.
+        assertEquals(
+            layout.pageTop(1) + 700f,
+            layout.scrollYForResume(PdfResumeSnapshot(1, 0.5f)),
+            0.001f
+        )
     }
 
     @Test
@@ -344,11 +370,14 @@ class Pdf2116FixTest {
         return intArrayOf(count, minY, minX, maxX)
     }
 
-    /** Selection-band pixels (primary at 35% over white). */
+    /** Selection-band pixels (primary at 35% over white),
+     * page area only: the bottom bar's slider track is the
+     * same light purple and alone counted ~7k, which made
+     * a bare >400 threshold pass with no selection at all. */
     private fun selectionPixels(image: ImageBitmap): Int {
         val pixels = image.toPixelMap()
         var count = 0
-        for (y in 180 until image.height) {
+        for (y in 180 until minOf(840, image.height)) {
             for (x in 0 until image.width) {
                 val c = pixels[x, y]
                 // Light-scheme primary (purple) at 35%
@@ -362,6 +391,54 @@ class Pdf2116FixTest {
             }
         }
         return count
+    }
+
+    /** First row of the reading viewport: the black chrome
+     * (tabs + toolbar) ends, the surround begins (x=2 is
+     * chrome-black above it, surround below it). */
+    private fun toolbarBottom(image: ImageBitmap): Int {
+        val pixels = image.toPixelMap()
+        for (y in 0 until image.height) {
+            if (pixels[2, y].red > 0.5f) return y
+        }
+        return -1
+    }
+
+    /** First row carrying the wide white page. */
+    private fun whitePageTop(image: ImageBitmap): Int {
+        val pixels = image.toPixelMap()
+        for (y in 0 until image.height) {
+            var white = 0
+            for (x in 0 until image.width) {
+                val c = pixels[x, y]
+                if (c.red > 0.99f && c.green > 0.99f &&
+                    c.blue > 0.99f
+                ) {
+                    white++
+                }
+            }
+            if (white > 800) return y
+        }
+        return -1
+    }
+
+    /** Guardian HOLD proof, composed: the white page top
+     * sits exactly the 12dp surround below the toolbar —
+     * never flush under it (Continuous resume was flush:
+     * white top == toolbar bottom). Test density is 1. */
+    private fun assertWhiteTopIsToolbarPlus12(
+        image: ImageBitmap,
+        label: String
+    ) {
+        val toolbar = toolbarBottom(image)
+        val whiteTop = whitePageTop(image)
+        assertTrue("$label toolbar found: $toolbar", toolbar > 0)
+        assertEquals(
+            "$label white top = toolbar + 12 " +
+                "(toolbar=$toolbar whiteTop=$whiteTop)",
+            toolbar + 12,
+            whiteTop
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -460,19 +537,31 @@ class Pdf2116FixTest {
             }
             var image = onRoot().captureToImage()
             saveProof(image, "01-open-127-page-top.png")
+            assertWhiteTopIsToolbarPlus12(image, "continuous open")
             val open = darkPixels(image, 150, 500)
             assertTrue(
                 "heading visible on open, dark=${open[0]}",
                 open[0] > 500
             )
 
-            // Drag across the heading line: selection bands
-            // must appear (pending-model resolution included).
-            fun dragSelectAndAssert(label: String) {
+            // Drag across a line: selection bands must appear
+            // from a cleared selection (pending-model
+            // resolution included), so leftover bands from an
+            // earlier drag can never pass this proof.
+            fun dragSelectAndAssert(
+                label: String,
+                yFrom: Int = 150,
+                yTo: Int = 520
+            ) {
                 val shot = onRoot().captureToImage()
-                val dark = darkPixels(shot, 150, 520)
+                assertEquals(
+                    "$label selection cleared before drag",
+                    0,
+                    selectionPixels(shot)
+                )
+                val dark = darkPixels(shot, yFrom, yTo)
                 assertTrue(
-                    "$label heading found for drag",
+                    "$label line found for drag",
                     dark[0] > 300 && dark[3] > dark[2] + 80
                 )
                 val y = (dark[1] + 10).toFloat()
@@ -517,11 +606,25 @@ class Pdf2116FixTest {
             }
             image = onRoot().captureToImage()
             saveProof(image, "03-single-page-top.png")
+            assertWhiteTopIsToolbarPlus12(image, "single")
             assertTrue(
                 "heading visible in Single",
                 darkPixels(image, 150, 500)[0] > 500
             )
-            dragSelectAndAssert("single")
+            // Guardian HOLD: the Continuous heading selection
+            // survives the mode switch, so clear it first
+            // (surround tap) and prove the Single drag on a
+            // DIFFERENT line (first body line) — bands after
+            // this drag can only be this drag's.
+            onRoot().performMouseInput {
+                moveTo(Offset(40f, 400f))
+                press()
+                release()
+            }
+            waitUntil(timeoutMillis = 15_000) {
+                selectionPixels(onRoot().captureToImage()) == 0
+            }
+            dragSelectAndAssert("single", yFrom = 500, yTo = 565)
             saveProof(
                 onRoot().captureToImage(),
                 "04-drag-select-single.png"
@@ -541,6 +644,7 @@ class Pdf2116FixTest {
             }
             image = onRoot().captureToImage()
             saveProof(image, "05-tabswitch-140-page-top.png")
+            assertWhiteTopIsToolbarPlus12(image, "tabswitch 140")
             assertTrue(
                 "heading visible after tab switch",
                 darkPixels(image, 150, 520)[0] > 500
@@ -550,6 +654,138 @@ class Pdf2116FixTest {
                 onRoot().captureToImage(),
                 "06-drag-select-tabswitch.png"
             )
+        }
+    }
+
+    /**
+     * Guardian HOLD (2.1.16): paged resume re-framed the
+     * page top whenever the saved page was page 1, wiping a
+     * saved pan that rested mid-page-1. A saved pan now
+     * restores exactly; framing the top is fresh/legacy
+     * only (no saved pan).
+     */
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun pagedResumePreservesSavedPanMidPageOne() {
+        if (System.getenv("TELEDRIVE_PDFIUM_REQUIRED") == "1") {
+            assertTrue(
+                "PDFium native unavailable but required",
+                PdfiumLibrary.available
+            )
+        } else {
+            assumeTrue(
+                "PDFium native unavailable on this host",
+                PdfiumLibrary.available
+            )
+        }
+        val root = Files.createTempDirectory("pdf2116-pan")
+            .toFile()
+        val midPage = seededPdf(
+            root, "pdf-pan", "MidPage.pdf", "Seeded Manual"
+        )
+        val fresh = seededPdf(
+            root, "pdf-fresh", "Fresh.pdf", "Seeded Changelog"
+        )
+        val store = DocumentStateStore(
+            File(root, "document-state.json")
+        )
+        // Reader left page 1 mid-page in Single at 127%:
+        // pan fraction 0 = centred, page top above the
+        // viewport, later lines at the viewport top.
+        store.save(
+            midPage.first.id,
+            DocumentViewState(
+                page = 0,
+                firstVisiblePage = 0,
+                scrollOffsetFraction = 0f,
+                zoom = 1.27f,
+                continuous = false,
+                fitMode = PdfFitMode.CUSTOM.name,
+                panXFraction = 0f,
+                panYFraction = 0f
+            )
+        )
+        // No saved pan (fresh/legacy): frames the top.
+        store.save(
+            fresh.first.id,
+            DocumentViewState(
+                page = 0,
+                firstVisiblePage = 0,
+                scrollOffsetFraction = 0f,
+                zoom = 1.27f,
+                continuous = false,
+                fitMode = PdfFitMode.CUSTOM.name
+            )
+        )
+        startKoin {
+            modules(module { single { store } })
+        }
+        runDesktopComposeUiTest(width = 1600, height = 900) {
+            setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    var current by remember {
+                        mutableStateOf(midPage)
+                    }
+                    Box(Modifier.size(1600.dp, 900.dp)) {
+                        PdfViewer(
+                            file = current.first,
+                            path = current.second.absolutePath,
+                            folderDocuments = listOf(
+                                midPage.first, fresh.first
+                            ),
+                            onOpenDocument = { opened ->
+                                current =
+                                    if (opened.id == midPage.first.id) {
+                                        midPage
+                                    } else {
+                                        fresh
+                                    }
+                            }
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText("127%")
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    darkPixels(
+                        onRoot().captureToImage(), 116, 500
+                    )[0] > 500
+            }
+            // Saved pan preserved: the white page already
+            // covers the viewport top (no framed surround
+            // row) and a later line rests near the top —
+            // framed-top would put white at toolbar+12 with
+            // the heading below it.
+            var image = onRoot().captureToImage()
+            val toolbar = toolbarBottom(image)
+            assertEquals(
+                "mid-page-1 saved pan preserved: white " +
+                    "covers viewport top",
+                toolbar,
+                whitePageTop(image)
+            )
+            val firstLine = darkPixels(image, toolbar, 500)
+            assertTrue(
+                "later line near viewport top, " +
+                    "firstGlyphY=${firstLine[1]} toolbar=$toolbar",
+                firstLine[1] in toolbar until toolbar + 80
+            )
+
+            // Fresh/legacy (no saved pan) still frames the
+            // page top at toolbar + 12.
+            onNodeWithText("Fresh.pdf").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 15_000) {
+                darkPixels(
+                    onRoot().captureToImage(), 150, 500
+                )[0] > 500 &&
+                    whitePageTop(onRoot().captureToImage()) ==
+                    toolbarBottom(onRoot().captureToImage()) + 12
+            }
+            image = onRoot().captureToImage()
+            assertWhiteTopIsToolbarPlus12(image, "fresh paged")
         }
     }
 }
