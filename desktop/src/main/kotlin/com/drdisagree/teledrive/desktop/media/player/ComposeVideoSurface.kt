@@ -80,7 +80,7 @@ internal fun cappedVideoBufferSize(
     // over the stage is scaled back by Fit, exact).
     fun even(value: Float, cap: Int): Int {
         val nearest = (kotlin.math.round(value / 2f) * 2)
-            .coerceAtLeast(2)
+            .toInt().coerceAtLeast(2)
         return if (nearest <= cap) nearest
         else (cap / 2 * 2).coerceAtLeast(2)
     }
