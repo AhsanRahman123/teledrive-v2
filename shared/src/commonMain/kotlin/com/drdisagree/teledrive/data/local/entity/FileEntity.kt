@@ -41,7 +41,12 @@ import com.drdisagree.teledrive.domain.model.FileCategory
         // 2.1.15 folder-open fix: covering index for the recursive
         // folder-totals CTE join + direct child counts
         // (chatId, folderId, trashedAt, sizeBytes) — index-only.
-        Index(value = ["chatId", "folderId", "trashedAt", "sizeBytes"])
+        Index(value = ["chatId", "folderId", "trashedAt", "sizeBytes"]),
+        // Q2: one index per offered in-folder sort, matching the page
+        // query (chatId, folderId, trashedAt, sort) — no temp b-tree.
+        Index(value = ["chatId", "folderId", "trashedAt", "name"]),
+        Index(value = ["chatId", "folderId", "trashedAt", "modifiedAt"]),
+        Index(value = ["chatId", "folderId", "trashedAt", "addedAt"])
     ]
 )
 data class FileEntity(

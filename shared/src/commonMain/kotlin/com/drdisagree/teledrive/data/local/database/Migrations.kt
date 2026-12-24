@@ -152,6 +152,27 @@ val MIGRATION_23_24 = object : Migration(23, 24) {
     }
 }
 
+// Folder-open sort indexes (Q2, 2026-12-24): indexes match the
+// children/page queries + offered sorts, so EXPLAIN is SEARCH USING
+// INDEX with no temp b-tree. Name indexes carry COLLATE NOCASE (Room
+// @Index cannot declare it; fresh installs get the BINARY twin).
+// Purely additive. MERGE NOTE: Android vc262 already has a DB v25 —
+// renumber on merge; IF NOT EXISTS makes a double-apply harmless.
+val MIGRATION_24_25 = object : Migration(24, 25) {
+    override fun migrate(connection: SQLiteConnection) {
+        listOf(
+            "CREATE INDEX IF NOT EXISTS `index_folders_chatId_parentId_trashedAt_name` " +
+                "ON `folders` (`chatId`, `parentId`, `trashedAt`, `name` COLLATE NOCASE)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_name` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `name` COLLATE NOCASE)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_modifiedAt` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `modifiedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_folderId_trashedAt_addedAt` " +
+                "ON `files` (`chatId`, `folderId`, `trashedAt`, `addedAt`)"
+        ).forEach { connection.execSQL(it) }
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")

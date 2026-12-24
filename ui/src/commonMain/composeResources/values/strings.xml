@@ -168,6 +168,7 @@
     <string name="common_restore_trash_emptied">You can restore them from Trash until it is emptied.</string>
     <string name="common_resume">Resume</string>
     <string name="common_retry">Retry</string>
+    <string name="files_load_failed">Could not load this folder</string>
     <string name="common_save">Save</string>
     <string name="common_select_all">Select all</string>
     <string name="common_open">Open</string>

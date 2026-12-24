@@ -59,6 +59,7 @@ import com.drdisagree.teledrive.data.local.database.MIGRATION_20_21
 import com.drdisagree.teledrive.data.local.database.MIGRATION_21_22
 import com.drdisagree.teledrive.data.local.database.MIGRATION_22_23
 import com.drdisagree.teledrive.data.local.database.MIGRATION_23_24
+import com.drdisagree.teledrive.data.local.database.MIGRATION_24_25
 import com.drdisagree.teledrive.data.local.database.MIGRATION_1_2
 import com.drdisagree.teledrive.data.local.database.MIGRATION_2_3
 import com.drdisagree.teledrive.data.local.database.MIGRATION_3_4
@@ -221,7 +222,7 @@ val desktopModule = module {
                 MIGRATION_17_18,
                 MIGRATION_18_19,
                 MIGRATION_19_20,
-                MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24
+                MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25
             )
             .setDriver(BundledSQLiteDriver())
             // Ported from the modified line (Phase 1 item 8): pin WAL

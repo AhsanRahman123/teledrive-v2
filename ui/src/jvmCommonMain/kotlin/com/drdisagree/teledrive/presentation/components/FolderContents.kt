@@ -12,6 +12,12 @@ import com.drdisagree.teledrive.domain.model.DriveFolder
 @Composable
 fun DriveFolder.contentsLabel(): String {
     val parts = buildList {
+        // Q2: unknown counts show "…", never 0 and never "Empty".
+        if (fileCount == DriveFolder.UNKNOWN_COUNT ||
+            folderCount == DriveFolder.UNKNOWN_COUNT
+        ) {
+            add("…")
+        }
         if (folderCount > 0) {
             add(pluralStringResource(Res.plurals.folder_count, folderCount, folderCount))
         }

@@ -25,7 +25,6 @@ import com.drdisagree.teledrive.data.local.FileQueryBuilder
 import com.drdisagree.teledrive.data.local.OffsetRefreshPagingSource
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
-import com.drdisagree.teledrive.data.local.dao.FolderWithCount
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
@@ -310,8 +309,9 @@ class FileRepositoryImpl(
         sortDirection: SortDirection
     ): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeChildrenWithCountsScoped(parentId, chatId, showHidden, showArchived)
-                .withTotalSizes(chatId)
+            folderDao.observeChildrenScoped(parentId, chatId, showHidden, showArchived)
+                .map { list -> list.map { it.toDomain() } }
+                .withTotalSizes(chatId, showHidden, showArchived)
                 .map { list -> list.sortedBy(sortField, sortDirection) }
         }
 
@@ -328,29 +328,40 @@ class FileRepositoryImpl(
      * the size text, never the rows. Size sort applies to whatever
      * totals are known and re-sorts when decoration lands.
      */
-    private fun Flow<List<FolderWithCount>>.withTotalSizes(
-        chatId: Long?
+    private fun Flow<List<DriveFolder>>.withTotalSizes(
+        chatId: Long?,
+        showHidden: Boolean = true,
+        showArchived: Boolean = true
     ): Flow<List<DriveFolder>> = flow {
         var lastTotals: Map<String, Long> = emptyMap()
+        var lastCounts: Map<String, Pair<Int, Int>> = emptyMap()
         var firstList = true
         emitAll(
             this@withTotalSizes.flatMapLatest { list ->
                 flow {
-                    fun decorated() = list.map {
-                        it.toDomain().copy(
-                            totalSizeBytes = lastTotals[it.folder.id]
+                    fun decorated() = list.map { folder ->
+                        val counts = lastCounts[folder.id]
+                        folder.copy(
+                            fileCount = counts?.first ?: folder.fileCount,
+                            folderCount = counts?.second ?: folder.folderCount,
+                            totalSizeBytes = lastTotals[folder.id]
                                 ?: DriveFolder.UNKNOWN_TOTAL_SIZE
                         )
                     }
                     emit(decorated())
-                    val ids = list.map { it.folder.id }
+                    val ids = list.map { it.id }
                     if (ids.isNotEmpty()) {
-                        // First paint's totals run at once; later bursts
-                        // coalesce — each new children emission cancels
-                        // the pending wait (flatMapLatest), so the CTE
-                        // runs once per quiet period, not per write.
+                        // First paint's decoration runs at once; later
+                        // bursts coalesce — each new children emission
+                        // cancels the pending wait (flatMapLatest), so
+                        // the aggregates run once per quiet period.
                         val immediate = firstList; firstList = false
                         if (!immediate) delay(DECORATION_QUIET_MS)
+                        if (list.any { it.fileCount == DriveFolder.UNKNOWN_COUNT }) {
+                            lastCounts = folderDao.childCountsOnce(
+                                ids, chatId, showHidden, showArchived
+                            ).associate { it.folderId to (it.fileCount to it.folderCount) }
+                        }
                         val sizes = folderDao.folderTotalSizesForRootsOnce(chatId, ids)
                         lastTotals = sizes.associate { it.folderId to it.totalBytes }
                         emit(decorated())
@@ -389,7 +400,7 @@ class FileRepositoryImpl(
                 showHidden = showHidden,
                 showArchived = showArchived,
                 limit = FOLDER_SEARCH_LIMIT
-            ).withTotalSizes(chatId)
+            ).map { list -> list.map { it.toDomain() } }.withTotalSizes(chatId)
         }
 
     override fun observeStorageByCategory(): Flow<List<StorageSlice>> =
@@ -421,12 +432,12 @@ class FileRepositoryImpl(
 
     override fun observeFavoriteFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeFavorites(chatId).withTotalSizes(chatId)
+            folderDao.observeFavorites(chatId).map { l -> l.map { it.toDomain() } }.withTotalSizes(chatId)
         }
 
     override fun observeAvailableOfflineFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeAvailableOffline(chatId).withTotalSizes(chatId)
+            folderDao.observeAvailableOffline(chatId).map { l -> l.map { it.toDomain() } }.withTotalSizes(chatId)
         }
 
     override fun observeAvailableOfflineMissingIds(): Flow<List<String>> =
@@ -436,12 +447,12 @@ class FileRepositoryImpl(
 
     override fun observeArchivedFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeArchived(chatId).withTotalSizes(chatId)
+            folderDao.observeArchived(chatId).map { l -> l.map { it.toDomain() } }.withTotalSizes(chatId)
         }
 
     override fun observeHiddenFolders(): Flow<List<DriveFolder>> =
         activeChannel.observe().flatMapLatest { chatId ->
-            folderDao.observeHidden(chatId).withTotalSizes(chatId)
+            folderDao.observeHidden(chatId).map { l -> l.map { it.toDomain() } }.withTotalSizes(chatId)
         }
 
     override suspend fun folderNamesIn(parentId: String?): List<String> =

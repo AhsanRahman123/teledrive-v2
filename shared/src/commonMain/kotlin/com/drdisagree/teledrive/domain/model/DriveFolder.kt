@@ -11,8 +11,10 @@ data class DriveFolder(
     val trashedAt: Long?,
     val createdAt: Long,
     val modifiedAt: Long,
-    val fileCount: Int = 0,
-    val folderCount: Int = 0,
+    /** Direct child counts; [UNKNOWN_COUNT] until decoration lands (Q2:
+     *  unknown shows "…", never a false 0 / "Empty"). */
+    val fileCount: Int = UNKNOWN_COUNT,
+    val folderCount: Int = UNKNOWN_COUNT,
     /**
      * Recursive size of everything inside (restored parity, 2026-12-10).
      * [UNKNOWN_TOTAL_SIZE] until the async totals decoration lands
@@ -25,5 +27,6 @@ data class DriveFolder(
 
     companion object {
         const val UNKNOWN_TOTAL_SIZE: Long = -1L
+        const val UNKNOWN_COUNT: Int = -1
     }
 }
