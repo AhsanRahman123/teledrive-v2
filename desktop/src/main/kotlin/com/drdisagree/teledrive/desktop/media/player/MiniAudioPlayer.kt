@@ -35,7 +35,6 @@ import org.jetbrains.compose.resources.stringResource
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,7 +42,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -62,11 +68,37 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 /**
+ * 2.1.16 mini seek honesty: the bar may seek only once the engine
+ * has proven it switched to this song (seeking earlier would seek
+ * the previous song), and only with a known duration — the item's
+ * duration backs up a not-yet-reported engine total, as the
+ * subtitle already shows.
+ */
+internal fun miniAudioSeekDurationMs(
+    engineOwnsSong: Boolean,
+    engineDurationMs: Long,
+    itemDurationMs: Long
+): Long = when {
+    engineOwnsSong && engineDurationMs > 0L -> engineDurationMs
+    itemDurationMs > 0L -> itemDurationMs
+    else -> 0L
+}
+
+internal fun miniAudioSeekEnabled(
+    engineOwnsSong: Boolean,
+    engineDurationMs: Long,
+    itemDurationMs: Long
+): Boolean = engineOwnsSong &&
+    miniAudioSeekDurationMs(engineOwnsSong, engineDurationMs, itemDurationMs) > 0L
+
+/**
  * The shell's mini player (spec §7.4): while a song is playing in the
  * background, this bar is how the user reaches it again — title and
- * cover, play/pause, next/previous, instant volume, an expand action
- * that reopens the full player surface, and the explicit stop that
- * ends the session. It renders nothing when no session exists.
+ * cover, play/pause, next/previous, a draggable seek bar (2.1.16,
+ * replacing the volume slider on Pranto's order; the full player
+ * keeps volume), an expand action that reopens the full player
+ * surface, and the explicit stop that ends the session. It renders
+ * nothing when no session exists.
  */
 @Composable
 fun MiniAudioPlayer(modifier: Modifier = Modifier) {
@@ -98,37 +130,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val fullPlayerSurfaces by service.fullPlayerSurfaces.collectAsState()
     val current = session.currentItem
     var expanded by remember { mutableStateOf(false) }
-    var volumeUi by remember { mutableIntStateOf(100) }
-    var volumeDragging by remember { mutableStateOf(false) }
-    // Local drag Float (2.1.12 flicker + release snap): the
-    // thumb follows this while dragging and after release
-    // until the engine echo reaches the released value, so
-    // letting go never snaps back to a stale engine Int.
-    var volumeDrag by remember { mutableStateOf<Float?>(null) }
-    var volumeLastEmitted by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(engineState.volume, volumeDragging) {
-        if (!volumeDragging) {
-            volumeUi = engineState.volume
-            val released = volumeLastEmitted
-            if (released == null ||
-                engineState.volume == released
-            ) {
-                volumeDrag = null
-                volumeLastEmitted = null
-            }
-        }
-    }
-    // Safety: a lost echo must not pin the thumb forever.
-    LaunchedEffect(volumeDragging) {
-        if (!volumeDragging && volumeDrag != null) {
-            kotlinx.coroutines.delay(1_500L)
-            if (!volumeDragging) {
-                volumeDrag = null
-                volumeLastEmitted = null
-                volumeUi = engineState.volume
-            }
-        }
-    }
+    // 2.1.16 mini seek: the full player's drag contract — drag
+    // moves thumb/readout only, release issues one seek, Esc
+    // cancels. Reset per song so a drag never carries over.
+    val seekDrag = remember(current?.fileId) { SeekDragController() }
     val thumbnailStore = koinInject<ThumbnailStore>()
     val storagePaths = koinInject<AppStoragePaths>()
     val coverBytes by produceState<ByteArray?>(null, current?.fileId) {
@@ -186,6 +191,26 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         androidx.compose.material3.LocalContentColor provides
             tokens.content
       ) {
+        // Engine tags/position/duration only dress this song once
+        // the engine has proven it switched to it (same atomic
+        // rule as the full face); the seek bar obeys it too.
+        val engineOwnsSong = session.engineConfirmed &&
+            session.engineFileId == current.fileId
+        val seekDurationMs = miniAudioSeekDurationMs(
+            engineOwnsSong = engineOwnsSong,
+            engineDurationMs = engineState.durationMs,
+            itemDurationMs = current.durationMs
+        )
+        val seekEnabled = miniAudioSeekEnabled(
+            engineOwnsSong = engineOwnsSong,
+            engineDurationMs = engineState.durationMs,
+            itemDurationMs = current.durationMs
+        )
+        val livePositionMs = if (engineOwnsSong) {
+            engineState.positionMs
+        } else {
+            0L
+        }
         Row(
             modifier = modifier
                 .fillMaxWidth()
@@ -223,11 +248,6 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                // Engine tags/position/duration only dress this
-                // song once the engine has proven it switched to
-                // it (same atomic rule as the full face).
-                val engineOwnsSong = session.engineConfirmed &&
-                    session.engineFileId == current.fileId
                 val loadError = session.loadError
                 Text(
                     text = loadError?.message ?: shownNotice ?: ((if (engineOwnsSong) {
@@ -236,19 +256,15 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         ""
                     }).takeIf { it.isNotBlank() }?.plus(" · ") ?: "") +
                         "${Formatters.duration(
-                            if (engineOwnsSong) {
-                                engineState.positionMs
-                            } else {
-                                0L
-                            }
+                            // Dragging: the readout follows the
+                            // finger, like the full player.
+                            seekDrag.targetMs ?: livePositionMs
                         )} / " +
-                            Formatters.duration(
-                                (if (engineOwnsSong) {
-                                    engineState.durationMs
-                                } else {
-                                    0L
-                                }).takeIf { it > 0 } ?: current.durationMs
-                            ),
+                            if (seekDurationMs > 0L) {
+                                Formatters.duration(seekDurationMs)
+                            } else {
+                                "--:--"
+                            },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (loadError != null) {
                         MaterialTheme.colorScheme.error
@@ -330,28 +346,24 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
             }
             Slider(
-                value = sliderDisplayValue(
-                    volumeDrag, volumeUi.toFloat()
-                ),
+                value = (seekDrag.targetMs ?: livePositionMs)
+                    .coerceIn(0L, seekDurationMs.coerceAtLeast(0L))
+                    .toFloat(),
                 onValueChange = { value ->
-                    volumeDragging = true
-                    volumeDrag = value
-                    val quantized = quantizeSliderEmission(
-                        value, volumeLastEmitted,
-                        0f..MAX_PLAYER_VOLUME.toFloat()
-                    )
-                    if (quantized != null) {
-                        volumeLastEmitted = quantized
-                        volumeUi = quantized
-                        service.setVolume(quantized)
-                    }
+                    // Drag: thumb/readout only, no scrub seeks
+                    // (the full player's 2.1.11 contract).
+                    if (seekEnabled) seekDrag.onDrag(value.toLong())
                 },
                 onValueChangeFinished = {
-                    // Keep volumeDrag until the engine echo
-                    // lands (release snap fix above).
-                    volumeDragging = false
+                    // Release: one seek to the released position;
+                    // a cancelled drag seeks nowhere. Tap is
+                    // change+finish, landing at the tapped spot.
+                    seekDrag.onRelease()?.let {
+                        service.seekTo(it)
+                    }
                 },
-                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
+                valueRange = 0f..seekDurationMs.coerceAtLeast(1L).toFloat(),
+                enabled = seekEnabled,
                 thumb = {
                     ChromeSliderThumb(tokens.accent, tokens.accentEdge)
                 },
@@ -367,14 +379,19 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         trackColor = tokens.seekTrack
                     )
                 },
-                modifier = Modifier.width(120.dp).height(24.dp)
-            )
-            Text(
-                text = "${sliderDisplayValue(volumeDrag, volumeUi.toFloat()).let { kotlin.math.round(it).toInt() }}%",
-                style = MaterialTheme.typography.labelMedium,
-                color = tokens.content,
-                modifier = Modifier.width(48.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                modifier = Modifier.width(220.dp).height(24.dp)
+                    .semantics { contentDescription = "Seek" }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            event.key == Key.Escape &&
+                            seekDrag.dragging
+                        ) {
+                            seekDrag.onCancel()
+                            true
+                        } else {
+                            false
+                        }
+                    }
             )
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
