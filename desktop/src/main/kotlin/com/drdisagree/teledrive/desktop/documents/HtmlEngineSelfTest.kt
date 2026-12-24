@@ -295,7 +295,12 @@ object HtmlEngineSelfTest {
 
             // Screenshot of the real composed window.
             println("HTML_ENGINE_STAGE screenshot")
-            Thread.sleep(500)
+            SwingUtilities.invokeAndWait {
+                frame?.isAlwaysOnTop = true
+                frame?.toFront()
+                frame?.requestFocus()
+            }
+            Thread.sleep(800)
             val proofDir = System.getenv("HTML_PROOF_DIR")
             if (!proofDir.isNullOrBlank() && frame != null) {
                 val bounds = Rectangle(frame!!.bounds)
@@ -348,7 +353,7 @@ object HtmlEngineSelfTest {
     private val SELF_TEST_PAGE = """
         <!DOCTYPE html>
         <html><head><style>#count { color: rgb(255, 0, 0); }</style></head>
-        <body><div id="count">0</div>
+        <body><h1 style="font-size:64px">HTML contract proof</h1><div id="count" style="font-size:48px">0</div>
         <script>
           var items = ['a', 'b', 'c'];
           document.getElementById('count').textContent = items.length;
