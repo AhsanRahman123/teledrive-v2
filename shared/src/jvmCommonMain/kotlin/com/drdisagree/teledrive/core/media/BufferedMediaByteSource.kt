@@ -12,10 +12,19 @@ class BufferedMediaByteSource(
 
     override suspend fun progress(): StreamProgress? = source.progress()
 
-    override suspend fun read(position: Long, count: Int): ByteArray {
+    override suspend fun read(position: Long, count: Int): ByteArray =
+        read(position, count, mainReader = false)
+
+    override suspend fun read(
+        position: Long,
+        count: Int,
+        mainReader: Boolean
+    ): ByteArray {
         if (count <= 0) return ByteArray(0)
         if (!holds(position)) {
-            val chunk = source.read(position, maxOf(count, chunkSize))
+            val chunk = source.read(
+                position, maxOf(count, chunkSize), mainReader
+            )
             if (chunk.isEmpty()) return chunk
             buffer = chunk
             bufferStart = position

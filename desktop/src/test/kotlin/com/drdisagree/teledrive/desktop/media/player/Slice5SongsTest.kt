@@ -521,7 +521,7 @@ class Slice5SongsTest {
             assertEquals(false, first.document?.isSynced)
             assertEquals(1, client.fetches)
             // The refined identity can now find the synced cut.
-            raw = "[00:01.00]synced line"
+            raw = "[ti:Song]\n[ar:Artist]\n[length:03:00]\n[00:01.00]synced line"
             val upgraded = service.resolve("file1", tagMeta)
             assertEquals(true, upgraded.document?.isSynced)
             assertEquals(2, client.fetches)

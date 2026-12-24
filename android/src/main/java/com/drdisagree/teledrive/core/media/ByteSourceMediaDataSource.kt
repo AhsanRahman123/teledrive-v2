@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.core.media
 
 import android.media.MediaDataSource
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 
 class ByteSourceMediaDataSource(
@@ -10,7 +11,12 @@ class ByteSourceMediaDataSource(
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (size <= 0) return 0
         val bytes = runBlocking { source.read(position, size) }
-        if (bytes.isEmpty()) return -1
+        if (bytes.isEmpty()) {
+            // -1 is EOF: only at/past the real end. Empty
+            // mid-file is a closed source, not end of file.
+            if (position >= getSize()) return -1
+            throw IOException("Stream closed at $position")
+        }
         val count = minOf(bytes.size, size)
         bytes.copyInto(buffer, offset, 0, count)
         return count

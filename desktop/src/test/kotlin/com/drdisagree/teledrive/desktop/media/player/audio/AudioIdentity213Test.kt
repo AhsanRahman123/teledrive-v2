@@ -195,7 +195,8 @@ class AudioIdentity213Test {
                 Files.createTempDirectory("lyrics-213-stop").toFile()
             )
             val first = CountingClient(
-                LyricsSourceIds.LRCLIB, "[00:01.00]synced line"
+                LyricsSourceIds.LRCLIB,
+                "[ti:Song]\n[ar:Artist]\n[length:03:00]\n[00:01.00]synced line"
             )
             val later = CountingClient(
                 LyricsSourceIds.QQ, "[00:02.00]also synced"
@@ -207,7 +208,9 @@ class AudioIdentity213Test {
                     LyricsSourceIds.QQ to later
                 )
             )
-            val meta = TrackMetadata(title = "Song", artist = "Artist")
+            val meta = TrackMetadata(
+                title = "Song", artist = "Artist", durationMs = 180_000L
+            )
             val resolution = service.resolve("file1", meta)
             assertEquals(LyricsSourceIds.LRCLIB, resolution.document?.sourceId)
             assertEquals("later sources are not searched", 0, later.fetches)

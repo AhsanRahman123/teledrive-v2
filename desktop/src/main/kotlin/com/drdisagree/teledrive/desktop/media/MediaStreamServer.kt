@@ -302,9 +302,20 @@ class MediaStreamServer {
         // read timeouts on every OS). Chunked ends the body
         // cleanly whenever the loop ends; Content-Range still
         // carries the true size for duration/seek math.
+        // Audio is the exception (2026-12-24, LIFE recordings):
+        // a long MP3 with no TLEN and no stored duration makes
+        // the demuxer probe toward EOF for size/duration when
+        // the main response is chunked with no length, and that
+        // tail probe steals the one Telegram download window
+        // from the head prime — position never advances. Exact
+        // length on the audio main reader tells the demuxer the
+        // true size up front, so no EOF probe is needed to
+        // start. Video keeps chunked exactly as before.
+        val exactLength = epoch == 0L ||
+            stream.mimeType.startsWith("audio/")
         exchange.sendResponseHeaders(
             if (range != null) 206 else 200,
-            if (epoch != 0L) 0L else length
+            if (exactLength) length else 0L
         )
 
         exchange.responseBody.use { output ->
@@ -314,9 +325,29 @@ class MediaStreamServer {
             ) {
                 val toRead = minOf(CHUNK.toLong(), end - position + 1).toInt()
                 val data = lockedRead(stream, epoch) {
-                    stream.source.read(position, toRead)
+                    // Main readers claim the coordinator frontier
+                    // (seek); bounded probes restore it after.
+                    stream.source.read(
+                        position, toRead,
+                        mainReader = epoch != 0L &&
+                            stream.mimeType.startsWith("audio/")
+                    )
                 } ?: break
-                if (data.isEmpty()) break
+                if (data.isEmpty()) {
+                    // Empty mid-body is closed/EOF, never "no
+                    // bytes yet" (that waits or throws in the
+                    // source). The exact-length body truncates
+                    // here — an honest failure, logged, not a
+                    // clean chunked end the demuxer reads as EOF.
+                    if (position <= end) {
+                        SafeLog.d(
+                            TAG,
+                            "empty read at $position of $start-$end/$size " +
+                                "epoch=$epoch mime=${stream.mimeType}"
+                        )
+                    }
+                    break
+                }
                 output.write(data)
                 output.flush()
                 if (stream.firstByteAtMs == 0L) {

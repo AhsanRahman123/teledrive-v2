@@ -3794,7 +3794,10 @@ internal fun streamByteSource(
     wrappedKeyRepository: WrappedKeyRepository,
     content: PreviewContent.StreamedMedia
 ): MediaByteSource = if (content.parts.isEmpty()) {
-    TelegramMediaByteSource(telegramClient, content.remoteFileId)
+    TelegramMediaByteSource(
+        telegramClient, content.remoteFileId,
+        audioCoordinator = content.isAudio
+    )
 } else {
     PartedMediaByteSource(
         telegramClient = telegramClient,

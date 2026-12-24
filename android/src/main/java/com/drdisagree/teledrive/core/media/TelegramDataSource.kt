@@ -13,10 +13,23 @@ import kotlinx.coroutines.runBlocking
 @UnstableApi
 class TelegramDataSource(
     telegramClient: TelegramClient,
-    remoteFileId: String
+    remoteFileId: String,
+    /**
+     * Audio only (guardian HOLD, 2026-12-25): the main-reader
+     * seek claim is an audio-coordinator behaviour. Video keeps
+     * mainReader = false exactly as before this slice (locked
+     * ground) — a video seek/probe must not claim or restore
+     * the audio frontier.
+     */
+    private val isAudio: Boolean = false
 ) : BaseDataSource(true) {
 
-    private val source = BufferedMediaByteSource(TelegramMediaByteSource(telegramClient, remoteFileId))
+    private val source = BufferedMediaByteSource(
+        TelegramMediaByteSource(
+            telegramClient, remoteFileId,
+            audioCoordinator = isAudio
+        )
+    )
 
     private var uri: Uri? = null
     private var position: Long = 0
@@ -46,8 +59,20 @@ class TelegramDataSource(
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val toRead = minOf(length.toLong(), bytesRemaining).toInt()
-        val data = runTelegram("read") { source.read(position, toRead) }
-        if (data.isEmpty()) return C.RESULT_END_OF_INPUT
+        // Audio main reader: a seek claims the coordinator
+        // frontier. Video: mainReader = false, pre-slice path.
+        val data = runTelegram("read") {
+            source.read(position, toRead, mainReader = isAudio)
+        }
+        // Empty with bytes remaining is a closed source, never
+        // EOF (Q1: "no bytes yet" is not end of file). END is
+        // returned only above, when bytesRemaining == 0.
+        if (data.isEmpty()) {
+            throw IOException(
+                "Telegram stream closed at $position " +
+                    "with $bytesRemaining bytes remaining"
+            )
+        }
 
         System.arraycopy(data, 0, buffer, offset, data.size)
         position += data.size
