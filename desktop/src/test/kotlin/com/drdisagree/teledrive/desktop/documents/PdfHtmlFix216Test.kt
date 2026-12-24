@@ -130,29 +130,25 @@ class PdfHtmlFix216Test {
     }
 
     @Test
-    fun cacheNeverEvictsAttachedHolder() {
-        val a = HtmlEngineCache.acquire("slice2-a.html")
-        val b = HtmlEngineCache.acquire("slice2-b.html")
-        val c = HtmlEngineCache.acquire("slice2-c.html")
-        try {
-            // a and b are composed panes; releasing c must not
-            // dispose either of them to satisfy the bound.
-            a.markAttachedForTest(true)
-            b.markAttachedForTest(true)
-            HtmlEngineCache.release("slice2-c.html", c)
-            assertTrue(HtmlEngineCache.acquire("slice2-a.html") === a)
-            assertTrue(HtmlEngineCache.acquire("slice2-b.html") === b)
-            // Once detached, eviction can proceed again.
-            a.markAttachedForTest(false)
-            b.markAttachedForTest(false)
-            HtmlEngineCache.release("slice2-c.html", c)
-        } finally {
-            a.markAttachedForTest(false)
-            b.markAttachedForTest(false)
-            c.markAttachedForTest(false)
-            HtmlEngineCache.release("slice2-a.html", a)
-            HtmlEngineCache.release("slice2-b.html", b)
-            HtmlEngineCache.release("slice2-c.html", c)
-        }
+    fun virtualHostServesOnlyDocumentFolder() {
+        assertEquals(
+            "/docs/a.html",
+            htmlVirtualPathResolve("/docs", "prantohtml://doc/a.html?__pdg=1")
+        )
+        assertEquals(
+            "/docs/sub/img.png",
+            htmlVirtualPathResolve("/docs", "prantohtml://doc/sub/img.png")
+        )
+        // Traversal out of the mapped folder is refused.
+        assertNull(
+            htmlVirtualPathResolve("/docs", "prantohtml://doc/../secret.txt")
+        )
+        assertNull(
+            htmlVirtualPathResolve(
+                "/docs", "prantohtml://doc/sub/../../secret.txt"
+            )
+        )
+        assertEquals("text/html; charset=utf-8", htmlMimeFor("a.HTML"))
+        assertEquals("image/png", htmlMimeFor("a.png"))
     }
 }

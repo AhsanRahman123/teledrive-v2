@@ -49,6 +49,7 @@ import com.drdisagree.teledrive.desktop.viewer.FrameBudgetRecorder
 import com.drdisagree.teledrive.desktop.viewer.ViewerResourceCaps
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHost
 import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
+import com.drdisagree.teledrive.desktop.documents.HtmlControllerHostSurface
 import com.drdisagree.teledrive.desktop.documents.LocalSwingInteropHost
 import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
@@ -573,6 +574,10 @@ fun main() {
                     }
                 }
                 DirectLookHost(directLookHost, viewerOpenState)
+                // The one HTML controller host: permanently attached
+                // in this window, follows the viewer's rect, hides
+                // by visibility only (2.1.16 HTML contract).
+                HtmlControllerHostSurface()
               }
               }
             }
