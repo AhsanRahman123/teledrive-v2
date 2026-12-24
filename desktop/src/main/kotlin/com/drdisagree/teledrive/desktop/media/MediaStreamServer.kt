@@ -302,9 +302,20 @@ class MediaStreamServer {
         // read timeouts on every OS). Chunked ends the body
         // cleanly whenever the loop ends; Content-Range still
         // carries the true size for duration/seek math.
+        // Audio is the exception (2026-12-24, LIFE recordings):
+        // a long MP3 with no TLEN and no stored duration makes
+        // the demuxer probe toward EOF for size/duration when
+        // the main response is chunked with no length, and that
+        // tail probe steals the one Telegram download window
+        // from the head prime — position never advances. Exact
+        // length on the audio main reader tells the demuxer the
+        // true size up front, so no EOF probe is needed to
+        // start. Video keeps chunked exactly as before.
+        val exactLength = epoch == 0L ||
+            stream.mimeType.startsWith("audio/")
         exchange.sendResponseHeaders(
             if (range != null) 206 else 200,
-            if (epoch != 0L) 0L else length
+            if (exactLength) length else 0L
         )
 
         exchange.responseBody.use { output ->

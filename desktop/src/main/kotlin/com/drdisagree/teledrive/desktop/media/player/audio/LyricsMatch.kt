@@ -44,6 +44,20 @@ object LyricsMatch {
         // Credits-only bodies are the Halsey failure shape, whatever
         // the declared title says.
         if (isCreditRoll(document)) return Verdict(false, "credits-only")
+        // Recording-stamp titles ("LIFE 2025-02-13 02.52.54") are
+        // voice recordings, not songs: containment similarity
+        // ("Life" inside the stamp) accepted Tobu's "Life" and
+        // cached it as the recording's lyrics (2026-12-24).
+        // Only an exact normalized title may match a stamp;
+        // anything else is junk, and a cached junk document
+        // fails here and is evicted by the resolver. The
+        // player's "Wrong song? Search by title" path stays
+        // available for a manual search.
+        if (isRecordingStampTitle(meta.title) &&
+            normalize(document.title) != normalize(meta.title)
+        ) {
+            return Verdict(false, "recording stamp title")
+        }
         if (document.title.isNotBlank() && meta.title.isNotBlank()) {
             if (similarity(meta.title, document.title) < TITLE_FLOOR) {
                 return Verdict(false, "title mismatch")
@@ -94,6 +108,11 @@ object LyricsMatch {
         hit: LyricsSearchHit,
         strictDuration: Boolean = true
     ): Double {
+        // Recording stamps never auto-match a catalogue song
+        // (see validate): "LIFE 2025-02-13 …" is not Tobu.
+        if (isRecordingStampTitle(meta.title) &&
+            normalize(hit.title) != normalize(meta.title)
+        ) return -1.0
         if (hit.title.isNotBlank() && meta.title.isNotBlank() &&
             similarity(meta.title, hit.title) < TITLE_FLOOR
         ) return -1.0
@@ -256,6 +275,15 @@ object LyricsMatch {
         }
         return previous[b.length]
     }
+
+    /** A title carrying a calendar date (and usually a clock
+     *  time) is a recorder's stamp, not a song title. */
+    internal fun isRecordingStampTitle(title: String): Boolean =
+        RECORDING_STAMP.containsMatchIn(title)
+
+    private val RECORDING_STAMP = Regex(
+        """\b\d{4}[-_.]\d{1,2}[-_.]\d{1,2}\b|\b\d{1,2}[-_.]\d{1,2}[-_.]\d{4}\b"""
+    )
 
     private const val TITLE_FLOOR = 0.5
     private const val ARTIST_FLOOR = 0.34

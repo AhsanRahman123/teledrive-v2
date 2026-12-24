@@ -232,6 +232,36 @@ internal fun audioLocalMrlUsable(
 }
 
 /**
+ * Streamed-start prime threshold (2026-12-24, LIFE recordings):
+ * a long MP3 with no TLEN/stored duration was handed to mpv the
+ * instant its stream was served, while the head download had
+ * barely begun; the demuxer's opening reads then fought the
+ * prime for the one download window and position never
+ * advanced. The load now waits — bounded, and only while the
+ * prefix is genuinely growing toward the threshold — until
+ * the head window holds [AUDIO_PRIME_THRESHOLD_BYTES] (about
+ * 26 s of 320 kbps audio, past any ID3/cover header), so the
+ * engine demuxes and starts from bytes already local. A
+ * completed download, a small file already whole, or no
+ * progress information at all never waits.
+ */
+internal const val AUDIO_PRIME_THRESHOLD_BYTES = 1024L * 1024L
+internal const val AUDIO_PRIME_WAIT_CAP_MS = 8_000L
+
+internal fun audioPrimeReady(progress: StreamProgress?): Boolean {
+    if (progress == null) return true
+    if (progress.completed) return true
+    val wanted = minOf(
+        AUDIO_PRIME_THRESHOLD_BYTES,
+        progress.totalBytes.takeIf { it > 0L } ?: AUDIO_PRIME_THRESHOLD_BYTES
+    )
+    // Only the head window primes a start: a prefix parked at
+    // the tail (probe) is not head bytes, however large.
+    return progress.windowOffset == 0L &&
+        progress.downloadedBytes >= wanted
+}
+
+/**
  * Auto-advance wedge decision (2.1.12), pure for tests. The
  * engine ended with a preloaded next entry pending: while it
  * is neither ended nor idle the gapless handover owns the
@@ -1577,6 +1607,29 @@ internal class AudioPlaybackService internal constructor(
             return
         }
         if (!isCurrent(token)) return
+        // Prime threshold (2026-12-24): streamed starts wait,
+        // bounded, for head bytes to be local before the engine
+        // is handed the address (see audioPrimeReady). The
+        // watchdog is already armed and downloaded-byte growth
+        // counts as its progress, so a priming song is never
+        // failed for this wait; on cap the load proceeds anyway
+        // — the wait can only help, never wedge.
+        if (mrl.startsWith("http") && reuseMrl == null) {
+            val provider = streamProgressProvider
+            if (provider != null) {
+                val primeDeadline =
+                    System.currentTimeMillis() + AUDIO_PRIME_WAIT_CAP_MS
+                while (isCurrent(token) &&
+                    System.currentTimeMillis() < primeDeadline &&
+                    !audioPrimeReady(
+                        runCatching { provider(item.fileId) }.getOrNull()
+                    )
+                ) {
+                    delay(100L)
+                }
+                if (!isCurrent(token)) return
+            }
+        }
         val state = _session.value
         engine.setLoopFile(
             state.repeatMode == RepeatMode.ONE &&

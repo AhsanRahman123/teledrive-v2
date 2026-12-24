@@ -63,6 +63,32 @@ class TelegramMediaByteSource(
     @Volatile
     private var primeGeneration: Long = 0L
 
+    /**
+     * Playback frontier/window for the probe guard (2026-12-24):
+     * [mainWindowOffset] is where the sequential (playback)
+     * download window belongs, [mainFrontier] the furthest
+     * sequential byte served. An isolated small read far from
+     * the frontier is a demuxer probe (e.g. MP3 EOF/ID3v1 check
+     * on a long recording with no TLEN): serving it re-targets
+     * the one download window to the tail, and without a
+     * restore the head prime starves behind it — Loading at
+     * 0:00 while the window sits at EOF. After a probe read the
+     * window is requested back to [mainWindowOffset]. A seek's
+     * first chunk looks like a probe and pays one extra
+     * re-target; its continuation chunk re-aims the window and
+     * moves the frontier, so playback from there is untouched.
+     */
+    @Volatile
+    private var mainWindowOffset: Long = 0L
+
+    @Volatile
+    private var mainFrontier: Long = 0L
+
+    /** End of the last probe-jump read: a read continuing
+     *  exactly there is a seek's second chunk, not a probe. */
+    @Volatile
+    private var lastProbeEnd: Long = -1L
+
     override suspend fun size(): Long {
         resolve()
         return totalSize
@@ -100,13 +126,42 @@ class TelegramMediaByteSource(
         // (bytes from an earlier window are readable even when the
         // current prefix does not cover them); a coverage failure
         // falls into the bounded wait below.
+        // Probe guard classification, taken before the read
+        // moves anything: far from the sequential frontier and
+        // small. Range-only consumers (archive reader) own
+        // their windows exactly and are never second-guessed.
+        val probeJump = primeFromStart &&
+            position != lastProbeEnd &&
+            toRead <= PROBE_READ_MAX_BYTES &&
+            (position > mainFrontier + PROBE_JUMP_BYTES ||
+                position + toRead < mainWindowOffset - PROBE_JUMP_BYTES)
         var attempt = 0
         while (true) {
             attempt++
             val part = runCatching {
                 telegramClient.readFilePart(fileId, position, toRead)
             }.getOrNull()
-            if (part != null && part.size.toLong() == toRead) return part
+            if (part != null && part.size.toLong() == toRead) {
+                if (probeJump) {
+                    lastProbeEnd = position + toRead
+                    // Hand the window back to playback at once;
+                    // the probe's bytes are already served.
+                    if (!closed) requestRange(mainWindowOffset, 0)
+                } else {
+                    lastProbeEnd = -1L
+                    if (position <= mainFrontier + toRead &&
+                        position + toRead > mainFrontier
+                    ) {
+                        mainFrontier = position + toRead
+                    } else if (position > mainFrontier + PROBE_JUMP_BYTES) {
+                        // A seek continuation (or a large jump):
+                        // playback lives here now.
+                        mainWindowOffset = position
+                        mainFrontier = position + toRead
+                    }
+                }
+                return part
+            }
             if (closed) return ByteArray(0)
             if (attempt >= MAX_READ_ATTEMPTS) {
                 throw TelegramException(
@@ -287,6 +342,11 @@ class TelegramMediaByteSource(
         fun fileLock(fileId: Int): Any =
             fileLocks.computeIfAbsent(fileId) { Any() }
 
+        /** Probe guard (2026-12-24): an isolated read this
+         *  small, this far from the playback frontier, is a
+         *  demuxer probe, not playback. */
+        const val PROBE_READ_MAX_BYTES = 1024L * 1024L
+        const val PROBE_JUMP_BYTES = 2L * 1024L * 1024L
         const val BUFFER_TIMEOUT_MS = 30_000L
         const val RECHECK_INTERVAL_MS = 500L
         const val MAX_READ_ATTEMPTS = 3
