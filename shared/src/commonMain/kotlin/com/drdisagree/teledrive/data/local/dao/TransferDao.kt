@@ -111,20 +111,35 @@ interface TransferDao {
     suspend fun activeUploadCount(): Int
 
     /**
-     * Overall byte totals over unfinished work, queue included —
-     * the widget's overall percent must not jump as queued tasks
-     * start, and must never be summed from a capped list.
+     * Batch byte totals (2026-12-24): unfinished work, queue
+     * included, PLUS this batch's completed rows — completed
+     * since the oldest unfinished row was queued. The old
+     * unfinished-only sums dropped every finished file from
+     * both sides, so overall sat at 0% / 0 B for minutes while
+     * tiny files completed, and could go backwards. All-time
+     * completed history (queued before this batch) stays out.
+     * Never summed from a capped list.
      */
     @Query(
         """SELECT
-           COALESCE(SUM(transferredBytes), 0) AS transferredBytes,
+           COALESCE(SUM(CASE WHEN state = 'COMPLETED'
+               THEN sizeBytes ELSE transferredBytes END), 0)
+               AS transferredBytes,
            COALESCE(SUM(sizeBytes), 0) AS totalBytes,
            COALESCE(SUM(CASE WHEN type IN ('DOWNLOAD', 'RESTORE')
-               THEN 0 ELSE transferredBytes END), 0) AS uploadedBytes,
+               THEN 0
+               WHEN state = 'COMPLETED' THEN sizeBytes
+               ELSE transferredBytes END), 0) AS uploadedBytes,
            COALESCE(SUM(CASE WHEN type IN ('DOWNLOAD', 'RESTORE')
-               THEN transferredBytes ELSE 0 END), 0) AS downloadedBytes
+               THEN CASE WHEN state = 'COMPLETED'
+                   THEN sizeBytes ELSE transferredBytes END
+               ELSE 0 END), 0) AS downloadedBytes
            FROM transfers
-           WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')"""
+           WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')
+              OR (state = 'COMPLETED' AND createdAt >= (
+                  SELECT MIN(createdAt) FROM transfers
+                  WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')
+              ))"""
     )
     fun observeByteTotals(): Flow<TransferByteTotalsRow>
 

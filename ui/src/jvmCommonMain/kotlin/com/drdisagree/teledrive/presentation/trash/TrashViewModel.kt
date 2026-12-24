@@ -477,8 +477,9 @@ class TrashViewModel(
         fileRepository.observeFolders(parentId, showHidden = true, showArchived = true)
             .first()
 
-    suspend fun createFolderIn(parentId: String?, name: String): Boolean =
-        fileRepository.createFolder(parentId, name) is AppResult.Success
+    suspend fun createFolderIn(parentId: String?, name: String): DriveFolder? =
+        (fileRepository.createFolder(parentId, name)
+            as? AppResult.Success)?.value
 
     /** Restore the selection into a chosen folder (spec Part 10.1). */
     fun restoreSelectedTo(targetFolderId: String?) {

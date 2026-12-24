@@ -776,7 +776,8 @@ private fun CornerTab(
         TransferWidgetKind.CAPSULE -> "Capsule"
         TransferWidgetKind.ISLAND -> "Island"
     }
-    val count = summary.activeCount + summary.pausedCount
+    val count = summary.activeCount + summary.pausedCount +
+        summary.enqueueingCount
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = Color(colours.faceArgb),

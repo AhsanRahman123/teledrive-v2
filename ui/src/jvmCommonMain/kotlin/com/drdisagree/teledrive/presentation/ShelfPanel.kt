@@ -233,7 +233,8 @@ internal fun ShelfPanel(onDismiss: () -> Unit) {
                 ).first()
             },
             createFolder = { parentId, name ->
-                fileRepository.createFolder(parentId, name) is AppResult.Success
+                (fileRepository.createFolder(parentId, name)
+                    as? AppResult.Success)?.value
             },
             onConfirm = { target ->
                 pickerMoving = null

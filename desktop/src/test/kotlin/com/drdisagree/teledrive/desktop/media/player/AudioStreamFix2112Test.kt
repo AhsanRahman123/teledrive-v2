@@ -180,7 +180,10 @@ class AudioStreamFix2112Test {
                 playing = true, durationMs = 0L, sustainMs = 3_000
             )
         )
-        assertTrue(
+        // 2026-12-24: duration alone no longer confirms — a
+        // header that landed while position sits at 0:00 is
+        // the LIFE wedge and stays in the bounded branch.
+        assertFalse(
             audioSustainedConfirmation(
                 issuedElapsedMs = 5_000, idle = false,
                 playing = false, durationMs = 180_000L,

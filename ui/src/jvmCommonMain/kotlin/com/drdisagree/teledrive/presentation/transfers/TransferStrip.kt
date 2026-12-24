@@ -74,12 +74,10 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
-import com.drdisagree.teledrive.resources.bubble_active_count
 import com.drdisagree.teledrive.resources.bubble_cancel
 import com.drdisagree.teledrive.resources.bubble_cancel_all
 import com.drdisagree.teledrive.resources.bubble_close_panel
 import com.drdisagree.teledrive.resources.bubble_hide
-import com.drdisagree.teledrive.resources.bubble_idle
 import com.drdisagree.teledrive.resources.bubble_open_transfers
 import com.drdisagree.teledrive.resources.bubble_overall
 import com.drdisagree.teledrive.resources.bubble_pause
@@ -140,9 +138,19 @@ data class TransferStripSummary(
     /** Fresh upload speed only (Island shows up and down apart). */
     val uploadSpeedBytesPerSecond: Long = 0,
     /** Fresh download speed only. */
-    val downloadSpeedBytesPerSecond: Long = 0
+    val downloadSpeedBytesPerSecond: Long = 0,
+    /** Files picked and still being prepared/enqueued, not yet
+     *  transfer rows (2026-12-24): the widget must never read
+     *  "Transfers idle" while an import is queueing work. */
+    val enqueueingCount: Int = 0,
+    /** Monotonic display percent for this batch session: the
+     *  shown percent never goes backwards when new work joins
+     *  mid-batch (bytes stay the true batch bytes). */
+    val percentFloor: Int = 0
 ) {
-    val visible: Boolean get() = activeCount > 0 || pausedCount > 0
+    val visible: Boolean
+        get() = activeCount > 0 || pausedCount > 0 ||
+            enqueueingCount > 0
     val queuedCount: Int get() = (activeCount - runningCount).coerceAtLeast(0)
     val progress: Float
         get() = if (totalBytes > 0) {
@@ -150,7 +158,103 @@ data class TransferStripSummary(
         } else {
             0f
         }
-    val percent: Int get() = (progress * 100).toInt()
+    val percent: Int
+        get() = maxOf((progress * 100).toInt(), percentFloor)
+            .coerceIn(0, 100)
+}
+
+/**
+ * The widget headline, truthful counts only (2026-12-24):
+ * "running" is rows actually running (his 1-6 setting caps
+ * them), never queued+running relabelled "active" — 28
+ * "active" with 24 waiting read as 28 uploads at once.
+ * "Transfers idle" appears only when nothing is running,
+ * waiting, paused or being prepared.
+ */
+fun transferHeadline(summary: TransferStripSummary): String = when {
+    summary.runningCount > 0 && summary.queuedCount > 0 ->
+        "${summary.runningCount} running · " +
+            "${summary.queuedCount} waiting"
+    summary.runningCount > 0 -> "${summary.runningCount} running"
+    summary.queuedCount > 0 -> "${summary.queuedCount} waiting"
+    summary.enqueueingCount > 0 ->
+        "Preparing ${summary.enqueueingCount}…"
+    summary.pausedCount > 0 -> "${summary.pausedCount} paused"
+    else -> "Transfers idle"
+}
+
+/**
+ * Session honesty for the widget (2026-12-24), pure and
+ * idempotent per emission: completed/failed counts are this
+ * batch session's, never the all-time table (7,005
+ * "completed" meant nothing), and the displayed percent
+ * never goes backwards inside a session. Idle after a
+ * session keeps that session's done count; idle at app start
+ * shows none.
+ */
+class TransferSessionHonesty {
+    private var inSession = false
+    private var baselineCompleted = 0
+    private var baselineFailed = 0
+    private var sessionDone = 0
+    private var sessionFailed = 0
+    private var peakPercent = 0
+
+    @Synchronized
+    fun apply(summary: TransferStripSummary): TransferStripSummary {
+        val busy = summary.activeCount > 0 ||
+            summary.pausedCount > 0 || summary.enqueueingCount > 0
+        if (busy && !inSession) {
+            inSession = true
+            baselineCompleted = summary.completedCount
+            baselineFailed = summary.failedCount
+            sessionDone = 0
+            sessionFailed = 0
+            peakPercent = 0
+        }
+        if (busy) {
+            sessionDone = maxOf(
+                sessionDone,
+                summary.completedCount - baselineCompleted
+            ).coerceAtLeast(0)
+            sessionFailed = maxOf(
+                sessionFailed,
+                summary.failedCount - baselineFailed
+            ).coerceAtLeast(0)
+            peakPercent = maxOf(peakPercent, summary.percent)
+            return summary.copy(
+                completedCount = sessionDone,
+                failedCount = sessionFailed,
+                percentFloor = peakPercent
+            )
+        }
+        if (inSession) {
+            // Session just ended: freeze its counts for the
+            // idle face, reset the percent floor for the next.
+            inSession = false
+            peakPercent = 0
+        }
+        return summary.copy(
+            completedCount = sessionDone,
+            failedCount = sessionFailed,
+            percentFloor = 0
+        )
+    }
+}
+
+/**
+ * Files being prepared/enqueued right now (import copying
+ * before transfer rows exist). Importers adjust this so the
+ * widget never claims idle mid-enqueue (2026-12-24).
+ */
+object TransferEnqueueingState {
+    private val _count =
+        kotlinx.coroutines.flow.MutableStateFlow(0)
+    val count: kotlinx.coroutines.flow.StateFlow<Int> = _count
+
+    fun add(delta: Int) {
+        _count.value = (_count.value + delta).coerceAtLeast(0)
+    }
 }
 
 /**
@@ -168,7 +272,8 @@ fun transferStripSummary(
     nowMs: Long = System.currentTimeMillis(),
     completedCount: Int = 0,
     failedCount: Int = 0,
-    totals: TransferByteTotals? = null
+    totals: TransferByteTotals? = null,
+    enqueueingCount: Int = 0
 ): TransferStripSummary {
     val running = activeTasks.filter { it.state == TransferState.RUNNING }
     val fresh = running.filter { nowMs - it.updatedAt <= STRIP_STALE_MS }
@@ -209,7 +314,8 @@ fun transferStripSummary(
             .sumOf { it.speedBytesPerSecond },
         downloadSpeedBytesPerSecond = fresh
             .filter { it.type.isIncoming }
-            .sumOf { it.speedBytesPerSecond }
+            .sumOf { it.speedBytesPerSecond },
+        enqueueingCount = enqueueingCount
     )
 }
 
@@ -649,7 +755,7 @@ fun bubbleTextPlan(
     overallLabel: String,
     speedLabel: String?
 ): BubbleTextPlan {
-    if (summary.activeCount == 0) {
+    if (summary.activeCount == 0 && summary.enqueueingCount == 0) {
         // Idle (paused-only counts as idle here, even though the
         // strip itself stays visible for paused work): counts are
         // the headline when there are any (the
@@ -679,7 +785,9 @@ fun bubbleTextPlan(
         summary.stageLabel != null && summary.speedBytesPerSecond <= 0 &&
             summary.percent == 0 -> summary.stageLabel
         summary.totalBytes > 0 -> "${summary.percent}%"
-        else -> "${summary.activeCount + summary.pausedCount} active"
+        summary.enqueueingCount > 0 && summary.runningCount == 0 ->
+            "Preparing…"
+        else -> "${summary.runningCount} running"
     }
     if (compact) return BubbleTextPlan(headline)
     val lines = buildList {
@@ -801,7 +909,8 @@ internal fun rememberTransferWidgetData(
             transferRepository.observeSectionCount(TransferSection.FAILED),
             transferRepository.observeByteTotals(),
             transferRepository.observeSection(TransferSection.FAILED, PANEL_TASK_LIMIT),
-            clock
+            clock,
+            TransferEnqueueingState.count
         ) { values ->
             @Suppress("UNCHECKED_CAST")
             val active = values[0] as List<TransferTask>
@@ -815,7 +924,8 @@ internal fun rememberTransferWidgetData(
                     nowMs = values[8] as Long,
                     completedCount = values[4] as Int,
                     failedCount = values[5] as Int,
-                    totals = values[6] as TransferByteTotals
+                    totals = values[6] as TransferByteTotals,
+                    enqueueingCount = values[9] as Int
                 ),
                 rows = panelRows(active, paused),
                 failedRows = values[7] as List<TransferTask>
@@ -828,7 +938,9 @@ internal fun rememberTransferWidgetData(
             emptyList()
         )
     )
-    return data
+    // Session honesty: batch done counts + monotonic percent.
+    val honesty = remember { TransferSessionHonesty() }
+    return data.copy(summary = honesty.apply(data.summary))
 }
 
 private const val PANEL_TASK_LIMIT = 50
@@ -1484,14 +1596,7 @@ private fun TransferPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (summary.visible) {
-                            stringResource(
-                                Res.string.bubble_active_count,
-                                summary.activeCount + summary.pausedCount
-                            )
-                        } else {
-                            stringResource(Res.string.bubble_idle)
-                        },
+                        text = transferHeadline(summary),
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
@@ -1532,7 +1637,7 @@ private fun TransferPanel(
             }
             if (summary.totalBytes > 0) {
                 LinearProgressIndicator(
-                    progress = { summary.progress },
+                    progress = { summary.percent / 100f },
                     color = transferWidgetColor(colorIndex, customColorArgb),
                     // No stop dot: at 0% it sat at the track end
                     // like progress that had not happened.
@@ -1911,14 +2016,7 @@ private fun TransferStrip(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = if (summary.visible) {
-                                stringResource(
-                                    Res.string.bubble_active_count,
-                                    summary.activeCount + summary.pausedCount
-                                )
-                            } else {
-                                stringResource(Res.string.bubble_idle)
-                            },
+                            text = transferHeadline(summary),
                             style = MaterialTheme.typography.titleSmall
                         )
                         if (summary.totalBytes > 0) {
@@ -2060,7 +2158,7 @@ private fun TransferStrip(
             }
             if (summary.totalBytes > 0) {
                 LinearProgressIndicator(
-                    progress = { summary.progress },
+                    progress = { summary.percent / 100f },
                     color = content,
                     trackColor = content.copy(alpha = 0.28f),
                     drawStopIndicator = {},
@@ -2292,7 +2390,7 @@ private fun TransferBubble(
             ) {
                 if (summary.totalBytes > 0 && !compactIdle) {
                     CircularProgressIndicator(
-                        progress = { summary.progress },
+                        progress = { summary.percent / 100f },
                         modifier = Modifier.size(72.dp),
                         color = transferWidgetContentColor(colorIndex),
                         trackColor = transferWidgetContentColor(colorIndex)

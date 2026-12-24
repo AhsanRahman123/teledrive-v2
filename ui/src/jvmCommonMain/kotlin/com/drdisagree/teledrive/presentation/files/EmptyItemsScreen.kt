@@ -407,7 +407,8 @@ fun EmptyItemsScreen(
                 repository.observeFolders(parentId, showHidden = true, showArchived = true).first()
             },
             createFolder = { parentId, name ->
-                repository.createFolder(parentId, name) is AppResult.Success
+                (repository.createFolder(parentId, name)
+                    as? AppResult.Success)?.value
             },
             excludedFolderIds = selectedFolderIds.toSet(),
             onConfirm = { target ->

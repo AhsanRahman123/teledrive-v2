@@ -104,6 +104,7 @@ import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.MediaPart
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
+import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.desktop.archive.ArchiveFormat
 import com.drdisagree.teledrive.desktop.archive.ArchiveFormats
@@ -614,7 +615,10 @@ private fun DirectLookPane(
     // gapless; streamed preloads answer null to protect the one stream.
     val audioQueueItems = remember(audioQueueFiles) {
         audioQueueFiles.map {
-            AudioQueueItem(it.id, it.name, it.durationMs ?: 0L, localPath = it.localPath)
+            AudioQueueItem(
+                it.id, it.name, it.durationMs ?: 0L,
+                localPath = it.localPath, sizeBytes = it.sizeBytes
+            )
         }
     }
     val audioStartIndex = remember(audioQueueFiles, file.id) {
@@ -709,6 +713,20 @@ private fun DirectLookPane(
     androidx.compose.runtime.SideEffect {
         AudioPlaybackService.instance.streamProgressProvider =
             { fileId -> audioStreamServer.progressFor(fileId) }
+    }
+    val fileDaoForAudio = koinInject<FileDao>()
+    val audioDurationScope = rememberCoroutineScope()
+    androidx.compose.runtime.SideEffect {
+        AudioPlaybackService.instance.onDurationLearned =
+            { fileId, durationMs ->
+                audioDurationScope.launch {
+                    runCatching {
+                        fileDaoForAudio.setDurationIfMissing(
+                            fileId, durationMs
+                        )
+                    }
+                }
+            }
     }
     val settingsRepository = koinInject<SettingsRepository>()
     val preferences by settingsRepository.preferences.collectAsState(initial = null)

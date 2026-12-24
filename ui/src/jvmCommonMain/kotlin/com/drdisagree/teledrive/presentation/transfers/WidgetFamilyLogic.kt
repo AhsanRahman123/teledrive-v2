@@ -127,7 +127,9 @@ data class WidgetCounts(
     val waiting: Int,
     val done: Int,
     val failed: Int,
-    val paused: Int
+    val paused: Int,
+    /** Picked files still being prepared/enqueued (slice E). */
+    val preparing: Int = 0
 )
 
 fun widgetCounts(summary: TransferStripSummary): WidgetCounts = WidgetCounts(
@@ -135,7 +137,8 @@ fun widgetCounts(summary: TransferStripSummary): WidgetCounts = WidgetCounts(
     waiting = summary.queuedCount,
     done = summary.completedCount,
     failed = summary.failedCount,
-    paused = summary.pausedCount
+    paused = summary.pausedCount,
+    preparing = summary.enqueueingCount
 )
 
 /** Chips for the Clean Card: only facts that exist, labelled. */
@@ -144,6 +147,7 @@ fun widgetChips(summary: TransferStripSummary): List<String> {
     return buildList {
         if (counts.active > 0) add("${counts.active} active")
         if (counts.waiting > 0) add("${counts.waiting} waiting")
+        if (counts.preparing > 0) add("${counts.preparing} preparing")
         if (counts.paused > 0) add("${counts.paused} paused")
         if (counts.done > 0) add("${counts.done} done")
         if (counts.failed > 0) add("${counts.failed} failed")
@@ -185,6 +189,7 @@ enum class WidgetMoment {
     BOTH_WAYS,
     WAITING_STAGE,
     WAITING_QUEUE,
+    PREPARING,
     PAUSED,
     ALL_DONE,
     FAILED,
@@ -199,6 +204,9 @@ fun widgetMoment(summary: TransferStripSummary): WidgetMoment = when {
     summary.stageLabel != null && summary.activeCount > 0 ->
         WidgetMoment.WAITING_STAGE
     summary.queuedCount > 0 -> WidgetMoment.WAITING_QUEUE
+    // Slice E honesty: never idle/paused/done while an import
+    // is still preparing files that have no transfer row yet.
+    summary.enqueueingCount > 0 -> WidgetMoment.PREPARING
     summary.pausedCount > 0 -> WidgetMoment.PAUSED
     summary.failedCount > 0 && summary.activeCount == 0 ->
         WidgetMoment.FAILED
@@ -243,6 +251,10 @@ fun widgetHeadline(
         WidgetMoment.WAITING_QUEUE -> WidgetHeadline(
             title = "Waiting to start",
             subtitle = "${counts.waiting} waiting · starts by itself"
+        )
+        WidgetMoment.PREPARING -> WidgetHeadline(
+            title = "Preparing ${summary.enqueueingCount}…",
+            subtitle = "Getting files ready"
         )
         WidgetMoment.PAUSED -> WidgetHeadline(
             title = "Paused",
@@ -299,6 +311,7 @@ fun islandFace(
     summary.activeCount > 0 && nowMs < announceUntilMs ->
         IslandFace.ANNOUNCE
     summary.activeCount > 0 -> IslandFace.LIVE
+    summary.enqueueingCount > 0 -> IslandFace.LIVE
     nowMs < doneUntilMs && summary.completedCount > 0 -> IslandFace.DONE
     else -> IslandFace.DOT
 }

@@ -118,6 +118,7 @@ import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.MediaByteSource
 import com.drdisagree.teledrive.core.media.MediaPart
+import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.core.media.PartedMediaByteSource
 import com.drdisagree.teledrive.core.media.TelegramMediaByteSource
@@ -2329,7 +2330,12 @@ private fun PreviewPane(
     // the stream server serves one file at a time and the playing
     // track's stream is never disturbed for a preload.
     val audioQueueItems = remember(audioQueueFiles) {
-        audioQueueFiles.map { AudioQueueItem(it.id, it.name, it.durationMs ?: 0L, localPath = it.localPath) }
+        audioQueueFiles.map {
+            AudioQueueItem(
+                it.id, it.name, it.durationMs ?: 0L,
+                localPath = it.localPath, sizeBytes = it.sizeBytes
+            )
+        }
     }
     val audioStartIndex = remember(audioQueueFiles, file.id) {
         audioQueueFiles.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
@@ -2368,6 +2374,23 @@ private fun PreviewPane(
     androidx.compose.runtime.SideEffect {
         AudioPlaybackService.instance.streamProgressProvider =
             { fileId -> streamServerForAudio.progressFor(fileId) }
+    }
+    // Persist a duration the engine learned for a song that
+    // carried none (2026-12-24), so its face/queue row never
+    // sits on 0:00 again.
+    val fileDaoForAudio = koinInject<FileDao>()
+    val audioDurationScope = androidx.compose.runtime.rememberCoroutineScope()
+    androidx.compose.runtime.SideEffect {
+        AudioPlaybackService.instance.onDurationLearned =
+            { fileId, durationMs ->
+                audioDurationScope.launch {
+                    runCatching {
+                        fileDaoForAudio.setDurationIfMissing(
+                            fileId, durationMs
+                        )
+                    }
+                }
+            }
     }
 
     // Spec §0.7 resource handover: this pane's heavy content (player, image,

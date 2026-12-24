@@ -35,7 +35,11 @@ data class AudioQueueItem(
     /** The downloaded local copy's path, when this song is on the
      *  PC's disk — the vocal separator works from local copies and
      *  reports streamed-only songs honestly instead of pretending. */
-    val localPath: String? = null
+    val localPath: String? = null,
+    /** Known remote size (0 = unknown): a shorter local copy is
+     *  truncated and must fall through to the stream instead of
+     *  being handed to the engine on every attempt. */
+    val sizeBytes: Long = 0L
 )
 
 /** What a next/previous press actually did — never a silent
@@ -173,8 +177,14 @@ internal fun audioSustainedConfirmation(
     durationMs: Long,
     sustainMs: Long
 ): Boolean = issuedElapsedMs != null &&
-    issuedElapsedMs >= sustainMs && !idle &&
-    (playing || durationMs > 0)
+    issuedElapsedMs >= sustainMs && !idle && playing
+// 2026-12-24 (LIFE recordings): duration alone used to confirm
+// here — a streamed MP3 whose header landed but whose position
+// never left 0:00 was "confirmed", after which only the
+// resettable stall clock watched it and Loading could run
+// without bound. Confirmation now needs actual playing; a
+// duration-only load stays in the watchdog's bounded
+// no-progress / total-cap branch and ends on the error card.
 
 /** Engine init died (mpv_create / mpv_initialize): named at
  *  once as ENGINE_UNAVAILABLE instead of a 25 s watchdog wait
@@ -353,12 +363,89 @@ internal fun audioStallDecision(
     // Cache/bytes still moving while the position is frozen
     // (cache-paused filling) is a healthy wait, not a wedge:
     // the stall clock runs from the last ANY-progress signal.
-    msSinceAnyProgress: Long = msSinceProgress
+    msSinceAnyProgress: Long = msSinceProgress,
+    // 2026-12-24 total cap: a load that confirmed but whose
+    // position has still not advanced past where it confirmed
+    // is bounded however much the cache/download signals
+    // wiggle — wiggling progress used to re-arm the stall
+    // clock forever (LIFE recordings at Loading 0:00/0:00).
+    msSinceConfirm: Long = 0L,
+    positionAdvanceSinceConfirmMs: Long = Long.MAX_VALUE
 ): Boolean =
     !intendedPaused && !finished &&
-        msSinceProgress >= AUDIO_STALL_TIMEOUT_MS &&
-        msSinceAnyProgress >= AUDIO_STALL_TIMEOUT_MS &&
-        (durationMs <= 0L || positionMs < durationMs - 1_500L)
+        (durationMs <= 0L || positionMs < durationMs - 1_500L) &&
+        (
+            (
+                msSinceProgress >= AUDIO_STALL_TIMEOUT_MS &&
+                    msSinceAnyProgress >= AUDIO_STALL_TIMEOUT_MS
+                ) ||
+                (
+                    msSinceConfirm >= AUDIO_CONFIRMED_NO_PLAY_CAP_MS &&
+                        positionAdvanceSinceConfirmMs < 1_000L
+                    )
+            )
+
+/** Confirmed-but-never-played bound (2026-12-24): after this
+ *  long with under a second of position advance since
+ *  confirmation, the attempt fails into the bounded retry /
+ *  error-card path instead of Loading forever. */
+internal const val AUDIO_CONFIRMED_NO_PLAY_CAP_MS = 45_000L
+
+/**
+ * Any-progress test for the load watchdog (2026-12-24), pure
+ * for tests. Progress is a NEW high-water mark — position
+ * advancing, buffered/cache/downloaded exceeding every value
+ * seen this attempt — never a level ("cache speed > 0") and
+ * never a regress-then-recover wiggle back to a value already
+ * seen. The old level/regress tests re-armed the cannot-play
+ * clock forever on a thrashing stream.
+ */
+internal data class AudioProgressMarks(
+    val positionMs: Long = -1L,
+    val bufferedMs: Long = -1L,
+    val cacheSeconds: Double = -1.0,
+    val durationMs: Long = -1L,
+    val downloadedBytes: Long = -1L
+) {
+    /** True when [next] beats a high-water mark; marks only rise. */
+    fun advancedTo(next: AudioProgressMarks): Boolean =
+        next.positionMs > positionMs ||
+            next.bufferedMs > bufferedMs ||
+            next.cacheSeconds > cacheSeconds + 0.01 ||
+            (durationMs <= 0L && next.durationMs > 0L) ||
+            (next.downloadedBytes >= 0L &&
+                next.downloadedBytes > downloadedBytes)
+
+    fun raisedTo(next: AudioProgressMarks): AudioProgressMarks =
+        AudioProgressMarks(
+            positionMs = maxOf(positionMs, next.positionMs),
+            bufferedMs = maxOf(bufferedMs, next.bufferedMs),
+            cacheSeconds = maxOf(cacheSeconds, next.cacheSeconds),
+            durationMs = maxOf(durationMs, next.durationMs),
+            downloadedBytes = maxOf(downloadedBytes, next.downloadedBytes)
+        )
+}
+
+/**
+ * Queue display dedupe (2026-12-24): the same file id twice in
+ * one queue is one song listed twice (folder refresh race) —
+ * keep the first, remap the start index onto it. Distinct
+ * copies (different ids, same name) are real files and stay.
+ */
+internal fun dedupeAudioQueue(
+    items: List<AudioQueueItem>,
+    startIndex: Int
+): Pair<List<AudioQueueItem>, Int> {
+    val seen = HashSet<String>()
+    val deduped = items.filter { seen.add(it.fileId) }
+    if (deduped.size == items.size) {
+        return items to startIndex.coerceIn(0, items.lastIndex)
+    }
+    val startId = items.getOrNull(startIndex)?.fileId
+    val newStart = deduped.indexOfFirst { it.fileId == startId }
+        .takeIf { it >= 0 } ?: 0
+    return deduped to newStart
+}
 
 /**
  * Play/pause glyph truth (2.1.9): intent first (a press shows at
@@ -603,6 +690,17 @@ internal class AudioPlaybackService internal constructor(
     @Volatile
     var streamProgressProvider: (suspend (fileId: String) -> StreamProgress?)? = null
 
+    /**
+     * Duration learned from the engine for a song whose queue
+     * item carried none (2026-12-24): recordings uploaded
+     * outside the app have no manifest duration, so the face
+     * sat on 0:00 until the engine confirmed. The host persists
+     * it (FileDao.setDurationIfMissing) so the next open — and
+     * the queue row — shows the true length at once.
+     */
+    @Volatile
+    var onDurationLearned: ((fileId: String, durationMs: Long) -> Unit)? = null
+
     /** Last `af` chain actually written to the engine; see
      *  [audioFilterChainNeedsWrite]. Reset per engine. */
     @Volatile
@@ -815,15 +913,16 @@ internal class AudioPlaybackService internal constructor(
         openedFileId: String
     ) {
         if (items.isEmpty()) return
+        val (queueItems, queueStart) = dedupeAudioQueue(items, startIndex)
         synchronized(identityLock) {
             val state = _session.value
             when (val decision = AudioQueueReconcile.decide(
                 sessionQueueIds = state.queue.map { it.fileId },
                 sessionCurrentId = state.currentItem?.fileId,
                 lastOpenedId = lastOpenedId,
-                incomingQueueIds = items.map { it.fileId },
+                incomingQueueIds = queueItems.map { it.fileId },
                 openedId = openedFileId,
-                startIndex = startIndex,
+                startIndex = queueStart,
                 sessionQueueIsExplicit = explicitQueue
             )) {
                 AudioQueueReconcile.Decision.KeepCurrent -> {
@@ -836,12 +935,12 @@ internal class AudioPlaybackService internal constructor(
                     // remap the index, keep the generation — art,
                     // lyrics and the engine load stay valid. Only
                     // the preloaded next entry may be wrong now.
-                    order = PlaybackOrder(items.size).also {
+                    order = PlaybackOrder(queueItems.size).also {
                         it.shuffle = state.shuffle
                         it.repeatMode = state.repeatMode
                     }
                     _session.value = state.copy(
-                        queue = items,
+                        queue = queueItems,
                         currentIndex = decision.newCurrentIndex
                     )
                     if (openedFileId == state.currentItem?.fileId) {
@@ -852,7 +951,7 @@ internal class AudioPlaybackService internal constructor(
                 is AudioQueueReconcile.Decision.StartAt -> {
                     lastOpenedId = openedFileId
                     explicitQueue = false
-                    startQueueLocked(items, decision.index)
+                    startQueueLocked(queueItems, decision.index)
                 }
             }
         }
@@ -861,11 +960,10 @@ internal class AudioPlaybackService internal constructor(
     /** Explicit play of a whole queue (a saved playlist). */
     fun playQueue(items: List<AudioQueueItem>, startIndex: Int) {
         if (items.isEmpty()) return
+        val (queueItems, queueStart) = dedupeAudioQueue(items, startIndex)
         synchronized(identityLock) {
             explicitQueue = true
-            startQueueLocked(
-                items, startIndex.coerceIn(0, items.lastIndex)
-            )
+            startQueueLocked(queueItems, queueStart)
         }
     }
 
@@ -1436,7 +1534,7 @@ internal class AudioPlaybackService internal constructor(
         // error, not a load to hand mpv again: the force-fresh
         // retry must fall through to the streamed address
         // (host resolver contract), never loop on the bad path.
-        if (!audioLocalMrlUsable(mrl)) {
+        if (!audioLocalMrlUsable(mrl, item.sizeBytes)) {
             SafeLog.w(TAG, "local copy unusable file=${item.fileId}")
             onLoadFailed(
                 index, token, item,
@@ -1486,6 +1584,8 @@ internal class AudioPlaybackService internal constructor(
                 TAG,
                 "load issued kind=$switchKind file=${item.fileId} " +
                     "attempt=$attempt fresh=$forceFresh " +
+                    "sizeBytes=${item.sizeBytes} " +
+                    "queueDurationMs=${item.durationMs} " +
                     "resolveMs=${System.currentTimeMillis() - switchStartedAtMs}"
             )
             // Explicit autoplay (D11/D37): a switch lands playing
@@ -1543,7 +1643,7 @@ internal class AudioPlaybackService internal constructor(
             )
             val heldMrl = currentMrl?.takeIf {
                 currentMrlFileId == item.fileId &&
-                    audioLocalMrlUsable(it)
+                    audioLocalMrlUsable(it, item.sizeBytes)
             }
             val action = audioLoadRecoveryDecision(
                 attempt, kind,
@@ -1715,17 +1815,17 @@ internal class AudioPlaybackService internal constructor(
         loadWatchdogJob = scope.launch {
             var confirmed = false
             var confirmPositionMs = -1L
+            var confirmedAtMs = 0L
+            var durationLearned = false
             var lastPositionMs = -1L
             var lastProgressAt = System.currentTimeMillis()
-            // Any-progress clock (2.1.12): position, cache reach,
-            // duration landing, cache fill speed, downloaded
-            // bytes. The load fails on this clock going silent,
-            // not on elapsed time while bytes are flowing.
+            // Any-progress clock (2.1.12, hardened 2026-12-24):
+            // only a NEW high-water mark (position, cache reach,
+            // duration landing, downloaded bytes) counts — a
+            // cache-speed level or a regress-then-recover wiggle
+            // no longer re-arms the cannot-play clock forever.
             var lastAnyProgressAt = System.currentTimeMillis()
-            var lastBufferedMs = -1L
-            var lastCacheSeconds = -1.0
-            var lastDurationMs = -1L
-            var lastDownloadedBytes = -1L
+            var marks = AudioProgressMarks()
             var sawIssued = false
             while (true) {
                 delay(LOAD_WATCHDOG_POLL_MS)
@@ -1767,31 +1867,30 @@ internal class AudioPlaybackService internal constructor(
                         lastAnyProgressAt = now
                         lastProgressAt = now
                         lastPositionMs = state.positionMs
-                        lastBufferedMs = state.bufferedMs
-                        lastCacheSeconds = state.cacheSeconds
-                        lastDurationMs = state.durationMs
-                        lastDownloadedBytes = downloadedBytes ?: -1L
+                        marks = AudioProgressMarks(
+                            positionMs = state.positionMs,
+                            bufferedMs = state.bufferedMs,
+                            cacheSeconds = state.cacheSeconds,
+                            durationMs = state.durationMs,
+                            downloadedBytes = downloadedBytes ?: -1L
+                        )
                     }
-                    val progressed =
-                        state.positionMs != lastPositionMs ||
-                            state.bufferedMs > lastBufferedMs ||
-                            state.cacheSeconds > lastCacheSeconds + 0.01 ||
-                            (lastDurationMs <= 0L && state.durationMs > 0L) ||
-                            (downloadedBytes != null &&
-                                downloadedBytes > lastDownloadedBytes) ||
-                            (state.cacheSpeedBytesPerSec > 0L && !state.idle)
-                    if (progressed && sawIssued) {
+                    val sample = AudioProgressMarks(
+                        positionMs = state.positionMs,
+                        bufferedMs = state.bufferedMs,
+                        cacheSeconds = state.cacheSeconds,
+                        durationMs = state.durationMs,
+                        downloadedBytes = downloadedBytes ?: -1L
+                    )
+                    if (sawIssued && marks.advancedTo(sample)) {
                         lastAnyProgressAt = now
+                    }
+                    if (sawIssued) marks = marks.raisedTo(sample)
+                    if (state.positionMs > lastPositionMs) {
+                        lastProgressAt = now
                     }
                     if (state.positionMs != lastPositionMs) {
                         lastPositionMs = state.positionMs
-                        lastProgressAt = now
-                    }
-                    lastBufferedMs = state.bufferedMs
-                    lastCacheSeconds = state.cacheSeconds
-                    lastDurationMs = state.durationMs
-                    if (downloadedBytes != null) {
-                        lastDownloadedBytes = downloadedBytes
                     }
                     if (!confirmed) {
                         val issuedElapsed = issuedAt?.let { now - it }
@@ -1802,16 +1901,22 @@ internal class AudioPlaybackService internal constructor(
                             durationMs = state.durationMs,
                             sustainMs = LOAD_CONFIRM_SUSTAIN_MS
                         )
+                        // Duration alone never confirms
+                        // (2026-12-24): the header landing while
+                        // the position sits at 0:00 is exactly
+                        // the LIFE wedge, and it must stay in
+                        // this bounded branch.
                         val identityConfirmed =
                             session.engineConfirmed &&
                                 session.engineFileId == item.fileId &&
-                                (state.playing || state.positionMs > 0 ||
-                                    state.durationMs > 0)
+                                (state.playing || state.positionMs > 0)
                         // Paused intent with a confirmed duration is
-                        // a landed load held by the user.
+                        // a landed load held by the user — only
+                        // while the user is actually holding it.
                         val landedPaused = session.engineConfirmed &&
                             session.engineFileId == item.fileId &&
-                            state.durationMs > 0
+                            state.durationMs > 0 &&
+                            _intendedPaused.value == true
                         when (
                             audioLoadWatchdogDecision(
                                 confirmed = sustained ||
@@ -1828,9 +1933,33 @@ internal class AudioPlaybackService internal constructor(
                             AudioLoadWatchdogAction.CONFIRMED -> {
                                 confirmed = true
                                 confirmPositionMs = state.positionMs
+                                confirmedAtMs = now
                                 lastPositionMs = state.positionMs
                                 lastProgressAt = now
                                 lastAnyProgressAt = now
+                                // Learn the duration the queue
+                                // did not carry: dress this
+                                // queue row now, persist for
+                                // every later open.
+                                if (!durationLearned &&
+                                    item.durationMs <= 0L &&
+                                    state.durationMs > 0L
+                                ) {
+                                    durationLearned = true
+                                    val learned = state.durationMs
+                                    _session.value = _session.value.copy(
+                                        queue = _session.value.queue.map {
+                                            if (it.fileId == item.fileId) {
+                                                it.copy(durationMs = learned)
+                                            } else {
+                                                it
+                                            }
+                                        }
+                                    )
+                                    onDurationLearned?.invoke(
+                                        item.fileId, learned
+                                    )
+                                }
                                 // Sustained playing IS identity
                                 // proof (2.1.12): publish it, so
                                 // tags/position/art dress this
@@ -1841,9 +1970,10 @@ internal class AudioPlaybackService internal constructor(
                                     !session.engineConfirmed &&
                                     session.engineFileId == item.fileId
                                 ) {
-                                    _session.value = session.copy(
-                                        engineConfirmed = true
-                                    )
+                                    _session.value =
+                                        _session.value.copy(
+                                            engineConfirmed = true
+                                        )
                                 }
                                 null
                             }
@@ -1860,7 +1990,10 @@ internal class AudioPlaybackService internal constructor(
                                 finished = session.finished,
                                 positionMs = state.positionMs,
                                 durationMs = state.durationMs,
-                                msSinceAnyProgress = now - lastAnyProgressAt
+                                msSinceAnyProgress = now - lastAnyProgressAt,
+                                msSinceConfirm = now - confirmedAtMs,
+                                positionAdvanceSinceConfirmMs =
+                                    state.positionMs - confirmPositionMs
                             )
                         ) {
                             failureStreamErrored = state.failed

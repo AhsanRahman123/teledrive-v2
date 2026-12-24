@@ -55,6 +55,7 @@ import com.drdisagree.teledrive.presentation.components.BandSelectMode
 import com.drdisagree.teledrive.presentation.components.SelectionCapabilities
 import com.drdisagree.teledrive.presentation.components.combineBandSelection
 import com.drdisagree.teledrive.presentation.navigation.Route
+import com.drdisagree.teledrive.presentation.transfers.TransferEnqueueingState
 import com.drdisagree.teledrive.presentation.preview.PreviewSequence
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.files_action_redone
@@ -707,19 +708,24 @@ class FilesViewModel(
         }
     }
 
-    suspend fun createFolderIn(parentId: String?, name: String): Boolean =
+    /** Returns the created folder so callers can enter it at
+     *  once (2026-12-24: new folder auto-enter, Files + picker). */
+    suspend fun createFolderIn(parentId: String?, name: String): DriveFolder? =
         when (val result = fileRepository.createFolder(parentId, name)) {
-            is AppResult.Success -> true
+            is AppResult.Success -> result.value
             is AppResult.Failure -> {
                 _messages.tryEmit(result.error.toUiText())
-                false
+                null
             }
         }
 
-    fun createFolder(name: String) {
+    fun createFolder(
+        name: String,
+        onCreated: (DriveFolder) -> Unit = {}
+    ) {
         viewModelScope.launch {
             when (val result = fileRepository.createFolder(folderId, name)) {
-                is AppResult.Success -> Unit
+                is AppResult.Success -> onCreated(result.value)
                 is AppResult.Failure -> _messages.tryEmit(result.error.toUiText())
             }
         }
@@ -1759,10 +1765,15 @@ class FilesViewModel(
         target: String?
     ) {
         _messages.tryEmit(UiText.Resource(Res.string.files_import_preparing))
+        // The widget must never read idle while this batch is
+        // still being prepared/enqueued (2026-12-24).
+        val enqueueing = sources.count { !it.folderOnly }
+        TransferEnqueueingState.add(enqueueing)
+        try {
         var imported = 0
         var restored = 0
         var copied = 0
-        var emptySkipped = 0
+        var emptyPlaceholders = 0
         var foldersCreated = 0
         val failedNames = mutableListOf<String>()
         // Names taken per destination, including this batch's own
@@ -1775,10 +1786,6 @@ class FilesViewModel(
             }
 
         sources.forEach { source ->
-            if (source.emptyFile) {
-                emptySkipped++
-                return@forEach
-            }
             if (source.folderOnly) {
                 // vc254: empty folders are created, structure mirrored.
                 fileRepository.resolveImportFolder(source.relativeFolder, target)
@@ -1790,11 +1797,6 @@ class FilesViewModel(
                 target
             )
             val file = fileImporter.import(source.reference)
-            if (file != null && file.sizeBytes == 0L) {
-                emptySkipped++
-                fileImporter.discard(file)
-                return@forEach
-            }
             if (file == null) {
                 failedNames += importSourceName(source)
                 return@forEach
@@ -1815,11 +1817,18 @@ class FilesViewModel(
                 is AppResult.Success -> {
                     taken += displayName.lowercase()
                     val drive = result.value
-                    if (drive.hasRemoteCopy) {
-                        restored++
-                    } else {
-                        transferRepository.enqueueUpload(drive.id)
-                        imported++
+                    when {
+                        // Zero-byte placeholder (2026-12-24):
+                        // Telegram cannot store a 0-byte file,
+                        // so the row stays for folder structure
+                        // and counts, never queued, never
+                        // blocking the rest of the batch.
+                        drive.sizeBytes == 0L -> emptyPlaceholders++
+                        drive.hasRemoteCopy -> restored++
+                        else -> {
+                            transferRepository.enqueueUpload(drive.id)
+                            imported++
+                        }
                     }
                 }
 
@@ -1832,9 +1841,12 @@ class FilesViewModel(
         _messages.tryEmit(
             importSummary(
                 imported, restored, copied, failedNames,
-                emptySkipped, foldersCreated
+                emptyPlaceholders, foldersCreated
             )
         )
+        } finally {
+            TransferEnqueueingState.add(-enqueueing)
+        }
     }
 
     /**
@@ -1846,7 +1858,7 @@ class FilesViewModel(
         restored: Int,
         copied: Int,
         failedNames: List<String>,
-        emptySkipped: Int = 0,
+        emptyPlaceholders: Int = 0,
         foldersCreated: Int = 0
     ): UiText {
         val failed = failedNames.size
@@ -1870,15 +1882,13 @@ class FilesViewModel(
             else -> UiText.Resource(Res.string.files_import_uploading_failed, imported, failed)
         }
         val withCounts = when {
-            emptySkipped > 0 && imported == 0 && restored == 0 &&
-                copied == 0 && failedNames.isEmpty() ->
-                UiText.Plain(
-                    "Skipped $emptySkipped empty file" +
-                        if (emptySkipped == 1) "" else "s"
-                )
-            emptySkipped > 0 -> UiText.Plain(
-                base.load() + ". Skipped $emptySkipped empty file" +
-                    if (emptySkipped == 1) "" else "s"
+            emptyPlaceholders > 0 && imported == 0 && restored == 0 &&
+                copied == 0 && failedNames.isEmpty() &&
+                foldersCreated == 0 ->
+                UiText.Plain(emptyPlaceholderText(emptyPlaceholders))
+            emptyPlaceholders > 0 -> UiText.Plain(
+                base.load() + ". " +
+                    emptyPlaceholderText(emptyPlaceholders)
             )
             else -> base
         }
@@ -2157,3 +2167,14 @@ private data class FolderQueryKey(
     val sortField: FileSortField,
     val sortDirection: SortDirection
 )
+
+/**
+ * Plain wording for zero-byte placeholders (2026-12-24): the
+ * file is kept in the folder list so structure and counts
+ * stay true; Telegram itself cannot store a 0-byte file.
+ */
+internal fun emptyPlaceholderText(count: Int): String =
+    "Kept $count empty file" + (if (count == 1) "" else "s") +
+        " in the folder list. Telegram cannot store a 0-byte " +
+        "file, so " + (if (count == 1) "it stays" else "they stay") +
+        " as a placeholder only"
