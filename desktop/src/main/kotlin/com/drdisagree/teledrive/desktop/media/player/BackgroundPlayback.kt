@@ -30,6 +30,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.presentation.common.Formatters
@@ -286,6 +288,9 @@ fun MiniVideoPlayer(
         ?: registeredReturn?.let { handler ->
             { mediaId: String -> handler.returnToVideo(mediaId) }
         }
+    // 2.1.16: hoisted out of the duration check so a duration
+    // flicker mid-drag cannot drop the scrub state.
+    val seekDrag = remember(parked.mediaId) { SeekDragController() }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -319,8 +324,16 @@ fun MiniVideoPlayer(
                 )
             )
             Text(
-                text = "${Formatters.duration(parked.positionMs)} / " +
-                    Formatters.duration(parked.durationMs),
+                // Dragging: the readout follows the finger, like
+                // the full player; unknown total reads honestly.
+                text = "${Formatters.duration(
+                    seekDrag.targetMs ?: parked.positionMs
+                )} / " +
+                    if (parked.durationMs > 0L) {
+                        Formatters.duration(parked.durationMs)
+                    } else {
+                        "--:--"
+                    },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -354,22 +367,28 @@ fun MiniVideoPlayer(
                 )
             }
         }
-        if (parked.durationMs > 0L) {
-            val seekDrag = remember { SeekDragController() }
-            Slider(
-                value = seekDrag.targetMs?.toFloat()
-                    ?: parked.positionMs.toFloat(),
-                onValueChange = { value ->
-                    // Drag: thumb only, no scrub seeks (2.1.11).
+        // Always rendered (disabled while duration is unknown) so
+        // the bar height never jumps when the total arrives.
+        Slider(
+            value = (seekDrag.targetMs ?: parked.positionMs)
+                .coerceIn(0L, parked.durationMs.coerceAtLeast(0L))
+                .toFloat(),
+            onValueChange = { value ->
+                // Drag: thumb only, no scrub seeks (2.1.11).
+                if (parked.durationMs > 0L) {
                     seekDrag.onDrag(value.toLong())
-                },
-                onValueChangeFinished = {
-                    seekDrag.onRelease()?.let {
-                        BackgroundPlayback.seekTo(it)
-                    }
-                },
-                valueRange = 0f..parked.durationMs.toFloat(),
-                modifier = Modifier.onPreviewKeyEvent { event ->
+                }
+            },
+            onValueChangeFinished = {
+                seekDrag.onRelease()?.let {
+                    BackgroundPlayback.seekTo(it)
+                }
+            },
+            valueRange = 0f..parked.durationMs.coerceAtLeast(1L).toFloat(),
+            enabled = parked.durationMs > 0L,
+            modifier = Modifier
+                .semantics { contentDescription = "Seek" }
+                .onPreviewKeyEvent { event ->
                     if (event.type ==
                         androidx.compose.ui.input.key.KeyEventType.KeyDown &&
                         event.key ==
@@ -382,7 +401,6 @@ fun MiniVideoPlayer(
                         false
                     }
                 }
-            )
-        }
+        )
     }
 }
