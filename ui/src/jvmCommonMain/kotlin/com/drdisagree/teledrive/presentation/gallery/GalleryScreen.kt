@@ -327,7 +327,6 @@ private fun GalleryTabSelector(
 }
 
 @Composable
-@Composable
 private fun AudioFolderSortMenu(
     expanded: Boolean,
     current: AlbumSortField,
