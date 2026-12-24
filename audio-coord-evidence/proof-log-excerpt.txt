@@ -1,0 +1,34 @@
+== cold start 1 ==
+t=  0.008 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418
+t=  1.835 RANGE reader=49608 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=2739354 returned=262144 waitMs=0 outcome=data
+t=  1.836 RANGE reader=49608 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=2741065 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=2742383 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=2742772 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=2743113 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=2743229 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=1572864 len=262144 total=14762418 dlOffset=0 availEnd=2743310 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=1835008 len=262144 total=14762418 dlOffset=0 availEnd=2743386 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=2097152 len=262144 total=14762418 dlOffset=0 availEnd=2743467 returned=262144 waitMs=0 outcome=data
+t=  1.837 RANGE reader=49608 offset=2359296 len=262144 total=14762418 dlOffset=0 availEnd=2743551 returned=262144 waitMs=0 outcome=data
+t=  1.931 RANGE reader=49608 offset=2621440 len=262144 total=14762418 dlOffset=0 availEnd=2743634 returned=262144 waitMs=93 outcome=data
+== seek90 ==
+t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418
+t=  0.716 REQUEST file=long-mono-320.mp3 offset 0->13286176 reason=seek/wait total=14762418
+t=  0.805 RANGE reader=seek offset=13286176 len=120000 total=14762418 dlOffset=13286176 availEnd=1073580 returned=120000 waitMs=89 outcome=data
+== probe injection ==
+t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418
+t=  0.704 RANGE reader=main offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1056503 returned=262144 waitMs=0 outcome=data
+t=  0.704 REQUEST file=long-mono-320.mp3 offset 0->14631346 reason=probe total=14762418
+t=  0.795 REQUEST file=long-mono-320.mp3 offset 14631346->0 reason=probe-restore total=14762418
+t=  0.795 RANGE reader=probe offset=14631346 len=131072 total=14762418 dlOffset=0 availEnd=1056614 returned=131072 waitMs=90 outcome=probe
+t=  0.795 RANGE reader=main offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=77 returned=262144 waitMs=0 outcome=data
+== verdict ==
+PASS 20/20 cold starts decode
+PASS first sound <=5s all
+PASS 0 flip-flops cold
+PASS no tail fetch before play
+PASS duration within 1s
+PASS seek90 <=5s + decodes
+PASS probe restores head window
+PASS seek90 no flip-flop
+PASS controls play

@@ -1,0 +1,9 @@
+PASS 20/20 cold starts decode
+PASS first sound <=5s all
+PASS 0 flip-flops cold
+PASS no tail fetch before play
+PASS duration within 1s
+PASS seek90 <=5s + decodes
+PASS probe restores head window
+PASS seek90 no flip-flop
+PASS controls play

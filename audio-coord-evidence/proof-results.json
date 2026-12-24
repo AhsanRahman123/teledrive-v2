@@ -1,0 +1,654 @@
+{
+ "rate_Bps": 1500000,
+ "cold_starts": [
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.709,
+   "first_sound_s": 1.895,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.008 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  1.835 RANGE reader=49608 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=2739354 returned=262144 waitMs=0 outcome=data",
+    "t=  1.836 RANGE reader=49608 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=2741065 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=2742383 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=2742772 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=2743113 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=2743229 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=1572864 len=262144 total=14762418 dlOffset=0 availEnd=2743310 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=1835008 len=262144 total=14762418 dlOffset=0 availEnd=2743386 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=2097152 len=262144 total=14762418 dlOffset=0 availEnd=2743467 returned=262144 waitMs=0 outcome=data",
+    "t=  1.837 RANGE reader=49608 offset=2359296 len=262144 total=14762418 dlOffset=0 availEnd=2743551 returned=262144 waitMs=0 outcome=data",
+    "t=  1.931 RANGE reader=49608 offset=2621440 len=262144 total=14762418 dlOffset=0 availEnd=2743634 returned=262144 waitMs=93 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.716,
+   "first_sound_s": 0.911,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.002 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.899 RANGE reader=58338 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1346135 returned=262144 waitMs=0 outcome=data",
+    "t=  0.900 RANGE reader=58338 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1346450 returned=262144 waitMs=0 outcome=data",
+    "t=  0.900 RANGE reader=58338 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1346784 returned=262144 waitMs=0 outcome=data",
+    "t=  0.900 RANGE reader=58338 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1346865 returned=262144 waitMs=0 outcome=data",
+    "t=  0.900 RANGE reader=58338 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1347016 returned=262144 waitMs=0 outcome=data",
+    "t=  1.052 RANGE reader=58338 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=1347173 returned=262144 waitMs=151 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.706,
+   "first_sound_s": 0.784,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.773 RANGE reader=49840 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1158792 returned=262144 waitMs=0 outcome=data",
+    "t=  0.773 RANGE reader=49840 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1158980 returned=262144 waitMs=0 outcome=data",
+    "t=  0.773 RANGE reader=49840 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1159113 returned=262144 waitMs=0 outcome=data",
+    "t=  0.773 RANGE reader=49840 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1159221 returned=262144 waitMs=0 outcome=data",
+    "t=  0.875 RANGE reader=49840 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1159301 returned=262144 waitMs=101 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.764,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.002 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.762 RANGE reader=54366 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1139689 returned=262144 waitMs=0 outcome=data",
+    "t=  0.762 RANGE reader=54366 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1140041 returned=262144 waitMs=0 outcome=data",
+    "t=  0.762 RANGE reader=54366 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1140389 returned=262144 waitMs=0 outcome=data",
+    "t=  0.762 RANGE reader=54366 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1140478 returned=262144 waitMs=0 outcome=data",
+    "t=  0.883 RANGE reader=54366 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1140573 returned=262144 waitMs=121 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.773,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.770 RANGE reader=38542 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1153827 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=38542 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1154165 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=38542 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1154530 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=38542 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1154620 returned=262144 waitMs=0 outcome=data",
+    "t=  0.881 RANGE reader=38542 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1154708 returned=262144 waitMs=111 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.764,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.760 RANGE reader=48512 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1139352 returned=262144 waitMs=0 outcome=data",
+    "t=  0.760 RANGE reader=48512 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1139741 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=48512 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1140091 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=48512 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1140175 returned=262144 waitMs=0 outcome=data",
+    "t=  0.882 RANGE reader=48512 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1140258 returned=262144 waitMs=121 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.768,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.764 RANGE reader=58732 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1145151 returned=262144 waitMs=0 outcome=data",
+    "t=  0.764 RANGE reader=58732 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1145465 returned=262144 waitMs=0 outcome=data",
+    "t=  0.764 RANGE reader=58732 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1145822 returned=262144 waitMs=0 outcome=data",
+    "t=  0.764 RANGE reader=58732 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1145910 returned=262144 waitMs=0 outcome=data",
+    "t=  0.876 RANGE reader=58732 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1145999 returned=262144 waitMs=111 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.77,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.760 RANGE reader=37998 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1139514 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=37998 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1140711 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=37998 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1141169 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=37998 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1141264 returned=262144 waitMs=0 outcome=data",
+    "t=  0.897 RANGE reader=37998 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1141349 returned=262144 waitMs=135 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.706,
+   "first_sound_s": 0.774,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.770 RANGE reader=35412 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1153324 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=35412 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1153738 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=35412 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1154085 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=35412 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1154169 returned=262144 waitMs=0 outcome=data",
+    "t=  0.881 RANGE reader=35412 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1154250 returned=262144 waitMs=111 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.706,
+   "first_sound_s": 0.765,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.761 RANGE reader=56084 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1140833 returned=262144 waitMs=0 outcome=data",
+    "t=  0.761 RANGE reader=56084 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1141157 returned=262144 waitMs=0 outcome=data",
+    "t=  0.762 RANGE reader=56084 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1141488 returned=262144 waitMs=0 outcome=data",
+    "t=  0.762 RANGE reader=56084 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1141582 returned=262144 waitMs=0 outcome=data",
+    "t=  0.883 RANGE reader=56084 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1141668 returned=262144 waitMs=121 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.711,
+   "first_sound_s": 0.773,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.769 RANGE reader=49676 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1152641 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=49676 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1153017 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=49676 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1153360 returned=262144 waitMs=0 outcome=data",
+    "t=  0.770 RANGE reader=49676 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1153450 returned=262144 waitMs=0 outcome=data",
+    "t=  0.881 RANGE reader=49676 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1153536 returned=262144 waitMs=111 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.707,
+   "first_sound_s": 0.812,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.806 RANGE reader=46250 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1207897 returned=262144 waitMs=0 outcome=data",
+    "t=  0.806 RANGE reader=46250 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1208367 returned=262144 waitMs=0 outcome=data",
+    "t=  0.806 RANGE reader=46250 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1208822 returned=262144 waitMs=0 outcome=data",
+    "t=  0.806 RANGE reader=46250 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1208921 returned=262144 waitMs=0 outcome=data",
+    "t=  0.878 RANGE reader=46250 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1209001 returned=262144 waitMs=71 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.708,
+   "first_sound_s": 0.778,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.771 RANGE reader=34830 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1155032 returned=262144 waitMs=0 outcome=data",
+    "t=  0.771 RANGE reader=34830 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1155349 returned=262144 waitMs=0 outcome=data",
+    "t=  0.771 RANGE reader=34830 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1155793 returned=262144 waitMs=0 outcome=data",
+    "t=  0.771 RANGE reader=34830 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1155879 returned=262144 waitMs=0 outcome=data",
+    "t=  0.882 RANGE reader=34830 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1155965 returned=262144 waitMs=111 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.705,
+   "first_sound_s": 0.81,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.806 RANGE reader=41880 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1207524 returned=262144 waitMs=0 outcome=data",
+    "t=  0.807 RANGE reader=41880 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1207865 returned=262144 waitMs=0 outcome=data",
+    "t=  0.807 RANGE reader=41880 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1208213 returned=262144 waitMs=0 outcome=data",
+    "t=  0.807 RANGE reader=41880 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1208302 returned=262144 waitMs=0 outcome=data",
+    "t=  0.877 RANGE reader=41880 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1208384 returned=262144 waitMs=70 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.705,
+   "first_sound_s": 0.794,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.784 RANGE reader=51438 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1175527 returned=262144 waitMs=0 outcome=data",
+    "t=  0.785 RANGE reader=51438 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1175919 returned=262144 waitMs=0 outcome=data",
+    "t=  0.785 RANGE reader=51438 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1176267 returned=262144 waitMs=0 outcome=data",
+    "t=  0.785 RANGE reader=51438 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1176352 returned=262144 waitMs=0 outcome=data",
+    "t=  0.880 RANGE reader=51438 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1176439 returned=262144 waitMs=95 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.704,
+   "first_sound_s": 0.884,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.875 RANGE reader=45286 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1311087 returned=262144 waitMs=0 outcome=data",
+    "t=  0.875 RANGE reader=45286 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1311406 returned=262144 waitMs=0 outcome=data",
+    "t=  0.875 RANGE reader=45286 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1311804 returned=262144 waitMs=0 outcome=data",
+    "t=  0.875 RANGE reader=45286 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1311948 returned=262144 waitMs=0 outcome=data",
+    "t=  0.875 RANGE reader=45286 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1312101 returned=262144 waitMs=0 outcome=data",
+    "t=  1.065 RANGE reader=45286 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=1312189 returned=262144 waitMs=189 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.717,
+   "first_sound_s": 0.805,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.781 RANGE reader=59346 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1170669 returned=262144 waitMs=0 outcome=data",
+    "t=  0.781 RANGE reader=59346 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1170845 returned=262144 waitMs=0 outcome=data",
+    "t=  0.781 RANGE reader=59346 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1170938 returned=262144 waitMs=0 outcome=data",
+    "t=  0.781 RANGE reader=59346 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1171026 returned=262144 waitMs=0 outcome=data",
+    "t=  0.876 RANGE reader=59346 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1171170 returned=262144 waitMs=94 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.7,
+   "first_sound_s": 0.82,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.810 RANGE reader=45038 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1212689 returned=262144 waitMs=0 outcome=data",
+    "t=  0.813 RANGE reader=45038 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1213144 returned=262144 waitMs=3 outcome=data",
+    "t=  0.813 RANGE reader=45038 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1218011 returned=262144 waitMs=0 outcome=data",
+    "t=  0.813 RANGE reader=45038 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1218143 returned=262144 waitMs=0 outcome=data",
+    "t=  0.883 RANGE reader=45038 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1218249 returned=262144 waitMs=69 outcome=data",
+    "t=  1.052 RANGE reader=45038 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=1323277 returned=262144 waitMs=168 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.701,
+   "first_sound_s": 0.857,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.787 RANGE reader=48076 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1179363 returned=262144 waitMs=0 outcome=data",
+    "t=  0.787 RANGE reader=48076 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1179536 returned=262144 waitMs=0 outcome=data",
+    "t=  0.787 RANGE reader=48076 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1179638 returned=262144 waitMs=0 outcome=data",
+    "t=  0.787 RANGE reader=48076 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1179717 returned=262144 waitMs=0 outcome=data",
+    "t=  0.879 RANGE reader=48076 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1179797 returned=262144 waitMs=92 outcome=data"
+   ]
+  },
+  {
+   "file": "long-mono-320.mp3",
+   "primed": true,
+   "prime_s": 0.753,
+   "first_sound_s": 0.984,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+    "t=  0.964 RANGE reader=58900 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1444924 returned=262144 waitMs=0 outcome=data",
+    "t=  0.964 RANGE reader=58900 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1445330 returned=262144 waitMs=0 outcome=data",
+    "t=  0.964 RANGE reader=58900 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1445749 returned=262144 waitMs=0 outcome=data",
+    "t=  0.964 RANGE reader=58900 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1445852 returned=262144 waitMs=0 outcome=data",
+    "t=  0.965 RANGE reader=58900 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1445954 returned=262144 waitMs=0 outcome=data",
+    "t=  1.053 RANGE reader=58900 offset=1310720 len=262144 total=14762418 dlOffset=0 availEnd=1446051 returned=262144 waitMs=88 outcome=data",
+    "t=  1.227 RANGE reader=58900 offset=1572864 len=262144 total=14762418 dlOffset=0 availEnd=1579440 returned=262144 waitMs=173 outcome=data"
+   ]
+  }
+ ],
+ "controls": [
+  {
+   "file": "control-stereo.mp3",
+   "primed": true,
+   "prime_s": 0.5,
+   "first_sound_s": 0.765,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=control-stereo.mp3 offset None->0 reason=prime total=721701",
+    "t=  0.755 RANGE reader=35216 offset=0 len=262144 total=721701 dlOffset=0 availEnd=721701 returned=262144 waitMs=0 outcome=data",
+    "t=  0.755 RANGE reader=35216 offset=262144 len=262144 total=721701 dlOffset=0 availEnd=721701 returned=262144 waitMs=0 outcome=data",
+    "t=  0.755 RANGE reader=35216 offset=524288 len=197413 total=721701 dlOffset=0 availEnd=721701 returned=197413 waitMs=0 outcome=data"
+   ]
+  },
+  {
+   "file": "control.m4a",
+   "primed": true,
+   "prime_s": 0.363,
+   "first_sound_s": 0.584,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.004 REQUEST file=control.m4a offset None->0 reason=prime total=481888",
+    "t=  0.493 RANGE reader=41472 offset=0 len=262144 total=481888 dlOffset=0 availEnd=481888 returned=262144 waitMs=0 outcome=data",
+    "t=  0.493 RANGE reader=41472 offset=262144 len=219744 total=481888 dlOffset=0 availEnd=481888 returned=219744 waitMs=0 outcome=data",
+    "t=  0.498 RANGE reader=41474 offset=475961 len=5927 total=481888 dlOffset=0 availEnd=481888 returned=5927 waitMs=0 outcome=data",
+    "t=  0.506 RANGE reader=41476 offset=44 len=262144 total=481888 dlOffset=0 availEnd=481888 returned=262144 waitMs=0 outcome=data",
+    "t=  0.506 RANGE reader=41476 offset=262188 len=219700 total=481888 dlOffset=0 availEnd=481888 returned=219700 waitMs=0 outcome=data"
+   ]
+  },
+  {
+   "file": "control.opus",
+   "primed": true,
+   "prime_s": 0.27,
+   "first_sound_s": 0.553,
+   "decoded_s": 3.0,
+   "rc": 0,
+   "err": "",
+   "requests": [
+    [
+     0,
+     "prime"
+    ]
+   ],
+   "flip_flops": 0,
+   "tail_before_play": [],
+   "log": [
+    "t=  0.001 REQUEST file=control.opus offset None->0 reason=prime total=400652",
+    "t=  0.466 RANGE reader=35100 offset=0 len=262144 total=400652 dlOffset=0 availEnd=400652 returned=262144 waitMs=0 outcome=data",
+    "t=  0.467 RANGE reader=35100 offset=262144 len=138508 total=400652 dlOffset=0 availEnd=400652 returned=138508 waitMs=0 outcome=data",
+    "t=  0.468 RANGE reader=35114 offset=335345 len=65307 total=400652 dlOffset=0 availEnd=400652 returned=65307 waitMs=0 outcome=data",
+    "t=  0.468 RANGE reader=35120 offset=13644 len=262144 total=400652 dlOffset=0 availEnd=400652 returned=262144 waitMs=0 outcome=data",
+    "t=  0.468 RANGE reader=35120 offset=275788 len=124864 total=400652 dlOffset=0 availEnd=400652 returned=124864 waitMs=0 outcome=data",
+    "t=  0.469 RANGE reader=35134 offset=137 len=262144 total=400652 dlOffset=0 availEnd=400652 returned=262144 waitMs=0 outcome=data",
+    "t=  0.470 RANGE reader=35134 offset=262281 len=138371 total=400652 dlOffset=0 availEnd=400652 returned=138371 waitMs=0 outcome=data"
+   ]
+  }
+ ],
+ "stream_duration_s": 369.0,
+ "duration_requests": [
+  [
+   0,
+   "prime"
+  ]
+ ],
+ "duration_log": [
+  "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+  "t=  0.831 RANGE reader=37512 offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1245375 returned=262144 waitMs=0 outcome=data",
+  "t=  0.831 RANGE reader=37512 offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=1245601 returned=262144 waitMs=0 outcome=data",
+  "t=  0.831 RANGE reader=37512 offset=524288 len=262144 total=14762418 dlOffset=0 availEnd=1245727 returned=262144 waitMs=0 outcome=data",
+  "t=  0.831 RANGE reader=37512 offset=786432 len=262144 total=14762418 dlOffset=0 availEnd=1245840 returned=262144 waitMs=0 outcome=data",
+  "t=  0.882 RANGE reader=37512 offset=1048576 len=262144 total=14762418 dlOffset=0 availEnd=1245949 returned=262144 waitMs=50 outcome=data"
+ ],
+ "local_duration_s": 369.0,
+ "seek90": {
+  "first_sound_s": 0.805,
+  "decoded_s": 3.004,
+  "rc": 0,
+  "requests": [
+   [
+    0,
+    "prime"
+   ],
+   [
+    13286176,
+    "seek/wait"
+   ]
+  ],
+  "flip_flops": 0,
+  "log": [
+   "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+   "t=  0.716 REQUEST file=long-mono-320.mp3 offset 0->13286176 reason=seek/wait total=14762418",
+   "t=  0.805 RANGE reader=seek offset=13286176 len=120000 total=14762418 dlOffset=13286176 availEnd=1073580 returned=120000 waitMs=89 outcome=data"
+  ]
+ },
+ "probe_injection": {
+  "requests": [
+   [
+    0,
+    "prime"
+   ],
+   [
+    14631346,
+    "probe"
+   ],
+   [
+    0,
+    "probe-restore"
+   ]
+  ],
+  "log": [
+   "t=  0.000 REQUEST file=long-mono-320.mp3 offset None->0 reason=prime total=14762418",
+   "t=  0.704 RANGE reader=main offset=0 len=262144 total=14762418 dlOffset=0 availEnd=1056503 returned=262144 waitMs=0 outcome=data",
+   "t=  0.704 REQUEST file=long-mono-320.mp3 offset 0->14631346 reason=probe total=14762418",
+   "t=  0.795 REQUEST file=long-mono-320.mp3 offset 14631346->0 reason=probe-restore total=14762418",
+   "t=  0.795 RANGE reader=probe offset=14631346 len=131072 total=14762418 dlOffset=0 availEnd=1056614 returned=131072 waitMs=90 outcome=probe",
+   "t=  0.795 RANGE reader=main offset=262144 len=262144 total=14762418 dlOffset=0 availEnd=77 returned=262144 waitMs=0 outcome=data"
+  ]
+ }
+}

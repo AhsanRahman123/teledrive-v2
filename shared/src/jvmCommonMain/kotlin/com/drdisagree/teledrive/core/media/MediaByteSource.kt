@@ -16,6 +16,23 @@ interface MediaByteSource : AutoCloseable {
     suspend fun read(position: Long, count: Int): ByteArray
 
     /**
+     * [read] with the reader's role (audio coordinator slice,
+     * 2026-12-24): a main (playback/seek) reader claims the
+     * download frontier at once, so a seek's first chunk is
+     * never mistaken for a demuxer probe and restored away; a
+     * bounded probe reader (cover art, EOF/ID3v1 check) hands
+     * the window back to playback after serving. Sources with
+     * no shared window ignore the hint. An empty result means
+     * real EOF or a closed source — never "no bytes yet";
+     * callers must not read it as EOF mid-file.
+     */
+    suspend fun read(
+        position: Long,
+        count: Int,
+        mainReader: Boolean
+    ): ByteArray = read(position, count)
+
+    /**
      * True download progress for the Preparing/buffering readout, or
      * null when the source cannot know it. [StreamProgress.downloadedBytes]
      * is the contiguous downloaded prefix from

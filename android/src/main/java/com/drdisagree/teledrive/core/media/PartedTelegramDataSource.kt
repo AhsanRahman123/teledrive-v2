@@ -58,7 +58,14 @@ class PartedTelegramDataSource(
 
         val toRead = minOf(length.toLong(), bytesRemaining).toInt()
         val data = runTelegram("read") { source.read(position, toRead) }
-        if (data.isEmpty()) return C.RESULT_END_OF_INPUT
+        // Empty with bytes remaining is a closed source, never
+        // EOF (Q1: "no bytes yet" is not end of file).
+        if (data.isEmpty()) {
+            throw IOException(
+                "Telegram stream closed at $position " +
+                    "with $bytesRemaining bytes remaining"
+            )
+        }
 
         System.arraycopy(data, 0, buffer, offset, data.size)
         position += data.size

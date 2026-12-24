@@ -68,10 +68,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
 import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.core.media.PipController
 import com.drdisagree.teledrive.core.media.TelegramDataSourceFactory
 import com.drdisagree.teledrive.core.media.ThumbnailModel
@@ -147,8 +149,34 @@ fun MediaPlayer(
                     } else {
                         dataSourceFactory.create(content.remoteFileId)
                     }
-                    val source = ProgressiveMediaSource.Factory(factory)
-                        .createMediaSource(MediaItem.fromUri("telegram://stream"))
+                    // Audio tells Media3 the truth up front
+                    // (methods §4): MIME type from the file name
+                    // instead of pure sniffing on a scheme-less
+                    // URI, and constant-bitrate seeking so an MP3
+                    // with no Xing/TLEN still seeks by size/
+                    // bitrate. Video keeps the default factory
+                    // and sniffing exactly as before (locked).
+                    val mimeType = MimeTypes.fromFileName(title)
+                    val isAudioStream = content.isAudio &&
+                        mimeType.startsWith("audio/")
+                    val mediaItem = if (isAudioStream) {
+                        MediaItem.Builder()
+                            .setUri("telegram://stream")
+                            .setMimeType(mimeType)
+                            .build()
+                    } else {
+                        MediaItem.fromUri("telegram://stream")
+                    }
+                    val source = if (isAudioStream) {
+                        ProgressiveMediaSource.Factory(
+                            factory,
+                            DefaultExtractorsFactory()
+                                .setConstantBitrateSeekingEnabled(true)
+                        ).createMediaSource(mediaItem)
+                    } else {
+                        ProgressiveMediaSource.Factory(factory)
+                            .createMediaSource(mediaItem)
+                    }
                     setMediaSource(source)
                 }
 

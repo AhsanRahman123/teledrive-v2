@@ -44,6 +44,7 @@ class LyricsMatchTest {
             """
             [ti:Gasoline]
             [ar:Halsey]
+            [length:03:17]
             [00:12.00]Are you insane like me?
             [00:15.00]Been in pain like me?
             [00:18.00]Bought a hundred dollar bottle of champagne like me?

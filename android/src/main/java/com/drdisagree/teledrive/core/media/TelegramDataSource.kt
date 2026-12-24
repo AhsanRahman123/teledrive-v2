@@ -46,8 +46,19 @@ class TelegramDataSource(
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val toRead = minOf(length.toLong(), bytesRemaining).toInt()
-        val data = runTelegram("read") { source.read(position, toRead) }
-        if (data.isEmpty()) return C.RESULT_END_OF_INPUT
+        // Main reader: a seek claims the coordinator frontier.
+        val data = runTelegram("read") {
+            source.read(position, toRead, mainReader = true)
+        }
+        // Empty with bytes remaining is a closed source, never
+        // EOF (Q1: "no bytes yet" is not end of file). END is
+        // returned only above, when bytesRemaining == 0.
+        if (data.isEmpty()) {
+            throw IOException(
+                "Telegram stream closed at $position " +
+                    "with $bytesRemaining bytes remaining"
+            )
+        }
 
         System.arraycopy(data, 0, buffer, offset, data.size)
         position += data.size
