@@ -268,6 +268,7 @@ class WidgetFamilyRenderTest {
 
     @Test
     fun renderMatrix() {
+        Dispatchers.setMain(Dispatchers.Unconfined)
         val all = TransferWidgetKind.entries.toSet()
         val activeRepo = FakeRepository(
             active = listOf(
