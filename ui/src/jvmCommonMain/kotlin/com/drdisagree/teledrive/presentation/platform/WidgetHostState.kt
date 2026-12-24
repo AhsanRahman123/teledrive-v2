@@ -1,6 +1,9 @@
 package com.drdisagree.teledrive.presentation.platform
 
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * Host window facts the transfer widget gate needs (2.1.5: the
@@ -10,3 +13,31 @@ import androidx.compose.runtime.compositionLocalOf
 val LocalMiniPlayerActive = compositionLocalOf { false }
 
 val LocalWindowFullscreen = compositionLocalOf { false }
+
+/**
+ * Viewer-open signal (2026-12-24 rule): any viewer — video,
+ * photo, PDF, HTML, TXT, archive — raises this while it is on
+ * screen, and the transfer widgets stay away until it closes.
+ * A state holder (not a plain boolean local) because the
+ * viewer lives inside the navigation host while the widget
+ * host sits above it; the signal must flow upward. Viewers
+ * themselves are untouched: the Preview route raises it.
+ */
+class ViewerOpenState {
+    var open by mutableStateOf(false)
+        private set
+
+    private var count = 0
+
+    fun enter() {
+        count++
+        open = true
+    }
+
+    fun exit() {
+        count = (count - 1).coerceAtLeast(0)
+        open = count > 0
+    }
+}
+
+val LocalViewerOpenState = compositionLocalOf { ViewerOpenState() }

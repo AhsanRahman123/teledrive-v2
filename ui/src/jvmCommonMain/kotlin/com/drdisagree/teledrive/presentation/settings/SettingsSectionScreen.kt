@@ -1562,6 +1562,7 @@ private fun KeyBackupWarning(onSetPassphrase: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewModel) {
     val prefs = state.preferences
@@ -1570,7 +1571,12 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showDarkStyleDialog by remember { mutableStateOf(false) }
     var showAccentDialog by remember { mutableStateOf(false) }
-    var showWidgetColorDialog by remember { mutableStateOf(false) }
+    var widgetColourPicker by remember {
+        mutableStateOf<Pair<
+            com.drdisagree.teledrive.domain.model.TransferWidgetKind,
+            Boolean
+        >?>(null)
+    }
     var showPreviewBackgroundDialog by remember { mutableStateOf(false) }
 
     if (showThemeDialog) {
@@ -1613,20 +1619,53 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
         )
     }
 
-    if (showWidgetColorDialog) {
+    widgetColourPicker?.let { (pickerKind, pickerFade) ->
+        val pickerSpec = com.drdisagree.teledrive.domain.model
+            .widgetColourFor(
+                prefs.transferWidgetColours, pickerKind,
+                com.drdisagree.teledrive.domain.model
+                    .legacyWidgetColourSpec(
+                        prefs.transferWidgetColor,
+                        prefs.transferWidgetCustomColorArgb
+                    ),
+                when (prefs.transferWidgetStyle) {
+                    com.drdisagree.teledrive.domain.model
+                        .TransferWidgetStyle.STRIP ->
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.CLEAN_CARD
+                    com.drdisagree.teledrive.domain.model
+                        .TransferWidgetStyle.BUBBLE ->
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.CAPSULE
+                }
+            )
         CustomAccentDialog(
-            initialArgb = prefs.transferWidgetCustomColorArgb
-                .takeIf { it != 0 } ?: prefs.accentColorArgb,
+            initialArgb = (if (pickerFade) {
+                pickerSpec.fadeArgb
+            } else {
+                pickerSpec.customArgb
+            }).takeIf { it != 0 } ?: prefs.accentColorArgb,
             onConfirm = { argb ->
-                showWidgetColorDialog = false
-                viewModel.update {
-                    it.copy(
-                        transferWidgetColor = -1,
-                        transferWidgetCustomColorArgb = argb
+                widgetColourPicker = null
+                viewModel.update { current ->
+                    current.copy(
+                        transferWidgetColours =
+                            com.drdisagree.teledrive.domain.model
+                                .withWidgetColour(
+                                    current.transferWidgetColours,
+                                    pickerKind,
+                                    if (pickerFade) {
+                                        pickerSpec.copy(fadeArgb = argb)
+                                    } else {
+                                        pickerSpec.copy(
+                                            preset = -1, customArgb = argb
+                                        )
+                                    }
+                                )
                     )
                 }
             },
-            onDismiss = { showWidgetColorDialog = false }
+            onDismiss = { widgetColourPicker = null }
         )
     }
 
@@ -1907,181 +1946,370 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
             )
         }
         add(visible = prefs.showTransferWidget) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(
-                    text = stringResource(Res.string.settings_transfer_widget_style),
-                    style = MaterialTheme.typography.bodyLarge
+            // Widget family (2026-12-24): enable one, two or all
+            // three; each has its own colour (16 presets, own
+            // colour, two-colour fade, light/dark face), or match
+            // all three. The live widgets on this screen are the
+            // ones being styled — no preview duplicate.
+            val enabledKinds = com.drdisagree.teledrive.domain.model
+                .decodeEnabledWidgets(
+                    prefs.transferWidgetsEnabled, prefs.transferWidgetStyle
                 )
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = prefs.transferWidgetStyle ==
-                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.STRIP,
-                        onClick = {
-                            viewModel.update {
-                                it.copy(
-                                    transferWidgetStyle = com.drdisagree.teledrive
-                                        .domain.model.TransferWidgetStyle.STRIP
-                                )
-                            }
-                        },
-                        label = {
-                            Text(stringResource(Res.string.settings_transfer_widget_strip))
-                        }
-                    )
-                    FilterChip(
-                        selected = prefs.transferWidgetStyle ==
-                            com.drdisagree.teledrive.domain.model.TransferWidgetStyle.BUBBLE,
-                        onClick = {
-                            viewModel.update {
-                                it.copy(
-                                    transferWidgetStyle = com.drdisagree.teledrive
-                                        .domain.model.TransferWidgetStyle.BUBBLE
-                                )
-                            }
-                        },
-                        label = {
-                            Text(stringResource(Res.string.settings_transfer_widget_bubble))
-                        }
-                    )
-                }
+            val legacyKind = when (prefs.transferWidgetStyle) {
+                com.drdisagree.teledrive.domain.model
+                    .TransferWidgetStyle.STRIP ->
+                    com.drdisagree.teledrive.domain.model
+                        .TransferWidgetKind.CLEAN_CARD
+                com.drdisagree.teledrive.domain.model
+                    .TransferWidgetStyle.BUBBLE ->
+                    com.drdisagree.teledrive.domain.model
+                        .TransferWidgetKind.CAPSULE
+            }
+            val legacyColour = com.drdisagree.teledrive.domain.model
+                .legacyWidgetColourSpec(
+                    prefs.transferWidgetColor,
+                    prefs.transferWidgetCustomColorArgb
+                )
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
                 Text(
-                    text = if (prefs.transferWidgetStyle ==
+                    text = "Turn on one, two or all three. Drag each " +
+                        "one where you like; the round button hides " +
+                        "it to a corner and one tap brings it back. " +
+                        "They never show inside a viewer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                for (kind in com.drdisagree.teledrive.domain.model
+                    .TransferWidgetKind.entries) {
+                    val kindName = when (kind) {
                         com.drdisagree.teledrive.domain.model
-                            .TransferWidgetStyle.BUBBLE
-                    ) {
-                        "The bubble stays at the side, small while " +
-                            "nothing moves. Drag it to move it, tap " +
-                            "it for details, hide it and a Show tab " +
-                            "stays to bring it back. The live bubble " +
-                            "on this screen is the one you are styling."
-                    } else {
-                        stringResource(
-                            Res.string.settings_transfer_widget_preview
+                            .TransferWidgetKind.CLEAN_CARD -> "Clean Card"
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.CAPSULE -> "Capsule"
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.ISLAND -> "Pranto Island"
+                    }
+                    val kindAbout = when (kind) {
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.CLEAN_CARD ->
+                            "Wide flat card with progress bar and " +
+                                "counts. Tap grows it upward."
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.CAPSULE ->
+                            "Round pill with ring and percent. " +
+                                "Drag it; it snaps to the edge."
+                        com.drdisagree.teledrive.domain.model
+                            .TransferWidgetKind.ISLAND ->
+                            "Top pill: tiny dot at rest, stretches " +
+                                "when work starts, All done at the end."
+                    }
+                    val spec = com.drdisagree.teledrive.domain.model
+                        .widgetColourFor(
+                            prefs.transferWidgetColours, kind,
+                            legacyColour, legacyKind
                         )
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-                // No preview duplicate (slice 9, D22): the widget
-                // is always visible on this screen, small while
-                // idle, so style and colour choices show on the
-                // one live bubble/strip itself.
-                Text(
-                    text = stringResource(Res.string.settings_transfer_widget_colour),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(top = 10.dp)
-                )
-                Row(
-                    modifier = Modifier.padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (index in 0 until
-                        com.drdisagree.teledrive.presentation.transfers
-                            .TRANSFER_WIDGET_COLOR_COUNT) {
-                        val swatch = com.drdisagree.teledrive.presentation.transfers
-                            .transferWidgetColor(index)
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(swatch)
-                                .then(
-                                    if (prefs.transferWidgetColor == index) {
-                                        Modifier.border(
-                                            2.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingsSwitchRow(
+                            title = kindName,
+                            subtitle = kindAbout,
+                            checked = kind in enabledKinds,
+                            onChange = { on ->
+                                viewModel.update { current ->
+                                    val currentEnabled =
+                                        com.drdisagree.teledrive.domain.model
+                                            .decodeEnabledWidgets(
+                                                current.transferWidgetsEnabled,
+                                                current.transferWidgetStyle
+                                            )
+                                    current.copy(
+                                        transferWidgetsEnabled =
+                                            com.drdisagree.teledrive.domain
+                                                .model.encodeEnabledWidgets(
+                                                    if (on) {
+                                                        currentEnabled + kind
+                                                    } else {
+                                                        currentEnabled - kind
+                                                    }
+                                                )
+                                    )
+                                }
+                            }
+                        )
+                        if (kind in enabledKinds) {
+                            // 16 presets + own colour.
+                            androidx.compose.foundation.layout.FlowRow(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(8.dp),
+                                verticalArrangement =
+                                    Arrangement.spacedBy(8.dp)
+                            ) {
+                                for ((index, preset) in
+                                    com.drdisagree.teledrive.presentation
+                                        .transfers.WIDGET_PRESET_COLOURS
+                                        .withIndex()) {
+                                    val swatch = Color(preset.argb)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch)
+                                            .then(
+                                                if (spec.preset == index) {
+                                                    Modifier.border(
+                                                        2.dp,
+                                                        MaterialTheme
+                                                            .colorScheme
+                                                            .onSurface,
+                                                        CircleShape
+                                                    )
+                                                } else if (
+                                                    preset.name == "White"
+                                                ) {
+                                                    Modifier.border(
+                                                        1.dp,
+                                                        MaterialTheme
+                                                            .colorScheme
+                                                            .outline,
+                                                        CircleShape
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .clickable {
+                                                viewModel.update { current ->
+                                                    val currentSpec =
+                                                        com.drdisagree
+                                                            .teledrive.domain
+                                                            .model
+                                                            .widgetColourFor(
+                                                                current
+                                                                    .transferWidgetColours,
+                                                                kind,
+                                                                legacyColour,
+                                                                legacyKind
+                                                            )
+                                                    current.copy(
+                                                        transferWidgetColours =
+                                                            com.drdisagree
+                                                                .teledrive
+                                                                .domain.model
+                                                                .withWidgetColour(
+                                                                    current
+                                                                        .transferWidgetColours,
+                                                                    kind,
+                                                                    currentSpec
+                                                                        .copy(
+                                                                            preset =
+                                                                                index
+                                                                        )
+                                                                )
+                                                    )
+                                                }
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (spec.preset == index) {
+                                            Icon(
+                                                Icons.Filled.Check,
+                                                contentDescription = preset.name,
+                                                tint = if (
+                                                    swatch.relativeLuminance() >
+                                                        0.35f
+                                                ) {
+                                                    Color.Black
+                                                } else {
+                                                    Color.White
+                                                },
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                // Own colour picker.
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (spec.customArgb != 0) {
+                                                Color(spec.customArgb)
+                                            } else {
+                                                MaterialTheme.colorScheme
+                                                    .surfaceContainerHigh
+                                            }
                                         )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    viewModel.update {
-                                        it.copy(transferWidgetColor = index)
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (prefs.transferWidgetColor == index) {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = null,
-                                    // Light accent/amber swatch: a white
-                                    // check vanished (bug hunt).
-                                    tint = if (swatch.relativeLuminance() > 0.35f) {
-                                        Color.Black
-                                    } else {
-                                        Color.White
+                                        .then(
+                                            if (spec.preset == -1) {
+                                                Modifier.border(
+                                                    2.dp,
+                                                    MaterialTheme.colorScheme
+                                                        .onSurface,
+                                                    CircleShape
+                                                )
+                                            } else {
+                                                Modifier.border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme
+                                                        .outline,
+                                                    CircleShape
+                                                )
+                                            }
+                                        )
+                                        .clickable {
+                                            widgetColourPicker =
+                                                kind to false
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "+",
+                                        style = MaterialTheme.typography
+                                            .titleMedium,
+                                        color = if (spec.customArgb != 0) {
+                                            val custom = Color(spec.customArgb)
+                                            if (custom.relativeLuminance() >
+                                                0.35f
+                                            ) {
+                                                Color.Black
+                                            } else {
+                                                Color.White
+                                            }
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Two-colour fade: pick the second
+                                // colour, or turn the fade off.
+                                FilterChip(
+                                    selected = spec.fadeArgb != 0,
+                                    onClick = {
+                                        if (spec.fadeArgb != 0) {
+                                            viewModel.update { current ->
+                                                current.copy(
+                                                    transferWidgetColours =
+                                                        com.drdisagree
+                                                            .teledrive.domain
+                                                            .model
+                                                            .withWidgetColour(
+                                                                current
+                                                                    .transferWidgetColours,
+                                                                kind,
+                                                                spec.copy(
+                                                                    fadeArgb = 0
+                                                                )
+                                                            )
+                                                )
+                                            }
+                                        } else {
+                                            widgetColourPicker = kind to true
+                                        }
                                     },
-                                    modifier = Modifier.size(18.dp)
+                                    label = { Text("Two-colour fade") }
                                 )
+                                if (spec.fadeArgb != 0) {
+                                    Box(
+                                        Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(spec.fadeArgb))
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme
+                                                    .outline,
+                                                CircleShape
+                                            )
+                                            .clickable {
+                                                widgetColourPicker =
+                                                    kind to true
+                                            }
+                                    )
+                                }
+                            }
+                            Row(
+                                horizontalArrangement =
+                                    Arrangement.spacedBy(6.dp)
+                            ) {
+                                for (tone in com.drdisagree.teledrive
+                                    .domain.model.WidgetFaceTone.entries) {
+                                    FilterChip(
+                                        selected = spec.tone == tone,
+                                        onClick = {
+                                            viewModel.update { current ->
+                                                current.copy(
+                                                    transferWidgetColours =
+                                                        com.drdisagree
+                                                            .teledrive.domain
+                                                            .model
+                                                            .withWidgetColour(
+                                                                current
+                                                                    .transferWidgetColours,
+                                                                kind,
+                                                                spec.copy(
+                                                                    tone = tone
+                                                                )
+                                                            )
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                when (tone) {
+                                                    com.drdisagree.teledrive
+                                                        .domain.model
+                                                        .WidgetFaceTone.AUTO ->
+                                                        "Face: app theme"
+                                                    com.drdisagree.teledrive
+                                                        .domain.model
+                                                        .WidgetFaceTone.LIGHT ->
+                                                        "Light face"
+                                                    com.drdisagree.teledrive
+                                                        .domain.model
+                                                        .WidgetFaceTone.DARK ->
+                                                        "Dark face"
+                                                }
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                    // Custom colour, like the accent picker.
-                    Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (prefs.transferWidgetCustomColorArgb != 0) {
-                                        androidx.compose.ui.graphics.Color(
-                                            prefs.transferWidgetCustomColorArgb
-                                        )
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    }
+                }
+                if (enabledKinds.size > 1) {
+                    TextButton(onClick = {
+                        viewModel.update { current ->
+                            val first = com.drdisagree.teledrive.domain
+                                .model.TransferWidgetKind.entries
+                                .first { it in enabledKinds }
+                            val firstSpec = com.drdisagree.teledrive
+                                .domain.model.widgetColourFor(
+                                    current.transferWidgetColours, first,
+                                    legacyColour, legacyKind
                                 )
-                                .then(
-                                    if (prefs.transferWidgetColor == -1) {
-                                        Modifier.border(
-                                            2.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape
-                                        )
-                                    } else {
-                                        Modifier.border(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outline,
-                                            CircleShape
-                                        )
-                                    }
-                                )
-                                .clickable { showWidgetColorDialog = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "+",
-                                style = MaterialTheme.typography.titleMedium,
-                                // On a set custom colour the plus must
-                                // read against that colour, not the theme.
-                                color = if (prefs.transferWidgetCustomColorArgb != 0) {
-                                    val custom = androidx.compose.ui.graphics.Color(
-                                        prefs.transferWidgetCustomColorArgb
+                            var encoded = current.transferWidgetColours
+                            for (kind in enabledKinds) {
+                                encoded = com.drdisagree.teledrive.domain
+                                    .model.withWidgetColour(
+                                        encoded, kind, firstSpec
                                     )
-                                    if (custom.relativeLuminance() > 0.35f) {
-                                        Color.Black
-                                    } else {
-                                        Color.White
-                                    }
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
-                            )
+                            }
+                            current.copy(transferWidgetColours = encoded)
+                        }
+                    }) {
+                        Text("Match all colours")
                     }
                 }
-                Text(
-                    text = "The first dot follows your accent colour. " +
-                        "The + dot is a custom colour.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
             }
         }
     }
