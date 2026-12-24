@@ -14,8 +14,12 @@ class TelegramDataSourceFactory(
     private val wrappedKeyRepository: WrappedKeyRepository
 ) {
 
-    fun create(remoteFileId: String): DataSource.Factory =
-        DataSource.Factory { TelegramDataSource(telegramClient, remoteFileId) }
+    fun create(
+        remoteFileId: String,
+        isAudio: Boolean = false
+    ): DataSource.Factory = DataSource.Factory {
+        TelegramDataSource(telegramClient, remoteFileId, isAudio)
+    }
 
     /**
      * The content key is read here rather than carried through the UI, keeping key material out of
@@ -23,9 +27,12 @@ class TelegramDataSourceFactory(
      */
     fun createParted(
         parts: List<MediaPart>,
-        encrypted: Boolean
+        encrypted: Boolean,
+        isAudio: Boolean = false
     ): DataSource.Factory = DataSource.Factory {
         val key = if (encrypted) wrappedKeyRepository.get(CryptoKeys.CONTENT) else null
-        PartedTelegramDataSource(telegramClient, streamCrypto, parts, encrypted, key)
+        PartedTelegramDataSource(
+            telegramClient, streamCrypto, parts, encrypted, key, isAudio
+        )
     }
 }

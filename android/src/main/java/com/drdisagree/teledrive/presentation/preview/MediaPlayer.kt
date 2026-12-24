@@ -144,10 +144,14 @@ fun MediaPlayer(
                     val factory = if (content.parts.isNotEmpty()) {
                         dataSourceFactory.createParted(
                             parts = content.parts,
-                            encrypted = content.encrypted
+                            encrypted = content.encrypted,
+                            isAudio = content.isAudio
                         )
                     } else {
-                        dataSourceFactory.create(content.remoteFileId)
+                        dataSourceFactory.create(
+                            content.remoteFileId,
+                            isAudio = content.isAudio
+                        )
                     }
                     // Audio tells Media3 the truth up front
                     // (methods §4): MIME type from the file name

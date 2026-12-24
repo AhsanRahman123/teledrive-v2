@@ -16,7 +16,18 @@ class PartedTelegramDataSource(
     streamCrypto: StreamCrypto,
     parts: List<MediaPart>,
     encrypted: Boolean,
-    contentKey: ByteArray?
+    contentKey: ByteArray?,
+    /**
+     * Audio only, same rule as [TelegramDataSource]: the
+     * main-reader hint is passed for audio and never for video.
+     * PartedMediaByteSource has no shared probe window to
+     * claim/restore (each part primes its own download and its
+     * await re-targets a window that cannot reach), so it
+     * ignores the hint today; threading it keeps parted audio
+     * on the same contract without inventing window arbitration
+     * in the locked parted video path.
+     */
+    private val isAudio: Boolean = false
 ) : BaseDataSource(true) {
 
     private val source = BufferedMediaByteSource(
@@ -57,7 +68,9 @@ class PartedTelegramDataSource(
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
 
         val toRead = minOf(length.toLong(), bytesRemaining).toInt()
-        val data = runTelegram("read") { source.read(position, toRead) }
+        val data = runTelegram("read") {
+            source.read(position, toRead, mainReader = isAudio)
+        }
         // Empty with bytes remaining is a closed source, never
         // EOF (Q1: "no bytes yet" is not end of file).
         if (data.isEmpty()) {
