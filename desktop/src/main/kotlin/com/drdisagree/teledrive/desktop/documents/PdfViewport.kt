@@ -269,6 +269,72 @@ class PdfContinuousLayout(
      * whichever page edge is closer, past either end clamps to
      * the first/last page. -1 for an empty document.
      */
+    /**
+     * Column-aware nearest page (2026-12-24): row by Y, column
+     * by X. The Y-only version always returned the left page in
+     * Double + Continuous, so dragging into the right page
+     * selected on the wrong page with fractionX > 1.
+     */
+    fun pageNearest(
+        scrollX: Float,
+        scrollY: Float,
+        pointerX: Float,
+        pointerY: Float
+    ): Int {
+        if (pageSizes.isEmpty()) return -1
+        val rowPage = pageNearestY(scrollY, pointerY)
+        if (rowPage < 0 || cols == 1) return rowPage
+        val pages = rowPages(rowOf(rowPage))
+        if (pages.count() == 1) return pages.first
+        val x = scrollX + pointerX
+        // Nearest by horizontal distance to each page's span.
+        return pages.minByOrNull { page ->
+            val left = pageLeft(page).toFloat()
+            val right = left + pageSizes[page].widthPx
+            when {
+                x < left -> left - x
+                x > right -> x - right
+                else -> 0f
+            }
+        } ?: rowPage
+    }
+
+    /** Centre page with column + hysteresis: the indicator
+     * cannot flip-flop when the viewport centre rests within
+     * [marginPx] of a row boundary. */
+    fun currentPageAt(
+        scrollX: Float,
+        scrollY: Float,
+        currentPage: Int,
+        marginPx: Float = 48f
+    ): Int {
+        if (pageSizes.isEmpty()) return -1
+        val centreX = viewportWidth / 2f
+        val centreY = viewportHeight / 2f
+        val candidate = pageNearest(
+            scrollX, scrollY, centreX, centreY
+        )
+        if (candidate < 0 || currentPage !in pageSizes.indices ||
+            candidate == currentPage
+        ) {
+            return candidate
+        }
+        if (rowOf(candidate) == rowOf(currentPage)) {
+            return candidate
+        }
+        val y = scrollY + centreY
+        val boundary = if (candidate > currentPage) {
+            tops[candidate].toFloat()
+        } else {
+            tops[currentPage].toFloat()
+        }
+        return if (kotlin.math.abs(y - boundary) < marginPx) {
+            currentPage
+        } else {
+            candidate
+        }
+    }
+
     fun pageNearestY(scrollY: Float, pointerY: Float): Int {
         if (pageSizes.isEmpty()) return -1
         val y = scrollY + pointerY
@@ -362,12 +428,13 @@ fun pdfPressDecision(input: PdfPressInput): PdfPressDecision = when {
     input.secondary -> PdfPressDecision.MENU_OR_DISMISS
     !input.primary -> PdfPressDecision.IGNORE
     !input.onPage -> PdfPressDecision.PAN
-    input.ctrl || input.screenshotArmed -> PdfPressDecision.RECT
+    input.ctrl -> PdfPressDecision.RECT
     // Hand tool / space+drag pans even on a text page at zoom,
     // where the page fills the viewport and there is no surround
-    // to grab. Without them a text press still selects first —
-    // selection at fit zoom is unchanged (2.1.9).
+    // to grab. Hand/Space also win over a leftover screenshot
+    // arm (2026-12-24: arm -> Hand -> drag made a rectangle).
     input.handPan || input.spaceHeld -> PdfPressDecision.PAN
+    input.screenshotArmed -> PdfPressDecision.RECT
     // Known scanned/no-geometry page: the drag pans (and the
     // release says why). A model still loading is SELECT with a
     // pending anchor, exactly as 2.1.6/2.1.7 settled.

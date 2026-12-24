@@ -415,7 +415,6 @@ private fun PdfViewerContent(
     var currentPage by remember(file.id) {
         mutableIntStateOf(initialState.page.coerceAtLeast(0))
     }
-    var zoom by remember(file.id) { mutableFloatStateOf(initialState.zoom) }
     var fitMode by remember(file.id) {
         mutableStateOf(
             // First open fits page/width; a saved choice wins
@@ -427,6 +426,13 @@ private fun PdfViewerContent(
                 }.getOrDefault(PdfFitMode.ACTUAL),
                 continuous = initialState.continuous
             )
+        )
+    }
+    // Single zoom truth: fit XOR custom, never fit x stale zoom
+    // (first-open forcing a fit kept the saved zoom product).
+    var zoom by remember(file.id) {
+        mutableFloatStateOf(
+            PdfGear213.normalizedZoom(fitMode, initialState.zoom)
         )
     }
     var rotationQuarter by remember(file.id) {
@@ -509,6 +515,11 @@ private fun PdfViewerContent(
     // ready = rectangle drawn, Copy/Save/Cancel bar is showing.
     var screenshotArmed by remember(file.id) { mutableStateOf(false) }
     var screenshotReady by remember(file.id) { mutableStateOf(false) }
+    // Copy/Save bar only for a Screenshot-armed rectangle,
+    // never for a plain Ctrl+drag selection rectangle.
+    var rectFromScreenshot by remember(file.id) {
+        mutableStateOf(false)
+    }
     // Auto Scroll (2.1.13): button-driven, beside middle-mouse.
     var autoScrollRunning by remember(file.id) { mutableStateOf(false) }
     var autoScrollSpeed by remember(file.id) {
@@ -590,6 +601,13 @@ private fun PdfViewerContent(
     val spreadIndex = if (spreads.isEmpty()) 0 else {
         PdfViewerMath.spreadIndexForPage(spreads, currentPage).coerceAtLeast(0)
     }
+    // Updated-state holders: the pointerInput(Unit) gesture
+    // owner never restarts, so plain vals captured at first
+    // composition (document == null, spreads empty) made paged
+    // selection dead for the viewer's life (2026-12-24).
+    val currentSpreads by rememberUpdatedState(spreads)
+    val currentSpreadIndex by rememberUpdatedState(spreadIndex)
+    val currentPageCount by rememberUpdatedState(pageCount)
 
     // ---- geometry helpers (composition-time, snapshot reads) ----
 
@@ -609,7 +627,7 @@ private fun PdfViewerContent(
         val pagesAcross = if (continuous) {
             if (continuousDouble) 2 else 1
         } else {
-            spreads.firstOrNull { page in it }?.size ?: 1
+            currentSpreads.firstOrNull { page in it }?.size ?: 1
         }
         val fit = PdfViewerMath.spreadFitScale(
             fitMode, size.width, size.height,
@@ -634,7 +652,7 @@ private fun PdfViewerContent(
      * the body for composition. */
     fun continuousLayoutNow(): PdfContinuousLayout =
         PdfContinuousLayout(
-            pageSizes = (0 until pageCount).map { page ->
+            pageSizes = (0 until currentPageCount).map { page ->
                 val (_, pixelW, pixelH) = displayFor(page)
                 PdfPageDisplaySize(pixelW, pixelH)
             },
@@ -645,8 +663,13 @@ private fun PdfViewerContent(
 
     /** Paged spread geometry from the CURRENT zoom/fit — the
      * one offset arithmetic every paged surface reads (2.1.9). */
-    fun pagedLayoutNow(): PdfPagedSpreadLayout {
-        val spread = spreads.getOrNull(spreadIndex) ?: emptyList()
+    fun pagedLayoutNow(): PdfPagedSpreadLayout =
+        pagedLayoutFor(
+            currentSpreads.getOrNull(currentSpreadIndex)
+                ?: emptyList()
+        )
+
+    fun pagedLayoutFor(spread: List<Int>): PdfPagedSpreadLayout {
         return PdfPagedSpreadLayout(
             pageSizes = spread.map { page ->
                 val (_, pixelW, pixelH) = displayFor(page)
@@ -656,6 +679,57 @@ private fun PdfViewerContent(
             viewportHeight = viewport.height,
             gapPx = with(densityObj) { 16.dp.roundToPx() }
         )
+    }
+
+    /**
+     * Frame the paged spread from its top-left (2026-12-24):
+     * pan = +maxPan puts the page top (and left) in view.
+     * Centre framing (pan 0) cropped the first lines at fit
+     * width / saved zoom until he zoomed out. Computed with
+     * the TARGET spread + pages-across so a layout switch
+     * frames correctly before recomposition catches up.
+     */
+    fun framePagedTopLeft(
+        spread: List<Int> = currentSpreads
+            .getOrNull(currentSpreadIndex) ?: emptyList(),
+        pagesAcross: Int = spread.size.coerceAtLeast(1)
+    ) {
+        if (spread.isEmpty() || viewport.width <= 0) {
+            panX = 0f
+            panY = 0f
+            return
+        }
+        val sizes = spread.map { page ->
+            val size = rotatedSize(page)
+            val fit = PdfViewerMath.spreadFitScale(
+                fitMode, size.width, size.height,
+                viewport.width.toFloat(),
+                viewport.height.toFloat(), dpiScale,
+                pagesAcross = pagesAcross
+            )
+            val scale = (fit * zoom).coerceAtLeast(0.01f)
+            PdfPageDisplaySize(
+                (size.width * scale).roundToInt()
+                    .coerceAtLeast(1),
+                (size.height * scale).roundToInt()
+                    .coerceAtLeast(1)
+            )
+        }
+        val layout = PdfPagedSpreadLayout(
+            pageSizes = sizes,
+            viewportWidth = viewport.width,
+            viewportHeight = viewport.height,
+            gapPx = with(densityObj) { 16.dp.roundToPx() }
+        )
+        panX = layout.maxPanX
+        panY = layout.maxPanY
+    }
+
+    /** Select/Hand disarm Screenshot (2026-12-24). */
+    fun disarmScreenshot() {
+        screenshotArmed = false
+        screenshotReady = false
+        rectSelection = null
     }
 
     fun currentTextPage(page: Int): PdfTextPage? =
@@ -760,6 +834,16 @@ private fun PdfViewerContent(
         } else {
             PdfResumeSnapshot(currentPage, 0f)
         }
+        val paged = if (!continuous && pageCount > 0) {
+            pagedLayoutNow()
+        } else {
+            null
+        }
+        val cont = if (continuous && pageCount > 0) {
+            continuousLayoutNow()
+        } else {
+            null
+        }
         return DocumentViewState(
         page = currentPage,
         firstVisiblePage = resume.firstVisiblePage,
@@ -769,7 +853,29 @@ private fun PdfViewerContent(
             0
         },
         scrollOffsetFraction = resume.offsetFraction,
-        zoom = zoom,
+        // Persist the invariant, never a fit x zoom product.
+        zoom = PdfGear213.normalizedZoom(fitMode, zoom),
+        panXFraction = paged?.let {
+            if (it.maxPanX > 0f) {
+                (panX / it.maxPanX).coerceIn(-1f, 1f)
+            } else {
+                0f
+            }
+        },
+        panYFraction = paged?.let {
+            if (it.maxPanY > 0f) {
+                (panY / it.maxPanY).coerceIn(-1f, 1f)
+            } else {
+                0f
+            }
+        },
+        scrollXFraction = cont?.let {
+            if (it.maxScrollX > 0f) {
+                (scrollX / it.maxScrollX).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        },
         rotationQuarter = rotationQuarter,
         continuous = continuous,
         continuousDouble = continuousDouble,
@@ -789,7 +895,9 @@ private fun PdfViewerContent(
                 invertColours, favorites, annotations,
                 // Resume offset follows scrolling too (debounced
                 // by the delay below, bucketed to whole pixels).
-                if (continuous) scrollY.toInt() else 0
+                if (continuous) scrollY.toInt() else 0,
+                if (continuous) scrollX.toInt() else panX.toInt(),
+                if (continuous) 0 else panY.toInt()
             )
         }.collectLatest {
             delay(600)
@@ -1059,9 +1167,11 @@ private fun PdfViewerContent(
     // flips fit to CUSTOM and used to reset the pan the
     // cursor/centre anchor had just computed.
     LaunchedEffect(currentPage, rotationQuarter, continuous) {
-        if (!suppressPanReset) {
-            panX = 0f
-            panY = 0f
+        if (!suppressPanReset && resumeApplied) {
+            // New page/rotation frames from the top, never
+            // centre-cropped (2026-12-24). Before resume the
+            // saved pan restore owns framing.
+            framePagedTopLeft()
         }
     }
 
@@ -1171,8 +1281,7 @@ private fun PdfViewerContent(
     fun actualSize() {
         fitMode = PdfFitMode.ACTUAL
         zoom = 1f
-        panX = 0f
-        panY = 0f
+        if (!continuous) framePagedTopLeft()
         if (continuous && pageCount > 0) {
             val target = currentPage.coerceIn(0, pageCount - 1)
             scrollY = continuousLayoutNow().scrollYForPage(target)
@@ -1188,8 +1297,7 @@ private fun PdfViewerContent(
         }
         fitMode = mode
         zoom = 1f
-        panX = 0f
-        panY = 0f
+        if (!continuous) framePagedTopLeft()
         if (continuous && pageCount > 0) {
             val target = currentPage.coerceIn(0, pageCount - 1)
             scrollY = continuousLayoutNow().scrollYForPage(target)
@@ -1216,6 +1324,18 @@ private fun PdfViewerContent(
         ) {
             return
         }
+        // Pin the displayed percent across the switch: a fit
+        // percent is derived from pages-across, so Single ->
+        // Double used to jump 27% -> 104% with no zoom action.
+        // The reader's chosen size wins; fit can be re-picked.
+        val pinnedScale = if (pageCount > 0 &&
+            fitMode != PdfFitMode.CUSTOM &&
+            fitMode != PdfFitMode.ACTUAL
+        ) {
+            scaleForPage(currentPage)
+        } else {
+            null
+        }
         val (newContinuous, newSpread, newDouble) =
             PdfGear213.layoutStateFor(choice)
         // Auto Scroll is continuous-only motion: switching to
@@ -1225,14 +1345,26 @@ private fun PdfViewerContent(
         continuous = newContinuous
         spreadMode = newSpread
         continuousDouble = newDouble
-        panX = 0f
-        panY = 0f
+        if (pinnedScale != null) {
+            fitMode = PdfFitMode.CUSTOM
+            zoom = PdfGear213.normalizedZoom(
+                PdfFitMode.CUSTOM, pinnedScale / dpiScale
+            )
+        }
         if (newContinuous && pageCount > 0) {
             val layout = continuousLayoutNow()
             scrollY = layout.scrollYForPage(
                 currentPage.coerceIn(0, pageCount - 1)
             )
-            scrollX = layout.clampScrollX(scrollX)
+            scrollX = 0f
+        } else if (pageCount > 0) {
+            val newSpreads = PdfViewerMath.spreads(
+                pageCount, newSpread
+            )
+            val spread = newSpreads.firstOrNull {
+                currentPage in it
+            } ?: emptyList()
+            framePagedTopLeft(spread, spread.size)
         }
     }
 
@@ -2088,6 +2220,8 @@ private fun PdfViewerContent(
                     ) {
                         folderDocuments.forEach { docFile ->
                             FilterChip(
+                                modifier = Modifier
+                                    .widthIn(max = 220.dp),
                                 selected = docFile.id == file.id,
                                 onClick = { onOpenDocument(docFile) },
                                 label = {
@@ -2121,13 +2255,41 @@ private fun PdfViewerContent(
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val hasSave = showSaveAnnotatedCopy &&
                     annotations.isNotEmpty()
+                // Measured group widths feed the plan: groups
+                // report their true laid-out width below, so
+                // overflow is decided from the real row.
+                val measuredWidths = remember {
+                    mutableStateMapOf<PdfToolbarGroup, Int>()
+                }
                 val plan = pdfToolbarPlan(
                     maxWidth.value.toInt(),
                     hasFullscreen = fullscreen != null,
-                    hasSave = hasSave
+                    hasSave = hasSave,
+                    measuredWidthsDp = measuredWidths.toMap()
                 )
                 var moreMenuOpen by remember { mutableStateOf(false) }
                 val toolbarWidthDp = maxWidth.value
+                val displayPercent = PdfGear213.displayPercent(
+                    fitMode = fitMode,
+                    zoom = zoom,
+                    scale = scaleForPage(currentPage),
+                    dpiScale = dpiScale,
+                    viewportKnown = viewport.width > 0 &&
+                        viewport.height > 0,
+                    pageSizeKnown = document != null &&
+                        pageSizes.isNotEmpty()
+                )
+                fun measured(group: PdfToolbarGroup): Modifier =
+                    Modifier.onSizeChanged { size ->
+                        val dp = with(densityObj) {
+                            size.width.toDp().value.toInt()
+                        }
+                        if (dp > 0 &&
+                            measuredWidths[group] != dp
+                        ) {
+                            measuredWidths[group] = dp
+                        }
+                    }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2140,6 +2302,11 @@ private fun PdfViewerContent(
                         // selected state, not orange text links.
                         Row(
                             modifier = Modifier
+                                .then(
+                                    measured(
+                                        PdfToolbarGroup.PANELS
+                                    )
+                                )
                                 .border(
                                     BorderStroke(
                                         1.dp,
@@ -2258,6 +2425,11 @@ private fun PdfViewerContent(
                                 .fillMaxWidth()
                                 .onFocusChanged {
                                     pageFieldFocused = it.isFocused
+                                    if (!it.isFocused) {
+                                        pageFieldText =
+                                            (currentPage + 1)
+                                                .toString()
+                                    }
                                 }
                                 .reportTextInputFocus()
                                 .onPreviewKeyEvent { event ->
@@ -2307,14 +2479,20 @@ private fun PdfViewerContent(
                             )
                         )
                     }
-                    Spacer(Modifier.width(4.dp))
+                    // Distribution: panels/nav left, layout
+                    // centre, tools right — leftover width is
+                    // shared, never one empty strip (2026-12-24).
+                    Spacer(Modifier.weight(1f))
                     if (PdfToolbarGroup.LAYOUT in plan.inRow) {
-                        // PDFGear segments: Single | Double |
-                        // Continuous. Double and Continuous can
-                        // both be on (Double + Continuous rows);
-                        // the small arrow keeps Book reachable.
+                        // Layout segments: one per layout
+                        // choice, exactly one lit.
                         Row(
                             modifier = Modifier
+                                .then(
+                                    measured(
+                                        PdfToolbarGroup.LAYOUT
+                                    )
+                                )
                                 .border(
                                     BorderStroke(
                                         1.dp,
@@ -2329,52 +2507,28 @@ private fun PdfViewerContent(
                             verticalAlignment =
                                 Alignment.CenterVertically
                         ) {
-                            PdfPanelTabButton(
-                                text = "Single",
-                                selected = spreadMode ==
-                                    PdfSpreadMode.SINGLE
-                            ) {
-                                applyLayoutChoice(
-                                    if (continuous) {
-                                        PdfLayoutChoice.CONTINUOUS
-                                    } else {
-                                        PdfLayoutChoice.SINGLE
-                                    }
-                                )
-                            }
-                            PdfPanelTabButton(
-                                text = "Double",
-                                selected = spreadMode ==
-                                    PdfSpreadMode.FACING
-                            ) {
-                                applyLayoutChoice(
-                                    if (continuous) {
+                            // Exactly one segment lit: the
+                            // layout enum itself (2026-12-24).
+                            // Single+Continuous both-lit and
+                            // dead lit buttons are gone; Book
+                            // is a segment too, not menu-only.
+                            PdfLayoutChoice.entries.forEach {
+                                choice ->
+                                PdfPanelTabButton(
+                                    text = when (choice) {
                                         PdfLayoutChoice
-                                            .DOUBLE_CONTINUOUS
-                                    } else {
-                                        PdfLayoutChoice.DOUBLE
-                                    }
-                                )
-                            }
-                            PdfPanelTabButton(
-                                text = "Continuous",
-                                selected = continuous
-                            ) {
-                                applyLayoutChoice(
-                                    when {
-                                        continuous &&
-                                            continuousDouble ->
-                                            PdfLayoutChoice.DOUBLE
-                                        continuous ->
-                                            PdfLayoutChoice.SINGLE
-                                        spreadMode ==
-                                            PdfSpreadMode.FACING ->
-                                            PdfLayoutChoice
-                                                .DOUBLE_CONTINUOUS
-                                        else ->
-                                            PdfLayoutChoice.CONTINUOUS
-                                    }
-                                )
+                                            .DOUBLE_CONTINUOUS ->
+                                            "Double+Cont."
+                                        else -> choice.label
+                                    },
+                                    selected = PdfGear213
+                                        .layoutSegmentSelected(
+                                            currentLayoutChoice(),
+                                            choice
+                                        )
+                                ) {
+                                    applyLayoutChoice(choice)
+                                }
                             }
                             Box {
                                 var layoutMenuOpen by remember {
@@ -2484,6 +2638,7 @@ private fun PdfViewerContent(
                     // and always reachable.
                     Row(
                         modifier = Modifier
+                            .then(measured(PdfToolbarGroup.ZOOM))
                             .border(
                                 BorderStroke(
                                     1.dp,
@@ -2508,9 +2663,7 @@ private fun PdfViewerContent(
                             )
                         }
                         PdfZoomPercentButton(
-                            percent = PdfGeometry.zoomPercent(
-                                scaleForPage(currentPage), dpiScale
-                            ),
+                            percent = displayPercent,
                             fitMode = fitMode,
                             onPreset = { zoomToPercent(it) },
                             onFit = { applyFitMode(it) }
@@ -2539,12 +2692,14 @@ private fun PdfViewerContent(
                             ) { actualSize() }
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                     // Select | Hand pair (PDFGear, 2.1.13):
                     // tinted segment is the state, reverse path
                     // is clicking the other segment. Below 560dp
                     // the pair lives in More (HOLD-2).
                     if (PdfToolbarGroup.TOOLS in plan.inRow) Row(
                         modifier = Modifier
+                            .then(measured(PdfToolbarGroup.TOOLS))
                             .border(
                                 BorderStroke(
                                     1.dp,
@@ -2561,7 +2716,10 @@ private fun PdfViewerContent(
                         TooltipIconButton(
                             tooltip = "Select tool — drag to " +
                                 "select text",
-                            onClick = { handPanMode = false }
+                            onClick = {
+                                handPanMode = false
+                                disarmScreenshot()
+                            }
                         ) {
                             Icon(
                                 Icons.Filled.TextFields,
@@ -2584,7 +2742,10 @@ private fun PdfViewerContent(
                                     "zoom (or hold Space, or " +
                                     "right-drag)"
                             },
-                            onClick = { handPanMode = true }
+                            onClick = {
+                                handPanMode = true
+                                disarmScreenshot()
+                            }
                         ) {
                             Icon(
                                 Icons.Filled.PanTool,
@@ -2920,6 +3081,7 @@ private fun PdfViewerContent(
                                         onClick = {
                                             moreMenuOpen = false
                                             handPanMode = false
+                                            disarmScreenshot()
                                         }
                                     )
                                     DropdownMenuItem(
@@ -2935,6 +3097,7 @@ private fun PdfViewerContent(
                                         onClick = {
                                             moreMenuOpen = false
                                             handPanMode = true
+                                            disarmScreenshot()
                                         }
                                     )
                                     HorizontalDivider()
@@ -3363,7 +3526,7 @@ private fun PdfViewerContent(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .widthIn(max = 280.dp)
+                            .widthIn(max = 640.dp)
                             .focusRequester(findFocusRequester)
                             .onFocusChanged { findFieldFocused = it.isFocused }
                             .reportTextInputFocus()
@@ -3514,13 +3677,38 @@ private fun PdfViewerContent(
                     return@LaunchedEffect
                 }
                 if (!continuous) {
-                    resumeApplied = true
+                    if (viewport.width > 0 &&
+                        viewport.height > 0
+                    ) {
+                        val layout = pagedLayoutNow()
+                        val savedX = initialState.panXFraction
+                        val savedY = initialState.panYFraction
+                        if (savedX != null && savedY != null) {
+                            panX = layout.clampPanX(
+                                savedX * layout.maxPanX
+                            )
+                            panY = layout.clampPanY(
+                                savedY * layout.maxPanY
+                            )
+                        } else {
+                            // Legacy save: frame the page top,
+                            // never centre-crop at saved zoom.
+                            framePagedTopLeft()
+                        }
+                        resumeApplied = true
+                    }
                     return@LaunchedEffect
                 }
                 if (viewport.width <= 0 || viewport.height <= 0) {
                     return@LaunchedEffect
                 }
-                if (scrollX == 0f && scrollY == 0f) {
+                initialState.scrollXFraction?.let { fraction ->
+                    val layout = continuousLayoutNow()
+                    scrollX = layout.clampScrollX(
+                        fraction * layout.maxScrollX
+                    )
+                }
+                if (scrollY == 0f) {
                     scrollY = if (
                         initialState.scrollOffsetFraction >= 0f
                     ) {
@@ -3557,7 +3745,9 @@ private fun PdfViewerContent(
                     return@LaunchedEffect
                 }
                 snapshotFlow {
-                    currentLayout.value.currentPageAt(scrollY)
+                    currentLayout.value.currentPageAt(
+                        scrollX, scrollY, currentPage
+                    )
                 }.collect { page ->
                     if (page >= 0 && page != currentPage) {
                         currentPage = page
@@ -3615,7 +3805,10 @@ private fun PdfViewerContent(
                 val fy: Float
                 if (continuous) {
                     focusPage = continuousLayout
-                        .pageNearestY(scrollY, pointer.y)
+                        .pageNearest(
+                            scrollX, scrollY,
+                            pointer.x, pointer.y
+                        )
                         .takeIf { it >= 0 } ?: page
                     val fraction = continuousLayout.fractionAt(
                         focusPage, scrollX, scrollY,
@@ -3948,8 +4141,10 @@ private fun PdfViewerContent(
                                         pointer.x, pointer.y
                                     )
                                 } else {
-                                    val spread = spreads
-                                        .getOrNull(spreadIndex)
+                                    val spread = currentSpreads
+                                        .getOrNull(
+                                            currentSpreadIndex
+                                        )
                                         ?: emptyList()
                                     pagedLayoutNow().pageAt(
                                         panX, panY,
@@ -3967,8 +4162,10 @@ private fun PdfViewerContent(
                                         pointer.x, pointer.y
                                     )
                                 } else {
-                                    val spread = spreads
-                                        .getOrNull(spreadIndex)
+                                    val spread = currentSpreads
+                                        .getOrNull(
+                                            currentSpreadIndex
+                                        )
                                         ?: emptyList()
                                     val index = spread.indexOf(page)
                                     if (index < 0) {
@@ -4141,6 +4338,11 @@ private fun PdfViewerContent(
                                                 )
                                                 when (decision) {
                                                     PdfPressDecision.RECT -> {
+                                                        rectFromScreenshot =
+                                                            screenshotArmed &&
+                                                            !event
+                                                                .keyboardModifiers
+                                                                .isCtrlPressed
                                                         clearTextSelection()
                                                         dragState.kind =
                                                             PdfDragKind.RECT
@@ -4350,15 +4552,29 @@ private fun PdfViewerContent(
                                             // Save PNG / Cancel.
                                             if (!secondary && dragged &&
                                                 dragState.kind ==
-                                                PdfDragKind.RECT &&
-                                                rectSelection != null &&
-                                                PdfGear213
-                                                    .isUsableScreenshotRect(
-                                                        rectSelection!!
-                                                    )
+                                                PdfDragKind.RECT
                                             ) {
+                                                val usable =
+                                                    rectSelection != null &&
+                                                    PdfGear213
+                                                        .isUsableScreenshotRect(
+                                                            rectSelection!!
+                                                        )
+                                                // Any completed
+                                                // rectangle drag
+                                                // disarms: a
+                                                // too-small rect
+                                                // must not leave
+                                                // Screenshot armed
+                                                // for the next
+                                                // selection drag.
                                                 screenshotArmed = false
-                                                screenshotReady = true
+                                                screenshotReady =
+                                                    usable &&
+                                                    rectFromScreenshot
+                                                if (!usable) {
+                                                    rectSelection = null
+                                                }
                                             }
                                             // Scanned/no-geometry drag:
                                             // say why it panned instead
@@ -5094,9 +5310,23 @@ private fun PdfViewerContent(
                     var bottomMoreOpen by remember {
                         mutableStateOf(false)
                     }
-                    val bottomPercent = PdfGeometry.zoomPercent(
-                        scaleForPage(currentPage), dpiScale
-                    )
+                    val bottomPercent = PdfGear213
+                        .displayPercent(
+                            fitMode = fitMode,
+                            zoom = zoom,
+                            scale = scaleForPage(currentPage),
+                            dpiScale = dpiScale,
+                            viewportKnown = viewport.width > 0 &&
+                                viewport.height > 0,
+                            pageSizeKnown = pageSizes.isNotEmpty()
+                        )
+                    // Slider thumb is locally owned while
+                    // dragging: the derived percent recomposing
+                    // under the thumb fought the pointer
+                    // (72/37/23/27). Applied live, thumb local.
+                    var sliderDrag by remember {
+                        mutableStateOf<Float?>(null)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -5135,79 +5365,23 @@ private fun PdfViewerContent(
                                 )
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(36.dp)
-                                .border(
-                                    BorderStroke(
-                                        1.dp,
-                                        MaterialTheme.colorScheme
-                                            .outlineVariant
-                                    ),
-                                    RoundedCornerShape(8.dp)
-                                )
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            BasicTextField(
-                                value = pageFieldText,
-                                onValueChange = {
-                                    pageFieldText = it.filter { ch ->
-                                        ch.isDigit()
-                                    }.take(6)
-                                },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography
-                                    .bodyMedium.copy(
-                                        color = MaterialTheme
-                                            .colorScheme.onSurface,
-                                        textAlign = TextAlign.Center
-                                    ),
-                                cursorBrush = SolidColor(
-                                    MaterialTheme.colorScheme.primary
-                                ),
-                                keyboardOptions = KeyboardOptions(
-                                    imeAction = ImeAction.Go
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        pageFieldText.toIntOrNull()
-                                            ?.let { goToPage(it - 1) }
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onFocusChanged {
-                                        pageFieldFocused = it.isFocused
-                                    }
-                                    .reportTextInputFocus()
-                                    .onPreviewKeyEvent { event ->
-                                        if (event.type ==
-                                            KeyEventType.KeyDown &&
-                                            (event.key == Key.Enter ||
-                                                event.key ==
-                                                Key.NumPadEnter)
-                                        ) {
-                                            pageFieldText.toIntOrNull()
-                                                ?.let {
-                                                    goToPage(it - 1)
-                                                }
-                                            true
-                                        } else {
-                                            false
-                                        }
-                                    }
-                            )
-                        }
+                        // One page indicator truth: static
+                        // text from currentPage here, the
+                        // editable field only in the top bar.
+                        // Two editable fields sharing one
+                        // focus flag flipped/disagreed.
                         Text(
                             text = if (pageCount > 0) {
-                                "/ $pageCount"
+                                "${currentPage + 1} / $pageCount"
                             } else {
                                 ""
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1
+                            style = MaterialTheme.typography
+                                .bodyMedium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .widthIn(min = 72.dp),
+                            textAlign = TextAlign.Center
                         )
                         TooltipIconButton(
                             tooltip = stringResource(
@@ -5238,7 +5412,6 @@ private fun PdfViewerContent(
                                 contentDescription = "Last page"
                             )
                         }
-                        Spacer(Modifier.weight(1f))
                         if (PdfBottomGroup.ZOOM_SLIDER in
                             bottomPlan.inRow
                         ) {
@@ -5258,9 +5431,12 @@ private fun PdfViewerContent(
                                 )
                             }
                             Slider(
-                                value = PdfGear213
-                                    .zoomSliderFraction(bottomPercent),
+                                value = sliderDrag ?: PdfGear213
+                                    .zoomSliderFraction(
+                                        bottomPercent ?: 100
+                                    ),
                                 onValueChange = { fraction ->
+                                    sliderDrag = fraction
                                     zoomToPercent(
                                         PdfGear213
                                             .zoomPercentForSlider(
@@ -5268,8 +5444,13 @@ private fun PdfViewerContent(
                                             )
                                     )
                                 },
+                                onValueChangeFinished = {
+                                    sliderDrag = null
+                                },
                                 valueRange = 0f..1f,
-                                modifier = Modifier.width(180.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .widthIn(max = 560.dp)
                             )
                             TooltipIconButton(
                                 tooltip = stringResource(
@@ -5286,6 +5467,11 @@ private fun PdfViewerContent(
                                         )
                                 )
                             }
+                        }
+                        if (PdfBottomGroup.ZOOM_SLIDER !in
+                            bottomPlan.inRow
+                        ) {
+                            Spacer(Modifier.weight(1f))
                         }
                         PdfZoomPercentButton(
                             percent = bottomPercent,
@@ -5323,22 +5509,28 @@ private fun PdfViewerContent(
                                     ) {
                                         Text(
                                             text = "Zoom " +
-                                                "$bottomPercent%",
+                                                "${bottomPercent ?: "—"}%",
                                             style = MaterialTheme
                                                 .typography.bodyMedium
                                         )
                                         Slider(
-                                            value = PdfGear213
-                                                .zoomSliderFraction(
-                                                    bottomPercent
-                                                ),
+                                            value = sliderDrag
+                                                ?: PdfGear213
+                                                    .zoomSliderFraction(
+                                                        bottomPercent
+                                                            ?: 100
+                                                    ),
                                             onValueChange = { fraction ->
+                                                sliderDrag = fraction
                                                 zoomToPercent(
                                                     PdfGear213
                                                         .zoomPercentForSlider(
                                                             fraction
                                                         )
                                                 )
+                                            },
+                                            onValueChangeFinished = {
+                                                sliderDrag = null
                                             },
                                             valueRange = 0f..1f,
                                             modifier = Modifier
@@ -5634,12 +5826,20 @@ private fun PdfPage(
     if (swap.currentGeometry() != geometry) {
         swap.setGeometry(geometry)
         generation.advance()
+        visibleTiles.clear()
     }
     var swapVersion by remember(pageIndex) { mutableIntStateOf(0) }
     var visibleVersion by remember(pageIndex) { mutableIntStateOf(0) }
     var retryTick by remember(pageIndex) { mutableIntStateOf(0) }
     val visibleTiles = remember(pageIndex) {
         HashSet<PdfGeometry.PdfTile>()
+    }
+    // This page's window bounds, as state: the visible tile
+    // set is DERIVED from page-vs-viewport geometry each time
+    // (2026-12-24), never a remembered HashSet intersected
+    // with a new grid after zoom (stale subset = blank/ghost).
+    var pageBounds by remember(pageIndex) {
+        mutableStateOf<PdfPageBounds?>(null)
     }
     val inFlight = remember(pageIndex) { HashSet<PdfCacheKey>() }
 
@@ -5657,24 +5857,41 @@ private fun PdfPage(
     // are dropped from the queue instead of running ahead of the
     // current geometry. Jobs are scope-owned: scrolling (visible set
     // change) never cancels a render that is still wanted.
-    LaunchedEffect(geometry, visibleVersion, retryTick) {
-        val visible = if (wholePage) {
-            tiles.toSet()
-        } else {
-            visibleTiles.intersect(tiles.toSet())
-                // Empty visible set after a zoom (stale tile grid
-                // in visibleTiles, bounds not yet re-reported)
-                // must not strand the page on its underlay
-                // ghost — but rendering the WHOLE grid at 600%
-                // launched 35+ tiles ahead of the screen
-                // (2.1.13): centre tiles only, exact visible
-                // tiles follow when bounds report.
-                .ifEmpty {
-                    PdfGear213.visibleFallbackTiles(
-                        tiles, pixelWidth, pixelHeight
-                    ).toSet()
-                }
+    // Derived visible set: viewport-intersecting tiles + a
+    // one-tile prefetch ring, from live bounds. Bounds not yet
+    // reported (first frame / just zoomed) falls back to the
+    // reported-visible set, then centre tiles — and bounds
+    // reporting re-runs this effect via visibleVersion.
+    fun derivedVisible(): Set<PdfGeometry.PdfTile> {
+        if (wholePage) return tiles.toSet()
+        val bounds = pageBounds
+        val viewport = viewportBoundsProvider()
+        if (bounds != null && viewport != null &&
+            bounds.width > 0f && bounds.height > 0f &&
+            viewport.width > 0f && viewport.height > 0f
+        ) {
+            val sx = pixelWidth / bounds.width
+            val sy = pixelHeight / bounds.height
+            val derived = PdfGear213.viewportTiles(
+                tiles,
+                viewLeft = (viewport.left - bounds.left) * sx,
+                viewTop = (viewport.top - bounds.top) * sy,
+                viewRight = (viewport.right - bounds.left) * sx,
+                viewBottom = (viewport.bottom - bounds.top) * sy
+            )
+            if (derived.isNotEmpty()) return derived
         }
+        return visibleTiles.intersect(tiles.toSet()).ifEmpty {
+            PdfGear213.visibleFallbackTiles(
+                tiles, pixelWidth, pixelHeight
+            ).toSet()
+        }
+    }
+
+    LaunchedEffect(
+        geometry, visibleVersion, retryTick, pageBounds
+    ) {
+        val visible = derivedVisible()
         for (tile in visible) {
             cache.get(geometry.cacheKey(tile))?.let { cached ->
                 swap.offer(geometry, tile, cached, visible)
@@ -5682,10 +5899,28 @@ private fun PdfPage(
         }
         swap.trySwap(visible)
         swapVersion++
+        val boundsNow = pageBounds
+        val viewportNow = viewportBoundsProvider()
+        val centreX = if (boundsNow != null &&
+            viewportNow != null && boundsNow.width > 0f
+        ) {
+            ((viewportNow.left + viewportNow.right) / 2f -
+                boundsNow.left) * pixelWidth / boundsNow.width
+        } else {
+            pixelWidth / 2f
+        }
+        val centreY = if (boundsNow != null &&
+            viewportNow != null && boundsNow.height > 0f
+        ) {
+            ((viewportNow.top + viewportNow.bottom) / 2f -
+                boundsNow.top) * pixelHeight / boundsNow.height
+        } else {
+            pixelHeight / 2f
+        }
         val missing = PdfGear213.tilesCentreFirst(
             swap.missingTiles(visible)
                 .filter { geometry.cacheKey(it) !in inFlight },
-            pixelWidth, pixelHeight
+            centreX, centreY
         )
         if (missing.isEmpty()) return@LaunchedEffect
         val gen = generation.current()
@@ -5706,8 +5941,7 @@ private fun PdfPage(
                     if (cached != null) {
                         swap.offer(
                             geometry, tile, cached,
-                            visibleTiles.intersect(tiles.toSet())
-                                .ifEmpty { visible }
+                            derivedVisible()
                         )
                         swapVersion++
                         return@launch
@@ -5732,12 +5966,7 @@ private fun PdfPage(
                             background = backgroundRender
                         )
                     }
-                    val visibleNow = if (wholePage) {
-                        tiles.toSet()
-                    } else {
-                        visibleTiles.intersect(tiles.toSet())
-                            .ifEmpty { visible }
-                    }
+                    val visibleNow = derivedVisible()
                     if (result != null) {
                         cache.put(cacheKey, result)
                         swap.offer(geometry, tile, result, visibleNow)
@@ -5784,6 +6013,7 @@ private fun PdfPage(
                     rect.left, rect.top, rect.right, rect.bottom
                 )
                 lastBounds[0] = bounds
+                if (pageBounds != bounds) pageBounds = bounds
                 onBounds?.invoke(bounds)
             }
     ) {
@@ -5985,6 +6215,12 @@ private fun PdfTileBox(
 ) {
     val densityObj = LocalDensity.current
     val windowSize = LocalWindowInfo.current.containerSize
+    // Dispose removes this tile from the visible set: a tile
+    // box keyed to an old grid must not linger as "visible"
+    // for the new geometry (2026-12-24 stale bookkeeping).
+    DisposableEffect(tile) {
+        onDispose { onVisibleChange(false) }
+    }
     Box(
         modifier = modifier
             .requiredSize(
@@ -6127,14 +6363,19 @@ private class PanScrollbarAdapter(
  */
 @Composable
 private fun PdfZoomPercentButton(
-    percent: Int,
+    percent: Int?,
     fitMode: PdfFitMode,
     onPreset: (Int) -> Unit,
     onFit: (PdfFitMode) -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box {
-        PdfToolbarTextButton(text = "$percent%") { menuOpen = true }
+        // Fixed-width readout: 2<->3 digit changes must not
+        // resize the cluster and shift neighbours (garbled %).
+        PdfToolbarTextButton(
+            text = if (percent != null) "$percent%" else "—%",
+            modifier = Modifier.widthIn(min = 68.dp)
+        ) { menuOpen = true }
         DropdownMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false }
@@ -6212,6 +6453,7 @@ private fun PdfZoomPercentButton(
 private fun PdfToolbarTextButton(
     text: String,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     OutlinedButton(
@@ -6226,9 +6468,13 @@ private fun PdfToolbarTextButton(
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-        modifier = Modifier.height(36.dp)
+        modifier = modifier.height(36.dp)
     ) {
-        Text(text = text, maxLines = 1)
+        Text(
+            text = text,
+            maxLines = 1,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

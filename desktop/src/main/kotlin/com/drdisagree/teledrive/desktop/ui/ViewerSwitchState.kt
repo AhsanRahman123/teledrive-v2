@@ -17,10 +17,13 @@ import com.drdisagree.teledrive.presentation.preview.PreviewContent
  * replaces the prior viewer immediately.
  */
 internal fun PreviewContent.isKeepPriorViewerContent(): Boolean =
+    // PDF/HTML excluded (2026-12-24): keeping the prior
+    // heavyweight viewer composed under the new file's header
+    // was the ghost titles/toolbar/zoom overlap. Those switch
+    // straight to their own named opening stage, one surface
+    // owner at a time.
     this is PreviewContent.Image ||
-        this is PreviewContent.Pdf ||
         this is PreviewContent.Document ||
-        this is PreviewContent.HtmlDocument ||
         this is PreviewContent.PlainText
 
 internal fun shouldKeepPriorViewer(

@@ -140,6 +140,48 @@ object PdfGear213 {
         return scale.coerceAtLeast(0.05f)
     }
 
+    /**
+     * Single zoom truth (2026-12-24): a fit mode OR an absolute
+     * custom zoom, never their product. Any saved/restored pair
+     * with fit != CUSTOM normalises zoom to 1, so reopening can
+     * never show a percent nobody chose (fit x stale zoom).
+     */
+    fun normalizedZoom(fitMode: PdfFitMode, zoom: Float): Float =
+        if (fitMode == PdfFitMode.CUSTOM) {
+            zoom.coerceIn(0.05f, PdfGeometry.MAX_ZOOM)
+        } else {
+            1f
+        }
+
+    /**
+     * Percent to display, or null while it is not yet knowable
+     * (viewport unmeasured / page size unknown): showing the
+     * zero-viewport derivation was the 57 -> 152 -> 190 stepping
+     * on reopen. CUSTOM percent is knowable without a viewport.
+     */
+    fun displayPercent(
+        fitMode: PdfFitMode,
+        zoom: Float,
+        scale: Float,
+        dpiScale: Float,
+        viewportKnown: Boolean,
+        pageSizeKnown: Boolean
+    ): Int? = when {
+        fitMode == PdfFitMode.CUSTOM ->
+            (normalizedZoom(fitMode, zoom) * 100f).toInt()
+                .coerceAtLeast(1)
+        fitMode == PdfFitMode.ACTUAL -> 100
+        viewportKnown && pageSizeKnown ->
+            PdfGeometry.zoomPercent(scale, dpiScale)
+        else -> null
+    }
+
+    /** Exactly one layout segment is lit: the enum itself. */
+    fun layoutSegmentSelected(
+        current: PdfLayoutChoice,
+        segment: PdfLayoutChoice
+    ): Boolean = current == segment
+
     fun layoutChoice(
         continuous: Boolean,
         spreadMode: PdfSpreadMode,
@@ -197,6 +239,49 @@ object PdfGear213 {
      * the part on screen (2.1.13 speed audit). Exact visible
      * tiles follow as soon as bounds report.
      */
+    /** Centre-first around the VIEWPORT centre in page px. */
+    fun tilesCentreFirst(
+        tiles: List<PdfGeometry.PdfTile>,
+        centreX: Float,
+        centreY: Float
+    ): List<PdfGeometry.PdfTile> = tiles.sortedBy { tile ->
+        val dx = tile.x + tile.w / 2f - centreX
+        val dy = tile.y + tile.h / 2f - centreY
+        dx * dx + dy * dy
+    }
+
+    /**
+     * Tiles intersecting the viewport rect in page px, plus a
+     * one-tile prefetch ring around them. This derived set —
+     * never a stale remembered HashSet — is what completeness /
+     * underlay retire is judged against (2026-12-24 blank/ghost).
+     * Rect may extend beyond the page (page partly offscreen).
+     */
+    fun viewportTiles(
+        tiles: List<PdfGeometry.PdfTile>,
+        viewLeft: Float,
+        viewTop: Float,
+        viewRight: Float,
+        viewBottom: Float,
+        ring: Boolean = true
+    ): Set<PdfGeometry.PdfTile> {
+        val hit = tiles.filter { tile ->
+            tile.x + tile.w > viewLeft && tile.x < viewRight &&
+                tile.y + tile.h > viewTop && tile.y < viewBottom
+        }.toSet()
+        if (!ring || hit.isEmpty()) return hit
+        val expanded = hit.toMutableSet()
+        for (tile in tiles) {
+            if (tile in hit) continue
+            val touches = hit.any { h ->
+                tile.x <= h.x + h.w && h.x <= tile.x + tile.w &&
+                    tile.y <= h.y + h.h && h.y <= tile.y + tile.h
+            }
+            if (touches) expanded += tile
+        }
+        return expanded
+    }
+
     fun visibleFallbackTiles(
         tiles: List<PdfGeometry.PdfTile>,
         pixelW: Int,

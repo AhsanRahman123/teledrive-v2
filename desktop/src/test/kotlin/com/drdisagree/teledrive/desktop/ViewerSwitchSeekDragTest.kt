@@ -68,8 +68,11 @@ class ViewerSwitchSeekDragTest {
         assertFalse(
             shouldKeepPriorViewer(PreviewContent.Loading, null, "b")
         )
-        assertTrue(PreviewContent.Pdf("/x.pdf").isKeepPriorViewerContent())
-        assertTrue(
+        // PDF/HTML heavyweight viewers never keep-prior
+        // (2026-12-24 ghost titles/toolbar): one surface
+        // owner at a time, named opening stage instead.
+        assertFalse(PreviewContent.Pdf("/x.pdf").isKeepPriorViewerContent())
+        assertFalse(
             PreviewContent.HtmlDocument("/x.html")
                 .isKeepPriorViewerContent()
         )

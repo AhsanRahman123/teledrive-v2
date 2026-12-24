@@ -84,6 +84,7 @@ jobs:
           # fails here instead of skipping (HTML failed three rounds
           # behind green CI).
           TELEDRIVE_HTML_ENGINE_REQUIRED: "1"
+          TELEDRIVE_PDFIUM_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       # Room writes the exported schema JSONs into the source tree
@@ -144,6 +145,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Desktop tests
+        env:
+          TELEDRIVE_PDFIUM_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       - name: Package .deb
@@ -231,6 +234,7 @@ jobs:
       - name: Desktop tests
         env:
           TELEDRIVE_ONNX_TEST: "1"
+          TELEDRIVE_PDFIUM_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       - name: Package .dmg

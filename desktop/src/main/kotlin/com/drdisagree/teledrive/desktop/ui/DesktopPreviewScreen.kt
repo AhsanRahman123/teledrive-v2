@@ -590,8 +590,18 @@ fun DesktopPreviewScreen(
     // stand-down flipping as the menu closed re-raised the
     // WebView2 child window over the dialog). The stage under a
     // dialog is now a dimmed named placeholder, not blank white.
-    val htmlPopupStandDown = overlayOpen ||
-        snackbarHostState.currentSnackbarData != null
+    // Snackbar never stands the page down (2026-12-24): it
+    // greyed the page with "while a dialog is open" and no
+    // dialog anywhere, following him across files. Only a
+    // real dialog/menu (overlayOpen) stands it down; a toast
+    // may paint behind the heavyweight page, which is the
+    // smaller wrong than a stuck grey stage.
+    val htmlPopupStandDown = com.drdisagree.teledrive.desktop
+        .documents.htmlStandDownFor(
+            dialogOrMenuOpen = overlayOpen,
+            snackbarOpen =
+                snackbarHostState.currentSnackbarData != null
+        )
 
     // Parity item 45: black background behind image/video previews
     // when chosen in Appearance; everything else follows the theme.

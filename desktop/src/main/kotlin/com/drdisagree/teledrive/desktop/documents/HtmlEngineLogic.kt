@@ -1057,3 +1057,73 @@ internal fun htmlReloadDecision(
  */
 internal fun htmlViewerKey(fileId: String?, path: String): String =
     if (fileId.isNullOrBlank()) "path:$path" else "id:$fileId"
+
+/**
+ * Verified reattach (2026-12-24): a cache-hit return or an
+ * overlay stand-up must PROBE the native surface instead of
+ * trusting pagePainted. PAINTED keeps scroll/selection;
+ * NOT_PAINTED re-navigates; UNKNOWN re-navigates too, bounded
+ * by [attemptsUsed] so a peer that never answers ends in the
+ * named FAIL state instead of blank white forever. The old
+ * UNKNOWN = no-op was the File-info-close blank page.
+ */
+internal enum class HtmlReattachAction {
+    KEEP_PAINTED, RENAVIGATE, FAIL
+}
+
+internal const val HTML_REATTACH_MAX_RENAVIGATIONS = 2
+
+internal fun htmlReattachAction(
+    probe: HtmlProbeOutcome,
+    attemptsUsed: Int
+): HtmlReattachAction = when {
+    probe == HtmlProbeOutcome.PAINTED ->
+        HtmlReattachAction.KEEP_PAINTED
+    attemptsUsed < HTML_REATTACH_MAX_RENAVIGATIONS ->
+        HtmlReattachAction.RENAVIGATE
+    else -> HtmlReattachAction.FAIL
+}
+
+/**
+ * Stage truth during navigation (2026-12-24): the named stage
+ * stays until the NEW page is proven painted. The previous
+ * page may show only while it is still the same document on a
+ * surface that was never detached/reparented — after a reuse
+ * navigation the peer may be blank, and hiding the stage on
+ * that assumption was the silent blank-white tiny file.
+ */
+internal fun htmlStageVisible(
+    pagePainted: Boolean,
+    previousPageVisible: Boolean,
+    surfaceDetachedSincePaint: Boolean
+): Boolean = surfaceDetachedSincePaint ||
+    !(pagePainted || previousPageVisible)
+
+/**
+ * Watchdog maturity across switches (2026-12-24): detach must
+ * not reset the recovery clock, or rapid switching keeps a
+ * file in the pre-watchdog blank window forever. The deadline
+ * is anchored at navigation start; on reattach the remaining
+ * window is whatever is left, floored so the probe can run.
+ */
+internal fun htmlWatchdogRemainingMs(
+    navStartedAtMs: Long,
+    nowMs: Long,
+    timeoutMs: Int
+): Int {
+    if (navStartedAtMs <= 0L) return timeoutMs
+    val elapsed = (nowMs - navStartedAtMs).coerceAtLeast(0L)
+    return (timeoutMs - elapsed).coerceIn(250L, timeoutMs.toLong())
+        .toInt()
+}
+
+/**
+ * Stand-down scope (2026-12-24): only a real dialog/menu over
+ * the page stands the surface down. A snackbar never does —
+ * it greyed the page with "while a dialog is open" and no
+ * dialog anywhere, and followed him across files.
+ */
+internal fun htmlStandDownFor(
+    dialogOrMenuOpen: Boolean,
+    snackbarOpen: Boolean
+): Boolean = dialogOrMenuOpen
