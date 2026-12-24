@@ -143,6 +143,99 @@ interface TransferDao {
     )
     fun observeByteTotals(): Flow<TransferByteTotalsRow>
 
+    /**
+     * One snapshot for every widget number (Q5): state/stage counts
+     * and batch byte totals from a SINGLE statement, so counts and
+     * percent can never be read from different moments. Byte sums
+     * keep the batch rule of [observeByteTotals]; counts are whole
+     * table (session baselines are subtracted by the widget).
+     */
+    @Query(
+        """SELECT
+           COALESCE(SUM(state = 'QUEUED'), 0) AS queuedCount,
+           COALESCE(SUM(state = 'RUNNING'), 0) AS runningCount,
+           COALESCE(SUM(state = 'PAUSED'), 0) AS pausedCount,
+           COALESCE(SUM(state = 'COMPLETED'), 0) AS completedCount,
+           COALESCE(SUM(state = 'FAILED'), 0) AS failedCount,
+           COALESCE(SUM(state = 'CANCELLED'), 0) AS cancelledCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage = 'RETRYING'), 0)
+               AS retryingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NOT NULL), 0)
+               AS preparingCount,
+           COALESCE(SUM(state = 'RUNNING' AND stage IS NULL), 0)
+               AS movingCount,
+           COALESCE(SUM(state = 'RUNNING'
+               AND type NOT IN ('DOWNLOAD', 'RESTORE')), 0)
+               AS uploadingCount,
+           COALESCE(SUM(state = 'RUNNING'
+               AND type IN ('DOWNLOAD', 'RESTORE')), 0)
+               AS downloadingCount,
+           COALESCE(SUM(CASE
+               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED')
+                   THEN transferredBytes
+               WHEN state = 'COMPLETED' AND createdAt >= (
+                   SELECT MIN(createdAt) FROM transfers
+                   WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
+                   THEN sizeBytes
+               ELSE 0 END), 0) AS transferredBytes,
+           COALESCE(SUM(CASE
+               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED') THEN sizeBytes
+               WHEN state = 'COMPLETED' AND createdAt >= (
+                   SELECT MIN(createdAt) FROM transfers
+                   WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
+                   THEN sizeBytes
+               ELSE 0 END), 0) AS totalBytes,
+           COALESCE(SUM(CASE
+               WHEN type IN ('DOWNLOAD', 'RESTORE') THEN 0
+               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED')
+                   THEN transferredBytes
+               WHEN state = 'COMPLETED' AND createdAt >= (
+                   SELECT MIN(createdAt) FROM transfers
+                   WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
+                   THEN sizeBytes
+               ELSE 0 END), 0) AS uploadedBytes,
+           COALESCE(SUM(CASE
+               WHEN type NOT IN ('DOWNLOAD', 'RESTORE') THEN 0
+               WHEN state IN ('QUEUED', 'RUNNING', 'PAUSED')
+                   THEN transferredBytes
+               WHEN state = 'COMPLETED' AND createdAt >= (
+                   SELECT MIN(createdAt) FROM transfers
+                   WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED'))
+                   THEN sizeBytes
+               ELSE 0 END), 0) AS downloadedBytes
+           FROM transfers"""
+    )
+    fun observeSnapshot(): Flow<TransferSnapshotRow>
+
+    /**
+     * Commit marker (Q5): the first write after Telegram confirms
+     * a post, before the file mapping lands. A kill after this is
+     * reconciled by message id, never resent blind.
+     */
+    @Query(
+        """UPDATE transfers SET stage = 'COMMITTING', chatId = :chatId,
+           messageId = :messageId, remoteFileId = :remoteFileId,
+           speedBytesPerSecond = 0, updatedAt = :updatedAt
+           WHERE id = :id AND state = 'RUNNING'"""
+    )
+    suspend fun setCommitting(
+        id: String,
+        chatId: Long?,
+        messageId: Long?,
+        remoteFileId: String?,
+        updatedAt: Long
+    ): Int
+
+    /** The committed message is gone from Telegram: forget the
+     *  marker so the upload runs again from the local copy. */
+    @Query(
+        """UPDATE transfers SET stage = NULL, messageId = NULL,
+           remoteFileId = NULL, transferredBytes = 0,
+           updatedAt = :updatedAt
+           WHERE id = :id AND state = 'RUNNING'"""
+    )
+    suspend fun clearCommitMarker(id: String, updatedAt: Long): Int
+
     @Query(
         """SELECT * FROM transfers
            WHERE type = 'DOWNLOAD' AND fileId IS NOT NULL AND state IN ('QUEUED', 'RUNNING')"""
@@ -288,6 +381,25 @@ interface TransferDao {
     @Query("SELECT * FROM transfers WHERE backupSessionId = :sessionId")
     suspend fun bySession(sessionId: String): List<TransferEntity>
 }
+
+/** Room row for [TransferDao.observeSnapshot]. */
+data class TransferSnapshotRow(
+    val queuedCount: Int,
+    val runningCount: Int,
+    val pausedCount: Int,
+    val completedCount: Int,
+    val failedCount: Int,
+    val cancelledCount: Int,
+    val retryingCount: Int,
+    val preparingCount: Int,
+    val movingCount: Int,
+    val uploadingCount: Int,
+    val downloadingCount: Int,
+    val transferredBytes: Long,
+    val totalBytes: Long,
+    val uploadedBytes: Long,
+    val downloadedBytes: Long
+)
 
 /** Room row for [TransferDao.observeByteTotals]. */
 data class TransferByteTotalsRow(

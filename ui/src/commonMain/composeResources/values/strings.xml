@@ -1599,6 +1599,7 @@
     <string name="properties_by_type">By file type</string>
     <string name="properties_largest">Largest files</string>
     <string name="transfer_stage_retrying">Waiting to retry</string>
+    <string name="transfer_stage_committing">Finishing</string>
     <string name="shell_close_split">Close split pane</string>
     <string name="shell_split_pane">Split pane</string>
     <string name="settings_accent_follow_current">Following Windows accent now</string>

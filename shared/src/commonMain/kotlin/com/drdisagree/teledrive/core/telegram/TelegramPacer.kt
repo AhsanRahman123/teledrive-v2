@@ -8,13 +8,30 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A flood wait applies to the whole account, so every message-creating call waits here,
- * not just the one that hit it.
+ * not just the one that hit it. The pacer gates only message sends;
+ * byte upload runs after the send call returns and is never paced.
+ *
+ * Tokens are reserved in arrival order (Q5): a waiter takes its
+ * place in line under the mutex and sleeps its own computed wait,
+ * instead of every waiter waking together and racing for one token
+ * (starvation for the unlucky, idle gaps for everyone). A 429 is
+ * recorded the moment it lands — before any retry delay — so other
+ * sends hold for the full server-given wait.
  */
 class TelegramPacer {
 
     private val mutex = Mutex()
     private var tokens = BURST.toDouble()
     private var lastRefillAt = System.currentTimeMillis()
+
+    // Test seams only; not constructor params (Koin singleOf would
+    // try to resolve them from the graph and fail instantiation).
+    internal var tokensPerMs: Double = TOKENS_PER_MS
+    internal var burstTokens: Double = BURST.toDouble()
+        set(value) {
+            field = value
+            if (tokens > value) tokens = value
+        }
 
     @Volatile
     private var floodUntil = 0L
@@ -36,6 +53,31 @@ class TelegramPacer {
         }
     }
 
+    /**
+     * Paced send with flood-wait retry: each attempt re-enters the
+     * pacer, so the 429 is recorded account-wide before the wait
+     * and the retry itself is paced like any other send. The wait
+     * is the server-given retry_after, obeyed exactly (+1s guard).
+     */
+    suspend fun <T> pacedWithFloodRetry(
+        maxRetries: Int,
+        fallbackSeconds: Int = FALLBACK_SECONDS,
+        block: suspend () -> T
+    ): T {
+        var attempt = 0
+        while (true) {
+            try {
+                return paced(block)
+            } catch (e: TelegramException) {
+                if (!e.isRateLimit || attempt++ >= maxRetries) throw e
+                delay(
+                    (((e.retryAfterSeconds ?: fallbackSeconds) + 1) * 1000L)
+                        .milliseconds
+                )
+            }
+        }
+    }
+
     private suspend fun awaitClearance() {
         while (true) {
             val remaining = floodUntil - System.currentTimeMillis()
@@ -43,22 +85,25 @@ class TelegramPacer {
                 delay(remaining.milliseconds)
                 continue
             }
-            val wait = mutex.withLock { takeToken() }
-            if (wait <= 0) return
-            delay(wait.milliseconds)
+            val wait = mutex.withLock { reserveToken() }
+            if (wait > 0) delay(wait.milliseconds)
+            // A flood wait may have landed while this send queued
+            // for its token; obey it before sending. The reserved
+            // token is spent either way, so re-queue behind it.
+            if (floodUntil <= System.currentTimeMillis()) return
         }
     }
 
-    private fun takeToken(): Long {
+    /** Takes the next token, possibly from the future; returns the
+     *  wait until that token's slot. Negative balance = the line. */
+    private fun reserveToken(): Long {
         val now = System.currentTimeMillis()
         val elapsed = (now - lastRefillAt).coerceAtLeast(0)
         lastRefillAt = now
-        tokens = (tokens + elapsed * TOKENS_PER_MS).coerceAtMost(BURST.toDouble())
-        if (tokens >= 1.0) {
-            tokens -= 1.0
-            return 0
-        }
-        return ((1.0 - tokens) / TOKENS_PER_MS).toLong().coerceAtLeast(MIN_WAIT_MS)
+        tokens = (tokens + elapsed * tokensPerMs).coerceAtMost(burstTokens)
+        tokens -= 1.0
+        if (tokens >= 0.0) return 0
+        return (-tokens / tokensPerMs).toLong().coerceAtLeast(MIN_WAIT_MS)
     }
 
     private fun recordFloodWait(seconds: Int) {

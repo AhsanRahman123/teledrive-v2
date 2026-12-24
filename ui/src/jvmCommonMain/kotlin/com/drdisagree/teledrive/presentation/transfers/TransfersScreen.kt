@@ -687,6 +687,7 @@ fun TransfersScreen(
                                     TransferStage.JOINING -> "joining parts"
                                     TransferStage.VERIFYING -> "verifying"
                                     TransferStage.RETRYING -> "retrying"
+                                    TransferStage.COMMITTING -> "finishing"
                                 }
                             )
                         }
@@ -1300,6 +1301,7 @@ private fun stageLabel(stage: TransferStage): String = stringResource(
         TransferStage.WAITING_TELEGRAM -> Res.string.transfer_stage_waiting_telegram
         TransferStage.WAITING_DISK -> Res.string.transfer_stage_waiting_disk
         TransferStage.RETRYING -> Res.string.transfer_stage_retrying
+        TransferStage.COMMITTING -> Res.string.transfer_stage_committing
         TransferStage.SEALING -> Res.string.transfer_stage_sealing
         TransferStage.JOINING -> Res.string.transfer_stage_joining
         TransferStage.VERIFYING -> Res.string.transfer_stage_verifying
