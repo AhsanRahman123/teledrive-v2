@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailJobDao
 import com.drdisagree.teledrive.data.local.dao.ThumbnailPolicyDao
+import com.drdisagree.teledrive.data.local.dao.TransferDao
 import com.drdisagree.teledrive.data.local.entity.CacheEntryType
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
@@ -46,21 +47,147 @@ class CacheRepositoryImpl(
     private val fileDao: FileDao,
     private val folderDao: FolderDao,
     private val thumbnailJobDao: ThumbnailJobDao,
-    private val thumbnailPolicyDao: ThumbnailPolicyDao
+    private val thumbnailPolicyDao: ThumbnailPolicyDao,
+    // pc2116 storage: optional so direct test constructions keep
+    // compiling; Koin supplies the real DAO in production.
+    private val transferDao: TransferDao? = null
 ) : CacheRepository {
+
+    /** pc2116 ruler: measured on disk, DB size is only an index. */
+    private fun measuredLength(path: String): Long =
+        File(path).takeIf { it.isFile }?.length() ?: 0L
+
+    private suspend fun unfinishedTransfers(): Int =
+        runCatching { transferDao?.unfinishedTransferCount() ?: 0 }
+            .getOrDefault(0)
+
+    /** pc2116: one measured pass behind every storage number. */
+    private data class Measured(
+        val preview: Long, val stream: Long, val temp: Long,
+        val thumbnail: Long, val thumbnailEntries: Int,
+        val entryCount: Int, val otherCache: Long,
+        val tdlib: Long, val localCopies: Long,
+        val totalOnComputer: Long, val partial: Boolean,
+        val measuredAt: Long
+    ) {
+        val piles: Long get() = preview + stream + temp + thumbnail + tdlib
+        val nonThumbnail: Long get() = preview + stream + temp + tdlib
+    }
+
+    private suspend fun measure(): Measured {
+        var preview = 0L; var stream = 0L; var temp = 0L
+        var thumbnail = 0L; var other = 0L; var partial = false
+        val counted = mutableSetOf<String>()
+        fun canonical(file: File): String =
+            runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        val entries = cacheDao.all()
+        for (entry in entries) {
+            val file = File(entry.path)
+            if (!file.isFile) continue
+            if (!counted.add(canonical(file))) continue
+            when (entry.type) {
+                CacheEntryType.PREVIEW -> preview += file.length()
+                CacheEntryType.STREAM -> stream += file.length()
+                CacheEntryType.TEMP -> temp += file.length()
+            }
+        }
+        val thumbnails = thumbnailDao.all()
+        var thumbnailEntries = 0
+        for (thumb in thumbnails) {
+            val file = File(thumb.path)
+            if (!file.isFile) continue
+            if (!counted.add(canonical(file))) continue
+            thumbnail += file.length()
+            thumbnailEntries++
+        }
+        // Every other file under cacheDir is classified, never
+        // outside the headline: pile dirs to their pile, everything
+        // else (other subdirs, loose root temps) to other cache.
+        val cacheRoot = storagePaths.cacheDir
+        if (cacheRoot.isDirectory) {
+            cacheRoot.walkTopDown()
+                .onFail { _, _ -> partial = true }
+                .filter { it.isFile }
+                .forEach { file ->
+                    if (!counted.add(canonical(file))) return@forEach
+                    val relative = runCatching {
+                        file.canonicalFile.relativeTo(cacheRoot.canonicalFile).path
+                    }.getOrElse { file.name }
+                    val first = relative.substringBefore(File.separator)
+                    when (first) {
+                        "previews" -> preview += file.length()
+                        "thumbnails", "archive-thumbs" -> {
+                            thumbnail += file.length(); thumbnailEntries++
+                        }
+                        "staging", "parts", "assembly" -> temp += file.length()
+                        else -> other += file.length()
+                    }
+                }
+        }
+        storagePaths.externalCacheDir?.let { ext ->
+            if (ext.isDirectory) {
+                ext.walkTopDown().onFail { _, _ -> partial = true }
+                    .filter { it.isFile }
+                    .forEach { file ->
+                        if (counted.add(canonical(file))) other += file.length()
+                    }
+            }
+        }
+        var tdlib = 0L
+        val tdlibDir = tdlibFilesDir()
+        if (tdlibDir.isDirectory) {
+            tdlibDir.walkTopDown().onFail { _, _ -> partial = true }
+                .filter { it.isFile }
+                .forEach { tdlib += it.length() }
+        }
+        var localCopies = 0L
+        val copiesDir = File(storagePaths.filesDir, "local-copies")
+        if (copiesDir.isDirectory) {
+            copiesDir.walkTopDown().onFail { _, _ -> partial = true }
+                .filter { it.isFile }
+                .forEach { localCopies += it.length() }
+        }
+        // Total on this computer: the whole app data root, each
+        // file once. Windows has no per-app accounting cross-check.
+        var total = 0L
+        val dataRoot = storagePaths.dataDir
+        if (dataRoot.isDirectory) {
+            dataRoot.walkTopDown().onFail { _, _ -> partial = true }
+                .filter { it.isFile }
+                .forEach { total += it.length() }
+        }
+        return Measured(
+            preview = preview, stream = stream, temp = temp,
+            thumbnail = thumbnail, thumbnailEntries = thumbnailEntries,
+            entryCount = entries.size, otherCache = other,
+            tdlib = tdlib, localCopies = localCopies,
+            totalOnComputer = total, partial = partial,
+            measuredAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun publish(measured: Measured) {
+        stats.value = CacheStats(
+            thumbnailBytes = measured.thumbnail,
+            previewBytes = measured.preview,
+            streamBytes = measured.stream,
+            tempBytes = measured.temp,
+            tdlibBytes = measured.tdlib,
+            measured = true,
+            measuredAt = measured.measuredAt,
+            partial = measured.partial,
+            otherCacheBytes = measured.otherCache,
+            totalOnComputerBytes = measured.totalOnComputer
+        )
+    }
+
 
     private val stats = MutableStateFlow(CacheStats(0, 0, 0, 0, 0))
 
     override fun observeStats(): Flow<CacheStats> = stats
 
     override suspend fun refreshStats() {
-        stats.value = CacheStats(
-            thumbnailBytes = thumbnailDao.totalSizeBytes(),
-            previewBytes = cacheDao.sizeByType(CacheEntryType.PREVIEW),
-            streamBytes = cacheDao.sizeByType(CacheEntryType.STREAM),
-            tempBytes = cacheDao.sizeByType(CacheEntryType.TEMP) + stagingSize() + partSize(),
-            tdlibBytes = storageInspector.directorySize(tdlibFilesDir())
-        )
+        publish(measure())
     }
 
     override suspend fun clearThumbnails() {
@@ -81,8 +208,13 @@ class CacheRepositoryImpl(
 
     override suspend fun clearTemp() {
         clearType(CacheEntryType.TEMP)
-        stagingDir().deleteRecursively()
-        assemblyDir().deleteRecursively()
+        if (unfinishedTransfers() > 0) {
+            SafeLog.w(TAG, "Clear temp: transfers unfinished; working dirs preserved")
+        } else {
+            stagingDir().deleteRecursively()
+            partsDir().deleteRecursively()
+            assemblyDir().deleteRecursively()
+        }
         refreshStats()
     }
 
@@ -91,38 +223,135 @@ class CacheRepositoryImpl(
         clearType(CacheEntryType.PREVIEW)
         clearType(CacheEntryType.STREAM)
         clearTemp()
-        runCatching { telegramClient.clearDownloadedFiles() }
-            .onFailure { SafeLog.w(TAG, "Clearing Telegram's downloads failed", it) }
+        // pc2116: other cache is part of "all cache" now.
+        clearOtherCacheScope(transfersActive = unfinishedTransfers() > 0)
+        if (unfinishedTransfers() > 0) {
+            SafeLog.w(TAG, "Clear cache: transfers unfinished; Telegram downloads preserved")
+        } else {
+            runCatching { telegramClient.clearDownloadedFiles() }
+                .onFailure { SafeLog.w(TAG, "Clearing Telegram's downloads failed", it) }
+        }
         refreshStats()
     }
 
+    /** Deletes other-cache subdirs + clearable loose root temps. */
+    private fun clearOtherCacheScope(transfersActive: Boolean) {
+        val protectedNames = setOf(
+            "previews", "thumbnails", "archive-thumbs",
+            "staging", "parts", "assembly"
+        )
+        storagePaths.cacheDir.listFiles()?.forEach { child ->
+            when {
+                child.isDirectory && child.name !in protectedNames -> {
+                    if (!(transfersActive && child.name == "upload-thumbs")) {
+                        child.deleteRecursively()
+                    }
+                }
+                child.isFile && isClearableCacheRootTemp(
+                    child, System.currentTimeMillis(), transfersActive
+                ) -> child.delete()
+            }
+        }
+        storagePaths.externalCacheDir?.listFiles()?.forEach {
+            it.deleteRecursively()
+        }
+    }
+
+    /** pc2116 caps maintenance: 64MB piles, 32MB other, aged root temps. */
+    private fun runMaintenance(transfersActive: Boolean) {
+        val now = System.currentTimeMillis()
+        fun capDir(dir: File, cap: Long) {
+            if (!dir.isDirectory) return
+            val files = dir.walkTopDown().onFail { _, _ -> }
+                .filter { it.isFile }
+                .sortedBy { it.lastModified() }.toList()
+            var remaining = files.sumOf { it.length() }
+            for (file in files) {
+                if (remaining <= cap) break
+                if (file.lastModified() > now - RECENT_USE_PROTECT_MS) continue
+                val size = file.length()
+                if (file.delete()) remaining -= size
+            }
+        }
+        capDir(File(storagePaths.cacheDir, "local-archive-thumbs"), LOCAL_ARCHIVE_THUMB_CAP_BYTES)
+        capDir(File(storagePaths.cacheDir, "edited-preview"), EDITED_PREVIEW_CAP_BYTES)
+        storagePaths.cacheDir.listFiles()
+            ?.filter { isClearableCacheRootTemp(it, now, transfersActive) }
+            ?.forEach { it.delete() }
+        // Remaining other-cache pool capped as a whole.
+        val protectedNames = setOf(
+            "previews", "thumbnails", "archive-thumbs", "staging",
+            "parts", "assembly", "local-archive-thumbs", "edited-preview"
+        )
+        val pool = storagePaths.cacheDir.listFiles().orEmpty()
+            .filter { it.isDirectory && it.name !in protectedNames }
+            .filterNot { transfersActive && it.name == "upload-thumbs" }
+            .flatMap { dir ->
+                dir.walkTopDown().onFail { _, _ -> }
+                    .filter { it.isFile }.toList()
+            }
+            .sortedBy { it.lastModified() }
+        var remaining = pool.sumOf { it.length() }
+        for (file in pool) {
+            if (remaining <= OTHER_CACHE_CAP_BYTES) break
+            if (file.lastModified() > now - RECENT_USE_PROTECT_MS) continue
+            val size = file.length()
+            if (file.delete()) remaining -= size
+        }
+    }
+
+
     override suspend fun enforceLimit(maxBytes: Long) {
-        refreshStats()
-        var total = stats.value.totalBytes
-        if (total <= maxBytes) return
-
-        while (total > maxBytes) {
-            val victims = cacheDao.leastRecentlyUsed(32)
-            if (victims.isEmpty()) break
-            for (victim in victims) {
-                File(victim.path).delete()
+        val unfinished = unfinishedTransfers()
+        runMaintenance(transfersActive = unfinished > 0)
+        var measured = measure()
+        publish(measured)
+        if (measured.nonThumbnail <= maxBytes) return
+        // Indexed victims LRU-first, recently used protected.
+        val now = System.currentTimeMillis()
+        var remaining = measured.nonThumbnail
+        for (victim in cacheDao.all().sortedBy { it.lastAccessAt }) {
+            if (remaining <= maxBytes) break
+            if (victim.lastAccessAt > now - RECENT_USE_PROTECT_MS) continue
+            val file = File(victim.path)
+            val size = if (file.isFile) file.length() else 0L
+            if (!file.exists() || file.delete()) {
                 cacheDao.delete(victim.path)
-                total -= victim.sizeBytes
-                if (total <= maxBytes) break
+                remaining -= size
             }
         }
+        measured = measure()
+        if (measured.nonThumbnail > maxBytes && measured.tdlib > 0L) {
+            if (unfinished > 0) {
+                // Deferred honestly; drain + cache-page open re-run.
+                SafeLog.w(
+                    TAG,
+                    "Cache limit $maxBytes deferred: $unfinished unfinished " +
+                        "transfer(s), tdlib=${measured.tdlib}"
+                )
+            } else {
+                val excess = measured.nonThumbnail - maxBytes
+                val statsBytes = runCatching {
+                    telegramClient.storageStatisticsBytes()
+                }.getOrNull()
+                val bound = telegramBoundBytes(statsBytes, measured.tdlib, excess)
+                SafeLog.d(
+                    TAG,
+                    "Cache limit bound: tdlibStats=$statsBytes " +
+                        "allocated=${measured.tdlib} excess=$excess bound=$bound"
+                )
+                runCatching { telegramClient.enforceStorageLimit(bound) }
+                    .onFailure {
+                        SafeLog.w(TAG, "Enforcing cache limit on Telegram storage failed", it)
+                    }
+            }
+        }
+        publish(measure())
+    }
 
-        while (total > maxBytes) {
-            val victims = thumbnailDao.leastRecentlyUsed(64)
-            if (victims.isEmpty()) break
-            for (victim in victims) {
-                File(victim.path).delete()
-                thumbnailDao.delete(victim.fileId)
-                total -= victim.sizeBytes
-                if (total <= maxBytes) break
-            }
-        }
-        refreshStats()
+    override suspend fun onFreeUpSpaceOpened(limitBytes: Long) {
+        if (limitBytes > 0L) enforceLimit(limitBytes)
+        else runMaintenance(transfersActive = unfinishedTransfers() > 0)
     }
 
     // ---- Cache manager (parity item 34) ----
@@ -131,23 +360,60 @@ class CacheRepositoryImpl(
     // scale makes in-memory aggregation exact and simple.
 
     override suspend fun cacheManagerSummary(): CacheManagerSummary {
-        val entries = cacheDao.all()
-        val thumbnails = thumbnailDao.all()
-        val tracked = entries.sumOf { it.sizeBytes } + thumbnails.sumOf { it.sizeBytes }
-        val onDisk = storageInspector.directorySize(storagePaths.cacheDir) +
-            (storagePaths.externalCacheDir?.let { storageInspector.directorySize(it) } ?: 0L)
+        val measured = measure()
+        publish(measured)
+        val unfinished = unfinishedTransfers()
+        val copiesDir = File(storagePaths.filesDir, "local-copies")
+        val stranded = if (copiesDir.isDirectory) {
+            val backedUp = runCatching {
+                fileDao.allFiles()
+                    .filter {
+                        it.backupState ==
+                            com.drdisagree.teledrive.domain.model.BackupState.BACKED_UP &&
+                            it.messageId != null && it.remoteFileId != null
+                    }
+                    .mapNotNull { it.localPath }
+                    .map { runCatching { File(it).canonicalPath }.getOrElse { _ -> it } }
+                    .toSet()
+            }.getOrDefault(emptySet())
+            planStrandedLocalCopies(
+                candidates = copiesDir.walkTopDown().onFail { _, _ -> }
+                    .filter { it.isFile }
+                    .map { file ->
+                        val canonical = runCatching { file.canonicalPath }
+                            .getOrElse { file.absolutePath }
+                        LocalCopyCandidate(
+                            path = canonical,
+                            bytes = file.length(),
+                            lastModified = file.lastModified(),
+                            confirmedUpload = canonical in backedUp,
+                            liveTransfer = unfinished > 0
+                        )
+                    }.toList(),
+                nowMs = System.currentTimeMillis()
+            )
+        } else {
+            emptyList()
+        }
         return CacheManagerSummary(
-            totalBytes = maxOf(tracked, onDisk),
-            entryCount = entries.size,
-            previewBytes = entries.filter { it.type == CacheEntryType.PREVIEW }
-                .sumOf { it.sizeBytes },
-            streamBytes = entries.filter { it.type == CacheEntryType.STREAM }
-                .sumOf { it.sizeBytes },
-            tempBytes = entries.filter { it.type == CacheEntryType.TEMP }
-                .sumOf { it.sizeBytes },
-            thumbnailBytes = thumbnails.sumOf { it.sizeBytes },
-            thumbnailEntries = thumbnails.size,
-            untrackedBytes = (onDisk - tracked).coerceAtLeast(0L)
+            totalBytes = measured.piles,
+            entryCount = measured.entryCount,
+            previewBytes = measured.preview,
+            streamBytes = measured.stream,
+            tempBytes = measured.temp,
+            thumbnailBytes = measured.thumbnail,
+            thumbnailEntries = measured.thumbnailEntries,
+            untrackedBytes = measured.tdlib + measured.temp,
+            otherCacheBytes = measured.otherCache,
+            localCopiesBytes = measured.localCopies,
+            totalOnComputerBytes = measured.totalOnComputer,
+            downloadedAllocatedBytes = measured.tdlib,
+            downloadedLogicalBytes = measured.tdlib,
+            measuredAt = measured.measuredAt,
+            partial = measured.partial,
+            unfinishedTransfers = unfinished,
+            strandedLocalCopyBytes = stranded.sumOf { it.bytes },
+            strandedLocalCopyCount = stranded.size
         )
     }
 
@@ -163,11 +429,11 @@ class CacheRepositoryImpl(
             if (typeFilter == "ALL" || typeFilter != "THUMBNAIL") {
                 cacheDao.all()
                     .filter { typeFilter == "ALL" || it.type.name == typeFilter }
-                    .forEach { add(Triple(it.fileId, it.sizeBytes, it.createdAt)) }
+                    .forEach { add(Triple(it.fileId, measuredLength(it.path), it.createdAt)) }
             }
             if (typeFilter == "ALL" || typeFilter == "THUMBNAIL") {
                 thumbnailDao.all().forEach {
-                    add(Triple(it.fileId, it.sizeBytes, it.generatedAt))
+                    add(Triple(it.fileId, measuredLength(it.path), it.generatedAt))
                 }
             }
         }
@@ -269,7 +535,7 @@ class CacheRepositoryImpl(
                 File(entry.path).delete()
                 cacheDao.delete(entry.path)
                 removed++
-                bytes += entry.sizeBytes
+                bytes += measuredLength(entry.path)
                 continue
             }
             // Thumbnail rows ride the same selection; removing one drops
@@ -279,22 +545,45 @@ class CacheRepositoryImpl(
             thumbnailDao.delete(thumbnail.fileId)
             thumbnailMemoryCache.remove(thumbnail.fileId)
             removed++
-            bytes += thumbnail.sizeBytes
+            bytes += measuredLength(thumbnail.path)
         }
         refreshStats()
         return CacheRemovalResult(removed, bytes)
     }
 
-    override suspend fun clearUntrackedCache() {
+    override suspend fun clearUntrackedCache(): CacheRemovalResult {
+        val unfinished = unfinishedTransfers()
+        if (unfinished > 0) {
+            refreshStats()
+            return CacheRemovalResult(
+                skippedReason = "Transfers are still running — downloaded " +
+                    "files were kept. Clear again when they finish."
+            )
+        }
+        val before = measure()
         val tracked = cacheDao.all().map { File(it.path).absolutePath }.toSet() +
             thumbnailDao.all().map { File(it.path).absolutePath }.toSet()
         for (root in listOfNotNull(storagePaths.cacheDir, storagePaths.externalCacheDir)) {
             if (!root.exists()) continue
-            root.walkBottomUp().forEach { file ->
+            root.walkBottomUp().onFail { _, _ -> }.forEach { file ->
                 if (file.isFile && file.absolutePath !in tracked) file.delete()
             }
         }
-        refreshStats()
+        runCatching { telegramClient.clearDownloadedFiles() }
+            .onFailure { SafeLog.w(TAG, "Clearing Telegram downloads failed", it) }
+        val after = measure()
+        publish(after)
+        val beforeScope = before.tdlib + before.temp + before.otherCache
+        val afterScope = after.tdlib + after.temp + after.otherCache
+        return CacheRemovalResult(
+            removedBytes = (beforeScope - afterScope).coerceAtLeast(0L),
+            note = if (after.tdlib > 0L) {
+                "Telegram kept ${after.tdlib} bytes of downloaded files; " +
+                    "they stay counted in the pile."
+            } else {
+                null
+            }
+        )
     }
 
     private suspend fun matchingCacheEntries(
@@ -318,7 +607,7 @@ class CacheRepositoryImpl(
                     path = thumbnail.path,
                     fileId = thumbnail.fileId,
                     type = "THUMBNAIL",
-                    sizeBytes = thumbnail.sizeBytes,
+                    sizeBytes = measuredLength(thumbnail.path),
                     encrypted = thumbnail.encrypted,
                     createdAt = thumbnail.generatedAt,
                     lastAccessAt = thumbnail.lastAccessAt,
@@ -340,7 +629,7 @@ class CacheRepositoryImpl(
                     path = entry.path,
                     fileId = entry.fileId,
                     type = entry.type.name,
-                    sizeBytes = entry.sizeBytes,
+                    sizeBytes = measuredLength(entry.path),
                     encrypted = entry.encrypted,
                     createdAt = entry.createdAt,
                     lastAccessAt = entry.lastAccessAt,
@@ -384,12 +673,12 @@ class CacheRepositoryImpl(
                 file.id !in cachedIds
         }
         return ThumbnailManagerSummary(
-            totalBytes = thumbnails.sumOf { it.sizeBytes },
+            totalBytes = thumbnails.sumOf { measuredLength(it.path) },
             cachedFiles = thumbnails.size,
             pendingJobs = thumbnailJobDao.count(),
-            unfiledBytes = unfiled.sumOf { it.sizeBytes },
+            unfiledBytes = unfiled.sumOf { measuredLength(it.path) },
             unfiledCachedFiles = unfiled.size,
-            orphanedBytes = orphaned.sumOf { it.sizeBytes },
+            orphanedBytes = orphaned.sumOf { measuredLength(it.path) },
             orphanedCachedFiles = orphaned.size,
             missingFiles = missing
         )
@@ -424,13 +713,13 @@ class CacheRepositoryImpl(
                 agg.eligible++
                 if (thumbnail != null) {
                     agg.generated++
-                    agg.bytes += thumbnail.sizeBytes
+                    agg.bytes += measuredLength(thumbnail.path)
                 }
                 if (direct) {
                     agg.directEligible++
                     if (thumbnail != null) {
                         agg.directGenerated++
-                        agg.directBytes += thumbnail.sizeBytes
+                        agg.directBytes += measuredLength(thumbnail.path)
                     }
                 }
                 direct = false
@@ -842,7 +1131,7 @@ class CacheRepositoryImpl(
                     mimeType = file.mimeType,
                     category = file.category.name,
                     fileSizeBytes = file.sizeBytes,
-                    thumbnailSizeBytes = thumbnail?.sizeBytes,
+                    thumbnailSizeBytes = thumbnail?.let { measuredLength(it.path) },
                     generatedAt = thumbnail?.generatedAt,
                     lastAccessAt = thumbnail?.lastAccessAt,
                     encrypted = thumbnail?.encrypted,

@@ -142,6 +142,17 @@ fun main() {
     // TDLib start. It is triggered once, after the first frame is on screen
     // (see the effect inside the Window below).
     val startupAction = DeferredStartupAction(backgroundScope) {
+        // pc2116 storage: age-gated sweep of loose cache-root temps.
+        runCatching {
+            val paths = getKoin().get<AppStoragePaths>()
+            val now = System.currentTimeMillis()
+            paths.cacheDir.listFiles()
+                ?.filter {
+                    com.drdisagree.teledrive.data.repository
+                        .isStartupSweepTemp(it, now)
+                }
+                ?.forEach { it.delete() }
+        }
         runCatching { getKoin().get<TransferRepository>().recoverOrphanedTransfers() }
         runCatching { getKoin().get<FileRepository>().sweepImportOrphans() }
         runCatching { getKoin().get<FolderOwnershipRepair>().refileStrayFiles() }
@@ -155,6 +166,22 @@ fun main() {
             val prefs = getKoin().get<SettingsRepository>().preferences.first()
             getKoin().get<CacheRepository>()
                 .enforceLimit(prefs.maxCacheSizeMb.toLong() * 1024 * 1024)
+        }
+        // pc2116 storage: enforce again when the transfer queue
+        // drains (async; uploads never blocked by enforcement).
+        runCatching {
+            getKoin().get<com.drdisagree.teledrive.core.transfer.TransferQueueDrainer>()
+                .onQueueDrained = {
+                    backgroundScope.launch {
+                        runCatching {
+                            val prefs = getKoin().get<SettingsRepository>()
+                                .preferences.first()
+                            getKoin().get<CacheRepository>().enforceLimit(
+                                prefs.maxCacheSizeMb.toLong() * 1024 * 1024
+                            )
+                        }
+                    }
+                }
         }
         // The thumbnail queue's worker (audit item 255): Generate in
         // the Thumbnail manager enqueues durable jobs; this drains

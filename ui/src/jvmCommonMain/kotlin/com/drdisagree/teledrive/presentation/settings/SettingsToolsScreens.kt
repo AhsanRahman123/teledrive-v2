@@ -152,6 +152,7 @@ import com.drdisagree.teledrive.resources.settings_tools_showing_of
 import com.drdisagree.teledrive.resources.settings_tools_up
 import java.io.File
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -329,6 +330,8 @@ internal fun ToolUpButton(onClick: () -> Unit) {
 @Composable
 fun CacheManagerSection() {
     val repository = koinInject<CacheRepository>()
+    val settingsRepository =
+        koinInject<com.drdisagree.teledrive.domain.repository.SettingsRepository>()
     val scope = rememberCoroutineScope()
     var summary by remember { mutableStateOf<CacheManagerSummary?>(null) }
     var folders by remember { mutableStateOf<List<CacheFolderUsage>>(emptyList()) }
@@ -380,6 +383,17 @@ fun CacheManagerSection() {
         }
     }
 
+    // pc2116: opening the cache page runs maintenance + limit
+    // enforcement (deferred honestly while transfers run).
+    LaunchedEffect(Unit) {
+        runCatching {
+            val prefs = settingsRepository.preferences.first()
+            repository.onFreeUpSpaceOpened(
+                prefs.maxCacheSizeMb.toLong() * 1024 * 1024
+            )
+        }
+        reload()
+    }
     LaunchedEffect(folderId, query, typeFilter, sort, pageLimit) { reload() }
 
     // B5: a band over a folder row must select what its checkbox
@@ -439,7 +453,8 @@ fun CacheManagerSection() {
             onConfirm = {
                 confirmClearOther = false
                 scope.launch {
-                    repository.clearUntrackedCache()
+                    val result = repository.clearUntrackedCache()
+                    result.skippedReason?.let { /* kept while transfers run */ }
                     reload()
                 }
             },
@@ -468,13 +483,18 @@ fun CacheManagerSection() {
         // a chip's effect is visible, search, chips+sort, then one
         // actions row that swaps to selection actions in place —
         // the list never jumps when a selection appears mid-band.
+        // pc2116 honest measuring: no summary yet = measuring,
+        // never a zero/small number as fact.
+        if (summary == null) {
+            ToolSummaryLine("Measuring storage…")
+        }
         summary?.let { current ->
             ToolSummaryLine(
                 listOfNotNull(
-                    stringResource(
-                        Res.string.settings_tools_cache_total,
-                        Formatters.bytes(current.totalBytes)
-                    ),
+                    "${Formatters.bytes(current.totalOnComputerBytes)} on this computer",
+                    "${Formatters.bytes(current.clearableCacheBytes)} cache you can clear " +
+                        "(${Formatters.bytes(current.totalBytes)} piles + " +
+                        "${Formatters.bytes(current.otherCacheBytes)} other cache)",
                     stringResource(
                         Res.string.settings_tools_cache_breakdown,
                         Formatters.bytes(current.previewBytes),
@@ -482,14 +502,34 @@ fun CacheManagerSection() {
                         Formatters.bytes(current.tempBytes),
                         Formatters.bytes(current.thumbnailBytes)
                     ),
-                    if (current.untrackedBytes > 0) {
-                        stringResource(
-                            Res.string.settings_tools_cache_untracked,
-                            Formatters.bytes(current.untrackedBytes)
-                        )
+                    "Downloaded ${Formatters.bytes(current.downloadedAllocatedBytes)} on disk " +
+                        "(${Formatters.bytes(current.downloadedLogicalBytes)} counting " +
+                        "unfinished downloads at full size)",
+                    if (current.localCopiesBytes > 0) {
+                        "Local copies ${Formatters.bytes(current.localCopiesBytes)}"
                     } else {
                         null
                     },
+                    if (current.strandedLocalCopyCount > 0) {
+                        "${current.strandedLocalCopyCount} local copies " +
+                            "(${Formatters.bytes(current.strandedLocalCopyBytes)}) " +
+                            "finished uploading or sat over a week — listed in " +
+                            "Local copies; nothing is deleted on its own"
+                    } else {
+                        null
+                    },
+                    if (current.unfinishedTransfers > 0) {
+                        "Limit enforcement is waiting for " +
+                            "${current.unfinishedTransfers} unfinished transfer(s)"
+                    } else {
+                        null
+                    },
+                    if (current.partial) {
+                        "Partial count — part could not be read"
+                    } else {
+                        null
+                    },
+                    "Windows has no per-app storage count to cross-check against",
                     folders.size.toString() + " folders · " +
                         entries.size + " entries shown"
                 ).joinToString(" · ")
@@ -953,7 +993,16 @@ fun StorageExplorerSection() {
                     visibleRoots.size.toString() + " of " +
                         it.roots.size + " locations · " +
                         visibleEntries.size + " of " + matchingEntries +
-                        " items shown"
+                        " items shown",
+                    // pc2116: stale scan labelled with its time
+                    // while rescanning, never as current fact.
+                    if (loading) {
+                        "Showing the last scan (" +
+                            Formatters.dateTime(it.scannedAt) +
+                            ") — rescanning now…"
+                    } else {
+                        "Scanned " + Formatters.dateTime(it.scannedAt)
+                    }
                 ) + it.warnings + listOfNotNull(progress)).joinToString(" · ")
             )
         }

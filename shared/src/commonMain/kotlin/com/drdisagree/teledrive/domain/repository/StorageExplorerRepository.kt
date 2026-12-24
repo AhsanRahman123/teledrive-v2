@@ -36,7 +36,9 @@ data class StorageExplorerSnapshot(
     val directoryCount: Int = 0,
     val roots: List<StorageExplorerRoot> = emptyList(),
     val entries: List<StorageExplorerEntry> = emptyList(),
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    /** pc2116: false for in-progress partial; never headline total. */
+    val complete: Boolean = true
 )
 
 data class StorageExplorerDeleteResult(

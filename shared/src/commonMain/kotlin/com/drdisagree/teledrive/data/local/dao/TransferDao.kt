@@ -102,6 +102,13 @@ interface TransferDao {
     @Query("SELECT COUNT(*) FROM transfers WHERE state IN ('QUEUED', 'RUNNING')")
     fun observeActiveCount(): Flow<Int>
 
+    /** pc2116 storage: unfinished transfers deferring cache-limit enforcement. */
+    @Query(
+        "SELECT COUNT(*) FROM transfers " +
+            "WHERE state IN ('QUEUED', 'RUNNING', 'PAUSED')"
+    )
+    suspend fun unfinishedTransferCount(): Int
+
     /** vc253 upload priority: uploads actually moving or next in line. */
     @Query(
         """SELECT COUNT(*) FROM transfers
