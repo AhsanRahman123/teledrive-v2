@@ -1,5 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player.audio
 
+import com.drdisagree.teledrive.core.common.SafeLog
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
@@ -668,6 +669,7 @@ class LyricsService(
         onProgress: (String) -> Unit = {} // source id being searched
     ): LyricsResolution {
         store.loadLocal(fileId)?.let { local ->
+            logFound(local, meta)
             return LyricsResolution(
                 document = local,
                 perSource = mapOf(LyricsSourceIds.LOCAL to local),
@@ -702,6 +704,7 @@ class LyricsService(
         val isUpgradeSearch = settled != null && networkAllowed
         var networkTimedOut = false
         fun finish(resolution: LyricsResolution): LyricsResolution {
+            resolution.document?.let { logFound(it, meta) }
             // A none verdict reached while a source timed out is
             // not settled: that source was never truly searched.
             // (Unavailable-by-design sources do not count.)
@@ -929,6 +932,37 @@ class LyricsService(
         )
     }
 
+    /**
+     * 2.1.16: one Found line with the numbers that prove sync
+     * direction in a log — source, matched title/artist,
+     * candidate duration, query duration, gap, first line time.
+     * A wrong-cut pick shows up as a multi-second gap and a
+     * first line shifted against the recording.
+     */
+    private fun logFound(document: LyricsDocument, meta: TrackMetadata) {
+        val candidateDurationMs = document.declaredLengthMs.takeIf { it > 0 }
+        val queryDurationMs = meta.durationMs.takeIf { it > 0 }
+        val gapMs = if (candidateDurationMs != null && queryDurationMs != null) {
+            kotlin.math.abs(candidateDurationMs - queryDurationMs)
+        } else {
+            null
+        }
+        val firstLineMs = document.lines
+            .firstOrNull { it.startMs >= 0 }
+            ?.effectiveStartMs(document.fileOffsetMs)
+        SafeLog.w(
+            TAG,
+            "lookup outcome=Found source=${document.sourceId} " +
+                "matched='${document.title.ifBlank { "unknown" }}' " +
+                "by '${document.artist.ifBlank { "unknown" }}' " +
+                "candidateDurationMs=${candidateDurationMs ?: "unknown"} " +
+                "queryDurationMs=${queryDurationMs ?: "unknown"} " +
+                "gapMs=${gapMs ?: "unknown"} " +
+                "firstLineMs=${firstLineMs ?: "none"} " +
+                "synced=${document.isSynced}"
+        )
+    }
+
     /** Wrong-song re-match: search by a typed title across the sources
      *  that support search. */
     suspend fun search(query: String): List<LyricsSearchHit> {
@@ -961,6 +995,8 @@ class LyricsService(
     }
 
     companion object {
+        const val TAG = "LyricsService"
+
         /** Hard budget per source: eight sources can no longer
          *  spin the lyrics panel for minutes. */
         const val SOURCE_TIMEOUT_MS = 25_000L

@@ -128,13 +128,65 @@ object LyricsMatch {
     /**
      * Plausible hits only, best first. Duration is scored loose
      * here so a same-song cut survives to [LyricsClient]'s
-     * fallback; the score still puts the exact cut first.
+     * fallback.
+     *
+     * 2.1.16 (lyrics sync regression, Android vc263 parity):
+     * ranking is (identity tier, known duration-gap bucket with
+     * unknown last, weighted score) — not the weighted score
+     * alone, under which a clean unknown-duration hit (duration
+     * scored a neutral 0.5) outranked every known-gap hit and
+     * the fetch walk returned it before ever fetching the exact
+     * cut. Quality/identity score only breaks near-equal gaps
+     * (same ~2 s bucket), never a >2 s gap difference.
      */
     fun rankHits(meta: TrackMetadata, hits: List<LyricsSearchHit>): List<LyricsSearchHit> =
         hits.map { it to hitScore(meta, it, strictDuration = false) }
             .filter { it.second >= 0 }
-            .sortedByDescending { it.second }
+            .sortedWith(
+                compareByDescending<Pair<LyricsSearchHit, Double>> {
+                    identityTier(meta, it.first)
+                }.thenBy { gapBucket(meta.durationMs, it.first.durationMs) }
+                    .thenByDescending { it.second }
+                    .thenBy {
+                        gapMs(meta.durationMs, it.first.durationMs)
+                            ?: Long.MAX_VALUE
+                    }
+            )
             .map { it.first }
+
+    /** Coarse identity tier: 2 exact, 1 strong, 0 weak/blank. */
+    internal fun identityTier(meta: TrackMetadata, hit: LyricsSearchHit): Int {
+        val titleSimilarity = if (hit.title.isBlank() || meta.title.isBlank()) {
+            0.5
+        } else {
+            similarity(meta.title, hit.title)
+        }
+        val artistSimilarity = if (hit.artist.isBlank() || meta.artist.isBlank()) {
+            null
+        } else {
+            similarity(meta.artist, hit.artist)
+        }
+        return when {
+            titleSimilarity >= 0.95 &&
+                (artistSimilarity == null || artistSimilarity >= 0.95) -> 2
+            titleSimilarity >= 0.65 &&
+                (artistSimilarity == null || artistSimilarity >= 0.5) -> 1
+            else -> 0
+        }
+    }
+
+    /** Known duration gap, or null when either length is unknown. */
+    internal fun gapMs(trackMs: Long, candidateMs: Long): Long? =
+        if (trackMs <= 0 || candidateMs <= 0) {
+            null
+        } else {
+            abs(trackMs - candidateMs)
+        }
+
+    /** ~2 s gap bucket; unknown duration ranks last. */
+    internal fun gapBucket(trackMs: Long, candidateMs: Long): Int =
+        gapMs(trackMs, candidateMs)?.let { (it / 2_000L).toInt() }
+            ?: Int.MAX_VALUE
 
     /**
      * Near-exact length matching (Limusic keys on exact length):

@@ -422,28 +422,36 @@ object LyricsSelector {
         // Rank, do not just take the first synced: a word-timed
         // document for the wrong cut drifts against the singing,
         // while a line-timed document for the exact cut is in
-        // sync. Duration agreement outranks kind; source order
-        // breaks ties.
-        fun score(document: LyricsDocument): Int {
-            val kindScore = when {
-                document.instrumental -> 0
-                document.kind == LyricsKind.WORD -> if (preferWord) 0 else 1
-                document.kind == LyricsKind.LINE -> 1
-                else -> 4
-            }
-            val durationScore = when {
-                meta == null || meta.durationMs <= 0 -> 0
-                document.declaredLengthMs <= 0 -> 2
-                LyricsMatch.durationAgrees(
-                    meta.durationMs, document.declaredLengthMs
-                ) -> 0
-                else -> 4
-            }
-            return durationScore + kindScore
+        // sync.
+        //
+        // 2.1.16 (Android vc263 parity): duration-gap bucket
+        // first (known gap ascending in ~2 s buckets, unknown
+        // last), then kind, then source order. The old summed
+        // score let an unknown-duration word-timed document
+        // (2+0) beat a known-gap line document (4+1) and even an
+        // exact-duration plain one (0+4); unknown duration is
+        // unproven and now ranks below every known gap. With no
+        // track duration known, every bucket is unknown and kind
+        // decides exactly as before.
+        fun kindScore(document: LyricsDocument): Int = when {
+            document.instrumental -> 0
+            document.kind == LyricsKind.WORD -> if (preferWord) 0 else 1
+            document.kind == LyricsKind.LINE -> 1
+            else -> 4
         }
+        fun gapBucket(document: LyricsDocument): Int =
+            if (meta == null) {
+                Int.MAX_VALUE
+            } else {
+                LyricsMatch.gapBucket(meta.durationMs, document.declaredLengthMs)
+            }
         return found.withIndex()
             .minWithOrNull(
-                compareBy({ score(it.value) }, { it.index })
+                compareBy(
+                    { gapBucket(it.value) },
+                    { kindScore(it.value) },
+                    { it.index }
+                )
             )?.value
     }
 
