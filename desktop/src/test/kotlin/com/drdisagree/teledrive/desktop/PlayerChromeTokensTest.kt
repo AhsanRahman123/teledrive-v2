@@ -53,11 +53,12 @@ class PlayerChromeTokensTest {
         theme: PlayerTheme, backing: PlayerBackingStrength
     ): Float = when (theme) {
         // Guardian F3: Transparent effective alpha is the
-        // documented 0.45/0.65, single layer; Soft panel 0.72.
+        // documented 0.45/0.65, single layer; panel 0.90/0.97
+        // (2.1.16 tray ghosting over bright portrait video).
         PlayerTheme.TRANSPARENT ->
             if (backing == PlayerBackingStrength.STRONG) 0.65f else 0.45f
         else ->
-            if (backing == PlayerBackingStrength.STRONG) 0.92f else 0.72f
+            if (backing == PlayerBackingStrength.STRONG) 0.97f else 0.90f
     }
 
     @Test

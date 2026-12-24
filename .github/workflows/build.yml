@@ -105,6 +105,9 @@ jobs:
           # behind green CI).
           TELEDRIVE_HTML_ENGINE_REQUIRED: "1"
           TELEDRIVE_PDFIUM_REQUIRED: "1"
+          # Video slice composed proof renders land here and
+          # upload as the screenshot artifact below.
+          VIDEO_PROOF_DIR: ${{ runner.temp }}/video-proof
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
       # Room writes the exported schema JSONs into the source tree
@@ -120,6 +123,14 @@ jobs:
 
       # Full test XML (stack traces) for diagnosing test failures; the
       # console log only carries the truncated cause chain.
+      - name: Upload video proof screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: video-proof-windows
+          path: ${{ runner.temp }}/video-proof/*.png
+          if-no-files-found: warn
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7

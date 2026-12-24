@@ -258,6 +258,34 @@ internal fun brightnessValueLabel(state: BrightnessApplyState): String =
         BrightnessApplyState.UNVERIFIED -> "Brightness (unverified)"
     }
 
+/**
+ * Brightness readout (2.1.16 Auto row): never set = "Auto",
+ * never a percent — a monitor readback is not his choice and
+ * a DDC read of 0 must never paint "0%". Once he sets a
+ * value (explicit marker), the readout is that exact value,
+ * deliberate 0% included.
+ */
+internal fun brightnessReadout(
+    setByUser: Boolean,
+    value: Int
+): String? = if (setByUser) null else "Auto"
+
+/**
+ * Slider display value while Auto syncs from the monitor:
+ * a positive readback syncs the thumb; a 0/invalid readback
+ * keeps the current sane display (initial 100), so Auto
+ * never shows 0%. Pure; the readback is never persisted —
+ * only a user gesture writes value + explicit marker.
+ */
+internal fun autoBrightnessDisplay(
+    currentDisplay: Int,
+    readbackPercent: Int?
+): Int {
+    val saneCurrent = currentDisplay.coerceIn(1, 100)
+    val readback = readbackPercent ?: return saneCurrent
+    return if (readback in 1..100) readback else saneCurrent
+}
+
 /** Stored scaling name -> mode; anything unknown is FIT. */
 internal fun parseVideoScaling(name: String?): VideoScaling =
     VideoScaling.entries.firstOrNull { it.name == name }

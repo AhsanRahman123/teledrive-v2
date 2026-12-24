@@ -1,7 +1,10 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +25,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -34,7 +46,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.presentation.common.Formatters
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -204,6 +215,10 @@ internal object BackgroundPlayback {
         }
     }
 
+    /** The parked native player, for the mini bar's frame. */
+    @Synchronized
+    fun parkedPlayerOrNull(): MediaPlayer? = parkedPlayer
+
     /** True while [factory] belongs to the parked player and must not be released yet. */
     @Synchronized
     fun ownsFactory(factory: MediaPlayerFactory?): Boolean =
@@ -286,6 +301,49 @@ fun MiniVideoPlayer(
         ?: registeredReturn?.let { handler ->
             { mediaId: String -> handler.returnToVideo(mediaId) }
         }
+    // Mini and full draw the same frame state (2.1.16): one
+    // surface for the player's whole life, the wakeup sink
+    // repoints full -> mini on park and mini -> full on
+    // expand. Seed from the retained last frame so the mini
+    // shows the picture at once, paused included; live
+    // frames then take from the same pooled slot the full
+    // player uses. Providers stay the full viewer's
+    // (attachMini), so the buffer cap never shrinks.
+    val parkedPlayer = remember(parked.mediaId) {
+        BackgroundPlayback.parkedPlayerOrNull()
+    }
+    var miniFrame by remember(parked.mediaId) {
+        mutableStateOf<ImageBitmap?>(
+            parkedPlayer?.let { player ->
+                (VideoFrameSinkRegistry.takeFrame(player)
+                    ?: VideoFrameSinkRegistry
+                        .lastFrame(player))
+                    ?.toImageBitmap()
+            }
+        )
+    }
+    val miniWakeups = remember(parked.mediaId) {
+        Channel<Unit>(Channel.CONFLATED)
+    }
+    LaunchedEffect(parkedPlayer, miniWakeups) {
+        val player = parkedPlayer ?: return@LaunchedEffect
+        VideoFrameSinkRegistry.attachMini(player) {
+            miniWakeups.trySend(Unit)
+        }
+        // Drain anything that waited while the sink moved.
+        miniWakeups.trySend(Unit)
+        for (wakeup in miniWakeups) {
+            val next = VideoFrameSinkRegistry
+                .takeFrame(player) ?: continue
+            val image = withContext(Dispatchers.Default) {
+                next.toImageBitmap()
+            }
+            if (image != null) miniFrame = image
+        }
+    }
+    DisposableEffect(miniWakeups) {
+        onDispose { miniWakeups.close() }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -295,11 +353,50 @@ fun MiniVideoPlayer(
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Filled.Movie,
-                contentDescription = "Background video",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            val thumb = miniFrame
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = "Background video",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 54.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            androidx.compose.ui.graphics
+                                .Color.Black
+                        )
+                        .then(
+                            if (returnAction != null &&
+                                parked.mediaId.isNotBlank()
+                            ) {
+                                Modifier.clickable {
+                                    returnAction(parked.mediaId)
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(width = 96.dp, height = 54.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            androidx.compose.ui.graphics
+                                .Color.Black
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Movie,
+                        contentDescription = "Background video",
+                        tint = MaterialTheme.colorScheme
+                            .onSurfaceVariant
+                    )
+                }
+            }
             Spacer(Modifier.width(10.dp))
             Text(
                 text = parked.title,

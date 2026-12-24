@@ -200,8 +200,11 @@ internal class PlayerSession(
      * position — no media start, no resume seek, no reload.
      * The viewer's surface/listener are re-attached through
      * [configurePlayer] (the old viewer's listener stays
-     * registered but identity-gated inert; its surface is
-     * replaced), the event gate opens on a fresh generation so
+     * registered but identity-gated inert; the video surface
+     * itself is NOT replaced — 2.1.16, libVLC never
+     * renegotiates it mid-playback, which was the black
+     * expanded player — only the frame sink is repointed),
+     * the event gate opens on a fresh generation so
      * time/length/frame reports flow immediately (a playing
      * player emits no new playing() event), and the volume
      * guard settles at the chosen gain the parked player
