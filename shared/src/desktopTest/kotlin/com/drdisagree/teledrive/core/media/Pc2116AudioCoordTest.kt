@@ -126,12 +126,22 @@ class Pc2116AudioCoordTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun coordinatorFileIds(): Set<Int> {
-        val companion = TelegramMediaByteSource::class.java
-            .getDeclaredField("Companion").apply { isAccessible = true }
-            .get(null)
-        val field = companion.javaClass
-            .getDeclaredField("coordinators").apply { isAccessible = true }
-        return (field.get(companion) as Map<Int, *>).keys.toSet()
+        // Private companion vals compile to static fields on the
+        // outer class; search both shapes for the coordinators map.
+        val outer = TelegramMediaByteSource::class.java
+        val companion = outer.getDeclaredField("Companion")
+            .apply { isAccessible = true }.get(null)
+        for ((owner, instance) in listOf(
+            outer to null, companion.javaClass to companion
+        )) {
+            for (field in owner.declaredFields) {
+                if (!field.name.contains("coordinators")) continue
+                field.isAccessible = true
+                val map = field.get(instance) as? Map<Int, *>
+                if (map != null) return map.keys.toSet()
+            }
+        }
+        error("coordinators map not found")
     }
 
     private suspend fun readFully(

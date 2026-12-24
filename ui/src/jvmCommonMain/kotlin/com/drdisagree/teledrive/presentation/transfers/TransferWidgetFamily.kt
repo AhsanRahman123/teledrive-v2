@@ -145,7 +145,7 @@ import org.koin.compose.koinInject
  * This holder lives ABOVE the host; a non-visual observer
  * keeps it fed while suppressed, and the faces only paint.
  */
-internal class TransferWidgetSessionState {
+class TransferWidgetSessionState {
     val honesty = TransferSessionHonesty()
 
     var data by mutableStateOf<TransferWidgetData?>(null)
