@@ -222,9 +222,9 @@ class Pc2116VideoProofRenderTest {
             320, 180, 320 * 4,
             ByteArray(320 * 4 * 180) { index ->
                 when (index % 4) {
-                    0 -> 40   // B
-                    1 -> 90   // G
-                    2 -> 200  // R
+                    0 -> 40.toByte()   // B
+                    1 -> 90.toByte()   // G
+                    2 -> 200.toByte()  // R
                     else -> 255.toByte()
                 }
             }
