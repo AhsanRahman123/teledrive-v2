@@ -19,10 +19,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 
 class DesktopTransferScheduler(
@@ -32,13 +37,26 @@ class DesktopTransferScheduler(
     private val notifications: DesktopNotifications
 ) : TransferScheduler {
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val draining = AtomicBoolean(false)
+    private val scopeJob: Job = SupervisorJob()
+    private val scope = CoroutineScope(scopeJob + dispatchers.io)
+    private val drainActive = AtomicBoolean(false)
     private val requested = AtomicBoolean(false)
+    private val stopped = AtomicBoolean(false)
+
+    private val _draining = MutableStateFlow(false)
+    override val draining: StateFlow<Boolean> = _draining.asStateFlow()
 
     override fun kick(allowMetered: Boolean) {
+        if (stopped.get()) return
         requested.set(true)
-        if (!draining.compareAndSet(false, true)) return
+        if (!drainActive.compareAndSet(false, true)) return
+        if (stopped.get()) {
+            // Kick raced stopAndAwait: the cancelled scope would
+            // never run the launch, leaving draining stuck true.
+            drainActive.set(false)
+            return
+        }
+        _draining.value = true
         scope.launch {
             try {
                 while (requested.getAndSet(false)) {
@@ -78,14 +96,29 @@ class DesktopTransferScheduler(
                     )
                 }
             } finally {
-                draining.set(false)
+                drainActive.set(false)
+                _draining.value = false
             }
-            if (requested.get()) kick(allowMetered)
+            if (requested.get() && !stopped.get()) kick(allowMetered)
         }
     }
 
     override fun rekick(allowMetered: Boolean) {
         kick(allowMetered)
+    }
+
+    /**
+     * Shutdown (WAL policy): refuse new kicks, cancel the drain
+     * scope, and await its children up to [timeoutMs]. Transfer rows
+     * left RUNNING are recovered on next start
+     * (recoverOrphanedTransfers), same as a process kill.
+     */
+    override suspend fun stopAndAwait(timeoutMs: Long): Boolean {
+        stopped.set(true)
+        requested.set(false)
+        scopeJob.cancel()
+        return withTimeoutOrNull(timeoutMs) { scopeJob.join() } != null &&
+            !_draining.value
     }
 
     /** Mirrors Android: a terminal failure notifies if failure notifications are on. */

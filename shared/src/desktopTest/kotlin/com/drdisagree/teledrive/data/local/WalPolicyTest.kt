@@ -1,10 +1,16 @@
 package com.drdisagree.teledrive.data.local
 
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.drdisagree.teledrive.data.local.database.JournalSizeLimitedDriver
+import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.data.local.database.WalPolicy
+import com.drdisagree.teledrive.data.local.database.walCheckpoint
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,6 +44,52 @@ class WalPolicyTest {
             WalPolicy.Checkpoint.TRUNCATE,
             WalPolicy.decide(WalPolicy.Event.SHUTDOWN, 0L)
         )
+        // Guardian HOLD: idle TRUNCATE is gated on no active
+        // sync/transfer/publish writer; mid-sync it must PASSIVE
+        // however large the WAL, so the tick cannot stall the
+        // sync's next page on the writer connection.
+        assertEquals(
+            WalPolicy.Checkpoint.PASSIVE,
+            WalPolicy.decide(
+                WalPolicy.Event.IDLE,
+                WalPolicy.TRUNCATE_OVER_BYTES + 1,
+                writersActive = true
+            )
+        )
+        assertEquals(
+            WalPolicy.Checkpoint.PASSIVE,
+            WalPolicy.decide(
+                WalPolicy.Event.IDLE, 64L * 1024 * 1024, writersActive = true
+            )
+        )
+        assertEquals(
+            WalPolicy.Checkpoint.NONE,
+            WalPolicy.decide(WalPolicy.Event.IDLE, 0L, writersActive = true)
+        )
+    }
+
+    @Test
+    fun `shutdown checkpoint and close on never-opened database`() {
+        // Guardian HOLD: shutdown no longer gates on the startup
+        // journal-mode read having succeeded, so the checkpoint +
+        // close sequence must be safe when nothing opened the DB
+        // yet (and when that read failed part-way).
+        val file = File.createTempFile("wal-unopened", ".db")
+        file.delete()
+        val db = Room.databaseBuilder<TeleDriveDatabase>(name = file.absolutePath)
+            .setDriver(JournalSizeLimitedDriver(BundledSQLiteDriver()))
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .setQueryCoroutineContext(Dispatchers.IO)
+            .build()
+        try {
+            val result = runBlocking { db.walCheckpoint(WalPolicy.Event.SHUTDOWN) }
+            assertEquals(WalPolicy.Checkpoint.TRUNCATE, result?.checkpoint)
+            db.close()
+            assertTrue("-wal left behind", !File(file.path + "-wal").exists())
+        } finally {
+            runCatching { db.close() }
+            listOf("", "-wal", "-shm").forEach { File(file.path + it).delete() }
+        }
     }
 
     private fun pragmaLong(connection: SQLiteConnection, sql: String): Long {

@@ -30,12 +30,18 @@ import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.SyncStats
+import java.util.Collections
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -68,6 +74,54 @@ class SyncRepositoryImpl(
 
     private val _syncing = MutableStateFlow(false)
     override val syncing: Flow<Boolean> = _syncing
+
+    // Every sync writer (visible, quiet catch-up, live batches),
+    // tracked so the WAL idle tick never TRUNCATEs mid-sync and
+    // shutdown can stop+await the real writers: they run in
+    // viewModelScopes, outside Main's backgroundScope.
+    private val _writersActive = MutableStateFlow(false)
+    override val writersActive: Flow<Boolean> = _writersActive.asStateFlow()
+    private val writerJobs: MutableSet<Job> =
+        Collections.synchronizedSet(mutableSetOf())
+
+    @Volatile
+    private var stoppingWriters = false
+
+    private suspend fun <T> trackWriter(block: suspend () -> T): T {
+        val job = currentCoroutineContext()[Job]
+        if (job != null) {
+            synchronized(writerJobs) {
+                // Same lock as stopWritersAndAwait's flag+snapshot:
+                // a writer either registers before the snapshot
+                // (and is cancelled) or is refused here. No window
+                // where shutdown closes the DB under a new writer.
+                if (stoppingWriters) throw CancellationException("shutting down")
+                writerJobs += job
+                _writersActive.value = true
+            }
+        }
+        try {
+            return block()
+        } finally {
+            if (job != null) {
+                synchronized(writerJobs) {
+                    writerJobs -= job
+                    if (writerJobs.isEmpty()) _writersActive.value = false
+                }
+            }
+        }
+    }
+
+    override suspend fun stopWritersAndAwait(timeoutMs: Long): Boolean {
+        val jobs = synchronized(writerJobs) {
+            stoppingWriters = true
+            writerJobs.toList()
+        }
+        jobs.forEach { it.cancel() }
+        return withTimeoutOrNull(timeoutMs) {
+            _writersActive.first { !it }
+        } != null
+    }
 
     private val _indexedSoFar = MutableStateFlow(0)
     override val indexedSoFar: Flow<Int> = _indexedSoFar
@@ -115,6 +169,16 @@ class SyncRepositoryImpl(
     private suspend fun runSync(
         incremental: Boolean,
         quiet: Boolean = false
+    ): AppResult<SyncStats> {
+        if (stoppingWriters) {
+            return AppResult.Failure(AppError.Unknown("shutting down"))
+        }
+        return trackWriter { runSyncLocked(incremental, quiet) }
+    }
+
+    private suspend fun runSyncLocked(
+        incremental: Boolean,
+        quiet: Boolean
     ): AppResult<SyncStats> =
         syncMutex.withLock {
             if (!quiet) {
@@ -143,6 +207,8 @@ class SyncRepositoryImpl(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: TelegramException) {
                 AppResult.Failure(
                     if (e.isRateLimit) AppError.RateLimited(e.retryAfterSeconds ?: 0)
@@ -356,6 +422,15 @@ class SyncRepositoryImpl(
      * Only writes the local database, so applying another device's edit never publishes it back.
      */
     internal suspend fun applyRemoteChanges(
+        chatId: Long,
+        updated: Set<Long>,
+        deleted: Set<Long>
+    ) {
+        if (stoppingWriters) return
+        trackWriter { applyRemoteChangesLocked(chatId, updated, deleted) }
+    }
+
+    private suspend fun applyRemoteChangesLocked(
         chatId: Long,
         updated: Set<Long>,
         deleted: Set<Long>

@@ -16,7 +16,10 @@ import androidx.sqlite.SQLiteDriver
  *   journal_size_limit = 32 MB at open, so a completed checkpoint
  *   truncates the file back to at most 32 MB.
  * - Idle tick: PASSIVE checkpoint (never blocks readers/writer);
- *   TRUNCATE only when idle and the file is over the 32 MB limit.
+ *   TRUNCATE only when idle, no sync/transfer/publish writer is
+ *   active, and the file is over the 32 MB limit. A TRUNCATE runs
+ *   on the writer connection, so mid-sync it queues ahead of the
+ *   sync's next page and stalls it (guardian HOLD 2026-12-24).
  *   (First cut used 64 MB here; measured idle 60 s stayed 43.59 MB
  *   because journal_size_limit truncates only at WAL restart, i.e.
  *   the next writer, and PASSIVE never shortens the file. Idle over
@@ -32,10 +35,15 @@ object WalPolicy {
     enum class Event { IDLE, POST_BULK, SHUTDOWN }
     enum class Checkpoint { NONE, PASSIVE, TRUNCATE }
 
-    fun decide(event: Event, walBytes: Long): Checkpoint = when (event) {
+    fun decide(
+        event: Event,
+        walBytes: Long,
+        writersActive: Boolean = false
+    ): Checkpoint = when (event) {
         Event.POST_BULK, Event.SHUTDOWN -> Checkpoint.TRUNCATE
         Event.IDLE -> when {
-            walBytes > TRUNCATE_OVER_BYTES -> Checkpoint.TRUNCATE
+            walBytes > TRUNCATE_OVER_BYTES && !writersActive ->
+                Checkpoint.TRUNCATE
             walBytes > 0L -> Checkpoint.PASSIVE
             else -> Checkpoint.NONE
         }
@@ -92,9 +100,10 @@ data class WalCheckpointResult(
  */
 suspend fun RoomDatabase.walCheckpoint(
     event: WalPolicy.Event,
-    walBytes: Long = 0L
+    walBytes: Long = 0L,
+    writersActive: Boolean = false
 ): WalCheckpointResult? {
-    val checkpoint = WalPolicy.decide(event, walBytes)
+    val checkpoint = WalPolicy.decide(event, walBytes, writersActive)
     if (checkpoint == WalPolicy.Checkpoint.NONE) return null
     return useWriterConnection { transactor ->
         transactor.usePrepared("PRAGMA wal_checkpoint(${checkpoint.name})") { statement ->

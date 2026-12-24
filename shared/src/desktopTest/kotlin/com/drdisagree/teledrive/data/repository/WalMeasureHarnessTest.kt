@@ -270,6 +270,67 @@ class WalMeasureHarnessTest {
         ev("F readerReleased: probe=${checkpointProbe(fileA)} " +
             "wal=${mb(File(fileA.path + "-wal").length())}")
 
+        // ---- H: end-to-end idle tick on final code (guardian HOLD):
+        // WAL forced >32 MB, Home collectors ON, idle tick must
+        // PASSIVE (never TRUNCATE) while writers are active, then
+        // TRUNCATE to <=32 MB once writers stop. Growth uses a
+        // pinned reader so autocheckpoint cannot reset the WAL
+        // mid-burst (the variance that left run2 idle at 18 MB);
+        // the reader is released before the truncating tick, as a
+        // finished sync leaves it.
+        val jobsH = homeCollectors(db, scope)
+        delay(500)
+        val rawH = BundledSQLiteDriver().open(fileA.absolutePath)
+        val readerH = rawH.prepare("SELECT id, name FROM files ORDER BY id")
+        readerH.step() // snapshot pinned
+        var pass = 0
+        while (File(fileA.path + "-wal").length() <= 40L * 1024 * 1024 && pass < 4) {
+            pass++
+            for (chunk in (0 until 24_000).chunked(100)) {
+                db.inImmediateTransaction {
+                    for (i in chunk) db.fileDao().upsert(
+                        fileEntity(i).copy(
+                            name = "wal-grow pass$pass $i " + "g".repeat(60),
+                            manifestExtra = "{\"pad\":\"" + "x".repeat(2_000) + "\"}"
+                        )
+                    )
+                }
+                // Stop as soon as the mark is crossed: a full pass
+                // overshoots to ~300 MB and filled the tmpfs.
+                if (File(fileA.path + "-wal").length() > 40L * 1024 * 1024) break
+            }
+            ev("H grow pass=$pass wal=${mb(File(fileA.path + "-wal").length())}")
+        }
+        val walH = File(fileA.path + "-wal").length()
+        check(walH > WalPolicy.TRUNCATE_OVER_BYTES) {
+            "H setup failed: wal=${mb(walH)} not over 32MB"
+        }
+        val gated = db.walCheckpoint(
+            WalPolicy.Event.IDLE, walH, writersActive = true
+        )
+        ev("H idleTick writersActive=true: checkpoint=$gated " +
+            "wal=${mb(File(fileA.path + "-wal").length())} emissions=$emissions")
+        check(gated?.checkpoint == WalPolicy.Checkpoint.PASSIVE) {
+            "idle TRUNCATE not gated while writers active: $gated"
+        }
+        readerH.close(); rawH.close()
+        delay(1_000) // collectors drain, no writes
+        val walBeforeTick = File(fileA.path + "-wal").length()
+        val tick = db.walCheckpoint(
+            WalPolicy.Event.IDLE, walBeforeTick, writersActive = false
+        )
+        val walAfterTick = File(fileA.path + "-wal").length()
+        ev("H idleTick writersActive=false collectorsOn: " +
+            "wal ${mb(walBeforeTick)} -> ${mb(walAfterTick)} " +
+            "checkpoint=$tick emissions=$emissions")
+        check(tick?.checkpoint == WalPolicy.Checkpoint.TRUNCATE && tick.busy == 0L) {
+            "idle tick did not truncate: $tick"
+        }
+        check(walAfterTick <= WalPolicy.TRUNCATE_OVER_BYTES) {
+            "idle wal ${mb(walAfterTick)} over 32MB after tick"
+        }
+        jobsH.forEach { it.cancel() }; delay(500)
+
         // ---- G: control, same sync writes, NO collectors, fresh DB
         db.close()
         ev("G after db.close(): walExists=${File(fileA.path + "-wal").exists()} " +
