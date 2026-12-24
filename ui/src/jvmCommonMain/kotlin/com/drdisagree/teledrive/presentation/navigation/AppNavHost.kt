@@ -2,7 +2,6 @@ package com.drdisagree.teledrive.presentation.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import org.jetbrains.compose.resources.stringResource
 import androidx.navigation.NavHostController
@@ -177,13 +176,11 @@ fun AppNavHost(
             // Viewer-open signal: widgets never paint inside any
             // viewer (video/photo/PDF/HTML/TXT/archive all live
             // under Preview); they return when it closes.
-            val viewerOpenState =
-                com.drdisagree.teledrive.presentation.platform
-                    .LocalViewerOpenState.current
-            DisposableEffect(viewerOpenState) {
-                viewerOpenState.enter()
-                onDispose { viewerOpenState.exit() }
-            }
+            com.drdisagree.teledrive.presentation.platform
+                .ClaimViewerOpen(
+                    com.drdisagree.teledrive.presentation.platform
+                        .LocalViewerOpenState.current
+                )
             LocalPlatformScreens.current.Preview(
                 onBack = { navController.popBackStackOnce() },
                 onEditNote = { fileId, title ->

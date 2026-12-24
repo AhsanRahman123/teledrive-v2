@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.media.player.audio.AUDIO_CONFIRMED_NO_PLAY_CAP_MS
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioProgressMarks
+import com.drdisagree.teledrive.desktop.media.player.audio.AudioWatchdogClock
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.audio.audioStallDecision
 import com.drdisagree.teledrive.desktop.media.player.audio.audioSustainedConfirmation
@@ -114,6 +115,69 @@ class SliceEAudioLifeTest {
                 msSinceConfirm = AUDIO_CONFIRMED_NO_PLAY_CAP_MS * 4,
                 positionAdvanceSinceConfirmMs = 0L
             )
+        )
+    }
+
+    @Test
+    fun `pause a loading song, resume minutes later, no instant fail`() {
+        // Guardian HOLD 2026-12-24: the confirmed-no-play clock
+        // read wall time and only suppressed its decision while
+        // paused, so resuming over 45 s later failed instantly.
+        val clock = AudioWatchdogClock()
+        // Confirmed at wall 0; 10 s of loading, still no play.
+        val confirmedAt = clock.effectiveNowMs(0L, intendedPaused = false)
+        assertFalse(
+            audioStallDecision(
+                msSinceProgress = 10_000,
+                intendedPaused = false, finished = false,
+                positionMs = 0L, durationMs = 368_640L,
+                msSinceAnyProgress = 1_000,
+                msSinceConfirm =
+                    clock.effectiveNowMs(10_000L, false) - confirmedAt,
+                positionAdvanceSinceConfirmMs = 0L
+            )
+        )
+        // User pauses the loading song at 10 s, holds it ten
+        // minutes, resumes: only the 10 s before the pause (plus
+        // the resumed instant) may count against the cap.
+        clock.effectiveNowMs(10_000L, intendedPaused = true)
+        clock.effectiveNowMs(300_000L, intendedPaused = true)
+        val resumedAt = clock.effectiveNowMs(610_000L, intendedPaused = false)
+        assertFalse(
+            "resume after a long pause must not instant-fail",
+            audioStallDecision(
+                msSinceProgress = resumedAt - confirmedAt,
+                intendedPaused = false, finished = false,
+                positionMs = 0L, durationMs = 368_640L,
+                msSinceAnyProgress = 1_000,
+                msSinceConfirm = resumedAt - confirmedAt,
+                positionAdvanceSinceConfirmMs = 0L
+            )
+        )
+        // The pre-pause loading time still counts: 35 s more of
+        // resumed no-play reaches the 45 s cap and fails.
+        val cappedAt = clock.effectiveNowMs(645_000L, intendedPaused = false)
+        assertTrue(
+            audioStallDecision(
+                msSinceProgress = cappedAt - confirmedAt,
+                intendedPaused = false, finished = false,
+                positionMs = 0L, durationMs = 368_640L,
+                msSinceAnyProgress = 1_000,
+                msSinceConfirm = cappedAt - confirmedAt,
+                positionAdvanceSinceConfirmMs = 0L
+            )
+        )
+        // A second pause shifts again; pauses accumulate.
+        clock.effectiveNowMs(645_000L, intendedPaused = true)
+        val resumedAgain =
+            clock.effectiveNowMs(900_000L, intendedPaused = false)
+        assertEquals(cappedAt, resumedAgain)
+        // Paused from the very start: nothing counts until play.
+        val held = AudioWatchdogClock()
+        val heldStart = held.effectiveNowMs(0L, intendedPaused = true)
+        assertEquals(
+            heldStart,
+            held.effectiveNowMs(600_000L, intendedPaused = false)
         )
     }
 

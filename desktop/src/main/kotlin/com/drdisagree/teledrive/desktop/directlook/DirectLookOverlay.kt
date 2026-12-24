@@ -234,8 +234,22 @@ class DirectLookHostState {
  * overlay returns to the exact list position by construction.
  */
 @Composable
-fun DirectLookHost(hostState: DirectLookHostState) {
+fun DirectLookHost(
+    hostState: DirectLookHostState,
+    viewerOpenState: com.drdisagree.teledrive.presentation
+        .platform.ViewerOpenState
+) {
     val request = hostState.current ?: return
+    // Widget gate (guardian HOLD 2026-12-24): this overlay is a
+    // viewer — Space preview and back-to-video expand — so it
+    // raises the viewer-open signal for its whole composed
+    // span, loading scrim included. It used to raise nothing
+    // and sat outside TeleDriveApp's provider, leaving the
+    // transfer widgets visible dimmed through the scrim. The
+    // state is Main's hoisted instance, the same one the
+    // widget gate inside TeleDriveApp reads.
+    com.drdisagree.teledrive.presentation.platform
+        .ClaimViewerOpen(viewerOpenState)
     val token = hostState.token
     val fileRepository = koinInject<FileRepository>()
     var files by remember(token) { mutableStateOf<List<DriveFile>?>(null) }

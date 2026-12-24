@@ -437,6 +437,15 @@ fun main() {
             // the overlay above the whole app — the list underneath is
             // never navigated away from.
             val directLookHost = remember { DirectLookHostState() }
+            // One viewer-open signal for the whole window
+            // (guardian HOLD 2026-12-24): TeleDriveApp's widget
+            // gate reads it and DirectLookHost below raises it,
+            // so widgets never show inside a Space preview or
+            // the back-to-video expand.
+            val viewerOpenState = remember {
+                com.drdisagree.teledrive.presentation.platform
+                    .ViewerOpenState()
+            }
             // Background-video return door (2.1.12): the mini
             // bar's expand/title reopens a preview for the
             // parked video, and the player inside adopts the
@@ -544,7 +553,8 @@ fun main() {
                         TeleDriveApp(
                             pendingShare = getKoin().get<PendingShare>(),
                             notificationDestination = null,
-                            onDestinationHandled = {}
+                            onDestinationHandled = {},
+                            hoistedViewerOpenState = viewerOpenState
                         )
                     }
                     TeleDriveTheme(
@@ -562,7 +572,7 @@ fun main() {
                         MiniAudioPlayer()
                     }
                 }
-                DirectLookHost(directLookHost)
+                DirectLookHost(directLookHost, viewerOpenState)
               }
               }
             }

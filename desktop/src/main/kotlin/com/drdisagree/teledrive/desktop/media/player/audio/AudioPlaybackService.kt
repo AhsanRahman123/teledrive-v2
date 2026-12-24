@@ -385,6 +385,39 @@ internal fun audioStallDecision(
                     )
             )
 
+/**
+ * Pause-aware watchdog clock (guardian HOLD 2026-12-24), pure
+ * for tests. The load/stall watchdogs used to read wall time
+ * and merely suppress their decision while the user held a
+ * loading song paused — so pausing a loading song and
+ * resuming over 45 s later failed it instantly on the first
+ * resumed poll (msSinceConfirm included the whole pause).
+ * This clock freezes while intendedPaused and shifts every
+ * deadline by the paused span on resume: time the user held
+ * the song never counts against any cap, and time already
+ * spent loading before the pause still does.
+ */
+internal class AudioWatchdogClock {
+    private var pausedSinceMs: Long? = null
+    private var pausedTotalMs: Long = 0L
+
+    /** Effective now: wall time minus every paused span. */
+    fun effectiveNowMs(nowMs: Long, intendedPaused: Boolean): Long {
+        if (intendedPaused) {
+            if (pausedSinceMs == null) pausedSinceMs = nowMs
+        } else {
+            pausedSinceMs?.let { since ->
+                pausedTotalMs += (nowMs - since).coerceAtLeast(0L)
+                pausedSinceMs = null
+            }
+        }
+        val openPauseMs = pausedSinceMs?.let {
+            (nowMs - it).coerceAtLeast(0L)
+        } ?: 0L
+        return nowMs - pausedTotalMs - openPauseMs
+    }
+}
+
 /** Confirmed-but-never-played bound (2026-12-24): after this
  *  long with under a second of position advance since
  *  confirmation, the attempt fails into the bounded retry /
@@ -1813,6 +1846,11 @@ internal class AudioPlaybackService internal constructor(
         loadWatchdogJob?.cancel()
         val startedAt = System.currentTimeMillis()
         loadWatchdogJob = scope.launch {
+            // Pause-aware clock (guardian HOLD 2026-12-24):
+            // every elapsed below reads effective time, so a
+            // user pause shifts the resolve/issued/progress/
+            // confirm deadlines instead of eating them.
+            val watchdogClock = AudioWatchdogClock()
             var confirmed = false
             var confirmPositionMs = -1L
             var confirmedAtMs = 0L
@@ -1847,7 +1885,11 @@ internal class AudioPlaybackService internal constructor(
                         return@launch
                     }
                     val state = _engineState.value
-                    val now = System.currentTimeMillis()
+                    val now = watchdogClock.effectiveNowMs(
+                        System.currentTimeMillis(),
+                        intendedPaused =
+                            _intendedPaused.value == true
+                    )
                     // Engine init died: name it now, not after a
                     // no-progress window per attempt.
                     if (audioEngineInitFailed(state.ready, state.failed)) {

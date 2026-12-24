@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.platform
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,3 +43,21 @@ class ViewerOpenState {
 }
 
 val LocalViewerOpenState = compositionLocalOf { ViewerOpenState() }
+
+/**
+ * Raises [state] for exactly the composed span (guardian HOLD
+ * 2026-12-24): every viewer surface claims through this one
+ * seam — the Preview route and the desktop DirectLook overlay
+ * (Space preview / back-to-video expand), which lives outside
+ * the navigation host and used to raise nothing, leaving the
+ * widgets visible dimmed through its translucent scrim.
+ * Nested claims count, so closing an inner viewer never
+ * reopens the gate while an outer one is still on screen.
+ */
+@Composable
+fun ClaimViewerOpen(state: ViewerOpenState) {
+    DisposableEffect(state) {
+        state.enter()
+        onDispose { state.exit() }
+    }
+}

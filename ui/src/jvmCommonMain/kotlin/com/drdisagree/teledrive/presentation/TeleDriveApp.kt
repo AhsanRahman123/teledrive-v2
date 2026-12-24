@@ -191,7 +191,14 @@ fun TeleDriveApp(
     pendingShare: PendingShare,
     notificationDestination: String? = null,
     onDestinationHandled: () -> Unit = {},
-    viewModel: AppViewModel = koinViewModel()
+    viewModel: AppViewModel = koinViewModel(),
+    // Hoisted by the desktop host (guardian HOLD 2026-12-24) so
+    // the DirectLook overlay, which Main renders above this
+    // tree, raises the SAME viewer-open signal the widget gate
+    // reads here. Hosts without an outside viewer (Android)
+    // leave it null and get a private instance as before.
+    hoistedViewerOpenState: com.drdisagree.teledrive.presentation
+        .platform.ViewerOpenState? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -266,10 +273,12 @@ fun TeleDriveApp(
                 .LocalTransferWidgetEnabled provides state.showTransferWidget,
             LocalFileIconColors provides state.fileIconColors,
             com.drdisagree.teledrive.presentation.platform
-                .LocalViewerOpenState provides remember {
-                    com.drdisagree.teledrive.presentation.platform
-                        .ViewerOpenState()
-                }
+                .LocalViewerOpenState provides (
+                    hoistedViewerOpenState ?: remember {
+                        com.drdisagree.teledrive.presentation.platform
+                            .ViewerOpenState()
+                    }
+                    )
         ) {
             when {
                 state.loading -> Box(
@@ -430,7 +439,12 @@ internal fun RailShell(
                     // of the section being left on the way home.
                     popUpTo(Route.Home) { saveState = true }
                     launchSingleTop = true
-                    restoreState = true
+                    // Collection guard (guardian HOLD 2026-12-24,
+                    // Android slice F parity): Favourites/Offline/
+                    // Archived/Hidden share Route.Collection, so
+                    // restoring could resurrect a different
+                    // collection's saved entry over the one tapped.
+                    restoreState = topLevelRestoreState(target)
                 }
             },
             onOpenChannel = onOpenChannel,
@@ -735,7 +749,7 @@ private fun MainScaffold(
             ) {
                 popUpTo(Route.Home) { saveState = true }
                 launchSingleTop = true
-                restoreState = true
+                restoreState = topLevelRestoreState(Route.Files())
             }
         } else {
             navigateTopLevel(navController, destination)
@@ -1508,9 +1522,26 @@ private fun navigateTopLevel(
     navController.navigateOnce(destination.route) {
         popUpTo(Route.Home) { saveState = true }
         launchSingleTop = true
-        restoreState = true
+        // Collection guard (guardian HOLD 2026-12-24, Android
+        // slice F parity): see topLevelRestoreState.
+        restoreState = topLevelRestoreState(destination.route)
     }
 }
+
+/**
+ * Keep-alive restore rule for top-level sections (guardian
+ * HOLD 2026-12-24): every section restores its saved stack on
+ * return EXCEPT the collections. Favourites, Offline, Archived
+ * and Hidden are one shared Route.Collection destination with
+ * a type argument, so a restore can resurrect whichever
+ * collection was saved last over the one just tapped —
+ * tapping Offline after Favourites would reopen Favourites.
+ * Collections stay fresh (their list reload is one indexed
+ * query); every other section keeps its keep-alive win.
+ * Mirrors the Android slice F guard exactly.
+ */
+internal fun topLevelRestoreState(route: Route): Boolean =
+    route !is Route.Collection
 
 /** The command palette's second named surface (spec Part 2), beside its remappable binding. */
 private val PALETTE_ALIAS_CHORD = KeyChord("P", ctrl = true, shift = true)
