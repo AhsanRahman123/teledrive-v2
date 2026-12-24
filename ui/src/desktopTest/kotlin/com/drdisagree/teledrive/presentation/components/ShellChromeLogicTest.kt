@@ -32,8 +32,10 @@ class ShellChromeLogicTest {
     @Test
     fun `gallery columns never make giant tiles on a wide window`() {
         // Saved 2-per-row on a wide pane floors to sane tiles (#24).
-        assertEquals(5, galleryColumns(gridSize = 2, widthDp = 1600))
-        assertEquals(3, galleryColumns(gridSize = 2, widthDp = 900))
+        // One tile band (R5, 2026-12-24): tiles cap at ~260dp, so
+        // 1600dp floors to 7 columns and 900dp to 4.
+        assertEquals(7, galleryColumns(gridSize = 2, widthDp = 1600))
+        assertEquals(4, galleryColumns(gridSize = 2, widthDp = 900))
         // Phone width: the chosen count wins.
         assertEquals(3, galleryColumns(gridSize = 3, widthDp = 400))
         assertEquals(6, galleryColumns(gridSize = 6, widthDp = 400))

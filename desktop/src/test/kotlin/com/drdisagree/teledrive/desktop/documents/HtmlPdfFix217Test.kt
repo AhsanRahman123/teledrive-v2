@@ -266,7 +266,10 @@ class HtmlPdfFix217Test {
             val plan = pdfToolbarPlan(
                 width, hasFullscreen = true, hasSave = true
             )
-            assertTrue(plan.inRow.containsAll(previous))
+            assertTrue(
+                "width $width lost ${previous - plan.inRow}",
+                plan.inRow.containsAll(previous)
+            )
             previous = plan.inRow
         }
     }

@@ -44,6 +44,17 @@ class RemoteChangesSyncTest {
         sync.incrementalSync()
         assertEquals("a.jpg", database.fileDao().byId("f1")!!.name)
 
+        // The full-sync throttle persists across restarts
+        // (2026-12-24): the startup full sync just ran, so an
+        // immediate catch-up is throttled even on a new instance.
+        assertNull(sync.catchUpWithRemote())
+        // Once the interval has passed, catch-up runs and the
+        // rename/move arrive.
+        harness.settings.update {
+            it.copy(
+                lastFullSyncAt = System.currentTimeMillis() - 61_000
+            )
+        }
         assertNotNull(sync.catchUpWithRemote())
         val row = database.fileDao().byId("f1")!!
         assertEquals("b.jpg", row.name)

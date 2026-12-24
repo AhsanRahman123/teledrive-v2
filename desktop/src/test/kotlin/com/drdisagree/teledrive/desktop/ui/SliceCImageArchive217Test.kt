@@ -216,10 +216,14 @@ class SliceCImageArchive217Test {
             .FileQueryBuilder.build(spec).sql
         assertTrue(countSql.contains("SELECT COUNT(*) FROM files"))
         // Anchor at the files table: the WITH RECURSIVE prefix has
-        // its own WHERE clauses.
+        // its own WHERE clauses. The count carries no ORDER BY
+        // (2026-12-24: sorting the match set just to count it was
+        // waste); the WHERE scope must still be identical.
+        assertTrue(!countSql.contains("ORDER BY"))
         assertTrue(
             countSql.substringAfter("FROM files WHERE") ==
                 pageSql.substringAfter("FROM files WHERE")
+                    .substringBefore(" ORDER BY")
         )
     }
 }
