@@ -236,9 +236,15 @@ class WidgetFamilyRenderTest {
             Scene(preferences, repository, dark)
         }
         try {
-            // Two frames: flows collect, then faces measure/place.
-            scene.render()
-            val data = scene.render().encodeToData(EncodedImageFormat.PNG)
+            // Advance frames so repository flows collect and
+            // faces measure/place before the captured frame.
+            var nano = 0L
+            repeat(6) {
+                scene.render(nano)
+                Thread.sleep(60)
+                nano += 100_000_000L
+            }
+            val data = scene.render(nano).encodeToData(EncodedImageFormat.PNG)
             assertTrue("render produced no PNG for $name", data != null)
             val dir = File(
                 System.getenv("WIDGET_SHOT_DIR")
