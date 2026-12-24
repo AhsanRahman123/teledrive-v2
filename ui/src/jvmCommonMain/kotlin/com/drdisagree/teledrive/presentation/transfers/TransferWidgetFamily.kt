@@ -631,7 +631,7 @@ private fun WidgetSurface(
                 settleDrag(x, y); true
             })
             add(CustomAccessibilityAction("Cancel all transfers") {
-                actions.onCancelAll(); true
+                actions.cancelAll(); true
             })
             add(CustomAccessibilityAction("Open Transfers") {
                 onOpenTransfers(); true
