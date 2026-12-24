@@ -52,9 +52,43 @@ object FileQueryBuilder {
      * All videos' footer said 180 because 180 was only the pages
      * loaded so far (2.1.7 counts defect).
      */
-    fun buildCount(spec: FileQuerySpec): RoomRawQuery = query("COUNT(*)", spec)
+    fun buildCount(spec: FileQuerySpec): RoomRawQuery =
+        query("COUNT(*)", spec, ordered = false)
 
-    private fun query(projection: String, spec: FileQuerySpec): RoomRawQuery {
+    /**
+     * Kind-chip counts as one GROUP BY aggregate (2026-12-24 section
+     * CPU report §2). The old path loaded every file row in scope,
+     * mapped it to a domain object and counted in memory on the UI
+     * thread, gating the Files screen on the whole drive. Only the
+     * extensions FileKind classification actually branches on are
+     * extracted; everything else groups by (category, mimeType) and
+     * classifies identically in Kotlin. The length guard keeps a
+     * file literally named ".pdf" extensionless, matching
+     * FileKind.extensionOf.
+     */
+    fun buildKindCounts(spec: FileQuerySpec): RoomRawQuery {
+        val extCase = "CASE " + KIND_EXTENSIONS.joinToString(" ") { ext ->
+            "WHEN length(trim(name)) > ${ext.length + 1} " +
+                "AND lower(trim(name)) LIKE '%.${ext}' THEN '${ext}'"
+        } + " ELSE NULL END"
+        return query(
+            "category, mimeType, $extCase AS ext, COUNT(*) AS tally",
+            spec,
+            ordered = false,
+            suffix = " GROUP BY category, mimeType, ext"
+        )
+    }
+
+    private val KIND_EXTENSIONS = listOf(
+        "xapk", "apk", "pdf", "exe", "msi", "bat", "cmd", "com", "scr"
+    )
+
+    private fun query(
+        projection: String,
+        spec: FileQuerySpec,
+        ordered: Boolean = true,
+        suffix: String = ""
+    ): RoomRawQuery {
         val where = StringBuilder("trashedAt IS NULL")
         val args = mutableListOf<Any>()
         // Arguments bound by the WITH prefix come first in the SQL, so
@@ -174,8 +208,10 @@ object FileQueryBuilder {
         }
 
         val prefix = if (trees.isEmpty()) "" else "WITH RECURSIVE ${trees.joinToString(", ")} "
-        val sql = prefix + "SELECT $projection FROM files WHERE $where " +
-                "ORDER BY $orderColumn $direction, id ASC"
+        // COUNT/GROUP BY carry no ORDER BY: sorting the whole match set
+        // just to count it was pure waste on every section entry.
+        val order = if (ordered) " ORDER BY $orderColumn $direction, id ASC" else ""
+        val sql = prefix + "SELECT $projection FROM files WHERE $where" + suffix + order
         return RoomRawQuery(sql) { statement ->
             (prefixArgs + args).forEachIndexed { index, value ->
                 when (value) {

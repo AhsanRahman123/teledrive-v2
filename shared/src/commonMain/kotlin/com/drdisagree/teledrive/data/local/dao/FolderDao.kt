@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
+import com.drdisagree.teledrive.data.local.entity.FolderPathRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -320,4 +321,11 @@ interface FolderDao {
             GROUP BY folder_tree.rootId"""
     )
     fun observeFolderTotalSizesForRoots(chatId: Long?, rootIds: List<String>): Flow<List<FolderTotalSize>>
+
+    /** Every live folder's (id, parent, name) in one query, for path maps. */
+    @Query(
+        "SELECT id, parentId, name FROM folders " +
+            "WHERE chatId IS :chatId AND trashedAt IS NULL"
+    )
+    fun observePathRows(chatId: Long?): Flow<List<FolderPathRow>>
 }

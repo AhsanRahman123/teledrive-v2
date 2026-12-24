@@ -59,7 +59,7 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
         TagColourEntity::class,
         ShelfItemEntity::class
     ],
-    version = 22,
+    version = 23,
     exportSchema = true
 )
 @ConstructedBy(TeleDriveDatabaseConstructor::class)

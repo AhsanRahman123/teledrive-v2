@@ -15,7 +15,18 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("parentId"), Index("name"), Index("chatId")]
+    indices = [
+        Index("parentId"),
+        Index("name"),
+        Index("chatId"),
+        // Recursive hidden/archived/covering tree CTEs seed on these
+        // flags and join on parentId (section CPU report §4).
+        Index(value = ["chatId", "parentId", "trashedAt"]),
+        Index(value = ["isHidden", "parentId"]),
+        Index(value = ["isArchived", "parentId"]),
+        Index(value = ["isFavorite", "parentId"]),
+        Index(value = ["isAvailableOffline", "parentId"])
+    ]
 )
 data class FolderEntity(
     @PrimaryKey val id: String,

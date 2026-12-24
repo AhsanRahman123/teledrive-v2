@@ -338,24 +338,30 @@ class FilesViewModel(
             specFor(prefs, folder, withKind = true)
         }.distinctUntilChanged()
 
-    /** Chip counts + folder paths follow the chips' scope (subtree toggle included). */
-    private val kindCounts: Flow<Pair<List<Pair<FileKind, Int>>, Map<String, String>>> =
-        combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
-            val view = effectiveView(prefs)
-            specFor(prefs, folder, withKind = false).copy(
-                includeSubfolders = view.kindIncludeSubfolders
+    /**
+     * Chip counts + folder paths follow the chips' scope (subtree
+     * toggle included). SQL GROUP BY aggregate + one folder-path map
+     * query, held in a StateFlow with an empty start so uiState is
+     * NEVER gated on them: the old path loaded the whole drive into
+     * memory on the UI thread and Files stayed "loading" until it
+     * finished (2026-12-24 section CPU report §2).
+     */
+    private val kindCounts:
+        StateFlow<Pair<List<Pair<FileKind, Int>>, Map<String, String>>> = combine(
+            combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
+                val view = effectiveView(prefs)
+                specFor(prefs, folder, withKind = false).copy(
+                    includeSubfolders = view.kindIncludeSubfolders
+                )
+            }.distinctUntilChanged()
+                .flatMapLatest { spec -> fileRepository.observeKindCounts(spec) },
+            fileRepository.observeFolderPaths()
+        ) { counts, paths -> counts to paths }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5_000),
+                emptyList<Pair<FileKind, Int>>() to emptyMap()
             )
-        }.distinctUntilChanged()
-            .flatMapLatest { spec ->
-                fileRepository.observeFiles(spec).mapLatest { files ->
-                    val counts = com.drdisagree.teledrive.core.files.fileKindCounts(files)
-                    val paths = mutableMapOf<String, String>()
-                    files.mapNotNull { it.folderId }.distinct()
-                        .filter { it != folderId }
-                        .forEach { paths[it] = cataloguePath(it, "").trimEnd('/') }
-                    counts to paths
-                }
-            }
 
     val pagedFiles: Flow<PagingData<DriveFile>> = querySpec
         .flatMapLatest { fileRepository.pagedFiles(it) }
@@ -408,16 +414,26 @@ class FilesViewModel(
         selectionCapabilities,
         folderSelection,
         currentFolder,
+        // Distinct on the inputs the folder query actually uses: a
+        // preferences write that changes none of them (the shell
+        // session stamp on every section switch) used to re-run the
+        // root folder counts + recursive sizes ~350ms after arrival
+        // (2026-12-24 section CPU report §5).
         combine(settingsRepository.preferences, currentFolder) { prefs, folder ->
-            prefs to folder
-        }.flatMapLatest { (prefs, folder) ->
             val view = effectiveView(prefs)
-            fileRepository.observeFolders(
-                parentId = folderId,
+            FolderQueryKey(
                 showHidden = folder?.isHidden == true,
                 showArchived = folder?.isArchived == true,
                 sortField = view.sortField,
                 sortDirection = view.sortDirection
+            )
+        }.distinctUntilChanged().flatMapLatest { key ->
+            fileRepository.observeFolders(
+                parentId = folderId,
+                showHidden = key.showHidden,
+                showArchived = key.showArchived,
+                sortField = key.sortField,
+                sortDirection = key.sortDirection
             )
         }
     ) { prefs: UserPreferences, selectionState, selectedFolders, folder, folders ->
@@ -2134,3 +2150,10 @@ class FilesViewModel(
         private const val COMPRESS_FETCH_TIMEOUT_MS = 30 * 60_000L
     }
 }
+
+private data class FolderQueryKey(
+    val showHidden: Boolean,
+    val showArchived: Boolean,
+    val sortField: FileSortField,
+    val sortDirection: SortDirection
+)

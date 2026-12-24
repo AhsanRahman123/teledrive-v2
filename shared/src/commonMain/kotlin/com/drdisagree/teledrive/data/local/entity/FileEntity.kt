@@ -26,7 +26,18 @@ import com.drdisagree.teledrive.domain.model.FileCategory
         Index("remoteUniqueId"),
         Index(value = ["localPath"], unique = false),
         Index(value = ["contentHash"]),
-        Index("pendingPublish")
+        Index("pendingPublish"),
+        // 2026-12-24 section CPU report §4: every section query filters
+        // chatId + trashedAt and sorts; without these the scan-and-sort
+        // ran over the whole library on every entry.
+        Index(value = ["chatId", "trashedAt", "addedAt"]),
+        Index(value = ["chatId", "trashedAt", "modifiedAt"]),
+        Index(value = ["chatId", "category", "trashedAt", "addedAt"]),
+        Index(value = ["chatId", "isFavorite", "trashedAt"]),
+        Index(value = ["chatId", "isAvailableOffline", "trashedAt"]),
+        Index(value = ["chatId", "isHidden", "trashedAt"]),
+        Index(value = ["chatId", "isArchived", "trashedAt"]),
+        Index(value = ["folderId", "trashedAt", "name"])
     ]
 )
 data class FileEntity(

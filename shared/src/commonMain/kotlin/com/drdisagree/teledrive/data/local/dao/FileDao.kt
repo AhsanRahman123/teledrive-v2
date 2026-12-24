@@ -13,6 +13,7 @@ import com.drdisagree.teledrive.data.local.entity.AlbumSummary
 import com.drdisagree.teledrive.data.local.entity.FileEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.local.entity.HomeAggregates
+import com.drdisagree.teledrive.data.local.entity.KindCountRow
 import com.drdisagree.teledrive.data.local.entity.LocalCopyRef
 import com.drdisagree.teledrive.domain.model.BackupState
 import kotlinx.coroutines.flow.Flow
@@ -331,6 +332,9 @@ interface FileDao {
 
     @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
     fun observeCount(query: RoomRawQuery): Flow<Int>
+
+    @RawQuery(observedEntities = [FileEntity::class, FolderEntity::class])
+    fun observeKindCounts(query: RoomRawQuery): Flow<List<KindCountRow>>
 
     @Query(
 """SELECT id, folderId, name, sizeBytes, mimeType, category, localPath, contentHash, chatId, messageId, remoteFileId, remoteUniqueId, backupState, isHidden, isArchived, isFavorite, isAvailableOffline, isEncrypted, width, height, durationMs, trashedAt, preTrashFolderId, pendingPublish, remoteMissing, partCount, iconFileId, createdAt, modifiedAt, addedAt, openCount, lastOpenedAt FROM files

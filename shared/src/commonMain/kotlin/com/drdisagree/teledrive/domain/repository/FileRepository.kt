@@ -93,6 +93,13 @@ interface FileRepository {
     fun observeKindCounts(spec: FileQuerySpec): Flow<List<Pair<FileKind, Int>>> =
         observeFiles(spec).map { fileKindCounts(it) }
 
+    /**
+     * Folder id -> "Parent/Child" catalogue path for the active drive,
+     * built from one folder query. Replaces per-folder ancestor walks
+     * (one DAO call per level per folder) on section entry.
+     */
+    fun observeFolderPaths(): Flow<Map<String, String>> = flowOf(emptyMap())
+
     fun observeFolder(id: String): Flow<DriveFolder?>
 
     suspend fun getFolder(id: String): DriveFolder?

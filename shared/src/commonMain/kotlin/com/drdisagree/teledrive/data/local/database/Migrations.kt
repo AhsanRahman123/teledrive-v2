@@ -111,6 +111,31 @@ val MIGRATION_21_22 = object : Migration(21, 22) {
     }
 }
 
+// Section-switch indexes (2026-12-24 section CPU report §4): composite
+// indexes for the scan-and-sort section queries and the recursive
+// folder-tree CTEs. Purely additive; no row is touched. Index names
+// follow Room's generated naming so the migrated schema matches the
+// entity declarations exactly.
+val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(connection: SQLiteConnection) {
+        listOf(
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_trashedAt_addedAt` ON `files` (`chatId`, `trashedAt`, `addedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_trashedAt_modifiedAt` ON `files` (`chatId`, `trashedAt`, `modifiedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_category_trashedAt_addedAt` ON `files` (`chatId`, `category`, `trashedAt`, `addedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_isFavorite_trashedAt` ON `files` (`chatId`, `isFavorite`, `trashedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_isAvailableOffline_trashedAt` ON `files` (`chatId`, `isAvailableOffline`, `trashedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_isHidden_trashedAt` ON `files` (`chatId`, `isHidden`, `trashedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_chatId_isArchived_trashedAt` ON `files` (`chatId`, `isArchived`, `trashedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_files_folderId_trashedAt_name` ON `files` (`folderId`, `trashedAt`, `name`)",
+            "CREATE INDEX IF NOT EXISTS `index_folders_chatId_parentId_trashedAt` ON `folders` (`chatId`, `parentId`, `trashedAt`)",
+            "CREATE INDEX IF NOT EXISTS `index_folders_isHidden_parentId` ON `folders` (`isHidden`, `parentId`)",
+            "CREATE INDEX IF NOT EXISTS `index_folders_isArchived_parentId` ON `folders` (`isArchived`, `parentId`)",
+            "CREATE INDEX IF NOT EXISTS `index_folders_isFavorite_parentId` ON `folders` (`isFavorite`, `parentId`)",
+            "CREATE INDEX IF NOT EXISTS `index_folders_isAvailableOffline_parentId` ON `folders` (`isAvailableOffline`, `parentId`)"
+        ).forEach { connection.execSQL(it) }
+    }
+}
+
 val MIGRATION_16_17 = object : Migration(16, 17) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL("ALTER TABLE `files` ADD COLUMN `remoteBase` TEXT")

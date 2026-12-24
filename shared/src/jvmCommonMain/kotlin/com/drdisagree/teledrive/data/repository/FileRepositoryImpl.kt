@@ -62,6 +62,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.io.File
 import java.net.URI
@@ -128,6 +130,55 @@ class FileRepositoryImpl(
         activeChannel.observe().flatMapLatest { chatId ->
             fileDao.observeCount(FileQueryBuilder.buildCount(spec.copy(chatId = chatId)))
         }
+
+    /**
+     * SQL GROUP BY aggregate, classified with the exact FileKind.of
+     * rules per bucket. Never materialises file rows (2026-12-24
+     * section CPU report §2).
+     */
+    override fun observeKindCounts(
+        spec: FileQuerySpec
+    ): Flow<List<Pair<com.drdisagree.teledrive.core.files.FileKind, Int>>> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            fileDao.observeKindCounts(
+                FileQueryBuilder.buildKindCounts(spec.copy(chatId = chatId))
+            )
+        }.map { rows ->
+            val counts = mutableMapOf<com.drdisagree.teledrive.core.files.FileKind, Int>()
+            for (row in rows) {
+                val kind = com.drdisagree.teledrive.core.files.FileKind.of(
+                    name = row.ext?.let { "file.$it" } ?: "file",
+                    mimeType = row.mimeType,
+                    category = row.category
+                )
+                counts[kind] = (counts[kind] ?: 0) + row.tally
+            }
+            com.drdisagree.teledrive.core.files.FileKind.entries.mapNotNull { kind ->
+                counts[kind]?.takeIf { it > 0 }?.let { kind to it }
+            }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    override fun observeFolderPaths(): Flow<Map<String, String>> =
+        activeChannel.observe().flatMapLatest { chatId ->
+            folderDao.observePathRows(chatId)
+        }.map { rows ->
+            val byId = rows.associateBy { it.id }
+            val memo = mutableMapOf<String, String>()
+            fun pathOf(id: String, guard: MutableSet<String>): String {
+                memo[id]?.let { return it }
+                val row = byId[id] ?: return ""
+                val parent = row.parentId
+                val path = if (parent == null || parent !in byId || !guard.add(id)) {
+                    row.name
+                } else {
+                    val parentPath = pathOf(parent, guard)
+                    if (parentPath.isEmpty()) row.name else "$parentPath/${row.name}"
+                }
+                memo[id] = path
+                return path
+            }
+            rows.associate { it.id to pathOf(it.id, mutableSetOf()) }
+        }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
     override suspend fun fileIdsInTree(folderId: String): List<String> {
         val ids = mutableListOf<String>()
