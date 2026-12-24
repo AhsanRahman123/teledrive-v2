@@ -16,6 +16,7 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
 import com.drdisagree.teledrive.data.mapper.toDomain
 import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
+import com.drdisagree.teledrive.domain.model.TransferSnapshot
 import com.drdisagree.teledrive.domain.model.TransferSection
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
@@ -66,6 +67,27 @@ class TransferRepositoryImpl(
     override fun observeByteTotals(): Flow<TransferByteTotals> =
         transferDao.observeByteTotals().map { row ->
             TransferByteTotals(
+                transferredBytes = row.transferredBytes,
+                totalBytes = row.totalBytes,
+                uploadedBytes = row.uploadedBytes,
+                downloadedBytes = row.downloadedBytes
+            )
+        }
+
+    override fun observeSnapshot(): Flow<TransferSnapshot> =
+        transferDao.observeSnapshot().map { row ->
+            TransferSnapshot(
+                queuedCount = row.queuedCount,
+                runningCount = row.runningCount,
+                pausedCount = row.pausedCount,
+                completedCount = row.completedCount,
+                failedCount = row.failedCount,
+                cancelledCount = row.cancelledCount,
+                retryingCount = row.retryingCount,
+                preparingCount = row.preparingCount,
+                movingCount = row.movingCount,
+                uploadingCount = row.uploadingCount,
+                downloadingCount = row.downloadingCount,
                 transferredBytes = row.transferredBytes,
                 totalBytes = row.totalBytes,
                 uploadedBytes = row.uploadedBytes,

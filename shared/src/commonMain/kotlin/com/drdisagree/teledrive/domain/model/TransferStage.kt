@@ -30,5 +30,14 @@ enum class TransferStage {
     VERIFYING,
 
     /** Failed attempt, waiting out its backoff before the next try. */
-    RETRYING
+    RETRYING,
+
+    /**
+     * Telegram confirmed the post; the local mapping/commit is
+     * landing. Persisted with the message id on the transfer row
+     * as the first write after confirmation, so a kill here is
+     * reconciled against Telegram on recovery instead of blindly
+     * resending and double-posting (Q5).
+     */
+    COMMITTING
 }

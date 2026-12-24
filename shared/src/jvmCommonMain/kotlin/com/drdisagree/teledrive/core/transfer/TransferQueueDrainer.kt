@@ -249,7 +249,11 @@ class TransferQueueDrainer(
                 }
 
                 is TransferOutcome.Failed -> {
-                    attempt++
+                    // A server-given wait (flood wait, disk guard)
+                    // is Waiting, not a failed attempt (Q5):
+                    // obeying retry_after must never eat the
+                    // user's retry count and end FAILED.
+                    if (outcome.retryAfterSeconds == null) attempt++
                     if (attempt > maxRetries) {
                         withContext(NonCancellable) {
                             // A pause/resume landing during the failure

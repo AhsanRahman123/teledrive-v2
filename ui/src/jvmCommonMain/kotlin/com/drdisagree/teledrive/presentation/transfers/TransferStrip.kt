@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
+import com.drdisagree.teledrive.domain.model.TransferSnapshot
+import com.drdisagree.teledrive.domain.model.batchPercent
 import com.drdisagree.teledrive.domain.model.TransferState
 import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferWidgetStyle
@@ -159,8 +161,17 @@ data class TransferStripSummary(
             0f
         }
     val percent: Int
-        get() = maxOf((progress * 100).toInt(), percentFloor)
-            .coerceIn(0, 100)
+        get() {
+            // Never 100% until every commit lands (Q5): bytes can
+            // all be in while a file is still committing.
+            if (totalBytes <= 0L) return 0
+            val raw = batchPercent(
+                transferredBytes, totalBytes,
+                activeCount + enqueueingCount
+            )
+            return maxOf(raw, percentFloor.coerceAtMost(99))
+                .coerceIn(0, if (activeCount + enqueueingCount > 0) 99 else 100)
+        }
 }
 
 /**
@@ -273,7 +284,8 @@ fun transferStripSummary(
     completedCount: Int = 0,
     failedCount: Int = 0,
     totals: TransferByteTotals? = null,
-    enqueueingCount: Int = 0
+    enqueueingCount: Int = 0,
+    snapshot: TransferSnapshot? = null
 ): TransferStripSummary {
     val running = activeTasks.filter { it.state == TransferState.RUNNING }
     val fresh = running.filter { nowMs - it.updatedAt <= STRIP_STALE_MS }
@@ -287,28 +299,41 @@ fun transferStripSummary(
             .filter { it.type.isIncoming }
             .sumOf { it.transferredBytes }
     )
+    // One snapshot wins for every count/byte (Q5): the task list
+    // is capped for display and must never be counted from.
+    val snapTotals = snapshot?.let {
+        TransferByteTotals(
+            it.transferredBytes, it.totalBytes,
+            it.uploadedBytes, it.downloadedBytes
+        )
+    }
+    val bytes = snapTotals ?: overall
     return TransferStripSummary(
-        activeCount = activeCount,
-        pausedCount = pausedCount,
-        runningCount = running.size,
-        uploadingCount = running.count { !it.type.isIncoming },
-        downloadingCount = running.count { it.type.isIncoming },
-        transferredBytes = overall.transferredBytes,
-        totalBytes = overall.totalBytes,
+        activeCount = snapshot?.activeCount ?: activeCount,
+        pausedCount = snapshot?.pausedCount ?: pausedCount,
+        runningCount = snapshot?.runningCount ?: running.size,
+        uploadingCount = snapshot?.uploadingCount
+            ?: running.count { !it.type.isIncoming },
+        downloadingCount = snapshot?.downloadingCount
+            ?: running.count { it.type.isIncoming },
+        transferredBytes = bytes.transferredBytes,
+        totalBytes = bytes.totalBytes,
         speedBytesPerSecond = fresh.sumOf { it.speedBytesPerSecond },
-        retryingCount = running.count {
+        retryingCount = snapshot?.retryingCount ?: running.count {
             it.stage == com.drdisagree.teledrive.domain.model.TransferStage.RETRYING
         },
         stalledCount = running.count {
             it.stage == null && nowMs - it.updatedAt > STRIP_STALE_MS
         },
-        completedCount = completedCount,
-        failedCount = failedCount,
-        uploadedBytes = overall.uploadedBytes,
-        downloadedBytes = overall.downloadedBytes,
+        completedCount = snapshot?.completedCount ?: completedCount,
+        failedCount = snapshot?.failedCount ?: failedCount,
+        uploadedBytes = bytes.uploadedBytes,
+        downloadedBytes = bytes.downloadedBytes,
         stageLabel = transferStageLabel(running),
-        movingCount = transferMovingCount(running),
-        preparingCount = running.size - transferMovingCount(running),
+        movingCount = snapshot?.movingCount
+            ?: transferMovingCount(running),
+        preparingCount = snapshot?.preparingCount
+            ?: (running.size - transferMovingCount(running)),
         uploadSpeedBytesPerSecond = fresh
             .filter { !it.type.isIncoming }
             .sumOf { it.speedBytesPerSecond },
@@ -409,6 +434,8 @@ fun transferStageLabel(
             "Verifying…"
         com.drdisagree.teledrive.domain.model.TransferStage.RETRYING ->
             "Retrying…"
+        com.drdisagree.teledrive.domain.model.TransferStage.COMMITTING ->
+            "Finishing…"
         null -> null
     }
 }
@@ -900,14 +927,12 @@ internal fun rememberTransferWidgetData(
                 kotlinx.coroutines.delay(1_000)
             }
         }
+        // Counts/percent from ONE snapshot query (Q5); the capped
+        // lists are display rows only, never counted from.
         combine(
             transferRepository.observeSection(TransferSection.ACTIVE, PANEL_TASK_LIMIT),
             transferRepository.observeSection(TransferSection.PAUSED, PANEL_TASK_LIMIT),
-            transferRepository.observeSectionCount(TransferSection.ACTIVE),
-            transferRepository.observeSectionCount(TransferSection.PAUSED),
-            transferRepository.observeSectionCount(TransferSection.COMPLETED),
-            transferRepository.observeSectionCount(TransferSection.FAILED),
-            transferRepository.observeByteTotals(),
+            transferRepository.observeSnapshot(),
             transferRepository.observeSection(TransferSection.FAILED, PANEL_TASK_LIMIT),
             clock,
             TransferEnqueueingState.count
@@ -916,19 +941,22 @@ internal fun rememberTransferWidgetData(
             val active = values[0] as List<TransferTask>
             @Suppress("UNCHECKED_CAST")
             val paused = values[1] as List<TransferTask>
+            val snapshot = values[2] as TransferSnapshot
+            @Suppress("UNCHECKED_CAST")
+            val failed = values[3] as List<TransferTask>
             TransferWidgetData(
                 summary = transferStripSummary(
                     activeTasks = active,
-                    activeCount = values[2] as Int,
-                    pausedCount = values[3] as Int,
-                    nowMs = values[8] as Long,
-                    completedCount = values[4] as Int,
-                    failedCount = values[5] as Int,
-                    totals = values[6] as TransferByteTotals,
-                    enqueueingCount = values[9] as Int
+                    activeCount = snapshot.activeCount,
+                    pausedCount = snapshot.pausedCount,
+                    nowMs = values[4] as Long,
+                    completedCount = snapshot.completedCount,
+                    failedCount = snapshot.failedCount,
+                    enqueueingCount = values[5] as Int,
+                    snapshot = snapshot
                 ),
                 rows = panelRows(active, paused),
-                failedRows = values[7] as List<TransferTask>
+                failedRows = failed
             )
         }
     }

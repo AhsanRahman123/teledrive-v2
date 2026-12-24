@@ -154,6 +154,23 @@ class TransferExecutor(
         }
 
     private suspend fun executeUploadInner(transfer: TransferEntity): TransferOutcome {
+        val fileId = transfer.fileId
+            ?: return TransferOutcome.Failed(messages.noFileReference)
+        val entity = fileDao.byId(fileId)
+            ?: return TransferOutcome.Failed(messages.fileRecordMissing)
+        // Committing reconcile (Q5): a previous run was killed
+        // after Telegram confirmed the post but before the local
+        // commit landed. The marker (stage + message id) was
+        // persisted first thing on confirmation, so adopt that
+        // post instead of resending and double-posting. Split
+        // uploads resume through their recorded parts instead.
+        if (transfer.stage == TransferStage.COMMITTING &&
+            transfer.messageId != null &&
+            filePartDao.countOf(entity.id) == 0
+        ) {
+            reconcileCommit(transfer, entity)?.let { return it }
+            // Marker cleared (post gone): fall through and upload.
+        }
         // Every stage is named live (D33): checking (limits/hash),
         // thumbnail, sealing, waiting for Telegram, then bytes.
         // One "Preparing" bucket hid which step held the file for
@@ -161,10 +178,6 @@ class TransferExecutor(
         transferDao.setStage(
             transfer.id, TransferStage.CHECKING, System.currentTimeMillis()
         )
-        val fileId = transfer.fileId
-            ?: return TransferOutcome.Failed(messages.noFileReference)
-        val entity = fileDao.byId(fileId)
-            ?: return TransferOutcome.Failed(messages.fileRecordMissing)
         val localPath = entity.localPath
             ?: return TransferOutcome.Failed(messages.noLocalCopy)
         val sourceFile = File(localPath)
@@ -387,6 +400,15 @@ class TransferExecutor(
                             throw control
                         }
                         val document = event.document
+                        // Commit marker FIRST (Q5): if the process
+                        // dies before the mapping below lands,
+                        // recovery reconciles this message id
+                        // instead of posting the file twice.
+                        transferDao.setCommitting(
+                            transfer.id, document.chatId,
+                            document.messageId, document.remoteFileId,
+                            System.currentTimeMillis()
+                        )
                         fileDao.setRemoteMappingLogged(
                             id = entity.id,
                             chatId = document.chatId,
@@ -444,6 +466,77 @@ class TransferExecutor(
         } finally {
             stagingFile?.delete()
         }
+    }
+
+    /**
+     * Adopt a post Telegram already holds (see COMMITTING above).
+     * Returns the settled outcome, or null when the post is gone
+     * and the marker was cleared so the upload should run again.
+     * A network error never falls through to a blind resend: it
+     * waits (retry_after when given) and reconciles again.
+     */
+    private suspend fun reconcileCommit(
+        transfer: TransferEntity,
+        entity: FileEntity
+    ): TransferOutcome? {
+        val chatId = transfer.chatId ?: entity.chatId
+            ?: return TransferOutcome.Failed(messages.noFileReference)
+        val messageId = transfer.messageId
+            ?: return TransferOutcome.Failed(messages.noFileReference)
+        val document = try {
+            telegramClient.getDocument(chatId, messageId)
+        } catch (e: TelegramException) {
+            return TransferOutcome.Failed(e.message, e.retryAfterSeconds)
+        }
+        if (document == null) {
+            transferDao.clearCommitMarker(
+                transfer.id, System.currentTimeMillis()
+            )
+            return null
+        }
+        val manifest = manifestCodec.decode(document.caption)
+        if (manifest == null || manifest.fileId != entity.id) {
+            // Not this file's post: never adopt it, never resend
+            // over it. Fail with the reason on the row.
+            return TransferOutcome.Failed(messages.uploadEnded)
+        }
+        checkControl(transfer.id)
+        fileDao.setRemoteMappingLogged(
+            id = entity.id,
+            chatId = document.chatId,
+            messageId = document.messageId,
+            remoteFileId = document.remoteFileId,
+            remoteUniqueId = document.uniqueFileId,
+            state = BackupState.BACKED_UP,
+            iconFileId = manifest.iconFileId
+        )
+        fileDao.setRemoteBase(entity.id, FileBase.of(manifest).toText())
+        if (transfer.type == TransferType.BACKUP &&
+            entity.localPath != null
+        ) {
+            backupDao.upsertRecord(
+                BackupRecordEntity(
+                    id = UUID.randomUUID().toString(),
+                    sourcePath = entity.localPath,
+                    fileId = entity.id,
+                    sizeBytes = manifest.sizeBytes,
+                    modifiedAt = entity.modifiedAt,
+                    contentHash = manifest.contentHash,
+                    backedUpAt = System.currentTimeMillis(),
+                    chatId = document.chatId
+                )
+            )
+        }
+        entity.localPath?.let { localPath ->
+            releaseLocalCopy(
+                transfer.type, entity, localPath, manifest.contentHash
+            )
+            if (File(localPath).exists()) {
+                transferDao.setLocalPath(transfer.id, localPath)
+            }
+        }
+        transferDao.setCompleted(transfer.id, System.currentTimeMillis())
+        return TransferOutcome.Completed
     }
 
     /**
@@ -542,6 +635,14 @@ class TransferExecutor(
                             checkControl(transfer.id)
                             val first = event.parts.firstOrNull()
                                 ?: error("Upload finished with no parts")
+                            // Commit marker first, as single-file:
+                            // recovery resumes recorded parts and
+                            // never re-posts them (Q5).
+                            transferDao.setCommitting(
+                                transfer.id, first.chatId ?: chatId,
+                                first.messageId, first.remoteFileId,
+                                System.currentTimeMillis()
+                            )
                             val finalHash = event.contentHash ?: contentHash
                             if (finalHash != null || first.plainHash != null) {
                                 // Heal the first part's durable caption: it was

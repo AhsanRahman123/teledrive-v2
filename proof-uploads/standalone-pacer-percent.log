@@ -1,0 +1,4 @@
+pacer 12 sends elapsed=1023ms order=[0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 7]
+TelegramPacer: Flood wait for 1s, holding every request
+flood retry attempts=2 elapsed=2094ms otherWaited=1943ms
+Q5-STANDALONE OK
