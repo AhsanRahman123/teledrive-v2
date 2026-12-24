@@ -34,10 +34,15 @@ import com.drdisagree.teledrive.domain.model.encodeWidgetPlacements
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.theme.TeleDriveTheme
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.jetbrains.skia.EncodedImageFormat
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -53,6 +58,12 @@ class WidgetFamilyRenderTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Before
+    fun setUpMain() { Dispatchers.setMain(Dispatchers.Unconfined) }
+
+    @After
+    fun tearDownMain() { Dispatchers.resetMain() }
 
     private fun task(
         id: String,
