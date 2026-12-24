@@ -1,5 +1,9 @@
 package com.drdisagree.teledrive.domain.model
 
+/** vc263/2.1.16: Gallery Audio tab mode. ALL = flat song list (default);
+ * FOLDERS = nested audio folder cards. */
+enum class AudioGalleryMode { ALL, FOLDERS }
+
 data class UserPreferences(
     val onboardingComplete: Boolean = false,
     val storageChatId: Long? = null,
@@ -182,6 +186,11 @@ data class UserPreferences(
     /** Album sort + archive thumbnail size (Android prefs). */
     val albumSortField: AlbumSortField = AlbumSortField.DATE_MODIFIED,
     val albumSortDirection: SortDirection = SortDirection.DESCENDING,
+    /** Audio tab All/Folders toggle, remembered per device. */
+    val audioGalleryMode: AudioGalleryMode = AudioGalleryMode.ALL,
+    /** Audio folder cards' own sort, separate from Albums. */
+    val audioFolderSortField: AlbumSortField = AlbumSortField.DATE_MODIFIED,
+    val audioFolderSortDirection: SortDirection = SortDirection.DESCENDING,
     val archiveThumbnailSize: ThumbnailSize = ThumbnailSize.MEDIUM,
     /** Lyrics Settings surface (Android prefs). */
     val showLyrics: Boolean = true,

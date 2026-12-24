@@ -11,5 +11,9 @@ data class MediaAlbum(
      * the same display name, so same-named folders in different places can be
      * told apart. Null means the name is unique in the list — nothing to show.
      */
-    val locationLabel: String? = null
+    val locationLabel: String? = null,
+    /** Total bytes of counted items (audio-folder SIZE sort). */
+    val totalBytes: Long = 0,
+    /** Latest addedAt of counted items (audio-folder DATE_ADDED sort). */
+    val latestAddedAt: Long = 0
 )

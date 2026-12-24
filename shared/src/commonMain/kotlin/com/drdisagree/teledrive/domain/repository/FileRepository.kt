@@ -11,6 +11,7 @@ import com.drdisagree.teledrive.domain.model.FileHashInfo
 import com.drdisagree.teledrive.domain.model.SettledCopy
 import com.drdisagree.teledrive.domain.model.SettledMove
 import com.drdisagree.teledrive.domain.model.FolderSpaceBreakdown
+import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.FileQuerySpec
 import com.drdisagree.teledrive.domain.model.FileSortField
 import com.drdisagree.teledrive.domain.model.LinkMetadata
@@ -69,6 +70,20 @@ interface FileRepository {
     fun observeRecent(limit: Int): Flow<List<DriveFile>>
 
     fun observeAlbums(showHidden: Boolean, showArchived: Boolean): Flow<List<MediaAlbum>>
+
+    /**
+     * Albums/folders for one media section: listed iff count of
+     * [categories] > 0, count/cover over [categories] alone. Audio
+     * Folders uses [FileCategory.AUDIO]; Albums uses IMAGE+VIDEO.
+     */
+    fun observeAlbums(
+        showHidden: Boolean,
+        showArchived: Boolean,
+        categories: List<FileCategory>
+    ): Flow<List<MediaAlbum>> = observeAlbums(showHidden, showArchived)
+
+    /** Whole folder structure of the active drive (audio-folder tree). */
+    fun observeAllFolders(): Flow<List<DriveFolder>> = flowOf(emptyList())
 
     fun observeFolders(
         parentId: String?,

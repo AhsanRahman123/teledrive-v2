@@ -306,6 +306,17 @@ class SettingsRepositoryImpl(
             albumSortDirection = enumOrDefault(
                 this[PreferenceKeys.ALBUM_SORT_DIRECTION], defaults.albumSortDirection
             ),
+            audioGalleryMode = enumOrDefault(
+                this[PreferenceKeys.AUDIO_GALLERY_MODE], defaults.audioGalleryMode
+            ),
+            audioFolderSortField = enumOrDefault(
+                this[PreferenceKeys.AUDIO_FOLDER_SORT_FIELD],
+                defaults.audioFolderSortField
+            ),
+            audioFolderSortDirection = enumOrDefault(
+                this[PreferenceKeys.AUDIO_FOLDER_SORT_DIRECTION],
+                defaults.audioFolderSortDirection
+            ),
             archiveThumbnailSize = enumOrDefault(
                 this[PreferenceKeys.ARCHIVE_THUMBNAIL_SIZE], defaults.archiveThumbnailSize
             ),
@@ -434,6 +445,10 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.PLAYER_CUSTOM_COLORS] = prefs.playerCustomColors
         this[PreferenceKeys.ALBUM_SORT_FIELD] = prefs.albumSortField.name
         this[PreferenceKeys.ALBUM_SORT_DIRECTION] = prefs.albumSortDirection.name
+        this[PreferenceKeys.AUDIO_GALLERY_MODE] = prefs.audioGalleryMode.name
+        this[PreferenceKeys.AUDIO_FOLDER_SORT_FIELD] = prefs.audioFolderSortField.name
+        this[PreferenceKeys.AUDIO_FOLDER_SORT_DIRECTION] =
+            prefs.audioFolderSortDirection.name
         this[PreferenceKeys.ARCHIVE_THUMBNAIL_SIZE] = prefs.archiveThumbnailSize.name
         this[PreferenceKeys.SHOW_LYRICS] = prefs.showLyrics
         this[PreferenceKeys.LYRICS_SYNC_OFFSET_MS] = prefs.lyricsSyncOffsetMs

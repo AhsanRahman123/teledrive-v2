@@ -354,4 +354,12 @@ interface FolderDao {
             "WHERE chatId IS :chatId AND trashedAt IS NULL"
     )
     suspend fun pathRowsOnce(chatId: Long?): List<FolderPathRow>
+
+    /** vc263/2.1.16: whole folder structure of the active drive, for the
+     * in-memory audio-folder tree (one read, no recursive CTE). */
+    @Query(
+        "SELECT * FROM folders " +
+            "WHERE chatId IS :chatId AND trashedAt IS NULL"
+    )
+    fun observeAllInChat(chatId: Long?): Flow<List<FolderEntity>>
 }
