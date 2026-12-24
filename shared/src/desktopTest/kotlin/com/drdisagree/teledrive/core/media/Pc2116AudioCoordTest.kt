@@ -100,6 +100,40 @@ class Pc2116AudioCoordTest {
             }
         }
 
+    @Test
+    fun `coordinator evicted on last close, kept while replacement open`() =
+        runBlocking {
+            val telegram = SingleDownloadTelegram(totalSize = 8L * 1024L * 1024L)
+            val fileId = "coord-evict".hashCode()
+            val first = TelegramMediaByteSource(telegram, "coord-evict", audioCoordinator = true)
+            val second = TelegramMediaByteSource(telegram, "coord-evict", audioCoordinator = true)
+            try {
+                first.size(); second.size()
+                assertTrue(coordinatorFileIds().contains(fileId))
+                first.close()
+                assertTrue(
+                    "replacement still holds coordinator",
+                    coordinatorFileIds().contains(fileId)
+                )
+            } finally {
+                first.close(); second.close()
+            }
+            assertTrue(
+                "evicted after last close: ${coordinatorFileIds()}",
+                !coordinatorFileIds().contains(fileId)
+            )
+        }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun coordinatorFileIds(): Set<Int> {
+        val companion = TelegramMediaByteSource::class.java
+            .getDeclaredField("Companion").apply { isAccessible = true }
+            .get(null)
+        val field = companion.javaClass
+            .getDeclaredField("coordinators").apply { isAccessible = true }
+        return (field.get(companion) as Map<Int, *>).keys.toSet()
+    }
+
     private suspend fun readFully(
         source: MediaByteSource,
         position: Long,

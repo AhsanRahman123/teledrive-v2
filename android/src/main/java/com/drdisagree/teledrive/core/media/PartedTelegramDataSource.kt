@@ -74,6 +74,9 @@ class PartedTelegramDataSource(
         // Empty with bytes remaining is a closed source, never
         // EOF (Q1: "no bytes yet" is not end of file).
         if (data.isEmpty()) {
+            // Audio only: video keeps pre-slice END_OF_INPUT
+            // (locked video path, guardian HOLD 2026-12-25).
+            if (!isAudio) return C.RESULT_END_OF_INPUT
             throw IOException(
                 "Telegram stream closed at $position " +
                     "with $bytesRemaining bytes remaining"

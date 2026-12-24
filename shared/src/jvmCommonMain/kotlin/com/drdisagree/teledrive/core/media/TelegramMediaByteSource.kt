@@ -103,6 +103,12 @@ class TelegramMediaByteSource(
     @Volatile
     private var coordinator = FileCoordinator()
 
+    /** FileId under which [coordinator] is registered in the
+     *  shared map (0 = unregistered); close evicts at refcount 0
+     *  so the map cannot grow for the process lifetime. */
+    @Volatile
+    private var registeredCoordinatorFileId: Int = 0
+
     private val mainWindowOffset: Long
         get() = coordinator.mainWindowOffset
     private val mainFrontier: Long
@@ -277,10 +283,15 @@ class TelegramMediaByteSource(
                 cancelIfLatestRequester()
                 return
             }
-            if (primeFromStart && audioCoordinator) {
-                coordinator = coordinators.computeIfAbsent(info.fileId) {
+            if (primeFromStart && audioCoordinator &&
+                registeredCoordinatorFileId == 0
+            ) {
+                val shared = coordinators.computeIfAbsent(info.fileId) {
                     FileCoordinator()
                 }
+                synchronized(shared) { shared.users++ }
+                coordinator = shared
+                registeredCoordinatorFileId = info.fileId
             }
             if (primeFromStart && !info.isDownloadingCompleted) {
                 // Priming is start-from-head intent: reset the
@@ -452,6 +463,17 @@ class TelegramMediaByteSource(
     override fun close() {
         closed = true
         cancelIfLatestRequester()
+        // Evict the shared coordinator when its last user closes
+        // (guardian HOLD: map was never evicted). A replacement
+        // source still holding it keeps users > 0, so its
+        // frontier survives this close.
+        val registered = registeredCoordinatorFileId
+        if (registered != 0) {
+            registeredCoordinatorFileId = 0
+            val shared = coordinator
+            val lastUser = synchronized(shared) { --shared.users <= 0 }
+            if (lastUser) coordinators.remove(registered, shared)
+        }
     }
 
     private companion object {
@@ -490,6 +512,9 @@ class TelegramMediaByteSource(
 
     /** Per-file download-window truth, shared across sources. */
     private class FileCoordinator {
+        /** Live sources sharing this coordinator; guarded by
+         *  synchronized(this). Evicted from the map at zero. */
+        var users: Int = 0
         @Volatile var mainWindowOffset: Long = 0L
         @Volatile var mainFrontier: Long = 0L
         /** End of the last probe-jump read: a read continuing

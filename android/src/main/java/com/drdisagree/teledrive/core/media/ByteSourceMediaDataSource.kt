@@ -5,7 +5,10 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 
 class ByteSourceMediaDataSource(
-    private val source: MediaByteSource
+    private val source: MediaByteSource,
+    /** Audio only: empty mid-file throws; video/thumbnail
+     *  keeps pre-slice -1 (locked path). */
+    private val isAudio: Boolean = false
 ) : MediaDataSource() {
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
@@ -14,7 +17,7 @@ class ByteSourceMediaDataSource(
         if (bytes.isEmpty()) {
             // -1 is EOF: only at/past the real end. Empty
             // mid-file is a closed source, not end of file.
-            if (position >= getSize()) return -1
+            if (!isAudio || position >= getSize()) return -1
             throw IOException("Stream closed at $position")
         }
         val count = minOf(bytes.size, size)
