@@ -1543,9 +1543,6 @@ private fun SpaciousPanel(
                     color = Color(colours.mutedArgb)
                 )
             }
-                        .padding(vertical = 12.dp)
-                )
-            }
         } else if (facts.activeCount == 0 && facts.pausedCount == 0) {
             Text(
                 text = "No active transfers",
