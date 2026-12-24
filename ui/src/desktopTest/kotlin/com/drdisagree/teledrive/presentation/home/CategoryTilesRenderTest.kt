@@ -37,6 +37,16 @@ class CategoryTilesRenderTest {
                     )
                 }
             }
+            // Tile labels/counts come from compose resources,
+            // which load asynchronously off the test dispatcher;
+            // waitForIdle alone can return before they land on
+            // a slow runner (macOS CI flake, 2026-12-24).
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithText("Photos")
+                    .fetchSemanticsNodes().isNotEmpty() &&
+                    onAllNodesWithText("12 files · 3.0 MB")
+                        .fetchSemanticsNodes().isNotEmpty()
+            }
             waitForIdle()
             // The whole phone set renders, not just non-empty types.
             onNodeWithText("Photos").assertIsDisplayed()
@@ -51,7 +61,7 @@ class CategoryTilesRenderTest {
             onAllNodesWithText("0 files · 0 B").assertCountEquals(4)
 
             onNodeWithText("Photos").performClick()
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) { opened != null }
             assertEquals(CollectionType.IMAGES, opened)
         }
 }

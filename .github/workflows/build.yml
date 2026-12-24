@@ -42,13 +42,33 @@ jobs:
       - name: Build FFmpeg audio decoder
         uses: ./.github/actions/build-ffmpeg-decoder
 
+      # Only sign the debug APK with the real key when the full
+      # secret set is present. With any piece missing (this repo
+      # had none configured), the old step still pointed Gradle
+      # at an empty/garbage keystore with an empty alias and
+      # packageDebug died in KeytoolException ("Tag number over
+      # 30") after a full compile. Incomplete secrets now fall
+      # back to the default debug key with a loud warning, so
+      # the assemble proof still runs; a present-but-corrupt
+      # keystore still fails. Release signing (release.yml) is
+      # untouched and keeps failing loudly without secrets.
       - name: Decode keystore
         if: ${{ github.event_name != 'pull_request' }}
-        run: echo "${{ secrets.KEYSTORE }}" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/keystore.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing secrets incomplete; debug APK will use the default debug key, not the release key."
+          fi
 
       - name: Assemble debug APKs
         env:
-          KEYSTORE_FILE: ${{ github.event_name != 'pull_request' && format('{0}/keystore.jks', runner.temp) || '' }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -149,6 +169,16 @@ jobs:
           TELEDRIVE_PDFIUM_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
 
+      # Same full test XML as Windows: the console log truncates
+      # causes (the macOS CategoryTiles failure carried no stack).
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-linux
+          path: "**/build/test-results/**/TEST-*.xml"
+          if-no-files-found: ignore
+
       - name: Package .deb
         run: ./gradlew :desktop:packageDebUser
 
@@ -236,6 +266,14 @@ jobs:
           TELEDRIVE_ONNX_TEST: "1"
           TELEDRIVE_PDFIUM_REQUIRED: "1"
         run: ./gradlew :desktop:test :shared:desktopTest :ui:desktopTest
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-macos
+          path: "**/build/test-results/**/TEST-*.xml"
+          if-no-files-found: ignore
 
       - name: Package .dmg
         run: ./gradlew :desktop:packageDmg

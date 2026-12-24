@@ -369,6 +369,31 @@ class ViewerFixRound20261224Test {
             PdfToolbarGroup.PANELS in measured.inOverflow ||
                 PdfToolbarGroup.SLIDESHOW in measured.inOverflow
         )
+        // Narrow-trim measured widths never shrink the core
+        // reservation: at 600dp the zoom cluster reports its
+        // Reset-less width, but Screenshot still waits for
+        // its true 644dp entry, and widening past 760dp
+        // (Reset returns, measured zoom grows) loses nothing.
+        val trimmedZoom = mapOf(PdfToolbarGroup.ZOOM to 140)
+        assertTrue(
+            PdfToolbarGroup.SCREENSHOT in pdfToolbarPlan(
+                600, true, true,
+                measuredWidthsDp = trimmedZoom
+            ).inOverflow
+        )
+        assertTrue(
+            PdfToolbarGroup.SCREENSHOT in pdfToolbarPlan(
+                644, true, true,
+                measuredWidthsDp = trimmedZoom
+            ).inRow
+        )
+        val beforeReset = pdfToolbarPlan(
+            759, true, true, measuredWidthsDp = trimmedZoom
+        )
+        val afterReset = pdfToolbarPlan(760, true, true)
+        assertTrue(
+            afterReset.inRow.containsAll(beforeReset.inRow)
+        )
     }
 
     // ---- Pan persistence round-trip ----

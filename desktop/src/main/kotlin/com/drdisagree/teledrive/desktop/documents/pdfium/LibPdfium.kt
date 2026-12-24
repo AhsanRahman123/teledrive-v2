@@ -1,11 +1,11 @@
 package com.drdisagree.teledrive.desktop.documents.pdfium
 
 import com.sun.jna.Callback
+import com.sun.jna.Library
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.ptr.DoubleByReference
 import com.sun.jna.ptr.IntByReference
-import com.sun.jna.win32.StdCallLibrary
 
 /**
  * JNA binding for PDFium (bblanchon/pdfium-binaries, chromium/8193), modelled
@@ -25,7 +25,15 @@ import com.sun.jna.win32.StdCallLibrary
  *  - annotation subtypes: HIGHLIGHT = 9, UNDERLINE = 10 (11 is SQUIGGLY);
  *  - IFSDK_PAUSE has a third field (`user`) after the callback.
  */
-interface LibPdfium : StdCallLibrary {
+// Plain Library (cdecl), never StdCallLibrary: stdcall is a
+// Windows-only calling convention and JNA refuses it on
+// Linux/macOS ("Unrecognized calling convention: 63"), which
+// made PDFium unavailable on every non-Windows host while the
+// Windows render proof stayed green (CI 2026-12-24). PDFium's
+// FPDF_* exports are cdecl, and Win64 has a single calling
+// convention, so this is also correct for pdfium.dll. The
+// callbacks below are plain Callback (cdecl) to match.
+interface LibPdfium : Library {
 
     fun FPDF_InitLibrary()
     fun FPDF_DestroyLibrary()

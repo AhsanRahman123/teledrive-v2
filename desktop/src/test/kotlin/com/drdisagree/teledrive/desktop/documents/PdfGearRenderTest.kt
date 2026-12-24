@@ -176,7 +176,17 @@ class PdfGearRenderTest {
 
     @Test
     fun wideLightShowsPdfGearControls() {
-        renderViewer(widthDp = 1600, dark = false) {
+        // 1700dp, not 1600: Slide Show's entry is 1568dp by
+        // the default group widths, but the plan re-plans from
+        // measured widths and font metrics differ per OS —
+        // on Linux the measured layout/tools/zoom groups run
+        // ~34dp wider in total, pushing Slide Show to a
+        // 1602dp entry and correctly into More at 1600
+        // (CI 2026-12-24, once PDFium loaded there at all).
+        // Overflow-at-width is pinned by the narrow test and
+        // the plan unit tests; this test proves every control
+        // displays when the row truly fits it.
+        renderViewer(widthDp = 1700, dark = false) {
             onNodeWithText("Single").assertIsDisplayed()
             onNodeWithText("Double").assertIsDisplayed()
             onNodeWithText("Continuous").assertIsDisplayed()
@@ -195,7 +205,8 @@ class PdfGearRenderTest {
             onNodeWithContentDescription("Last page")
                 .assertIsDisplayed()
             // Zoom % control present (top + bottom).
-            assert(
+            org.junit.Assert.assertTrue(
+                "zoom percent control present",
                 onAllNodesWithText("%", substring = true)
                     .fetchSemanticsNodes().isNotEmpty()
             )
@@ -222,7 +233,8 @@ class PdfGearRenderTest {
             onNodeWithContentDescription("Hand tool")
                 .assertIsDisplayed()
             // Layout segments overflow to More, never clip.
-            assert(
+            org.junit.Assert.assertTrue(
+                "layout segments overflow to More at 600dp",
                 onAllNodesWithText("Single")
                     .fetchSemanticsNodes().isEmpty()
             )
@@ -233,7 +245,8 @@ class PdfGearRenderTest {
                 .assertIsDisplayed()
             onNodeWithContentDescription("More zoom tools")
                 .assertIsDisplayed()
-            assert(
+            org.junit.Assert.assertTrue(
+                "Screenshot waits in More below its 644dp entry",
                 onAllNodesWithContentDescription("Screenshot")
                     .fetchSemanticsNodes().isEmpty()
             )

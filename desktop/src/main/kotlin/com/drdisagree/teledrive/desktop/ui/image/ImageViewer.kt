@@ -1640,9 +1640,18 @@ private const val DECODE_SHRINK_DELAY_MS = 4_000L
 private const val DECODE_BOUND_SETTLE_MS = 180L
 private const val DOUBLE_TAP_ZOOM = 2f
 private const val DOUBLE_TAP_THRESHOLD = 1.05f
-private val BLANK_CURSOR: Cursor = Toolkit.getDefaultToolkit().createCustomCursor(
-    BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), Point(0, 0), "blank"
-)
+// Lazy, never eager: this top-level property shares the file
+// class with pure helpers (imageDecodeCacheKey), so an eager
+// Toolkit call ran on first touch of any of them and threw
+// HeadlessException on display-less hosts (Linux CI,
+// 2026-12-24) before the helper itself executed. The cursor
+// is only needed once the real viewer hides its controls.
+private val BLANK_CURSOR: Cursor by lazy {
+    Toolkit.getDefaultToolkit().createCustomCursor(
+        BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB),
+        Point(0, 0), "blank"
+    )
+}
 
 /**
  * One gesture for click-toggle, double-tap zoom and pan (2.1.2

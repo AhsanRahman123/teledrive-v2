@@ -360,8 +360,24 @@ fun pdfToolbarPlan(
     val inRow = mutableSetOf<PdfToolbarGroup>()
     for (group in pdfToolbarPriority) {
         if (group !in all) continue
-        val w = (measuredWidthsDp[group]
-            ?: pdfToolbarGroupWidthsDp[group] ?: 44) + 4
+        val fullWidth = pdfToolbarGroupWidthsDp[group] ?: 44
+        // Core groups with narrow trims (zoom Reset hides
+        // below 760dp, page "/ N" below 560dp) report their
+        // TRIMMED measured width at narrow widths. Planning
+        // from that let Screenshot join at 600dp, then fall
+        // back into More when widening restored Reset — the
+        // exact widening-loses-a-group defect this plan
+        // exists to prevent (render test, CI 2026-12-24).
+        // Their reservation is therefore the full width;
+        // a measured width only ever raises it (font/locale).
+        // Fixed-width groups keep the measured override.
+        val measured = measuredWidthsDp[group]
+        val plannedWidth = when (group) {
+            PdfToolbarGroup.PAGE_NAV, PdfToolbarGroup.ZOOM ->
+                maxOf(measured ?: fullWidth, fullWidth)
+            else -> measured ?: fullWidth
+        }
+        val w = plannedWidth + 4
         when (group) {
             PdfToolbarGroup.PAGE_NAV, PdfToolbarGroup.ZOOM -> {
                 inRow += group

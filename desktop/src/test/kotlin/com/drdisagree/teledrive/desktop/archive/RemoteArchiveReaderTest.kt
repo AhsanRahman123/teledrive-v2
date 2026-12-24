@@ -125,6 +125,59 @@ class RemoteArchiveReaderTest {
     }
 
     @Test
+    fun `seekable tar fallback lists and extracts by offset`() {
+        // The no-binding path (macOS arm64) directly, so it is
+        // proven on every host, not only where natives are absent.
+        // A >100-char name exercises the GNU longname record.
+        val longName = "docs/" + "very-long-folder-name-".repeat(6) +
+            "readme.txt"
+        val output = ByteArrayOutputStream()
+        TarArchiveOutputStream(output).use { tar ->
+            tar.setLongFileMode(
+                TarArchiveOutputStream.LONGFILE_GNU
+            )
+            val big = bigBytes(600_000)
+            tar.putArchiveEntry(
+                TarArchiveEntry("big/movie.bin").apply {
+                    size = big.size.toLong()
+                }
+            )
+            tar.write(big)
+            tar.closeArchiveEntry()
+            val small = "hello seekable tar".toByteArray()
+            tar.putArchiveEntry(
+                TarArchiveEntry(longName).apply {
+                    size = small.size.toLong()
+                }
+            )
+            tar.write(small)
+            tar.closeArchiveEntry()
+        }
+        val bytes = output.toByteArray()
+        val source = CountingSource(bytes)
+        val ranged = RangedByteSource(source)
+        val reader = SeekableTarReader.open(
+            ranged, ArchiveGuard.withDefaultDeadline()
+        )
+        assertEquals(
+            listOf("big/movie.bin", longName),
+            reader.entries.map { it.path }
+        )
+        val dest = File.createTempFile("seekable-tar-entry", ".txt")
+        dest.deleteOnExit()
+        reader.extract(
+            longName, dest, ArchiveGuard.withDefaultDeadline()
+        ) { _, _ -> }
+        assertEquals("hello seekable tar", dest.readText())
+        reader.close()
+        ranged.close()
+        assertTrue(
+            "read ${source.bytesRead} of ${bytes.size}",
+            source.bytesRead < bytes.size / 2
+        )
+    }
+
+    @Test
     fun `tar gz lists and extracts without a temp copy`() {
         val bytes = tarBytes(gzip = true)
         val source = CountingSource(bytes)

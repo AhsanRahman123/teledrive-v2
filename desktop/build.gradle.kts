@@ -900,6 +900,55 @@ val packageAppImage = tasks.register("packageAppImage") {
     }
 }
 
+// Archive tests that load the SevenZipJBinding natives run in
+// their own JVM. That .so exports ~9,700 C++ symbols from its
+// statically linked runtime; on Linux, once it is loaded, the
+// first Skia ColorFilter class-init in the same process
+// segfaults in libstdc++ (hs_err: ColorFilter.<clinit> ->
+// _nGetLuma, CI 2026-12-24 — the Linux suite died at 374 of
+// 995 tests and never reached the rest). In the real app the
+// UI's icons initialise ColorFilter long before any archive
+// opens; in the test JVM the archive classes sort first.
+// Windows/macOS symbol scoping hides this, so only Linux CI
+// crashed. :desktop:test depends on this task, so the usual
+// command still runs every test, in two JVMs.
+// The whole archive package: any of its tests may open an
+// archive and load the binding (ArchiveExtractionQueueTest
+// extracts a password.7z fixture), so a class list would rot.
+val archiveNativeTestClasses = listOf(
+    "com.drdisagree.teledrive.desktop.archive.*",
+    "com.drdisagree.teledrive.desktop.ui.ArchiveWhole212Test",
+    "com.drdisagree.teledrive.desktop.ui.SliceCImageArchive217Test"
+)
+val archiveNativeTest = tasks.register<Test>("archiveNativeTest") {
+    description = "Archive tests that load SevenZipJBinding natives, isolated JVM"
+    group = "verification"
+    val testSourceSet = project.extensions
+        .getByType<org.gradle.api.tasks.SourceSetContainer>()["test"]
+    testClassesDirs = testSourceSet.output.classesDirs
+    classpath = testSourceSet.runtimeClasspath
+    filter {
+        archiveNativeTestClasses.forEach { includeTestsMatching(it) }
+        // A --tests filter aimed at the main suite reaches this
+        // task too and matches nothing here; that is not a failure.
+        isFailOnNoMatchingTests = false
+    }
+    reports {
+        html.outputLocation.set(
+            layout.buildDirectory.dir("reports/tests/archiveNativeTest")
+        )
+        junitXml.outputLocation.set(
+            layout.buildDirectory.dir("test-results/archiveNativeTest")
+        )
+    }
+}
+tasks.named<Test>("test") {
+    dependsOn(archiveNativeTest)
+    filter {
+        archiveNativeTestClasses.forEach { excludeTestsMatching(it) }
+    }
+}
+
 tasks.withType<Test>().configureEach {
     // Headless CI has no GPU/audio stack; native libmpv load wedges there.
     systemProperty("teledrive.disableMpv", "true")

@@ -228,11 +228,12 @@ class RemoteArchiveReader private constructor(
                         ArchiveFormat.TAR
                     )
                 } else {
-                    // Plain tar skips entry data by seeking, so even
-                    // the scanning reader only fetches headers.
-                    TarArchiveReader.openStream(
-                        { RangedMediaInputStream(ranged) }, ArchiveFormat.TAR, guard
-                    )
+                    // No binding natives (macOS arm64): walk the
+                    // fixed-size tar headers by offset. The
+                    // Commons Compress stream reader skips entry
+                    // data by reading it, which fetched the whole
+                    // archive just to list it (CI 2026-12-24).
+                    SeekableTarReader.open(ranged, guard)
                 }
             }
             ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_XZ,
