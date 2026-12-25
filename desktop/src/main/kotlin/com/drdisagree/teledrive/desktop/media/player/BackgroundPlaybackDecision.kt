@@ -127,18 +127,30 @@ internal fun viewerClaimTargetId(
 /**
  * Whether [claimFileId] is owned by the viewer showing
  * [ownerFileId]: the file itself, or an archive entry under
- * it (`archive-entry:<owner>:<path>`, nested entries included
- * because their id still starts with the outer owner's
- * prefix). Exact prefix, never substring (M10): an entry path
- * merely containing the owner's id, or a longer owner id
- * sharing a prefix, is not this viewer's claim to clear.
+ * it (`archive-entry:<owner>:<path>`). A nested entry stacks
+ * the prefix (`archive-entry:archive-entry:<owner>:<inner
+ * archive>:<path>`, because the inner archive's own entry id
+ * becomes the owner key), so consecutive prefixes strip
+ * before the owner is judged. Exact segment, never substring
+ * (M10): an entry path merely containing the owner's id, or
+ * a longer owner id sharing a prefix, is not this viewer's
+ * claim to clear.
  */
 internal fun viewerClaimBelongsTo(
     claimFileId: String?,
     ownerFileId: String?
-): Boolean = claimFileId != null && ownerFileId != null &&
-    (claimFileId == ownerFileId ||
-        claimFileId.startsWith("archive-entry:$ownerFileId:"))
+): Boolean {
+    if (claimFileId == null || ownerFileId == null) return false
+    if (claimFileId == ownerFileId) return true
+    var rest = claimFileId
+    while (rest.startsWith("archive-entry:")) {
+        rest = rest.removePrefix("archive-entry:")
+        if (rest == ownerFileId || rest.startsWith("$ownerFileId:")) {
+            return true
+        }
+    }
+    return false
+}
 
 /**
  * A video session exists while media is loaded — playing,

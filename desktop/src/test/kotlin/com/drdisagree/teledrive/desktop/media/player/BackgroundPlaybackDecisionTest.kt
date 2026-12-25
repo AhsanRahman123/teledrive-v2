@@ -356,6 +356,14 @@ class BackgroundPlaybackDecisionTest {
         assertFalse(
             viewerClaimBelongsTo("archive-entry:other:zip1.mp4", "zip1")
         )
+        // Nested under a different outer archive: not owned,
+        // even though the owner's id appears as a later segment.
+        assertFalse(
+            viewerClaimBelongsTo(
+                "archive-entry:archive-entry:other:inner.zip:zip1.mp4",
+                "zip1"
+            )
+        )
         assertFalse(viewerClaimBelongsTo("file-b", "file-a"))
         assertFalse(viewerClaimBelongsTo(null, "file-a"))
         assertFalse(viewerClaimBelongsTo("file-a", null))
