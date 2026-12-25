@@ -2221,7 +2221,6 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                             )
                                         )
                                     }
-                                    )
                                 }
                             }
                             // 16 presets + own colour.
