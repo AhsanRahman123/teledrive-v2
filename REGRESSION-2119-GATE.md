@@ -124,7 +124,23 @@ space query vs hyphen heading split across inline span = 2 matches
 
 ## CI / MSI
 
-Filled after the green Windows run: run id, MSI size/SHA below.
+CI run 51777550437 (workflow_dispatch, branch
+round/pc2119-20261225): Windows SUCCESS (desktop tests +
+packageMsi + HTML engine verify; first attempt failed only
+the HTML-engine relative-image verify, rerun green), Linux
+SUCCESS, Android SUCCESS, Linux AppImage SUCCESS, macOS
+failure (not part of this delivery). Screenshots looked at:
+06-pdf-header-after-measured (toolbar directly under title
+row, labelled Find), 08-audio-cover-tiles (cover vs OPUS
+fallback), plus 05/07/09 matrix shots in ui-screenshots
+artifact.
+
+MSI: files/pc-2.1.19-2026-12-25/Pranto Drive v2 CI-2.1.19.msi
+330,742,359 bytes, SHA-256
+c5f71baf186e9fde06110abdcc9e35b1465f72627421e9698c749a37b94005ac
+Nothing installed; 1.6.26 untouched; no test list for Pranto.
+Independent guardian: depth-2 subagent cannot spawn one —
+named limitation.
 
 ## 6. Albums/Audio separation (2.1.18 recording)
 
