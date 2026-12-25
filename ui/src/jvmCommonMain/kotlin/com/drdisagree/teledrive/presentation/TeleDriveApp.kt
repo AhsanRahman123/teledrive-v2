@@ -604,7 +604,9 @@ internal fun RailShell(
             }
             widgetOverlay()
             }
-            ShellStatusBar(shellStatusState)
+            // No bottom status tail row (2.1.19): the items
+            // count row is removed everywhere; its 28dp goes
+            // to Gallery/Files/content.
         }
     }
     // The drag ghost follows the pointer above everything, naming
@@ -678,62 +680,6 @@ private fun shellRouteOf(entry: NavBackStackEntry?): Route? {
             entry.toRoute<Route.NoteEditor>()
         destination.hasRoute(Route.Onboarding::class) -> Route.Onboarding
         else -> null
-    }
-}
-
-/**
- * The status bar under the panes: item count for the place on show
- * and, while a selection exists, its count and size. Screens
- * publish through PublishShellStatus; nothing here invents numbers.
- */
-@Composable
-private fun ShellStatusBar(
-    state: com.drdisagree.teledrive.presentation.components.ShellStatusState
-) {
-    val status = state.current
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (status != null) {
-                Text(
-                    text = stringResource(Res.string.shell_status_items, status.itemCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-                if (status.selectedCount > 0) {
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = stringResource(
-                            Res.string.shell_status_selected,
-                            status.selectedCount,
-                            com.drdisagree.teledrive.presentation.common.Formatters
-                                .bytes(status.selectedBytes)
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
-                    )
-                }
-                status.note?.let { note ->
-                    Spacer(Modifier.width(16.dp))
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 

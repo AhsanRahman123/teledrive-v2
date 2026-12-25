@@ -23,17 +23,17 @@ fun ListItemSkeleton(brush: Brush, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 3.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SkeletonBlock(
             brush = brush,
-            modifier = Modifier.size(if (compact) 38.dp else 48.dp),
+            modifier = Modifier.size(if (compact) 34.dp else 40.dp),
             shape = MaterialTheme.shapes.medium
         )
         Spacer(Modifier.width(if (compact) 10.dp else 14.dp))
         Column(
-            modifier = Modifier.height(if (compact) 24.dp else 40.dp),
+            modifier = Modifier.height(if (compact) 22.dp else 34.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
         ) {
             SkeletonBlock(brush, Modifier.fillMaxWidth(0.6f).height(14.dp))

@@ -507,13 +507,13 @@ private fun AlbumGrid(
             .keyboardCollection(keyboard, albums.size)
             .pinchZoom(onZoomIn = onZoomIn, onZoomOut = onZoomOut),
         contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
-            top = 12.dp,
-            bottom = 12.dp + bottomPadding
+            start = 8.dp,
+            end = 8.dp,
+            top = 8.dp,
+            bottom = 8.dp + bottomPadding
         ),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         itemsIndexed(
             albums,
@@ -2110,10 +2110,10 @@ fun GalleryScreen(
                             .middleMouseAutoscroll(mediaGridState)
                             .then(gridDragSelect),
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
-                            top = 12.dp,
-                            bottom = 12.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = 8.dp,
+                            bottom = 8.dp + padding.calculateBottomPadding() + LocalBottomBarInset.current
                         ),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)

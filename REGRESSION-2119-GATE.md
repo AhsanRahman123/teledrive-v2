@@ -170,3 +170,15 @@ width matrix 160/232/320/420dp screenshots
 `09-sidebar-<w>dp.png`, asserting first card starts right of
 sidebar+divider at every width (no overlap/clipping).
 Audio lyrics/queue panel not yet draggable — named held-back.
+
+## 9. UI space: status tail removed, compact density
+
+Bottom status tail row (28dp items count) removed everywhere;
+height goes to Gallery/Files/all content (publishers now no-op
+visually, no numbers invented elsewhere). Files rows/icons
+compacted in both densities (list/folder icon 48→40dp comfortable,
+38→34 compact; row padding 8→5 / 4→3; details icon 68→48,
+padding 10→6; skeleton matched). Gallery grid padding 12→8dp,
+album spacing 10→8dp. Combined with draggable divider reflow
+(section 8 matrix). Before/after: divider matrix screenshots +
+CI render tests; no-overlap asserted there.

@@ -65,7 +65,7 @@ fun FolderRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 3.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Phase 1 item 5 (from the modified line): selection checkbox,
@@ -80,7 +80,7 @@ fun FolderRow(
         }
         Box(
             modifier = Modifier
-                .size(if (compact) 38.dp else 48.dp)
+                .size(if (compact) 34.dp else 40.dp)
                 .clip(MaterialTheme.shapes.medium)
                 .background(folderIconColor().copy(alpha = 0.16f)),
             contentAlignment = Alignment.Center

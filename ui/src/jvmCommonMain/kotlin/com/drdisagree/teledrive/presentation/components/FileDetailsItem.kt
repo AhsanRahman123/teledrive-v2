@@ -70,7 +70,7 @@ fun FileDetailsItem(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 10.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selectionMode || selected) {
@@ -87,7 +87,7 @@ fun FileDetailsItem(
             generateThumbnail = generateThumbnail,
             contentDescription = null,
             modifier = Modifier
-                .size(if (compact) 34.dp else 68.dp)
+                .size(if (compact) 32.dp else 48.dp)
                 .clip(MaterialTheme.shapes.medium)
         )
         Spacer(Modifier.width(if (compact) 10.dp else 16.dp))

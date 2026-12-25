@@ -84,7 +84,7 @@ fun FileListItem(
                     contentDescription = selectedLabel
                 }
             }
-            .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (compact) 3.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Phase 1 item 5 (from the modified line): a real selection checkbox
@@ -105,7 +105,7 @@ fun FileListItem(
                 generateThumbnail = generateThumbnail,
                 contentDescription = null,
                 modifier = Modifier
-                    .size(if (compact) 38.dp else 48.dp)
+                    .size(if (compact) 34.dp else 40.dp)
                     .clip(MaterialTheme.shapes.medium)
             )
         }
