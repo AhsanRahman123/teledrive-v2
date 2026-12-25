@@ -90,6 +90,27 @@ object LyricsMatch {
                 return Verdict(false, "synced duration mismatch")
             }
         }
+        // 2.1.19 automatic gate: synced timestamps more than 5 s
+        // from this file's length are a different cut and are
+        // never shown automatically, loose path included — plain
+        // text or nothing, never drifting synced lines. A manual
+        // pick in the source picker remains the user's own call.
+        if (document.isSynced && meta.durationMs > 0 &&
+            document.declaredLengthMs > 0 &&
+            abs(meta.durationMs - document.declaredLengthMs) >
+            SYNCED_SHOW_TOLERANCE_MS
+        ) {
+            return Verdict(false, "synced gap over 5s")
+        }
+        // Variant cuts (nightcore/sped/slowed/live/remix...) are
+        // identity: a variant mismatch needs a near-exact length
+        // (<=2 s) before its timestamps may dress this file.
+        if (document.isSynced && variantMismatch(meta.title, document.title) &&
+            (meta.durationMs <= 0 || document.declaredLengthMs <= 0 ||
+                abs(meta.durationMs - document.declaredLengthMs) > 2_000L)
+        ) {
+            return Verdict(false, "variant mismatch")
+        }
         val durationOk = if (strictDuration) {
             durationAgrees(meta.durationMs, document.declaredLengthMs)
         } else {
@@ -146,6 +167,12 @@ object LyricsMatch {
         if (meta.artist.isNotBlank() && hit.artist.isNotBlank() &&
             artistScore < ARTIST_FLOOR
         ) return -1.0
+        // Variant cuts are identity (2.1.19): a variant-mismatched
+        // hit further than 2 s from this file is another cut.
+        if (variantMismatch(meta.title, hit.title) &&
+            meta.durationMs > 0 && hit.durationMs > 0 &&
+            abs(meta.durationMs - hit.durationMs) > 2_000L
+        ) return -1.0
         val durationOk = if (strictDuration) {
             durationAgrees(meta.durationMs, hit.durationMs)
         } else {
@@ -185,9 +212,12 @@ object LyricsMatch {
         hits.map { it to hitScore(meta, it, strictDuration = false) }
             .filter { it.second >= 0 }
             .sortedWith(
-                compareByDescending<Pair<LyricsSearchHit, Double>> {
-                    identityTier(meta, it.first)
-                }.thenBy { gapBucket(meta.durationMs, it.first.durationMs) }
+                // 2.1.19: duration outranks identity tier — an
+                // exact-title wrong cut 9 s off loses to a strong
+                // match on the exact cut (the drift Pranto heard).
+                compareBy<Pair<LyricsSearchHit, Double>> {
+                    gapBucket(meta.durationMs, it.first.durationMs)
+                }.thenByDescending { identityTier(meta, it.first) }
                     .thenByDescending { it.second }
                     .thenBy {
                         gapMs(meta.durationMs, it.first.durationMs)
@@ -360,10 +390,26 @@ object LyricsMatch {
         """\b\d{4}[-_.]\d{1,2}[-_.]\d{1,2}\b|\b\d{1,2}[-_.]\d{1,2}[-_.]\d{4}\b"""
     )
 
+    private val VARIANT_TOKENS = listOf(
+        "nightcore", "sped up", "slowed", "reverb", "live", "remix",
+        "acoustic", "instrumental version", "karaoke", "8d audio"
+    )
+
+    /** True when exactly one side names a variant cut. */
+    internal fun variantMismatch(first: String, second: String): Boolean {
+        val a = normalize(first)
+        val b = normalize(second)
+        return VARIANT_TOKENS.any { token ->
+            (token in a) != (token in b)
+        }
+    }
+
     private const val TITLE_FLOOR = 0.5
     private const val ARTIST_FLOOR = 0.34
     private const val DURATION_TOLERANCE_MS = 2_500L
-    /** Q1: synced match duration agreement, ±2 s. */
+    /** Q1: synced match duration agreement, ±2 s (cacheable). */
     private const val SYNCED_DURATION_TOLERANCE_MS = 2_000L
+    /** 2.1.19: automatic synced display gate, 5 s. */
+    private const val SYNCED_SHOW_TOLERANCE_MS = 5_000L
     private const val BODY_OVERRUN_MS = 10_000L
 }

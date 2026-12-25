@@ -297,6 +297,17 @@ fun MiniVideoPlayer(
 ) {
     val background by BackgroundPlayback.state.collectAsState()
     val parked = background ?: return
+    val settingsRepository = org.koin.compose.koinInject<
+        com.drdisagree.teledrive.domain.repository.SettingsRepository>()
+    val lookPrefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    val visibility = miniBarVisibility(
+        videoBarShown = lookPrefs?.showVideoFloatingBar ?: true,
+        audioBarShown = true,
+        hasVideoSession = true,
+        hasAudioSession = false,
+        fullPlayerOpen = false
+    )
     val registeredReturn by BackgroundPlayback.returnHandler
         .collectAsState()
     val returnAction: ((String) -> Unit)? = onReturn
@@ -348,6 +359,39 @@ fun MiniVideoPlayer(
     }
     DisposableEffect(miniWakeups) {
         onDispose { miniWakeups.close() }
+    }
+    if (visibility.videoReturnPill) {
+        // Video floating bar hidden in Settings: playback keeps
+        // going and this pill is the obvious way back.
+        Row(
+            modifier = modifier.fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement =
+                androidx.compose.foundation.layout.Arrangement.End
+        ) {
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(enabled = returnAction != null) {
+                        returnAction?.invoke(parked.mediaId)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Now playing video" },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Movie, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Now Playing",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1
+                )
+            }
+        }
+        return
     }
     Column(
         modifier = modifier

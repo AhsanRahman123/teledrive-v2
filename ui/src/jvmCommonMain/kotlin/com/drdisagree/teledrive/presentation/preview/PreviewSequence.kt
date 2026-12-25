@@ -35,6 +35,9 @@ data class PreviewSequence(
     /** An explicit sequence (a selection opened as one playlist, §3.4); wins over the query fields. */
     val fileIds: List<String> = emptyList(),
     val includeSubfolders: Boolean = false,
+    /** Explicitly opened folder: hidden/archived contents are real. */
+    val showHidden: Boolean = false,
+    val showArchived: Boolean = false,
     val excludeExtensions: List<String> = emptyList(),
     /** Item 12 queue scope; null = unscoped (a whole folder). */
     val queueScope: QueueScope? = null
@@ -65,6 +68,8 @@ data class PreviewSequence(
         sortField = sortField.name,
         sortDescending = sortDirection == SortDirection.DESCENDING,
         includeSubfolders = includeSubfolders,
+        showHidden = showHidden,
+        showArchived = showArchived,
         excludeExtensions = excludeExtensions.takeIf { it.isNotEmpty() }
             ?.joinToString(CATEGORY_SEPARATOR),
         kindScope = queueScope?.kinds?.takeIf { it.isNotEmpty() }
@@ -100,8 +105,8 @@ fun PreviewSequence.toQuerySpec(target: DriveFile): FileQuerySpec = FileQuerySpe
     maxSizeBytes = maxSizeBytes,
     modifiedAfter = modifiedAfter,
     modifiedBefore = modifiedBefore,
-    showHidden = hiddenOnly || target.isHidden,
-    showArchived = archivedOnly || target.isArchived,
+    showHidden = showHidden || hiddenOnly || target.isHidden,
+    showArchived = showArchived || archivedOnly || target.isArchived,
     sortField = sortField,
     sortDirection = sortDirection
 )

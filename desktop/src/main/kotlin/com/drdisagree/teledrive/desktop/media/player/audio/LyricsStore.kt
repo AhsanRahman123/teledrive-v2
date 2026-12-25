@@ -50,8 +50,11 @@ class LyricsStore(root: File) {
         // each song refetches under the new rules; the user's own
         // local lyrics, source overrides, timing offsets and
         // source order are kept.
-        val selectionMarker = File(cacheDir, ".selection-v3")
-        if (!selectionMarker.isFile) {
+        // 2.1.19: duration outranks tier + 5 s synced gate. Cached
+        // wrong cuts from before must revalidate, not serve.
+        val selectionMarker = File(cacheDir, ".selection-v4")
+        val legacyMarker = File(cacheDir, ".selection-v3")
+        if (!selectionMarker.isFile || !legacyMarker.isFile) {
             runCatching {
                 cacheDir.listFiles()?.forEach { file ->
                     if (file.name.endsWith(".lrc") ||
@@ -65,7 +68,8 @@ class LyricsStore(root: File) {
                         .filter { it.startsWith("settled.") }
                         .forEach { properties.remove(it) }
                 }
-                selectionMarker.writeText("3")
+                selectionMarker.writeText("4")
+                legacyMarker.writeText("3")
             }
         }
     }
@@ -151,13 +155,33 @@ class LyricsStore(root: File) {
         mutateProps { it.setProperty("offset.${safe(fileId)}", offsetMs.toString()) }
     }
 
-    fun sourceOverride(fileId: String): String? =
-        props().getProperty("source.${safe(fileId)}")?.takeIf { it.isNotBlank() }
+    /**
+     * Versioned per-song source choice (2.1.19): a pick stored by
+     * an older build carries no version and is demoted to a fresh
+     * automatic search once, instead of silently serving a cut
+     * the new duration gate would refuse. Re-picking in the
+     * source picker stores the current version and sticks.
+     */
+    fun sourceOverride(fileId: String): String? {
+        val properties = props()
+        if (properties.getProperty("sourceVersion.${safe(fileId)}") !=
+            CHOICE_VERSION
+        ) {
+            return null
+        }
+        return properties.getProperty("source.${safe(fileId)}")
+            ?.takeIf { it.isNotBlank() }
+    }
 
     fun setSourceOverride(fileId: String, sourceId: String?) {
         mutateProps {
-            if (sourceId.isNullOrBlank()) it.remove("source.${safe(fileId)}")
-            else it.setProperty("source.${safe(fileId)}", sourceId)
+            if (sourceId.isNullOrBlank()) {
+                it.remove("source.${safe(fileId)}")
+                it.remove("sourceVersion.${safe(fileId)}")
+            } else {
+                it.setProperty("source.${safe(fileId)}", sourceId)
+                it.setProperty("sourceVersion.${safe(fileId)}", CHOICE_VERSION)
+            }
         }
     }
 
@@ -254,6 +278,7 @@ class LyricsStore(root: File) {
     }
 
     private companion object {
+        const val CHOICE_VERSION = "2"
         const val MISS_TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 

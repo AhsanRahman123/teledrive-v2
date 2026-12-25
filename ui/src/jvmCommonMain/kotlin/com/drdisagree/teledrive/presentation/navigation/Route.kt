@@ -60,6 +60,8 @@ sealed interface Route {
         val fileIds: String? = null,
         /** Item 17: kind-chip subtree scope. */
         val includeSubfolders: Boolean = false,
+        val showHidden: Boolean = false,
+        val showArchived: Boolean = false,
         val excludeExtensions: String? = null,
         /** Item 12: comma-joined FileKind names the queue must stay inside. */
         val kindScope: String? = null

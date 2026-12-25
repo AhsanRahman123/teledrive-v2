@@ -5,6 +5,7 @@ import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.desktop.media.player.MediaKeyHub
 import com.drdisagree.teledrive.desktop.media.player.PlaybackPositions
 import com.drdisagree.teledrive.desktop.media.player.SleepTimer
+import com.drdisagree.teledrive.desktop.media.player.audioEndedShouldAdvance
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlaybackState
@@ -529,6 +530,9 @@ internal data class AudioSessionState(
     val currentIndex: Int = -1,
     val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    /** Queue Autoplay (2.1.19): off = song ends, no advance
+     *  (repeat-one still loops; manual next still works). */
+    val autoplay: Boolean = true,
     val finished: Boolean = false,
     /** Effects (spec §7.1), composed into one filter chain. */
     val effectPreset: AudioEffectPreset = AudioEffectPreset.FLAT,
@@ -611,7 +615,14 @@ internal class AudioPlaybackService internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val _session = MutableStateFlow(AudioSessionState())
+    private val _session = MutableStateFlow(
+        AudioSessionState(
+            autoplay = runCatching {
+                com.drdisagree.teledrive.desktop.media.player
+                    .PlayerSettings.autoNext
+            }.getOrDefault(true)
+        )
+    )
     val session: StateFlow<AudioSessionState> = _session.asStateFlow()
 
     private val _engineState = MutableStateFlow(MpvPlaybackState())
@@ -1308,6 +1319,19 @@ internal class AudioPlaybackService internal constructor(
         }
     }
 
+    fun setAutoplay(autoplay: Boolean) {
+        synchronized(identityLock) {
+            _session.value = _session.value.copy(autoplay = autoplay)
+            runCatching {
+                com.drdisagree.teledrive.desktop.media.player
+                    .PlayerSettings.autoNext = autoplay
+            }
+            // Turning it off drops any preloaded next at once;
+            // turning it on refills the window.
+            resyncNextLocked()
+        }
+    }
+
     fun setShuffle(shuffle: Boolean) {
         synchronized(identityLock) {
             order.shuffle = shuffle
@@ -1371,6 +1395,7 @@ internal class AudioPlaybackService internal constructor(
             _session.value = AudioSessionState(
                 shuffle = session.shuffle,
                 repeatMode = session.repeatMode,
+                autoplay = session.autoplay,
                 engineSnapshot = null,
                 engineConfirmed = true,
                 // Invalidate every token still in flight.
@@ -1870,6 +1895,7 @@ internal class AudioPlaybackService internal constructor(
     }
 
     private fun computeNext(index: Int): Int? {
+        if (!_session.value.autoplay) return null
         if (_session.value.repeatMode == RepeatMode.ONE) return null
         if (_session.value.sleepTimer == SleepTimer.EndOfTrack) return null
         // Peek, never consume (2.1.9): preload/refresh are called on
@@ -2199,6 +2225,15 @@ internal class AudioPlaybackService internal constructor(
                     if (!isCurrent(endedToken) || !state.hasSession ||
                         state.finished
                     ) return@launch
+                    if (!audioEndedShouldAdvance(
+                            autoplay = state.autoplay,
+                            repeatOne =
+                                state.repeatMode == RepeatMode.ONE
+                        )
+                    ) {
+                        _session.value = state.copy(finished = true)
+                        return@launch
+                    }
                     val pending = pendingNextIndex
                     val engineState = _engineState.value
                     when (

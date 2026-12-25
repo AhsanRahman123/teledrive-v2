@@ -48,9 +48,14 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -73,6 +78,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -347,6 +353,8 @@ internal fun MpvAudioPlayer(
     val storagePaths = koinInject<AppStoragePaths>()
     val thumbnailStore = koinInject<ThumbnailStore>()
     val settingsRepository = koinInject<SettingsRepository>()
+    val fileRepository = koinInject<
+        com.drdisagree.teledrive.domain.repository.FileRepository>()
     val scope = rememberCoroutineScope()
 
     val lyricsStore = remember { LyricsStore(storagePaths.filesDir) }
@@ -714,6 +722,10 @@ internal fun MpvAudioPlayer(
     }
     val effectiveOffsetMs = (rawDocument?.fileOffsetMs ?: 0L) + nudgeMs +
         (maxCacheMb?.lyricsSyncOffsetMs ?: 0L)
+    val currentFile by remember(currentFileId) {
+        fileRepository.observeFile(currentFileId)
+    }.collectAsState(initial = null)
+    val isFavourite = currentFile?.isFavorite == true
     // The engine polls position every 250 ms; rendering lyrics
     // straight off the poll makes every line land up to a
     // quarter-second late and the word sweep jump in steps.
@@ -725,7 +737,11 @@ internal fun MpvAudioPlayer(
         displayEnginePositionMs, engineState.playing, engineState.rate
     ) {
         val anchorPosition = displayEnginePositionMs
-        displayPositionMs = anchorPosition
+        // Never-backwards clock (ytm-rs rule): poll jitter must
+        // not pull the sweep back; real seeks snap past 250 ms.
+        displayPositionMs = neverBackwardsPosition(
+            displayPositionMs, anchorPosition
+        )
         if (!engineState.playing) return@LaunchedEffect
         val anchorFrame = withFrameMillis { it }
         while (true) {
@@ -942,7 +958,10 @@ internal fun MpvAudioPlayer(
         // The Android stage: a soft vertical gradient of the
         // artwork's average colour at 0.16/0.32, fading into the
         // stage surface. No blurred cover image behind text.
-        coverAverage?.let { average ->
+        // Cover-colour wash, with its off switch (2.1.19).
+        coverAverage?.takeIf {
+            lookPrefs?.adaptColorsToArtwork != false
+        }?.let { average ->
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
@@ -1026,6 +1045,14 @@ internal fun MpvAudioPlayer(
                         },
                         onSeekLine = { line ->
                             service.seekTo(line.startMs + effectiveOffsetMs)
+                        },
+                        textScale = maxCacheMb?.lyricsTextScale ?: 1f,
+                        onTextScale = { scale ->
+                            scope.launch {
+                                settingsRepository.update {
+                                    it.copy(lyricsTextScale = scale)
+                                }
+                            }
                         },
                         onOpenSourcePicker = { showSourcePicker = true },
                         onOpenRematch = { showRematch = true },
@@ -1124,6 +1151,31 @@ internal fun MpvAudioPlayer(
                                         onTap = { toggleSideColumn() },
                                         onDoubleTap = { togglePlay() }
                                     )
+                                }
+                                // Swipe the cover to change song
+                                // (2.1.19, replaces corner arrows):
+                                // horizontal only, so stage scroll
+                                // and lyrics scroll never switch.
+                                .pointerInput(Unit) {
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    detectHorizontalDragGestures(
+                                        onDragStart = {
+                                            totalDx = 0f; totalDy = 0f
+                                        },
+                                        onHorizontalDrag = { change, drag ->
+                                            totalDx += drag
+                                            change.consume()
+                                        },
+                                        onDragEnd = {
+                                            when (audioSwipeDirection(
+                                                totalDx, totalDy
+                                            )) {
+                                                1 -> service.next()
+                                                -1 -> service.previous()
+                                            }
+                                        }
+                                    )
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1145,7 +1197,32 @@ internal fun MpvAudioPlayer(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(28.dp))
+                        // Current lyric line under the cover
+                        // (Limusic Now Playing, 2.1.19).
+                        val stageLyric = displayDocument?.let { doc ->
+                            val idx = doc.activeLineIndex(
+                                displayPositionMs, effectiveOffsetMs
+                            )
+                            doc.lines.getOrNull(idx)?.text
+                                ?.takeIf { it.isNotBlank() }
+                        }
+                        if (stageLyric != null) {
+                            Spacer(Modifier.height(18.dp))
+                            Text(
+                                text = stageLyric,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = tokens.accentText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                                    .semantics {
+                                        contentDescription =
+                                            "Current lyric line"
+                                    }
+                            )
+                        }
+                        Spacer(Modifier.height(20.dp))
                         Text(
                             text = meta.title.ifBlank { currentTitle },
                             style = MaterialTheme.typography.headlineMedium,
@@ -1177,6 +1254,33 @@ internal fun MpvAudioPlayer(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    fileRepository.setFilesFavorite(
+                                        listOf(currentFileId),
+                                        !isFavourite
+                                    )
+                                }
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = if (isFavourite) {
+                                    "Remove from favourites"
+                                } else {
+                                    "Add to favourites"
+                                }
+                            }
+                        ) {
+                            ChromeIcon(
+                                if (isFavourite) Icons.Filled.Favorite
+                                else Icons.Outlined.FavoriteBorder,
+                                contentDescription = null,
+                                tint = if (isFavourite) tokens.accent
+                                else tokens.iconMuted,
+                                halo = tokens.halo
                             )
                         }
                         if (engineState.failed) {
@@ -1901,9 +2005,24 @@ thumb = {
     if (showSourcePicker) {
         LyricsSourcePickerDialog(
             resolution = resolution,
-            currentSourceId = rawDocument?.sourceId,
+            currentSourceId = lyricsStore.sourceOverride(currentFileId),
+            showingSourceId = rawDocument?.sourceId,
+            trackDurationMs = displayDurationMs,
+            nudgeMs = nudgeMs,
+            onNudge = { delta ->
+                nudgeMs = (nudgeMs + delta).coerceIn(-30_000, 30_000)
+                lyricsStore.setTimingOffsetMs(currentFileId, nudgeMs)
+            },
+            onWrongSong = {
+                showSourcePicker = false
+                showRematch = true
+            },
             onPick = { sourceId ->
                 showSourcePicker = false
+                // A hand-picked source starts from zero offset:
+                // the old nudge belonged to the old timestamps.
+                nudgeMs = 0
+                lyricsStore.setTimingOffsetMs(currentFileId, 0)
                 if (sourceId == null) {
                     lyricsStore.setSourceOverride(currentFileId, null)
                     chosenDocument = resolution?.document
@@ -2494,6 +2613,8 @@ private fun LyricsPanel(
     onOpenEditor: () -> Unit,
     accent: Color,
     tokens: AudioPlayerTokens,
+    textScale: Float = 1f,
+    onTextScale: (Float) -> Unit = {},
     searchingSource: String? = null,
     onRetrySearch: () -> Unit = {},
     showRomanisation: Boolean = true,
@@ -2631,6 +2752,9 @@ private fun LyricsPanel(
                                 line = line,
                                 accent = accent,
                                 tokens = tokens,
+                                textScale = textScale,
+                                positionMs = positionMs,
+                                effectiveOffsetMs = effectiveOffsetMs,
                                 showRomanisation = showRomanisation,
                                 isActive = index == activeIndex,
                                 activeWordIndex = if (index == activeIndex) {
@@ -2686,6 +2810,28 @@ private fun LyricsPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            // Aa text size (2.1.19): live, persisted, fixed in
+            // the footer cluster with source/seek/transport.
+            SlimIconButton(
+                tooltip = "Lyrics text smaller",
+                onClick = {
+                    onTextScale(nextLyricsTextScale(textScale, false))
+                }
+            ) {
+                Text("A-", fontSize = 12.sp, color = tokens.muted)
+            }
+            Text(
+                text = "${(textScale * 100).toInt()}%",
+                fontSize = 12.sp, color = tokens.muted, maxLines = 1
+            )
+            SlimIconButton(
+                tooltip = "Lyrics text larger",
+                onClick = {
+                    onTextScale(nextLyricsTextScale(textScale, true))
+                }
+            ) {
+                Text("A+", fontSize = 14.sp, color = tokens.muted)
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_lyrics_improve),
@@ -2761,7 +2907,10 @@ private fun LyricsLineRow(
     isActive: Boolean,
     activeWordIndex: Int,
     onClick: () -> Unit,
-    showRomanisation: Boolean = true
+    showRomanisation: Boolean = true,
+    textScale: Float = 1f,
+    positionMs: Long = 0L,
+    effectiveOffsetMs: Long = 0L
 ) {
     // Android lyrics sheet style at PC size: 18 sp lines,
     // regular weight, active line SemiBold onSurface, inactive
@@ -2769,7 +2918,11 @@ private fun LyricsLineRow(
     // current word accent SemiBold — no background box on the
     // current word (that grey box was a PC invention).
     val base = tokens.content
-    val dim = base.copy(alpha = 0.45f)
+    // Solid muted grey, never translucent text: translucent
+    // outgoing lines ghosted over incoming ones (2.1.19).
+    val dim = tokens.muted
+    val fontSize = (18f * textScale).sp
+    val lineHeight = (26f * textScale).sp
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
@@ -2787,13 +2940,11 @@ private fun LyricsLineRow(
         if (words.isEmpty()) {
             Text(
                 text = line.text,
-                fontSize = 18.sp,
-                lineHeight = 26.sp,
-                fontWeight = if (isActive) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Normal
-                },
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                // Same weight every line: emphasis never re-wraps
+                // or changes height (no ghosting, 2.1.19).
+                fontWeight = FontWeight.SemiBold,
                 color = if (isActive) base else dim
             )
         } else {
@@ -2803,17 +2954,35 @@ private fun LyricsLineRow(
             Text(
                 text = buildAnnotatedString {
                     words.forEachIndexed { index, word ->
-                        val style = when {
-                            !isActive -> SpanStyle(color = dim)
-                            index < activeWordIndex ->
+                        when {
+                            !isActive -> withStyle(
+                                SpanStyle(color = dim)
+                            ) { append(word.text) }
+                            index < activeWordIndex -> withStyle(
                                 SpanStyle(color = accent)
-                            index == activeWordIndex -> SpanStyle(
-                                color = accent,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            else -> SpanStyle(color = base)
+                            ) { append(word.text) }
+                            index == activeWordIndex -> {
+                                // Partial-word sweep: the sung
+                                // part fills accent, the rest
+                                // stays base — same metrics, so
+                                // the line never re-wraps.
+                                val fraction = wordSweepFraction(
+                                    word, positionMs, effectiveOffsetMs
+                                )
+                                val split = (word.text.length *
+                                    fraction).toInt()
+                                    .coerceIn(0, word.text.length)
+                                withStyle(SpanStyle(color = accent)) {
+                                    append(word.text.substring(0, split))
+                                }
+                                withStyle(SpanStyle(color = base)) {
+                                    append(word.text.substring(split))
+                                }
+                            }
+                            else -> withStyle(
+                                SpanStyle(color = base)
+                            ) { append(word.text) }
                         }
-                        withStyle(style) { append(word.text) }
                         if (index < words.lastIndex &&
                             !word.text.endsWith(" ") &&
                             !words[index + 1].text.startsWith(" ")
@@ -2822,13 +2991,9 @@ private fun LyricsLineRow(
                         }
                     }
                 },
-                fontSize = 18.sp,
-                lineHeight = 26.sp,
-                fontWeight = if (isActive) {
-                    FontWeight.SemiBold
-                } else {
-                    FontWeight.Normal
-                }
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                fontWeight = FontWeight.SemiBold
             )
         }
         line.translation?.let { translation ->
@@ -2844,6 +3009,79 @@ private fun LyricsLineRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = tokens.muted
             )
+        }
+    }
+}
+
+/**
+ * Queue row cover (2.1.19): cached art for THIS row's file only,
+ * music-note placeholder until it lands, equalizer bars over the
+ * playing row. Fixed 32 dp inside the row's old number slot.
+ */
+@Composable
+private fun QueueCoverThumb(
+    fileId: String,
+    isCurrent: Boolean,
+    playing: Boolean,
+    tokens: AudioPlayerTokens,
+    modifier: Modifier = Modifier
+) {
+    val storagePaths = koinInject<AppStoragePaths>()
+    val thumbnailStore = koinInject<ThumbnailStore>()
+    var bytes by remember(fileId) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(fileId) {
+        bytes = withContext(Dispatchers.IO) {
+            runCatching {
+                CoverArtStore(storagePaths.filesDir).load(fileId)
+            }.getOrNull() ?: runCatching {
+                thumbnailStore.thumbnailBytes(fileId)
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = modifier.size(32.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(tokens.content.copy(alpha = 0.08f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bytes != null) {
+            AsyncImage(
+                model = bytes,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            ChromeIcon(
+                Icons.Filled.MusicNote,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = tokens.iconMuted
+            )
+        }
+        if (isCurrent) {
+            // Equalizer bars over the cover; still when paused.
+            Row(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f))
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                val heights = if (playing) {
+                    listOf(10.dp, 16.dp, 7.dp, 13.dp)
+                } else {
+                    listOf(6.dp, 6.dp, 6.dp, 6.dp)
+                }
+                heights.forEach { height ->
+                    Box(
+                        Modifier.width(3.dp).height(height)
+                            .background(
+                                tokens.accent, RoundedCornerShape(2.dp)
+                            )
+                    )
+                }
+            }
         }
     }
 }
@@ -2898,6 +3136,9 @@ private fun QueuePanel(
     // so the queue list owns the panel height (2.1.11: the
     // save box squeezed 2,295 songs into 1-3 visible rows).
     var saveSectionOpen by remember { mutableStateOf(false) }
+    // Queue lock (2.1.19): editing stands down, playing and
+    // scrolling never do.
+    var queueLocked by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var following by remember { mutableStateOf(true) }
     var programmaticScroll by remember { mutableStateOf(false) }
@@ -2960,7 +3201,77 @@ private fun QueuePanel(
                 modifier = Modifier.weight(1f)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
+            // Autoplay + lock (Limusic queue header, 2.1.19),
+            // inside the existing header row: search, list,
+            // scrollbar and save section do not move or resize.
+            Text(
+                text = "Autoplay",
+                style = MaterialTheme.typography.labelMedium,
+                color = tokens.muted, maxLines = 1
+            )
+            Switch(
+                checked = session.autoplay,
+                onCheckedChange = { service.setAutoplay(it) },
+                colors = SwitchDefaults.colors(
+                    checkedBorderColor = Color.Transparent,
+                    uncheckedBorderColor = Color.Transparent
+                ),
+                modifier = Modifier.semantics {
+                    contentDescription = "Autoplay"
+                }
+            )
+            SlimIconButton(
+                tooltip = if (queueLocked) {
+                    "Unlock queue"
+                } else {
+                    "Lock queue"
+                },
+                onClick = { queueLocked = !queueLocked }
+            ) {
+                ChromeIcon(
+                    if (queueLocked) Icons.Filled.Lock
+                    else Icons.Filled.LockOpen,
+                    contentDescription = if (queueLocked) {
+                        "Unlock queue"
+                    } else {
+                        "Lock queue"
+                    },
+                    tint = if (queueLocked) accent else tokens.muted
+                )
+            }
             if (!following) {
+                // Now Playing pill: one tap back to the song.
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = tokens.accentText
+                    ),
+                    onClick = {
+                        following = true
+                        searchQuery = ""
+                        if (session.currentIndex > 0) {
+                            queueScope.launch {
+                                programmaticScroll = true
+                                try {
+                                    queueListState.scrollToItem(
+                                        session.currentIndex
+                                    )
+                                } finally {
+                                    programmaticScroll = false
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .background(
+                            tokens.accent.copy(alpha = 0.18f),
+                            RoundedCornerShape(999.dp)
+                        )
+                        .semantics {
+                            contentDescription = "Now Playing"
+                        }
+                ) {
+                    Text("Now Playing", maxLines = 1)
+                }
                 SlimIconButton(
                     tooltip = "Go to playing song",
                     onClick = {
@@ -3159,12 +3470,14 @@ private fun QueuePanel(
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${index + 1}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tokens.muted,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
+                    // Cover thumbnail in the number's old 40 dp
+                    // slot: row height and list space unchanged.
+                    QueueCoverThumb(
+                        fileId = item.fileId,
+                        isCurrent = isCurrent,
+                        playing = isCurrent &&
+                            !session.finished,
+                        tokens = tokens,
                         modifier = Modifier.width(40.dp)
                             .padding(end = 8.dp)
                     )
@@ -3174,11 +3487,7 @@ private fun QueuePanel(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = if (isCurrent) {
-                                "▶ " + item.title
-                            } else {
-                                item.title
-                            },
+                            text = item.title,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isCurrent) {
                                 FontWeight.SemiBold
@@ -3193,6 +3502,10 @@ private fun QueuePanel(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val rowArtist = remember(item.title) {
+                            TrackMetadata.fromFileName(item.title)
+                                .artist
+                        }
                         val detail = listOfNotNull(
                             if (isCurrent) {
                                 stringResource(
@@ -3201,6 +3514,7 @@ private fun QueuePanel(
                             } else {
                                 null
                             },
+                            rowArtist.takeIf { it.isNotBlank() },
                             if (item.durationMs > 0) {
                                 Formatters.duration(item.durationMs)
                             } else {
@@ -3223,7 +3537,7 @@ private fun QueuePanel(
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_move_up),
-                        enabled = index > 0,
+                        enabled = index > 0 && !queueLocked,
                         onClick = { service.moveItem(index, index - 1) }) {
                         ChromeIcon(
                             Icons.Filled.KeyboardArrowUp,
@@ -3235,7 +3549,8 @@ private fun QueuePanel(
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_move_down),
-                        enabled = index < session.queue.lastIndex,
+                        enabled = index < session.queue.lastIndex &&
+                            !queueLocked,
                         onClick = { service.moveItem(index, index + 1) }) {
                         ChromeIcon(
                             Icons.Filled.KeyboardArrowDown,
@@ -3247,6 +3562,7 @@ private fun QueuePanel(
                     }
                     SlimIconButton(
                         tooltip = stringResource(Res.string.player_remove_from_queue),
+                        enabled = !queueLocked,
                         onClick = { service.removeItem(index) }) {
                         ChromeIcon(
                             Icons.Filled.Close,
