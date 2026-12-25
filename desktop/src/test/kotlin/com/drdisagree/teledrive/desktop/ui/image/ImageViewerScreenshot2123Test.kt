@@ -31,6 +31,7 @@ import java.nio.file.Files
 import javax.imageio.ImageIO
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume
 import org.junit.Test
 
 /**
@@ -77,6 +78,9 @@ class ImageViewerScreenshot2123Test {
 
     @Test
     fun screenshotMatrixAndKeyboardNav() {
+        // The viewer touches AWT Toolkit (blank cursor); headless
+        // Linux CI cannot compose it. Windows CI is the proof.
+        Assume.assumeFalse(java.awt.GraphicsEnvironment.isHeadless())
         val dir = Files.createTempDirectory("pc2123-shots").toFile()
         val colors = listOf(
             Color(30, 90, 160), Color(170, 60, 40), Color(40, 140, 80)
@@ -187,6 +191,7 @@ class ImageViewerScreenshot2123Test {
 
     @Test
     fun failureScreenKeepsKeyboardNav() {
+        Assume.assumeFalse(java.awt.GraphicsEnvironment.isHeadless())
         val dir = Files.createTempDirectory("pc2123-fail").toFile()
         val bad = File(dir, "bad.png").apply {
             writeBytes(byteArrayOf(1, 2, 3, 4))
