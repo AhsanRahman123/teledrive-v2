@@ -44,18 +44,21 @@ class BookTextIndex(chapters: List<BookChapter>) {
         if (query.isEmpty()) return emptyList()
         val hits = mutableListOf<BookHit>()
         for (span in spans) {
-            var from = 0
-            while (from <= span.text.length - query.length) {
-                val found = span.text.indexOf(query, from, ignoreCase = ignoreCase)
-                if (found < 0) break
-                val end = found + query.length
+            // Bengali-safe normalised matching (2.1.19).
+            val ranges = com.drdisagree.teledrive.desktop
+                .documents.normalizedFindRanges(
+                    span.text, query,
+                    caseSensitive = !ignoreCase
+                )
+            for (range in ranges) {
                 hits += BookHit(
                     chapterIndex = span.chapterIndex,
                     blockIndex = span.blockIndex,
-                    range = found until end,
-                    snippet = snippet(span.text, found, end)
+                    range = range,
+                    snippet = snippet(
+                        span.text, range.first, range.last + 1
+                    )
                 )
-                from = if (end > found) end else found + 1
             }
         }
         return hits

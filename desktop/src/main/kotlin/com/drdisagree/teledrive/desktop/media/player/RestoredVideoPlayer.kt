@@ -109,7 +109,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -201,7 +200,6 @@ import uk.co.caprica.vlcj.media.TrackType
 import uk.co.caprica.vlcj.player.base.MediaPlayer
 import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The old-app player, restored faithfully in 2.1.5 at Pranto's
@@ -424,7 +422,13 @@ internal fun RestoredVideoPlayer(
     val chromeBacking = Color(chromeTokens.backingArgb)
         .copy(alpha = chromeTokens.backingAlpha)
     var speedToast by remember { mutableStateOf<String?>(null) }
-    var interactionTick by remember { mutableIntStateOf(0) }
+    // Activity clock for show-on-move / hide-after-idle: a plain
+    // holder, never snapshot state (2.1.19 flicker fix). The old
+    // per-move tick recomposed the whole player and restarted
+    // the idle timer on every mouse-move event.
+    val controlsActivity = remember {
+        VideoControlsActivity(System.currentTimeMillis())
+    }
     var controlsPinned by remember { mutableStateOf(false) }
     var seekFeedbackVisible by remember { mutableStateOf(false) }
     var seekFeedbackTick by remember { mutableIntStateOf(0) }
@@ -449,7 +453,6 @@ internal fun RestoredVideoPlayer(
         label = "subtitleInset"
     )
     var hKeyPressed by remember { mutableStateOf(false) }
-    var lastVisibilityInteractionTick by remember { mutableIntStateOf(0) }
     // MediaPlayerEventAdapter outlives individual recompositions; use updated state so
     // a play/resume event cannot reapply the initial 100% / unmuted values.
     val latestVolume = rememberUpdatedState(volume)
@@ -1801,6 +1804,17 @@ internal fun RestoredVideoPlayer(
         controlPreferences = synced
         PlayerControlPreferencesStore.save(synced)
     }
+    // One activity note for keys, buttons, scroll and presses:
+    // stamps the clock and reveals an auto-hidden bar. A manual
+    // hide (preference off) is never revived by activity — the
+    // 1.6.26 discipline, unchanged.
+    fun noteControlsActivity() {
+        controlsActivity.onActivity(System.currentTimeMillis())
+        if (!controlsVisible && controlPreferences.showPlayerControls) {
+            controlsVisible = true
+            latestOnControlsVisibilityChange.value(true)
+        }
+    }
     val toggleControlsVisibility: () -> Unit = {
         val showControls = !(controlsVisible || seekFeedbackVisible)
         persistControlPreferences(controlPreferences.copy(showPlayerControls = showControls))
@@ -1808,8 +1822,7 @@ internal fun RestoredVideoPlayer(
         seekFeedbackVisible = false
         controlsVisible = showControls
         latestOnControlsVisibilityChange.value(showControls)
-        interactionTick++
-        lastVisibilityInteractionTick = interactionTick
+        noteControlsActivity()
         // The surface tap is also a keyboard interaction point. Keep the stable player
         // target focused after the chrome visibility state changes.
         playerFocusRequester.requestFocus()
@@ -1818,7 +1831,7 @@ internal fun RestoredVideoPlayer(
         seekFeedbackVisible = true
         controlsVisible = true
         latestOnControlsVisibilityChange.value(true)
-        interactionTick++
+        noteControlsActivity()
         seekFeedbackTick++
     }
     fun setPlayerVolume(value: Int, unmute: Boolean = true) {
@@ -1875,7 +1888,7 @@ internal fun RestoredVideoPlayer(
         // own track restoration.
         appearanceReloadTick++
         showSubtitleSettings = false
-        interactionTick++
+        noteControlsActivity()
     }
     fun saveVideoSnapshot() {
         if (isAudio) return
@@ -1895,7 +1908,7 @@ internal fun RestoredVideoPlayer(
         val requestedRate = normalizePlaybackRate(value)
         val previousRate = rate
         rate = requestedRate
-        interactionTick++
+        noteControlsActivity()
         // Item 17 speed verify: commit, read the engine's real
         // rate back, retry once, and if it still did not take,
         // revert the readout and say so — never show a speed the
@@ -2179,10 +2192,15 @@ internal fun RestoredVideoPlayer(
         trackTick++
     }
 
+    // Idle hide (restored discipline): the effect restarts only
+    // on real state changes (media, pin, preferences, seek
+    // feedback, visibility) — never on mouse movement. Movement
+    // stamps the plain activity clock; this loop wakes at the
+    // deadline (at most 4x/s while visible) and hides once the
+    // pointer has truly been still for the whole delay.
     LaunchedEffect(
         mrl,
-        playing,
-        interactionTick,
+        controlsVisible,
         controlsPinned,
         controlPreferences.autoHidePlayerControls,
         controlPreferences.showPlayerControls,
@@ -2194,29 +2212,35 @@ internal fun RestoredVideoPlayer(
             latestOnControlsVisibilityChange.value(false)
             return@LaunchedEffect
         }
-        // Media changes restart this timer but do not reveal controls hidden by the user.
-        // Only a real keyboard/pointer interaction may reveal an auto-hidden control bar.
-        if (interactionTick != lastVisibilityInteractionTick) {
-            lastVisibilityInteractionTick = interactionTick
-            if (!controlsVisible) controlsVisible = true
-        }
         if (!controlsVisible) {
             latestOnControlsVisibilityChange.value(false)
             return@LaunchedEffect
         }
         latestOnControlsVisibilityChange.value(true)
+        // A restart for a non-move reason (new media, unpin,
+        // auto-hide switched on, seek feedback) grants a full
+        // delay, exactly as the old keyed timer did.
+        controlsActivity.onActivity(System.currentTimeMillis())
         if (!controlPreferences.autoHidePlayerControls || controlsPinned) {
             return@LaunchedEffect
         }
-        val hideDelay = if (seekFeedbackVisible) {
-            SEEK_FEEDBACK_DURATION_MS.milliseconds
+        val hideDelayMs = if (seekFeedbackVisible) {
+            SEEK_FEEDBACK_DURATION_MS
         } else {
-            controlPreferences.hideDelayMillis.milliseconds
+            controlPreferences.hideDelayMillis
         }
-        delay(hideDelay)
-        if (!controlsPinned && interactionTick == lastVisibilityInteractionTick) {
-            controlsVisible = false
-            latestOnControlsVisibilityChange.value(false)
+        while (true) {
+            val remainingMs = controlsActivity.remainingMs(
+                System.currentTimeMillis(), hideDelayMs
+            )
+            if (remainingMs <= 0L) {
+                if (!controlsPinned) {
+                    controlsVisible = false
+                    latestOnControlsVisibilityChange.value(false)
+                }
+                break
+            }
+            delay(remainingMs.coerceAtMost(250L))
         }
     }
 
@@ -2293,37 +2317,37 @@ internal fun RestoredVideoPlayer(
                 when {
                     key == Key.Delete && !ctrl && !alt && !shift -> {
                         onDelete()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.Spacebar && !ctrl && !alt && !shift -> {
                         togglePlayback()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.MediaPlayPause -> {
                         togglePlayback()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.MediaPlay -> {
                         player.submit { runCatching { player.controls().play() } }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.MediaPause -> {
                         player.submit { runCatching { player.controls().pause() } }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.S && ctrl && shift && !alt -> {
                         showSubtitleSettings = true
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.S && shift && !ctrl && !alt -> {
                         saveVideoSnapshot()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.MediaStop || (key == Key.S && !shift && !ctrl && !alt) -> {
@@ -2340,7 +2364,7 @@ internal fun RestoredVideoPlayer(
                         playing = false
                         finished = true
                         timeMs = 0L
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.C && !ctrl && !alt && !shift -> {
@@ -2349,22 +2373,22 @@ internal fun RestoredVideoPlayer(
                         )
                         persistControlPreferences(updated)
                         controlsPinned = updated.showPlayerControls
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.R && !ctrl && !alt && !shift -> {
                         cycleLoop()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.U && !ctrl && !alt && !shift -> {
                         onToggleShuffle()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.F && !ctrl && !alt && !shift -> {
                         fullscreenController?.toggle(FullscreenSource.F_KEY)
-                        interactionTick++
+                        noteControlsActivity()
                         fullscreenController != null
                     }
                     // Escape is owned by the one holder's ladder
@@ -2372,29 +2396,29 @@ internal fun RestoredVideoPlayer(
                     // AWT level; no duplicate branch here.
                     key == Key.MediaNext -> {
                         onNext()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.MediaPrevious -> {
                         onPrevious()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     // W/E are handled by the preview screen so mixed image/video folders
                     // are navigated as one sequence. Player transport buttons stay queue-scoped.
                     !alt && !shift && key == Key.DirectionUp -> {
                         adjustPlayerVolume(VOLUME_STEP)
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     !alt && !shift && key == Key.DirectionDown -> {
                         adjustPlayerVolume(-VOLUME_STEP)
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.M && !ctrl && !alt && !shift -> {
                         toggleMute()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     (key == Key.Plus && !ctrl && !alt) || (key == Key.Equals && shift && !ctrl && !alt) -> {
@@ -2459,41 +2483,41 @@ internal fun RestoredVideoPlayer(
                     }
                     key == Key.L && !ctrl && !alt && !shift -> {
                         cycleLoop()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.B && !ctrl && !alt && !shift -> {
                         cycleAudioTrack()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.V && shift && !ctrl && !alt -> {
                         toggleSubtitles()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.V && alt && !ctrl && !shift -> {
                         cycleSubtitleTrack(reverse = true)
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.V && !ctrl && !alt && !shift -> {
                         cycleSubtitleTrack()
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.J && !ctrl && !alt && !shift -> {
                         player.submit {
                             runCatching { player.audio().setDelay(player.audio().delay() - SYNC_STEP_US) }
                         }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.K && !ctrl && !alt && !shift -> {
                         player.submit {
                             runCatching { player.audio().setDelay(player.audio().delay() + SYNC_STEP_US) }
                         }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.G && !ctrl && !alt && !shift -> {
@@ -2502,7 +2526,7 @@ internal fun RestoredVideoPlayer(
                                 player.subpictures().setDelay(player.subpictures().delay() - SYNC_STEP_US)
                             }
                         }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.H && !ctrl && !alt && !shift && !hKeyPressed -> {
@@ -2516,8 +2540,7 @@ internal fun RestoredVideoPlayer(
                         controlsPinned = false
                         controlsVisible = showControls
                         latestOnControlsVisibilityChange.value(showControls)
-                        interactionTick++
-                        lastVisibilityInteractionTick = interactionTick
+                        noteControlsActivity()
                         true
                     }
                     key == Key.H && ctrl && !alt && !shift -> {
@@ -2526,24 +2549,24 @@ internal fun RestoredVideoPlayer(
                                 player.subpictures().setDelay(player.subpictures().delay() + SYNC_STEP_US)
                             }
                         }
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.Z && shift && !ctrl && !alt -> {
                         applyScaling(VideoScaling.FIT)
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     key == Key.Z && !ctrl && !alt && !shift -> {
                         applyScaling(VideoScaling.ZOOM)
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     // VLC uses A to cycle aspect ratio. The embedded Compose player
                     // exposes the matching fit/zoom/fill display modes.
                     key == Key.A && !ctrl && !alt && !shift -> {
                         applyScaling(scaling.next())
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     // VLC's O shortcut toggles automatic scaling.
@@ -2555,7 +2578,7 @@ internal fun RestoredVideoPlayer(
                                 VideoScaling.FIT
                             }
                         )
-                        interactionTick++
+                        noteControlsActivity()
                         true
                     }
                     else -> false
@@ -2585,14 +2608,13 @@ internal fun RestoredVideoPlayer(
                                 adjustPlayerVolume(
                                     if (delta < 0) VOLUME_STEP else -VOLUME_STEP
                                 )
-                                interactionTick++
+                                noteControlsActivity()
                             }
                         }
                     }
                 }
             }
             .pointerInput(Unit) {
-                var lastPosition = Offset.Unspecified
                 awaitPointerEventScope {
                     while (true) {
                         // Final pass runs after child buttons/sliders process the
@@ -2603,15 +2625,25 @@ internal fun RestoredVideoPlayer(
                         when (event.type) {
                             PointerEventType.Press -> {
                                 playerFocusRequester.requestFocus()
-                                interactionTick++
+                                noteControlsActivity()
                             }
                             PointerEventType.Move -> {
-                                if (lastPosition != Offset.Unspecified &&
-                                    (position - lastPosition).getDistance() > MOVE_THRESHOLD_PX
+                                // Counted moves stamp the plain
+                                // activity clock (distance
+                                // accumulates, so a slow mouse
+                                // counts too); no state write, no
+                                // recomposition per move. Reveal
+                                // happens once, on the transition.
+                                if (controlsActivity.onPointerMove(
+                                        position.x, position.y,
+                                        System.currentTimeMillis()
+                                    ) && !controlsVisible &&
+                                    controlPreferences.showPlayerControls
                                 ) {
-                                    interactionTick++
+                                    controlsVisible = true
+                                    latestOnControlsVisibilityChange
+                                        .value(true)
                                 }
-                                lastPosition = position
                             }
 
                             else -> Unit
@@ -2703,7 +2735,7 @@ internal fun RestoredVideoPlayer(
                         .pointerInput(
                             subtitleTrackActive,
                             subtitleAppearance.verticalPosition,
-                            subtitleInsetPx.roundToInt()
+                            subtitleInsetTargetPx.roundToInt()
                         ) {
                             var dragActive = false
                             var startY = 0f
@@ -2961,54 +2993,25 @@ internal fun RestoredVideoPlayer(
             )
         }
 
-        // Tray follows the picture width (2026-12-24 portrait
-        // fix): a 9:16 reel's tray no longer spans the full stage
-        // over the black bars. Floor keeps the rows unclipped;
-        // audio and landscape keep the full width.
-        val trayDensity = androidx.compose.ui.platform.LocalDensity.current
-        val pictureWidthPx = if (isAudio) {
-            stageSize.width
-        } else {
-            pictureBoxWidthPx(
-                preset = scalePreset,
-                stageWidth = stageSize.width,
-                stageHeight = stageSize.height,
-                bottomInsetPx = subtitleInsetPx.roundToInt(),
-                videoWidth = frame?.width ?: 0,
-                videoHeight = frame?.height ?: 0,
-                resizeMode = scaling
-            )
-        }
-        val trayWidthDp = with(trayDensity) {
-            trayWidthPx(
-                pictureWidthPx = pictureWidthPx,
-                stageWidthPx = stageSize.width,
-                minTrayWidthPx = MIN_TRAY_WIDTH_DP.dp.roundToPx()
-            ).toDp()
-        }
-
         // The black overlay/shadow he likes, as a settings option:
         // a gradient scrim behind the controls, switchable off and
-        // back on from the player settings sheet. Sized to the
-        // tray (not a fixed 120dp slab washing the picture) and
-        // lighter, so tray + gradient no longer stack into the
-        // grey block over bright scenes.
+        // back on from the player settings sheet. Restored to the
+        // known-good form (2.1.19 flicker fix): full width, fixed
+        // height — nothing in the controls layer is sized from
+        // the animated subtitle inset any more.
         if (controlPreferences.showBlackOverlay &&
             (controlsVisible || seekFeedbackVisible)
         ) {
-            val gradientHeightDp = with(trayDensity) {
-                (chromeInsetPx.coerceAtLeast(0)).toDp()
-            }.coerceAtLeast(64.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .width(trayWidthDp)
-                    .height(gradientHeightDp)
+                    .fillMaxWidth()
+                    .height(120.dp)
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.22f)
+                                Color.Black.copy(alpha = 0.35f)
                             )
                         )
                     )
@@ -3017,21 +3020,19 @@ internal fun RestoredVideoPlayer(
 
         AnimatedVisibility(
             visible = controlsVisible || seekFeedbackVisible,
-            // Short fade: the default 300ms fade was the ghost
-            // double-row look while the tray came and went.
-            enter = fadeIn(tween(durationMillis = 120)),
-            exit = fadeOut(tween(durationMillis = 120)),
+            // Known-good fade and full-width tray (1.6.26),
+            // restored 2.1.19: the 2026-12-24 picture-width tray
+            // was derived from the animated subtitle inset in
+            // composition, so every animation frame recomposed
+            // the player, resized the tray, and fed tray height
+            // back into the inset — the flicker.
+            enter = fadeIn(),
+            exit = fadeOut(),
             // Anchor the complete control surface to the player viewport, independent of
             // window focus changes, top-bar visibility, and responsive FlowRow wrapping.
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .then(
-                    if (stageSize.width > 0) {
-                        Modifier.width(trayWidthDp)
-                    } else {
-                        Modifier.fillMaxWidth()
-                    }
-                )
+                .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
@@ -3080,7 +3081,7 @@ internal fun RestoredVideoPlayer(
                     selectSubtitleTrackSequenced(trackId, "picker")
                     onPreferredSubtitleLanguage(track?.language.orEmpty())
                 },
-                onInteraction = { interactionTick++ },
+                onInteraction = { noteControlsActivity() },
                 onPlayPause = togglePlayback,
                 onSeekTo = { millis ->
                     // One setTime when the slider is released or
@@ -3114,7 +3115,7 @@ internal fun RestoredVideoPlayer(
                     RememberedPlayerBrightness.update(requested)
                     brightnessLastInputAt = System.currentTimeMillis()
                     brightnessUpdates.trySend(requested.toFloat())
-                    interactionTick++
+                    noteControlsActivity()
                 },
                 onBrightnessDragging = { dragging ->
                     brightnessDragging = dragging
@@ -3129,7 +3130,6 @@ internal fun RestoredVideoPlayer(
                     controlsPinned = false
                     controlsVisible = false
                     latestOnControlsVisibilityChange.value(false)
-                    lastVisibilityInteractionTick = interactionTick
                 },
                 onRate = ::setPlaybackRate,
                 onCycleLoop = cycleLoop,
@@ -3149,7 +3149,7 @@ internal fun RestoredVideoPlayer(
                     if (controlPreferences.rememberVolume) {
                         RememberedPlayerVolume.update(volume, persist = true)
                     }
-                    interactionTick++
+                    noteControlsActivity()
                 },
                 subtitleSettingsOpen = showSubtitleSettings,
                 onOpenSubtitleSettings = { showSubtitleSettings = true },
@@ -4458,7 +4458,12 @@ private fun PlayerControlsBar(
                                 else -> Res.string.player_play
                             }
                         ),
-                        tint = chromeTint,
+                        // Neutral panel foreground, not the
+                        // chosen tint: a same-pole tint (white
+                        // on Light, black on Dark) is invisible
+                        // in flat chrome; play/pause must read
+                        // on every backing (2.1.19).
+                        tint = chromeText,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -4959,15 +4964,11 @@ private val PLAYBACK_RATE_PRESETS = listOf(
 
 private const val PLAYER_NATIVE_CALL_TIMEOUT_MS = 2_500L
 
-private const val MOVE_THRESHOLD_PX = 4f
 private const val SHORT_KEY_SEEK_STEP_MS = 5_000L
 private const val SEEK_FEEDBACK_DURATION_MS = 1_500L
 private const val VOLUME_STEP = 5
 private const val MAX_VOLUME = MAX_PLAYER_VOLUME
 private const val MAX_BRIGHTNESS = 100
-
-/** Tray width floor: below this the slider rows would clip. */
-private const val MIN_TRAY_WIDTH_DP = 440
 
 /** Open dropdown menus dismiss themselves after this long. */
 private const val MENU_AUTO_DISMISS_MS = 20_000L

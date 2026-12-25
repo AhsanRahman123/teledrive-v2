@@ -150,10 +150,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         }
     }
 
-    // Same one token set as the full face and the video player
-    // (2.1.11): the Player look drives panel/icon/accent here
-    // too; text stays neutral, the cover never recolours
-    // controls.
+    // Same one token set as the full face (2.1.11/2.1.19):
+    // cover accent when adapt-to-artwork is on, text neutral.
+    val coverAverage = remember(coverBytes) {
+        coverBytes?.let { CoverColour.average(it) }
+    }
     val settingsRepository = koinInject<SettingsRepository>()
     val lookPrefs by settingsRepository.preferences
         .collectAsState(initial = null)
@@ -182,7 +183,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 ?: com.drdisagree.teledrive.domain.model
                     .PlayerBackingStrength.SOFT,
             appDark = appDark
-        )
+        ),
+        coverAverage = coverAverage,
+        adaptToArtwork =
+            lookPrefs?.adaptColorsToArtwork != false
     )
 
     val visibility = miniBarVisibility(

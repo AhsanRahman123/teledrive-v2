@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -288,13 +289,15 @@ fun BookViewer(
             TextButton(onClick = { chaptersOpen = !chaptersOpen }) {
                 Text(stringResource(DesktopRes.string.book_chapters))
             }
-            TooltipIconButton(
-                tooltip = stringResource(DesktopRes.string.book_find),
-                onClick = { findOpen = !findOpen }) {
+            // Labelled Find (2.1.19 standing rule).
+            TextButton(onClick = { findOpen = !findOpen }) {
                 Icon(
                     Icons.Filled.Search,
-                    contentDescription = stringResource(DesktopRes.string.book_find)
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
                 )
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(DesktopRes.string.book_find))
             }
         }
 

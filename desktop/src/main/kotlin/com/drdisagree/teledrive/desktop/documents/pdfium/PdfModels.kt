@@ -579,23 +579,11 @@ fun pdfFindRanges(
     query: String,
     caseSensitive: Boolean,
     wholeWord: Boolean
-): List<IntRange> {
-    if (query.isEmpty() || text.isEmpty()) return emptyList()
-    fun isWordChar(ch: Char): Boolean =
-        ch.isLetterOrDigit() ||
-            Character.getType(ch) == Character.NON_SPACING_MARK.toInt() ||
-            Character.getType(ch) == Character.COMBINING_SPACING_MARK.toInt()
-    val result = mutableListOf<IntRange>()
-    var from = 0
-    while (from <= text.length - query.length) {
-        val hit = text.indexOf(query, from, ignoreCase = !caseSensitive)
-        if (hit < 0) break
-        val end = hit + query.length
-        val bounded = !wholeWord ||
-            ((hit == 0 || !isWordChar(text[hit - 1])) &&
-                (end >= text.length || !isWordChar(text[end])))
-        if (bounded) result += hit until end
-        from = hit + 1 // advance by one so overlapping matches are found
-    }
-    return result
-}
+): List<IntRange> =
+    // Bengali-safe normalised matching (2.1.19): NFC,
+    // ZWJ/ZWNJ, hyphen/space, Bengali digits — ranges map
+    // back to the original page text.
+    com.drdisagree.teledrive.desktop.documents
+        .normalizedFindRanges(
+            text, query, caseSensitive, wholeWord
+        )

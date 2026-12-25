@@ -118,6 +118,24 @@ object MimeTypes {
 
     fun isAudio(mimeType: String): Boolean = mimeType.startsWith("audio/")
 
+    /**
+     * The MIME an audio stream must be served under (2.1.19):
+     * a song routed as audio by category/extension whose stored
+     * MIME is generic (application/octet-stream from Telegram)
+     * must still reach the stream server as audio — the
+     * 2026-12-24 exact-length/main-reader audio behaviour is
+     * MIME-gated, so a generic label silently disabled it and
+     * most such songs never started. Stored audio MIME wins;
+     * otherwise the name decides; a name that decides nothing
+     * still serves as audio because the caller already knows
+     * the content is a song.
+     */
+    fun audioMimeType(fileName: String, storedMimeType: String): String {
+        if (isAudio(storedMimeType)) return storedMimeType
+        val fromName = fromFileName(fileName)
+        return if (isAudio(fromName)) fromName else "audio/mpeg"
+    }
+
     fun isPdf(mimeType: String): Boolean = mimeType == "application/pdf"
 
     fun isMarkdown(mimeType: String): Boolean = mimeType == "text/markdown"

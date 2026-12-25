@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -137,20 +138,10 @@ internal fun textFindMatches(
     text: String,
     query: String,
     cap: Int = 2000
-): List<IntRange> {
-    if (query.isEmpty() || text.isEmpty()) return emptyList()
-    val haystack = text.lowercase()
-    val needle = query.lowercase()
-    val matches = mutableListOf<IntRange>()
-    var from = 0
-    while (matches.size < cap) {
-        val at = haystack.indexOf(needle, from)
-        if (at < 0) break
-        matches += at until at + needle.length
-        from = at + needle.length.coerceAtLeast(1)
-    }
-    return matches
-}
+): List<IntRange> =
+    // Bengali-safe normalised matching (2.1.19), same rules
+    // as HTML/PDF find; ranges cover the original text.
+    normalizedFindRanges(text, query, cap = cap)
 
 /** Next/previous match index with wraparound; -1 when none. */
 internal fun textFindStep(
@@ -1213,11 +1204,16 @@ internal fun DocumentZoomFindBar(
             )
         }
         Spacer(Modifier.width(12.dp))
-        TooltipIconButton(
-            tooltip = "Find in document (Ctrl+F)",
-            onClick = { onFindOpenChange(!findOpen) }
-        ) {
-            Icon(Icons.Filled.Search, contentDescription = "Find")
+        // Labelled Find (2.1.19): an unlabelled search icon
+        // read as no Find option at all.
+        TextButton(onClick = { onFindOpenChange(!findOpen) }) {
+            Icon(
+                Icons.Filled.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("Find")
         }
         TextButton(onClick = onSelectAll) { Text("Select all") }
         TextButton(onClick = onCopy) { Text("Copy") }
@@ -1266,6 +1262,9 @@ internal fun DocumentZoomFindBar(
                 when {
                     findQuery.isEmpty() -> ""
                     matchCount == 0 -> "No matches"
+                    currentMatch < 0 ->
+                        if (matchCount == 1) "1 match"
+                        else "$matchCount matches"
                     else -> "${currentMatch + 1} of $matchCount"
                 },
                 style = MaterialTheme.typography.bodyMedium

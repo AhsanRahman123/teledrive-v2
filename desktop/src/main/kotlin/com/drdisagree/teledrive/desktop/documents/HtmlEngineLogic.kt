@@ -746,6 +746,51 @@ private fun htmlJsStringLiteral(text: String): String = buildString {
 }
 
 /**
+ * Bengali-safe find key (2.1.19): the same visible word
+ * typed two ways must match. NFC on both sides (decomposed
+ * কো / য় / ড় find their composed forms), zero-width
+ * joiner/non-joiner and ZWSP/BOM dropped from the matching
+ * copy only (originals never rewritten), hyphen/dash
+ * variants and any whitespace run read as one space, and
+ * Bengali digits read as ASCII. The JS in [htmlFindScript]
+ * applies the identical rules to page text with an index
+ * map back to the original nodes; this Kotlin mirror pins
+ * the rules in tests.
+ */
+internal fun htmlFindNormalizeKey(text: String): String {
+    val nfc = java.text.Normalizer.normalize(
+        text, java.text.Normalizer.Form.NFC
+    )
+    val out = StringBuilder(nfc.length)
+    var lastWasSpace = true
+    for (char in nfc) {
+        when {
+            char == '\u200B' || char == '\uFEFF' ||
+                char == '\u200C' || char == '\u200D' -> Unit
+            char in '\u09E6'..'\u09EF' -> {
+                out.append('0' + (char - '\u09E6'))
+                lastWasSpace = false
+            }
+            char.isWhitespace() || char == '\u00A0' ||
+                char == '-' || char == '\u2010' ||
+                char == '\u2011' || char == '\u2012' ||
+                char == '\u2013' || char == '\u2014' ||
+                char == '\u2212' -> {
+                if (!lastWasSpace) {
+                    out.append(' ')
+                    lastWasSpace = true
+                }
+            }
+            else -> {
+                out.append(char.lowercaseChar())
+                lastWasSpace = false
+            }
+        }
+    }
+    return out.toString().trim()
+}
+
+/**
  * Find in page with yellow highlights (slice 4, D09/D40 — he asked
  * for yellow; window.find painted the browser selection colour).
  * CSS Custom Highlight API: ranges over text nodes, all matches
@@ -755,17 +800,44 @@ private fun htmlJsStringLiteral(text: String): String = buildString {
  * rebuilds. Feature-detected: without CSS.highlights it falls
  * back to window.find. Returns the match count (fallback: 1/0);
  * evalAsync needs the explicit return or find always says
- * "Not found". Matches spanning element boundaries are not
- * counted — text-node ranges only, the honest limit of the API.
+ * "Not found".
+ *
+ * 2.1.19 Bengali find: matching runs on a normalised key of
+ * the whole page text (see [htmlFindNormalizeKey]) with a
+ * per-character map back to (node, offset), so decomposed/
+ * composed forms, ZWJ conjuncts, hyphen-vs-space headings,
+ * Bengali digits, and a heading split across inline elements
+ * all match, highlight the original text, and count truly.
+ * A separator between block elements stops false matches
+ * across paragraphs.
  */
 internal fun htmlFindScript(query: String, backwards: Boolean): String {
     val escaped = htmlJsStringLiteral(query)
     return """
 return (function(){
 var q='$escaped';
-if(!q)return 0;
+if(!q)return '0/0';
+function keyOf(text){
+  var nfc=text.normalize('NFC');
+  var out='';
+  var lastSpace=true;
+  for(var i=0;i<nfc.length;i++){
+    var c=nfc[i], code=nfc.charCodeAt(i);
+    if(code===0x200B||code===0xFEFF||code===0x200C||code===0x200D)continue;
+    if(code>=0x09E6&&code<=0x09EF){out+=String(code-0x09E6);lastSpace=false;continue;}
+    if(/\s/.test(c)||code===0x00A0||c==='-'||code===0x2010||code===0x2011||
+       code===0x2012||code===0x2013||code===0x2014||code===0x2212){
+      if(!lastSpace){out+=' ';lastSpace=true;}
+      continue;
+    }
+    out+=c.toLowerCase();lastSpace=false;
+  }
+  return out.trim();
+}
+var needle=keyOf(q);
+if(!needle)return '0/0';
 if(!(window.CSS&&CSS.highlights&&window.Highlight)){
-  return window.find(q,false,$backwards,true)?1:0;
+  return window.find(q.normalize('NFC'),false,$backwards,true)?'1/1':'0/0';
 }
 if(!document.getElementById('pranto-find-style')){
   var st=document.createElement('style');
@@ -776,8 +848,7 @@ if(!document.getElementById('pranto-find-style')){
 }
 var state=window.__prantoFind;
 if(!state||state.query!==q){
-  var ranges=[];
-  var needle=q.toLowerCase();
+  var nodes=[];
   var walker=document.createTreeWalker(
     document.body||document.documentElement,NodeFilter.SHOW_TEXT,{
       acceptNode:function(node){
@@ -790,16 +861,63 @@ if(!state||state.query!==q){
       }
     });
   var node;
-  while((node=walker.nextNode())&&ranges.length<5000){
-    var hay=node.nodeValue.toLowerCase();
-    var at=hay.indexOf(needle);
-    while(at>=0&&ranges.length<5000){
-      var range=document.createRange();
-      range.setStart(node,at);
-      range.setEnd(node,at+needle.length);
-      ranges.push(range);
-      at=hay.indexOf(needle,at+Math.max(1,needle.length));
+  while((node=walker.nextNode()))nodes.push(node);
+  function blockOf(n){
+    var el=n.parentElement;
+    while(el&&!/^(P|DIV|H1|H2|H3|H4|H5|H6|LI|TD|TH|TR|SECTION|ARTICLE|HEADER|FOOTER|BLOCKQUOTE|PRE|FIGCAPTION)$/.test(el.tagName)){
+      el=el.parentElement;
     }
+    return el;
+  }
+  // Normalised page key + map: map[i]={node,start,end} in
+  // original offsets; separators map to null.
+  var hay='',map=[],lastSpace=true,lastBlock=null;
+  nodes.forEach(function(n){
+    var block=blockOf(n);
+    if(lastBlock!==null&&block!==lastBlock&&!lastSpace){
+      hay+=' ';map.push(null);lastSpace=true;
+    }
+    lastBlock=block;
+    var raw=n.nodeValue;
+    // Cluster = base + combining marks, so NFC length
+    // changes stay inside one mapped span.
+    var i=0;
+    while(i<raw.length){
+      var j=i+1;
+      while(j<raw.length&&/\p{M}/u.test(raw[j]))j++;
+      var cluster=raw.slice(i,j).normalize('NFC');
+      for(var k=0;k<cluster.length;k++){
+        var c=cluster[k],code=cluster.charCodeAt(k);
+        if(code===0x200B||code===0xFEFF||code===0x200C||code===0x200D)continue;
+        if(code>=0x09E6&&code<=0x09EF){
+          hay+=String(code-0x09E6);
+          map.push({node:n,start:i,end:j});lastSpace=false;continue;
+        }
+        if(/\s/.test(c)||code===0x00A0||c==='-'||code===0x2010||code===0x2011||
+           code===0x2012||code===0x2013||code===0x2014||code===0x2212){
+          if(!lastSpace){hay+=' ';map.push({node:n,start:i,end:j});lastSpace=true;}
+          continue;
+        }
+        var lower=c.toLowerCase();
+        for(var m=0;m<lower.length;m++){
+          hay+=lower[m];map.push({node:n,start:i,end:j});
+        }
+        lastSpace=false;
+      }
+      i=j;
+    }
+  });
+  var ranges=[];
+  var at=hay.indexOf(needle);
+  while(at>=0&&ranges.length<5000){
+    var first=map[at],last=map[at+needle.length-1];
+    if(first&&last){
+      var range=document.createRange();
+      range.setStart(first.node,first.start);
+      range.setEnd(last.node,last.end);
+      ranges.push(range);
+    }
+    at=hay.indexOf(needle,at+Math.max(1,needle.length));
   }
   state={query:q,ranges:ranges,index:-1};
   window.__prantoFind=state;
@@ -811,7 +929,7 @@ if(!state||state.query!==q){
   }
 }
 var n=state.ranges.length;
-if(!n)return 0;
+if(!n)return '0/0';
 state.index=$backwards
   ?(state.index-1+n)%n
   :(state.index+1)%n;
@@ -819,16 +937,31 @@ var current=state.ranges[state.index];
 CSS.highlights.set('pranto-find-current',new Highlight(current));
 var el=current.startContainer.parentElement;
 if(el)el.scrollIntoView({block:'center'});
-return n;
+return (state.index+1)+'/'+n;
 })()
 """.trimIndent()
 }
 
 /** Honest find result: the true count, or plainly not found. */
-internal fun htmlFindResultLabel(count: Int): String = when {
+internal fun htmlFindResultLabel(
+    current: Int,
+    count: Int
+): String = when {
     count <= 0 -> "Not found"
+    current in 1..count -> "$current of $count"
     count == 1 -> "1 match"
     else -> "$count matches"
+}
+
+/** Parse the find script's "current/total" answer. */
+internal fun htmlFindParseResult(
+    result: String?
+): Pair<Int, Int> {
+    val parts = result?.trim()?.split('/') ?: return 0 to 0
+    if (parts.size != 2) return 0 to 0
+    val current = parts[0].toIntOrNull() ?: return 0 to 0
+    val count = parts[1].toIntOrNull() ?: return 0 to 0
+    return current to count
 }
 
 /** Find closed / query changed: no stale yellow left on the page. */

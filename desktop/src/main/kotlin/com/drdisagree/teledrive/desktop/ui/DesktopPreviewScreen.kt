@@ -1143,18 +1143,25 @@ fun DesktopPreviewScreen(
         // whole Box, top bar included, so the header floated a
         // full bar-height below the window top with empty space
         // above the title and the content pushed down twice —
-        // his PDF screenshot's huge empty title row.
-        val headerReserve = if (
-            isAudioPage || isVideoPage ||
-            (file != null && MimeTypes.isImage(file.mimeType)) ||
-            entryNavigation?.entryIsImage == true ||
-            entryNavigation?.entryIsVideo == true ||
-            entryNavigation?.entryIsAudio == true
-        ) {
-            0.dp
-        } else {
-            64.dp
+        // his PDF screenshot's huge empty title row. 2.1.19:
+        // the reserve is the title row's MEASURED height, not
+        // a guessed 64dp — PDF/HTML/TXT toolbars sit directly
+        // under the share/info/3-dot row, no empty band, and
+        // the page keeps the reclaimed height.
+        var measuredHeaderHeightDp by remember {
+            mutableStateOf<Float?>(null)
         }
+        val headerDensity = androidx.compose.ui.platform
+            .LocalDensity.current
+        val headerReserve = previewHeaderReserveDp(
+            mediaPage = isAudioPage || isVideoPage ||
+                (file != null &&
+                    MimeTypes.isImage(file.mimeType)) ||
+                entryNavigation?.entryIsImage == true ||
+                entryNavigation?.entryIsVideo == true ||
+                entryNavigation?.entryIsAudio == true,
+            measuredHeaderHeightDp = measuredHeaderHeightDp
+        ).dp
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1356,6 +1363,17 @@ fun DesktopPreviewScreen(
                 enter = EnterTransition.None,
                 exit = ExitTransition.None,
                 modifier = Modifier.align(Alignment.TopCenter)
+                    .androidx.compose.ui.layout.onSizeChanged {
+                        size ->
+                        val heightDp = with(headerDensity) {
+                            size.height.toDp().value
+                        }
+                        if (heightDp > 0f &&
+                            measuredHeaderHeightDp != heightDp
+                        ) {
+                            measuredHeaderHeightDp = heightDp
+                        }
+                    }
             ) {
                 // Keyed by file: no previous title node survives
                 // a switch frame (live F9).
@@ -4017,7 +4035,10 @@ internal fun serveAudioStream(
     ) {
         return null
     }
-    val url = streamServer.serve(target.id, target.name, target.mimeType) {
+    val url = streamServer.serve(
+        target.id, target.name,
+        MimeTypes.audioMimeType(target.name, target.mimeType)
+    ) {
         streamByteSource(
             telegramClient, streamCrypto, wrappedKeyRepository, content
         )
@@ -4112,7 +4133,14 @@ internal fun InlineStreamPlayer(
     // One active stream, the old way: serving this file replaces
     // whatever was served before; serving it again reuses it.
     val url = remember(file.id) {
-        streamServer.serve(file.id, file.name, file.mimeType) {
+        streamServer.serve(
+            file.id, file.name,
+            if (content.isAudio) {
+                MimeTypes.audioMimeType(file.name, file.mimeType)
+            } else {
+                file.mimeType
+            }
+        ) {
             streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
         }.also {
             streamTokens?.put(
@@ -4211,7 +4239,14 @@ internal fun StreamState(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Button(onClick = {
-            val url = streamServer.serve(file.name, file.mimeType) {
+            val url = streamServer.serve(
+                file.name,
+                if (content.isAudio) {
+                    MimeTypes.audioMimeType(file.name, file.mimeType)
+                } else {
+                    file.mimeType
+                }
+            ) {
                 streamByteSource(telegramClient, streamCrypto, wrappedKeyRepository, content)
             }
             if (!player.play(url)) playFailed = true

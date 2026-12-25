@@ -7,8 +7,11 @@ import androidx.compose.ui.graphics.luminance
 /**
  * The audio face's one colour-token set, ported from Android's
  * `PlayerTokens` (2.1.5): every control colour on the face
- * resolves through here, accent is the theme primary — never
- * cover-derived — and no composable picks its own colour.
+ * resolves through here and no composable picks its own
+ * colour. Accent is cover-derived when the adapt-to-artwork
+ * preference is on and the song has art (restored 2.1.19:
+ * the flat theme-orange controls were the regression);
+ * otherwise the chosen Player look / theme primary, exact.
  * Glass elements (the side arrows) use Android's alphas:
  * surface 0.58, disc +0.12, with an opposite edge so the shape
  * reads on any scene. The lyrics/queue panel and the stage
@@ -51,7 +54,9 @@ internal data class AudioPlayerTokens(
         fun from(
             scheme: ColorScheme,
             chrome: com.drdisagree.teledrive.domain.model
-                .PlayerChromeTokens? = null
+                .PlayerChromeTokens? = null,
+            coverAverage: Color? = null,
+            adaptToArtwork: Boolean = false
         ): AudioPlayerTokens {
             val dark = scheme.surface.luminance() < 0.5f
             // 2.1.11: the song face follows the same independent
@@ -65,14 +70,24 @@ internal data class AudioPlayerTokens(
                 ?: scheme.onSurface
             val icon = chrome?.let { Color(it.tintArgb) }
                 ?: scheme.onSurface
-            val accent = chrome?.let { Color(it.accentArgb) }
-                ?: scheme.primary
-            val sheet = chrome?.let {
+            val sheet0 = chrome?.let {
                 composite(
                     Color(it.backingArgb).copy(alpha = it.backingAlpha),
                     scheme.surfaceContainerLow
                 )
             } ?: scheme.surfaceContainerLow
+            val sheet = sheet0
+            // Cover accent (2.1.19 restore): the artwork's own
+            // colour drives disc/seek/active states, walked to
+            // a readable strength on the panel. Text/content
+            // colours never change per song.
+            val accent = if (adaptToArtwork && coverAverage != null) {
+                guarded(coverAverage, sheet)
+            } else {
+                chrome?.let { Color(it.accentArgb) }
+                    ?: scheme.primary
+            }
+            val coverAccent = adaptToArtwork && coverAverage != null
             val glassBase = chrome?.let { Color(it.backingArgb) }
                 ?: if (dark) Color.Black else Color.White
             return AudioPlayerTokens(
@@ -90,10 +105,32 @@ internal data class AudioPlayerTokens(
                     scheme.onSurfaceVariant
                 },
                 accent = accent,
-                onAccent = chrome?.let { Color(it.onAccentArgb) }
-                    ?: guarded(scheme.onPrimary, accent),
-                accentEdge = chrome?.let { Color(it.accentEdgeArgb) }
-                    ?: guarded(scheme.onPrimary, accent),
+                onAccent = if (coverAccent) {
+                    guarded(
+                        if (accent.luminance() > 0.5f) {
+                            Color.Black
+                        } else {
+                            Color.White
+                        },
+                        accent
+                    )
+                } else {
+                    chrome?.let { Color(it.onAccentArgb) }
+                        ?: guarded(scheme.onPrimary, accent)
+                },
+                accentEdge = if (coverAccent) {
+                    guarded(
+                        if (accent.luminance() > 0.5f) {
+                            Color.Black
+                        } else {
+                            Color.White
+                        },
+                        accent
+                    )
+                } else {
+                    chrome?.let { Color(it.accentEdgeArgb) }
+                        ?: guarded(scheme.onPrimary, accent)
+                },
                 accentText = guarded(accent, sheet),
                 activeSurface = accent.copy(alpha = 0.92f),
                 seekTrack = content.copy(alpha = 0.35f),

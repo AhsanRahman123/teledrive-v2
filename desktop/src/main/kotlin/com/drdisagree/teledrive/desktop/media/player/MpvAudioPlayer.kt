@@ -566,8 +566,8 @@ internal fun MpvAudioPlayer(
             }
         }
     }
-    // The cover's average colour for the stage gradient — its
-    // only job. Per song: a new song's stage is plain theme
+    // The cover's average colour: stage gradient plus, when
+    // adapt-to-artwork is on, the control accent (2.1.19). Per song: a new song's stage is plain theme
     // surface until its own art lands, never the last song's tint.
     var coverAverage by remember(currentFileId) { mutableStateOf<Color?>(null) }
     LaunchedEffect(songToken, coverBytes) {
@@ -889,7 +889,10 @@ internal fun MpvAudioPlayer(
             appDark = appDark
         )
     val tokens = AudioPlayerTokens.from(
-        MaterialTheme.colorScheme, chromeTokens
+        MaterialTheme.colorScheme, chromeTokens,
+        coverAverage = coverAverage,
+        adaptToArtwork =
+            lookPrefs?.adaptColorsToArtwork != false
     )
 
     // Flat chrome (2.1.12): no halo drawn; provider kept.

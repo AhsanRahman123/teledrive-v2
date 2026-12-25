@@ -593,13 +593,17 @@ fun HtmlViewer(
                         }
                 )
                 TextButton(onClick = {
-                    HtmlControllerHost.find(sessionToken, findQuery, backwards = true) { count ->
-                        findResult = htmlFindResultLabel(count)
+                    HtmlControllerHost.find(sessionToken, findQuery, backwards = true) { (current, count) ->
+                        findResult = htmlFindResultLabel(
+                            current, count
+                        )
                     }
                 }) { Text("Previous") }
                 TextButton(onClick = {
-                    HtmlControllerHost.find(sessionToken, findQuery, backwards = false) { count ->
-                        findResult = htmlFindResultLabel(count)
+                    HtmlControllerHost.find(sessionToken, findQuery, backwards = false) { (current, count) ->
+                        findResult = htmlFindResultLabel(
+                            current, count
+                        )
                     }
                 }) { Text("Next") }
                 findResult?.let { result ->

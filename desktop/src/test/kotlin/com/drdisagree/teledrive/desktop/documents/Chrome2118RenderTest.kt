@@ -5,7 +5,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.performTextInput
+import com.drdisagree.teledrive.desktop.ui.previewHeaderReserveDp
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,7 +73,7 @@ import org.koin.dsl.module
  * Screenshots land in -Dchrome2118.proofDir when set, for
  * looking at, not just asserting.
  */
-@OptIn(ExperimentalTestApi::class)
+@OptIn(ExperimentalTestApi::class, ExperimentalMaterial3Api::class)
 class Chrome2118RenderTest {
 
     @After
@@ -361,6 +378,202 @@ class Chrome2118RenderTest {
                     roots.lastIndex
                 ].captureToImage(),
                 "04-html-info-sheet-1920.png"
+            )
+        }
+    }
+
+    /**
+     * 2.1.19 header band: before = guessed 64dp reserve,
+     * after = measured title-row height; the PDF toolbar
+     * sits directly under the share/info/3-dot row and the
+     * page keeps the reclaimed height. TXT find is a
+     * labelled button with a truthful count.
+     */
+    @Test
+    fun pdfToolbarDirectlyUnderTitleRowBeforeAfter() {
+        if (System.getenv("TELEDRIVE_PDFIUM_REQUIRED") == "1") {
+            assertTrue(PdfiumLibrary.available)
+        } else {
+            assumeTrue(PdfiumLibrary.available)
+        }
+        val root = Files.createTempDirectory("chrome2119")
+            .toFile()
+        val main = pdfOnDisk(root, "main.pdf")
+        val siblings = listOf(
+            driveFile("pdf-1", "main.pdf", main),
+            driveFile("pdf-2", "sibling-two.pdf", main)
+        )
+        startKoin {
+            modules(
+                module {
+                    single {
+                        DocumentStateStore(
+                            File(root, "document-state.json")
+                        )
+                    }
+                }
+            )
+        }
+        val useMeasured = mutableStateOf(false)
+        var measuredDp = 0f
+        runDesktopComposeUiTest(width = 1600, height = 1000) {
+            setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    var measured by remember {
+                        mutableStateOf<Float?>(null)
+                    }
+                    val density = LocalDensity.current
+                    val reserve = if (useMeasured.value) {
+                        previewHeaderReserveDp(false, measured)
+                    } else {
+                        64f
+                    }
+                    Box(
+                        Modifier.size(1600.dp, 1000.dp)
+                            .background(
+                                MaterialTheme.colorScheme.surface
+                            )
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .padding(top = reserve.dp)
+                        ) {
+                            PdfViewer(
+                                file = siblings[0],
+                                path = main.absolutePath,
+                                folderDocuments = siblings
+                            )
+                        }
+                        TopAppBar(
+                            title = { Text("main.pdf") },
+                            actions = {
+                                IconButton(onClick = {}) {
+                                    Icon(
+                                        Icons.Filled.Share,
+                                        contentDescription = "Share"
+                                    )
+                                }
+                                IconButton(onClick = {}) {
+                                    Icon(
+                                        Icons.Filled.Info,
+                                        contentDescription = "Info"
+                                    )
+                                }
+                                IconButton(onClick = {}) {
+                                    Icon(
+                                        Icons.Filled.MoreVert,
+                                        contentDescription = "More"
+                                    )
+                                }
+                            },
+                            modifier = Modifier.onSizeChanged {
+                                size ->
+                                val h = with(density) {
+                                    size.height.toDp().value
+                                }
+                                if (h > 0f) {
+                                    measured = h
+                                    measuredDp = h
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            waitUntil(timeoutMillis = 15_000) {
+                onAllNodesWithText("of 3")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+            waitForIdle()
+            val beforeTop = onNodeWithText("Documents (2)")
+                .fetchSemanticsNode().boundsInRoot.top
+            saveProof(
+                onRoot().captureToImage(),
+                "05-pdf-header-before-64dp-reserve.png"
+            )
+            useMeasured.value = true
+            waitForIdle()
+            val afterTop = onNodeWithText("Documents (2)")
+                .fetchSemanticsNode().boundsInRoot.top
+            saveProof(
+                onRoot().captureToImage(),
+                "06-pdf-header-after-measured.png"
+            )
+            assertTrue(
+                "measured title row ${measuredDp}dp",
+                measuredDp > 0f
+            )
+            assertTrue(
+                "toolbar directly under title row: " +
+                    "top=$afterTop measured=$measuredDp",
+                afterTop - measuredDp <= 6f
+            )
+            assertTrue(
+                "page reclaimed height: before=$beforeTop " +
+                    "after=$afterTop",
+                afterTop <= beforeTop
+            )
+            // Labelled Find in the PDF toolbar.
+            onNodeWithText("Find").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun txtFindLabelledWithTruthfulCount() {
+        runDesktopComposeUiTest(width = 1200, height = 300) {
+            var query = ""
+            var open = false
+            setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    var findOpen by remember {
+                        mutableStateOf(false)
+                    }
+                    var findQuery by remember {
+                        mutableStateOf("")
+                    }
+                    var current by remember {
+                        mutableStateOf(-1)
+                    }
+                    val text = "সমাজ-কর্ম ".repeat(14)
+                    val matches = textFindMatches(
+                        text, findQuery
+                    )
+                    DocumentZoomFindBar(
+                        zoom = 1f,
+                        onZoomChange = {},
+                        findOpen = findOpen,
+                        onFindOpenChange = { findOpen = it },
+                        findQuery = findQuery,
+                        onFindQueryChange = {
+                            findQuery = it
+                            current = -1
+                        },
+                        matchCount = matches.size,
+                        currentMatch = current,
+                        onFindStep = { direction ->
+                            current = textFindStep(
+                                current, matches.size, direction
+                            )
+                        }
+                    )
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Find").assertIsDisplayed()
+                .performClick()
+            waitForIdle()
+            onNodeWithText("Find").performTextInput("সমাজ কর্ম")
+            waitForIdle()
+            // Never "0 of 14": total until stepped, then 1-based.
+            onNodeWithText("14 matches").assertIsDisplayed()
+            onNodeWithContentDescription("Next match")
+                .performClick()
+            waitForIdle()
+            onNodeWithText("1 of 14").assertIsDisplayed()
+            saveProof(
+                onRoot().captureToImage(),
+                "07-txt-find-labelled-count.png"
             )
         }
     }

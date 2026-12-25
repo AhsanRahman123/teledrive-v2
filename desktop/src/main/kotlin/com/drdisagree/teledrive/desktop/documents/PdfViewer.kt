@@ -772,12 +772,15 @@ private fun PdfViewerContent(
 
     // Small pill, short life, never queued: a new message replaces
     // the one on screen instead of lining up full-width bars.
-    fun showToast(message: String) {
+    fun showToast(
+        message: String,
+        durationMs: Long = PdfToastSpec.DURATION_MS
+    ) {
         toastJob[0]?.cancel()
         snackbarHostState.currentSnackbarData?.dismiss()
         toastJob[0] = scope.launch {
             val timer = launch {
-                delay(PdfToastSpec.DURATION_MS)
+                delay(durationMs)
                 snackbarHostState.currentSnackbarData?.dismiss()
             }
             snackbarHostState.showSnackbar(
@@ -785,6 +788,17 @@ private fun PdfViewerContent(
                 duration = SnackbarDuration.Indefinite
             )
             timer.cancel()
+        }
+    }
+
+    // Scanned-page notice: once per document, brief popup,
+    // never a persistent pill or banner (2.1.19).
+    val scannedNoticeGate = remember(file.id) {
+        PdfScannedNoticeGate()
+    }
+    fun showScannedNoticeOnce(message: String) {
+        if (scannedNoticeGate.tryShow(file.id)) {
+            showToast(message, PdfToastSpec.SCANNED_NOTICE_MS)
         }
     }
 
@@ -835,7 +849,7 @@ private fun PdfViewerContent(
                         if (range != null) {
                             setTextSelection(page, mapOf(page to range))
                         } else if (extracted.isEmpty) {
-                            showToast(
+                            showScannedNoticeOnce(
                                 if (extracted.hasTextWithoutGeometry) {
                                     "This page's text has no " +
                                         "selectable positions — " +
@@ -1649,7 +1663,9 @@ private fun PdfViewerContent(
         } else if (textPage == null) {
             pendingSelectAll[0] = page
         } else {
-            showToast("This page has no text layer (scanned)")
+            showScannedNoticeOnce(
+                "This page has no text layer (scanned)"
+            )
         }
     }
 
@@ -3077,19 +3093,14 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.FIND in plan.inRow) {
-                        PdfToolbarIconButton(
-                            tooltip = stringResource(
+                        // Labelled Find (2.1.19 standing rule:
+                        // every document viewer, visible word,
+                        // not an unlabelled icon).
+                        PdfToolbarTextButton(
+                            text = stringResource(
                                 DesktopRes.string.pdf_find
-                            ),
-                            onClick = { findOpen = true }
-                        ) {
-                            Icon(
-                                Icons.Filled.Search,
-                                contentDescription = stringResource(
-                                    DesktopRes.string.pdf_find
-                                )
                             )
-                        }
+                        ) { findOpen = true }
                     }
                     if (PdfToolbarGroup.HIDE in plan.inRow) {
                         PdfToolbarIconButton(
@@ -3803,22 +3814,8 @@ private fun PdfViewerContent(
             // page (Copy / Highlight / Underline), not in a top bar
             // eating reading space.
 
-            // A scanned page cannot be searched or selected; say so plainly
-            // instead of letting selection silently do nothing.
-            val currentText = currentTextPage(currentPage)
-            if (document != null && currentText != null && currentText.text.isEmpty()) {
-                Text(
-                    text = if (currentText.hasTextWithoutGeometry) {
-                        "This page has text, but no selectable " +
-                            "positions — Screenshot copies an area."
-                    } else {
-                        stringResource(DesktopRes.string.pdf_no_text_layer)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                )
-            }
+            // No scanned-page banner (2.1.19): one brief
+            // popup once per document, then the page is clean.
 
             // Continuous layout for composition: recomputed only
             // when page sizes, zoom/fit, rotation or the viewport
@@ -4796,7 +4793,7 @@ private fun PdfViewerContent(
                                                     ?.let {
                                                         currentTextPage(it)
                                                     }
-                                                showToast(
+                                                showScannedNoticeOnce(
                                                     if (model
                                                             ?.hasTextWithoutGeometry ==
                                                         true

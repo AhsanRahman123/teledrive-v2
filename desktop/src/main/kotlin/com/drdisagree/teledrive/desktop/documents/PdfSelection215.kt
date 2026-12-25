@@ -382,6 +382,27 @@ data class PdfTextModelKey(val page: Int, val rotationQuarter: Int) {
 object PdfToastSpec {
     const val MAX_WIDTH_DP = 280
     const val DURATION_MS = 1200L
+
+    /** The scanned-page notice is a full sentence; it gets
+     * long enough to read once, then it is gone (2.1.19). */
+    const val SCANNED_NOTICE_MS = 2600L
+}
+
+/**
+ * Once-per-document gate for the scanned-page notice
+ * (2.1.19): the first drag/select-all on a page with no text
+ * layer explains itself with one brief popup; every later
+ * attempt in the same document stays silent, and no banner
+ * ever sits on the page. A new document may speak once.
+ */
+class PdfScannedNoticeGate {
+    private var shownForDocument: String? = null
+
+    fun tryShow(documentId: String): Boolean {
+        if (shownForDocument == documentId) return false
+        shownForDocument = documentId
+        return true
+    }
 }
 
 /** True when [distance] counts as the same press spot for

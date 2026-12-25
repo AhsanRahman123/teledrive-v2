@@ -294,14 +294,14 @@ internal object HtmlControllerHost {
         token: Long,
         query: String,
         backwards: Boolean,
-        onResult: (Int) -> Unit
+        onResult: (Pair<Int, Int>) -> Unit
     ) {
         if (query.isEmpty()) {
-            onResult(0)
+            onResult(0 to 0)
             return
         }
         evalText(token, htmlFindScript(query, backwards)) { result ->
-            onResult(result?.trim()?.toIntOrNull() ?: 0)
+            onResult(htmlFindParseResult(result))
         }
     }
 
