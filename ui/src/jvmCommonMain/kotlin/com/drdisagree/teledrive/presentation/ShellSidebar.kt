@@ -122,7 +122,7 @@ internal fun ShellSidebar(
                         .fillMaxHeight()
                         .middleMouseAutoscroll(scrollState)
                         .verticalScroll(scrollState)
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     SectionHeader(stringResource(Res.string.shell_places), expanded)

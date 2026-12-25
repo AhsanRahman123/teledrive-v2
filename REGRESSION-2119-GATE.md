@@ -182,3 +182,18 @@ padding 10→6; skeleton matched). Gallery grid padding 12→8dp,
 album spacing 10→8dp. Combined with draggable divider reflow
 (section 8 matrix). Before/after: divider matrix screenshots +
 CI render tests; no-overlap asserted there.
+
+## 10. Gallery unreachable after drive switch
+
+Cause class: `navigateOnce` dropped every navigation while the
+current back-stack entry was not RESUMED; after a drive switch
+that state could stick, so deliberate sidebar clicks (Gallery)
+silently did nothing repeatedly and Files stayed on show. Fix:
+navigation allowed at CREATED or above, only the exact
+double-tap on the destination already on top is dropped
+(parameterised routes always allowed). Sidebar scroll text
+overlap: end padding 8→16dp so labels clear the scrollbar.
+Gate: `SafeNavigation2119Test` (every state × destination
+allowed, destroyed/null/double-tap denied) + existing
+RailShellRenderTest real-shell render in CI. Shelf row is the
+same PlaceRow hit target as every destination.
