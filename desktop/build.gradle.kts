@@ -952,6 +952,13 @@ tasks.named<Test>("test") {
 tasks.withType<Test>().configureEach {
     // Headless CI has no GPU/audio stack; native libmpv load wedges there.
     systemProperty("teledrive.disableMpv", "true")
+    // 2.1.18 chrome render proof PNGs (Chrome2118RenderTest)
+    // always land here so CI can upload them as screenshots.
+    systemProperty(
+        "chrome2118.proofDir",
+        layout.buildDirectory.dir("chrome2118-proof")
+            .get().asFile.absolutePath
+    )
     // PDFium natives for the render tests (2026-12-24): the
     // render test used to skip by construction because the
     // natives were only wired to run/package tasks and the
