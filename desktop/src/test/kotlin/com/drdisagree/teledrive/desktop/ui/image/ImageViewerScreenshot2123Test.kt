@@ -9,7 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
@@ -71,7 +71,7 @@ class ImageViewerScreenshot2123Test {
         val img = BufferedImage(120, 80, BufferedImage.TYPE_INT_RGB)
         val g = img.createGraphics()
         g.color = color; g.fillRect(0, 0, 120, 80); g.dispose()
-        return img.asComposeImageBitmap()
+        return img.toComposeImageBitmap()
     }
 
     @Test
