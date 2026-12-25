@@ -114,7 +114,8 @@ class DesktopThumbnailStore(
                 // A local song's cover is its embedded art; without
                 // this the audio player had no cover (and no
                 // cover-adaptive colours) for local files.
-                MimeTypes.isAudio(entity.mimeType) ->
+                entity.category == FileCategory.AUDIO ||
+                    MimeTypes.isAudio(entity.mimeType) ->
                     EmbeddedCoverArt.extract(file)
                         ?.let { runCatching { ImageIO.read(ByteArrayInputStream(it)) }.getOrNull() }
                         ?.let { scaleToThumbnail(it) }
@@ -141,7 +142,9 @@ class DesktopThumbnailStore(
             // the save() below like every other thumbnail.
             telegram ?: remoteImageThumbnail(entity)?.let { toJpeg(it) }
                 ?: frameFromRemote(entity)?.let { toJpeg(it) }
-                ?: if (MimeTypes.isAudio(entity.mimeType)) {
+                ?: if (entity.category == FileCategory.AUDIO ||
+                    MimeTypes.isAudio(entity.mimeType)
+                ) {
                     withContext(Dispatchers.IO) {
                         CoverArtLookup.fetch(TrackMetadata.fromFileName(entity.name))
                     }

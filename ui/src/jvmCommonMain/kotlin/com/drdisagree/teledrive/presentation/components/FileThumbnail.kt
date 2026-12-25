@@ -53,8 +53,14 @@ fun FileThumbnail(
     pillNumber: Int? = null
 ) {
     // Text can carry one too: a note holding a link previews as that link.
+    // Audio cards show the embedded cover (2.1.19): the
+    // store already extracts/caches it for the player; the
+    // grid/list tile was the one surface still painting the
+    // generic MP3/OPUS icon. Generic icon is the fallback
+    // only when a song truly has no cover.
     val supportsThumbnail = file.category == FileCategory.IMAGE ||
             file.category == FileCategory.VIDEO ||
+            file.category == FileCategory.AUDIO ||
             MimeTypes.isText(file.mimeType) ||
             MimeTypes.isApk(file.mimeType, file.name)
     var failed by remember(file.id) { mutableStateOf(false) }
@@ -70,7 +76,15 @@ fun FileThumbnail(
     // queue was busy) retries instead of sitting grey forever while
     // the tile stays on screen (2.1.6 gallery placeholders).
     LaunchedEffect(failed, file.id) {
-        if (failed && ThumbnailRetryBudget.canRetry(file.id)) {
+        // Audio budget (2.1.19, light scroll): a coverless
+        // song settles on the generic icon after two tries,
+        // never a retry storm across a grid of songs. The
+        // shared Coil memory cache is the hard size budget.
+        val audioBudgetSpent = file.category ==
+            FileCategory.AUDIO && attempt >= 2
+        if (failed && !audioBudgetSpent &&
+            ThumbnailRetryBudget.canRetry(file.id)
+        ) {
             delay(ThumbnailRetryBudget.backoffMs(file.id))
             attempt = ThumbnailRetryBudget.recordAttempt(file.id)
             failed = false
@@ -117,9 +131,11 @@ fun FileThumbnail(
                     failed = true
                 }
             )
-            if (loading) {
+            if (loading && file.category != FileCategory.AUDIO) {
                 // Type icon under the spinner: never a silent
                 // grey tile while generation queues (live F4).
+                // Audio tiles keep the plain icon until the
+                // cover lands — no spinner per song.
                 FileTypeIcon(
                     name = file.name,
                     mimeType = file.mimeType,
@@ -131,6 +147,15 @@ fun FileThumbnail(
                 CircularProgressIndicator(
                     modifier = Modifier.size(22.dp),
                     strokeWidth = 2.dp
+                )
+            } else if (loading) {
+                FileTypeIcon(
+                    name = file.name,
+                    mimeType = file.mimeType,
+                    category = file.category,
+                    tileDp = shortestSide.value,
+                    iconColor = iconColor,
+                    contentDescription = null
                 )
             }
         } else {

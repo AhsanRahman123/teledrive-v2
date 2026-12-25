@@ -141,3 +141,17 @@ audio route args renamed audioFolderId/audioTitle. Evidence rows:
   folder and Audio tab list exactly the songs; album categories
   never contain AUDIO. Real-library-shaped fixture, Florence-side;
   Pranto's exact library remains his confirmation, not claimed.
+
+## 7. Audio card covers
+
+Cause: `FileThumbnail.supportsThumbnail` excluded AUDIO, so
+grid/list painted the generic MP3/OPUS icon even though
+DesktopThumbnailStore already extracts embedded cover art (and
+online fallback) and caches it for the player/mini. Fix: AUDIO
+tiles load the same cached thumbnail; generic icon only on true
+no-cover; no per-song spinner; audio retry budget capped at 2
+(light scroll), shared Coil memory cache is the hard size budget.
+Generic-MIME songs now also reach embedded-cover extraction by
+category. Evidence: `AudioCoverTile2119Test` screenshot
+`08-audio-cover-tiles.png` (cover song paints cover, coverless
+song keeps icon) in CI ui-screenshots artifact.

@@ -146,6 +146,7 @@ jobs:
             ui/build/pc2118-gallery-1920.png
             ui/build/widget-revert-screenshots/*.png
             desktop/build/chrome2118-proof/*.png
+            ui/build/audio-cover-proof/*.png
           if-no-files-found: warn
 
       - name: Upload test results
