@@ -191,11 +191,33 @@ class HtmlRecoverySlice4Test {
         }
     }
 
-    // ---- Flaw C: stand-down stage is dimmed and named ----
+    // ---- Overlay presentation (2.1.18): no grey paused stage ----
 
     @Test
-    fun standDownStageIsNamedNotBlank() {
-        assertTrue(HTML_STAND_DOWN_LABEL.isNotBlank())
-        assertTrue(HTML_STAND_DOWN_LABEL.contains("dialog"))
+    fun overlayHidesSurfaceAndStageSoSheetShowsFull() {
+        // Dialog/menu open: page surface leaves its rect and
+        // no stage canvas paints over the sheet.
+        assertTrue(!htmlSurfaceShowsPage(true, true, true))
+        assertEquals(
+            HtmlStageKind.HIDDEN,
+            htmlStageKind(true, true, loadedPainted = true)
+        )
+        assertEquals(
+            HtmlStageKind.HIDDEN,
+            htmlStageKind(true, true, loadedPainted = false)
+        )
+        // No overlay: page shows; opening stage only pre-paint.
+        assertTrue(htmlSurfaceShowsPage(true, false, true))
+        assertEquals(
+            HtmlStageKind.OPENING,
+            htmlStageKind(true, false, loadedPainted = false)
+        )
+        assertEquals(
+            HtmlStageKind.HIDDEN,
+            htmlStageKind(true, false, loadedPainted = true)
+        )
+        // Inactive session never shows, overlay or not.
+        assertTrue(!htmlSurfaceShowsPage(false, false, true))
+        assertTrue(!htmlSurfaceShowsPage(true, false, false))
     }
 }

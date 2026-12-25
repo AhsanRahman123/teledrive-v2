@@ -327,7 +327,12 @@ fun pdfToolbarPlan(
     widthDp: Int,
     hasFullscreen: Boolean,
     hasSave: Boolean,
-    measuredWidthsDp: Map<PdfToolbarGroup, Int> = emptyMap()
+    measuredWidthsDp: Map<PdfToolbarGroup, Int> = emptyMap(),
+    // Fixed chrome that is always in the row but is not a
+    // toolbar group (2.1.18: the Documents tabs toggle). It is
+    // reserved up front so groups overflow to More instead of
+    // clipping past the row end.
+    reservedWidthDp: Int = 0
 ): PdfToolbarPlan {
     val all = PdfToolbarGroup.entries.filter {
         (it != PdfToolbarGroup.FULLSCREEN || hasFullscreen) &&
@@ -356,7 +361,7 @@ fun pdfToolbarPlan(
     // core fit there (372dp of the 480). Select/Hand joins at
     // 560dp and its width is reserved below that too, so its
     // arrival displaces nothing either.
-    var used = 16 + 44 // row padding + More button
+    var used = 16 + 44 + reservedWidthDp // padding + More + fixed chrome
     val inRow = mutableSetOf<PdfToolbarGroup>()
     for (group in pdfToolbarPriority) {
         if (group !in all) continue

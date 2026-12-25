@@ -164,10 +164,11 @@ class PdfGearRenderTest {
                 }
             }
             waitForIdle()
-            // Document opens on a native thread; the bottom
-            // bar appears once it lands.
+            // Document opens on a native thread; the page
+            // count in the one top row appears once it lands
+            // (2.1.18: no duplicated bottom bar).
             waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithContentDescription("First page")
+                onAllNodesWithText("of 3")
                     .fetchSemanticsNodes().isNotEmpty()
             }
             assertions()
@@ -200,11 +201,15 @@ class PdfGearRenderTest {
                 .assertIsDisplayed()
             onNodeWithContentDescription("Slide Show")
                 .assertIsDisplayed()
-            onNodeWithContentDescription("First page")
-                .assertIsDisplayed()
-            onNodeWithContentDescription("Last page")
-                .assertIsDisplayed()
-            // Zoom % control present (top + bottom).
+            // First/last page moved into More (2.1.18); the
+            // bottom duplicate is gone, so exactly one zoom
+            // readout and no "1 / 3" bottom indicator.
+            org.junit.Assert.assertTrue(
+                "no bottom page indicator",
+                onAllNodesWithText("1 / 3")
+                    .fetchSemanticsNodes().isEmpty()
+            )
+            // Zoom % control present (top row only).
             org.junit.Assert.assertTrue(
                 "zoom percent control present",
                 onAllNodesWithText("%", substring = true)
@@ -240,10 +245,9 @@ class PdfGearRenderTest {
             )
             onNodeWithContentDescription("More tools")
                 .assertIsDisplayed()
-            // Bottom bar: first/last stay, slider to More.
-            onNodeWithContentDescription("First page")
-                .assertIsDisplayed()
-            onNodeWithContentDescription("More zoom tools")
+            // No bottom bar (2.1.18): first/last and the zoom
+            // slider live in the always-present More menu.
+            onNodeWithContentDescription("More tools")
                 .assertIsDisplayed()
             org.junit.Assert.assertTrue(
                 "Screenshot waits in More below its 644dp entry",
@@ -290,10 +294,10 @@ class PdfGearRenderTest {
             onNodeWithText("Book").assertIsDisplayed()
             onNodeWithText("Double+Cont.")
                 .assertIsDisplayed()
-            // Bottom indicator agrees with the top field:
-            // "1 / 3" static text present exactly once.
+            // 2.1.18: the duplicated bottom indicator is
+            // gone; the top field is the one page truth.
             org.junit.Assert.assertEquals(
-                1,
+                0,
                 onAllNodesWithText("1 / 3")
                     .fetchSemanticsNodes().size
             )

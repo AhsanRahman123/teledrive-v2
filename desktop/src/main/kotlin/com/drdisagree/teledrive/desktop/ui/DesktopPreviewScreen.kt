@@ -627,8 +627,11 @@ fun DesktopPreviewScreen(
     // top-level windows sit above the page", which his recording
     // falsified: the info card painted BEHIND the page (the
     // stand-down flipping as the menu closed re-raised the
-    // WebView2 child window over the dialog). The stage under a
-    // dialog is now a dimmed named placeholder, not blank white.
+    // WebView2 child window over the dialog). Since 2.1.18 the
+    // heavyweight surface leaves the page rect entirely while
+    // a dialog is open (no grey "paused" stage painting over
+    // the sheet); the dialog scrim dims the page area, exactly
+    // like the PDF File info sheet.
     // Snackbar never stands the page down (2026-12-24): it
     // greyed the page with "while a dialog is open" and no
     // dialog anywhere, following him across files. Only a
@@ -1094,7 +1097,12 @@ fun DesktopPreviewScreen(
         // this Box; media pages want that (chrome over picture),
         // document/archive/text pages do not — their own
         // toolbars sat under the header (overlap in every
-        // viewer). Reserve the bar's height for non-media.
+        // viewer). Reserve the bar's height for non-media
+        // CONTENT only (2.1.18): the reserve used to pad the
+        // whole Box, top bar included, so the header floated a
+        // full bar-height below the window top with empty space
+        // above the title and the content pushed down twice —
+        // his PDF screenshot's huge empty title row.
         val headerReserve = if (
             isAudioPage || isVideoPage ||
             (file != null && MimeTypes.isImage(file.mimeType)) ||
@@ -1110,7 +1118,6 @@ fun DesktopPreviewScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(top = headerReserve)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -1220,10 +1227,16 @@ fun DesktopPreviewScreen(
                 }
         ) {
             when {
-                !state.ready || file == null -> LoadingState()
+                !state.ready || file == null -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = headerReserve)
+                ) { LoadingState() }
                 else -> AnimatedContent(
                     targetState = index to file,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = headerReserve),
                     transitionSpec = {
                         // No fade/overlap for any switch (2.1.5
                         // ghosting verdict): slide+fade kept both

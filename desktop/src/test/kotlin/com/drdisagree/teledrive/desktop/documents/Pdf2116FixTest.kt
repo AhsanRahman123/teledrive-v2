@@ -522,7 +522,9 @@ class Pdf2116FixTest {
             }
             waitForIdle()
             waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithContentDescription("First page")
+                // 2.1.18: no bottom bar; the Documents toggle
+                // and the one zoom readout prove chrome is up.
+                onAllNodesWithText("Documents (2)")
                     .fetchSemanticsNodes().isNotEmpty() &&
                     onAllNodesWithText("127%")
                         .fetchSemanticsNodes().isNotEmpty()
@@ -633,6 +635,9 @@ class Pdf2116FixTest {
             // Sibling tab switch: 140% saved state frames its
             // page top, and drag-select works on the new tab
             // (the stale gesture-owner failure).
+            // Tabs are collapsed until asked for (2.1.18).
+            onNodeWithText("Documents (2)").performClick()
+            waitForIdle()
             onNodeWithText("BRUChangelog.pdf").performClick()
             waitForIdle()
             waitUntil(timeoutMillis = 15_000) {
@@ -689,7 +694,7 @@ class Pdf2116FixTest {
         val store = DocumentStateStore(
             File(root, "document-state.json")
         )
-        // Reader left page 1 mid-page in Single at 127%:
+        // Reader left page 1 mid-page in Single at 160%:
         // pan fraction 0 = centred, page top above the
         // viewport, later lines at the viewport top.
         store.save(
@@ -698,7 +703,7 @@ class Pdf2116FixTest {
                 page = 0,
                 firstVisiblePage = 0,
                 scrollOffsetFraction = 0f,
-                zoom = 1.27f,
+                zoom = 1.6f,
                 continuous = false,
                 fitMode = PdfFitMode.CUSTOM.name,
                 panXFraction = 0f,
@@ -712,7 +717,7 @@ class Pdf2116FixTest {
                 page = 0,
                 firstVisiblePage = 0,
                 scrollOffsetFraction = 0f,
-                zoom = 1.27f,
+                zoom = 1.6f,
                 continuous = false,
                 fitMode = PdfFitMode.CUSTOM.name
             )
@@ -747,7 +752,7 @@ class Pdf2116FixTest {
             }
             waitForIdle()
             waitUntil(timeoutMillis = 15_000) {
-                onAllNodesWithText("127%")
+                onAllNodesWithText("160%")
                     .fetchSemanticsNodes().isNotEmpty() &&
                     darkPixels(
                         onRoot().captureToImage(), 116, 500
@@ -775,6 +780,8 @@ class Pdf2116FixTest {
 
             // Fresh/legacy (no saved pan) still frames the
             // page top at toolbar + 12.
+            onNodeWithText("Documents (2)").performClick()
+            waitForIdle()
             onNodeWithText("Fresh.pdf").performClick()
             waitForIdle()
             waitUntil(timeoutMillis = 15_000) {

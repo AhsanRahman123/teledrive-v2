@@ -24,19 +24,12 @@ enum class PdfLayoutChoice(val label: String) {
     BOOK("Book")
 }
 
-enum class PdfBottomGroup { PAGE_NAV, ZOOM_SLIDER, ZOOM_PERCENT }
-
-data class PdfBottomPlan(
-    val inRow: Set<PdfBottomGroup>,
-    val inOverflow: Set<PdfBottomGroup>
-)
-
 data class PdfCropPx(val x: Int, val y: Int, val w: Int, val h: Int)
 
 /**
  * Pure logic for the 2.1.13 PDFGear-style viewer round: zoom
  * presets/slider, auto-scroll, screenshot crop, layout mapping,
- * tile priority and the bottom-bar overflow plan. Kept free of
+ * tile priority and the compact-chrome geometry. Kept free of
  * Compose and PDFium so every rule is host-tested
  * (PdfGear213Test); PdfViewer only wires it to state.
  */
@@ -301,20 +294,35 @@ object PdfGear213 {
     fun tileRenderDelayMs(hasUnderlay: Boolean): Long =
         if (hasUnderlay) 24L else 0L
 
+    // ---- compact chrome geometry (2.1.18) ----
+    // His 2.1.17 screenshot: header + sibling tabs + toolbar +
+    // a duplicated bottom page/zoom bar left the page about
+    // half the window height. The chrome is now the preview
+    // header plus ONE compact toolbar row; sibling tabs are
+    // collapsed until asked for and the bottom duplicate is
+    // gone (first/last page and the zoom slider live in the
+    // toolbar More menu). These heights are the contract the
+    // render test measures at 1920x1080.
+    const val PREVIEW_HEADER_HEIGHT_DP = 64
+    const val COMPACT_TOOLBAR_HEIGHT_DP = 44
+    const val SIBLING_TABS_HEIGHT_DP = 48
+    const val DOCUMENTS_TOGGLE_WIDTH_DP = 136
+
     /**
-     * Bottom bar groups at [widthDp]: page navigation and the
-     * zoom percent always stay; the slider moves to More on a
-     * narrow window instead of clipping (alignment rule).
+     * Fraction of the window height left for reading with the
+     * compact chrome. At 1080dp (1920x1080 at 100%) and at
+     * 720dp (the same screen at 150% scaling) the collapsed
+     * chrome keeps reading at or above 85%.
      */
-    fun bottomBarPlan(widthDp: Int): PdfBottomPlan {
-        val inRow = mutableSetOf(
-            PdfBottomGroup.PAGE_NAV,
-            PdfBottomGroup.ZOOM_PERCENT
-        )
-        if (widthDp >= 640) inRow += PdfBottomGroup.ZOOM_SLIDER
-        return PdfBottomPlan(
-            inRow,
-            PdfBottomGroup.entries.toSet() - inRow
-        )
+    fun pdfReadingFraction(
+        windowHeightDp: Int,
+        siblingTabsOpen: Boolean
+    ): Float {
+        if (windowHeightDp <= 0) return 0f
+        val chrome = PREVIEW_HEADER_HEIGHT_DP +
+            COMPACT_TOOLBAR_HEIGHT_DP +
+            if (siblingTabsOpen) SIBLING_TABS_HEIGHT_DP else 0
+        return (windowHeightDp - chrome).toFloat() /
+            windowHeightDp
     }
 }

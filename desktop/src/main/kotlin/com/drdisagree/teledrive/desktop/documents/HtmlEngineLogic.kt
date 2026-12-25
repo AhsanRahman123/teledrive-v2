@@ -541,9 +541,39 @@ internal fun htmlBridgeHrefMatches(
         normalizeHtmlNavUri(currentUri)
 }
 
-/** Named stand-down stage under a dialog/menu (slice 4, Flaw C). */
-internal const val HTML_STAND_DOWN_LABEL =
-    "Page paused while a dialog is open"
+/**
+ * Overlay stand-down presentation (2.1.18, his HTML info-sheet
+ * screenshot): while a dialog/menu is open the heavyweight
+ * page surface leaves its rect entirely (the same 1px corner
+ * as an inactive session) and no stage canvas paints. The old
+ * grey "Page paused" stage was a heavyweight canvas in the
+ * page rect: it painted OVER the lower half of the File info
+ * sheet, clipping it, and blanked the page grey. With the
+ * surface out of the rect, the dialog's own scrim dims the
+ * page area exactly like the PDF info sheet reference, and
+ * the sheet shows full, scrollable, Close pinned. The engine
+ * itself is untouched: controller hidden, never closed or
+ * reparented, same return path as leaving the viewer.
+ */
+internal fun htmlSurfaceShowsPage(
+    sessionActive: Boolean,
+    overlayOpen: Boolean,
+    hasRect: Boolean
+): Boolean = sessionActive && !overlayOpen && hasRect
+
+/** What the heavyweight stage canvas may paint, if anything. */
+internal enum class HtmlStageKind { HIDDEN, OPENING }
+
+internal fun htmlStageKind(
+    sessionActive: Boolean,
+    overlayOpen: Boolean,
+    loadedPainted: Boolean
+): HtmlStageKind = when {
+    // A dialog/menu owns the screen: no grey paused stage.
+    overlayOpen -> HtmlStageKind.HIDDEN
+    sessionActive && !loadedPainted -> HtmlStageKind.OPENING
+    else -> HtmlStageKind.HIDDEN
+}
 
 /** The page may only say these exact things to Java, nothing else. */
 internal fun parseHtmlBridgeMessage(raw: String): HtmlBridgeMessage? {
@@ -990,8 +1020,8 @@ internal fun htmlQueuedWatchdogAction(
 /**
  * 2.1.12 stand-down watchdog: the heavyweight surface stands down
  * for overlays, but a lost overlay-close (menu dismissed by a
- * native click Compose never saw) left the dimmed "Page paused"
- * stage up forever. After [HTML_STAND_DOWN_MAX_MS] with no overlay
+ * native click Compose never saw) left the page stood down
+ * forever. After [HTML_STAND_DOWN_MAX_MS] with no overlay
  * actually open, the surface stands back up and logs; while an
  * overlay is genuinely open the check simply re-arms.
  */
