@@ -1,5 +1,7 @@
 package com.drdisagree.teledrive.presentation.transfers
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,28 +10,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,7 +42,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -59,7 +60,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -72,18 +76,9 @@ import com.drdisagree.teledrive.domain.model.TransferTask
 import com.drdisagree.teledrive.domain.model.TransferWidgetStyle
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.common.Formatters
-import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
-import com.drdisagree.teledrive.resources.bubble_cancel_all
-import com.drdisagree.teledrive.resources.bubble_hide
-import com.drdisagree.teledrive.resources.bubble_overall
-import com.drdisagree.teledrive.resources.bubble_pause_all
-import com.drdisagree.teledrive.resources.bubble_resume_all
-import com.drdisagree.teledrive.resources.bubble_retrying
 import com.drdisagree.teledrive.resources.bubble_show
-import com.drdisagree.teledrive.resources.bubble_show_transfers
-import com.drdisagree.teledrive.resources.bubble_stalled
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -92,8 +87,12 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 /**
- * The transfer widget: the old stable pair restored (2.1.18,
- * Clean Card / Capsule / Pranto Island removed). Circular
+ * The transfer widget: the phone's old stable pair (2.1.20;
+ * 2.1.18 restored the PC's own old faces by mistake — the
+ * large filled strip/bubble Pranto rejected on 2026-12-25).
+ * Faces match the phone known-good (vc260/vc264): surface
+ * face, accent ring/tick/icons/badge, slim 36dp strip, 68x36
+ * Show pill. Circular
  * tick-mark/% bubble or bottom strip, one shared anchor,
  * drag anywhere and rest exactly where dropped (no snap),
  * tap/click opens the full Transfers screen directly, hide
@@ -609,6 +608,138 @@ fun bubbleShowsTick(summary: TransferStripSummary): Boolean =
         summary.pausedCount == 0 &&
         summary.failedCount == 0 &&
         summary.enqueueingCount == 0
+
+/**
+ * Phone known-good face geometry (vc260 1be2281d, restored
+ * vc264): the standard for both platforms (Pranto
+ * 2026-12-25). PC adapts only mouse input and window bounds
+ * (12dp widget margin, 68dp title-chrome top margin).
+ */
+object PhoneWidgetFace {
+    const val BUBBLE_SIZE_DP = 64f
+    const val RING_INSET_DP = 3f
+    const val RING_STROKE_DP = 4f
+    const val BADGE_HEIGHT_DP = 20f
+    const val BADGE_BORDER_DP = 2f
+    const val BADGE_OVERHANG_DP = 10f
+    const val TICK_SIZE_DP = 26f
+    const val STRIP_HEIGHT_DP = 36f
+    const val STRIP_MAX_WIDTH_DP = 560f
+    const val SHOW_WIDTH_DP = 68f
+    const val SHOW_HEIGHT_DP = 36f
+}
+
+/** Phone strip width: min(560, window minus both margins). */
+fun phoneStripWidthDp(containerWidthDp: Float): Float = minOf(
+    PhoneWidgetFace.STRIP_MAX_WIDTH_DP,
+    (containerWidthDp - 2f * WIDGET_MARGIN_DP).coerceAtLeast(0f)
+)
+
+/** What the bubble centre shows, phone decision order. */
+enum class PhoneBubbleFace { TICK, COUNTS, PAUSED, FAILED }
+
+fun phoneBubbleFace(summary: TransferStripSummary): PhoneBubbleFace =
+    when {
+        summary.activeCount > 0 || summary.enqueueingCount > 0 ->
+            PhoneBubbleFace.COUNTS
+        summary.pausedCount > 0 -> PhoneBubbleFace.PAUSED
+        summary.failedCount > 0 -> PhoneBubbleFace.FAILED
+        else -> PhoneBubbleFace.TICK
+    }
+
+/**
+ * Phone strip headline: stage word leads, exact
+ * running/waiting/paused/failed follow, empty is
+ * "No active transfers" (never "Transfers idle").
+ */
+fun phoneStripHeadline(summary: TransferStripSummary): String {
+    val parts = mutableListOf<String>()
+    if (summary.runningCount > 0) {
+        parts += "${summary.runningCount} running"
+    }
+    if (summary.queuedCount > 0) {
+        parts += "${summary.queuedCount} waiting"
+    }
+    if (summary.pausedCount > 0) {
+        parts += "${summary.pausedCount} paused"
+    }
+    if (summary.failedCount > 0) {
+        parts += "${summary.failedCount} failed"
+    }
+    val counts = when {
+        parts.isNotEmpty() -> parts.joinToString(" · ")
+        summary.enqueueingCount > 0 ->
+            "Preparing ${summary.enqueueingCount}…"
+        else -> "No active transfers"
+    }
+    val stage = summary.stageLabel ?: return counts
+    return if (parts.isEmpty()) stage else "$stage · $counts"
+}
+
+/** Badge count: running + waiting, phone form, never capped. */
+fun phoneBadgeCount(summary: TransferStripSummary): Int =
+    summary.activeCount
+
+/**
+ * Done/total for the strip and bubble, PC-truthful: session
+ * completed over completed + active + paused. Null when
+ * there is no work to count (phone hides it then too).
+ */
+fun phoneDoneTotal(summary: TransferStripSummary): Pair<Int, Int>? {
+    val total = summary.completedCount + summary.activeCount +
+        summary.pausedCount
+    if (summary.activeCount == 0 && summary.pausedCount == 0) {
+        return null
+    }
+    return summary.completedCount to total
+}
+
+/**
+ * Bubble count lines, phone form: "done of total" then
+ * "left - percent" (percent once, monotonic, never 100
+ * while work is active).
+ */
+fun phoneBubbleCountLines(summary: TransferStripSummary): List<String> {
+    val doneTotal = phoneDoneTotal(summary)
+    val left = summary.activeCount + summary.enqueueingCount
+    return if (doneTotal != null) {
+        listOf(
+            "${doneTotal.first} of ${doneTotal.second}",
+            "$left left - ${summary.percent}%"
+        )
+    } else {
+        listOf("Preparing…")
+    }
+}
+
+/**
+ * Phone bubble text fit: shrink the count column so every
+ * line sits inside the ring chord at its own height.
+ * Lines are (widthDp, centreOffsetDp) before scaling.
+ */
+fun phoneBubbleFitScale(
+    lines: List<Pair<Float, Float>>
+): Float {
+    val ringRadius = PhoneWidgetFace.BUBBLE_SIZE_DP / 2f -
+        PhoneWidgetFace.RING_INSET_DP -
+        PhoneWidgetFace.RING_STROKE_DP / 2f
+    var scale = 1f
+    for ((width, centreOffset) in lines) {
+        if (width <= 0f) continue
+        // Phone chord: inner width minus 2dp safety each side,
+        // no floor — counts stay exact and whole.
+        val chord = if (kotlin.math.abs(centreOffset) >= ringRadius) {
+            0f
+        } else {
+            (2f * kotlin.math.sqrt(
+                ringRadius * ringRadius -
+                    centreOffset * centreOffset
+            ) - 4f).coerceAtLeast(0f)
+        }
+        scale = minOf(scale, chord / width)
+    }
+    return scale
+}
 
 /**
  * Strip count lines, truthful and said once: the headline
@@ -1425,8 +1556,6 @@ fun TransferWidget(
         emptyList()
     )
     val summary = data.summary
-    val scope = rememberCoroutineScope()
-
     // One shared centre anchor for every face: strip, Show
     // and bubble centre on it, so hide/show/style-switch
     // never jump between old per-face spots. Local resting
@@ -1479,7 +1608,6 @@ fun TransferWidget(
     var stripWidthPx by remember { mutableFloatStateOf(0f) }
     var stripHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val compactIdle = widgetIdleCompact(summary)
     fun hide() {
         if (widgetHideAllowed(summary.activeCount)) {
             onHiddenChange(true)
@@ -1503,7 +1631,6 @@ fun TransferWidget(
             WidgetFace.BUBBLE -> {
                 TransferBubble(
                     summary = summary,
-                    compactIdle = compactIdle,
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
                     anchor = effectiveAnchor,
@@ -1543,6 +1670,13 @@ fun TransferWidget(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .width(
+                            phoneStripWidthDp(
+                                with(density) {
+                                    containerWidthPx.toDp().value
+                                }
+                            ).dp
+                        )
                         .onSizeChanged {
                             stripWidthPx = it.width.toFloat()
                             stripHeightPx = it.height.toFloat()
@@ -1554,7 +1688,6 @@ fun TransferWidget(
                 ) {
                     TransferStrip(
                         summary = summary,
-                        compactIdle = compactIdle,
                         colorIndex = colorIndex,
                         customColorArgb = customColorArgb,
                         onTap = onOpenTransfers,
@@ -1596,15 +1729,6 @@ fun TransferWidget(
                             stripDragOffsetYPx = null
                         },
                         containerWidthPx = containerWidthPx,
-                        onPauseAll = {
-                            scope.launch { transferRepository.pauseAll() }
-                        },
-                        onResumeAll = {
-                            scope.launch { transferRepository.resumeAll() }
-                        },
-                        onCancelAll = {
-                            scope.launch { transferRepository.cancelAll() }
-                        }
                     )
                 }
             }
@@ -1613,7 +1737,8 @@ fun TransferWidget(
 }
 
 /**
- * Hide collapses to this Show pill; tap restores (two-way).
+ * Hide collapses to this Show pill (phone 68x36 surface
+ * pill, eye + Show, no count); tap restores (two-way).
  * Same widget, same centre anchor as the strip/bubble: it
  * appears centred where the widget was, drags 1:1 and rests
  * exactly where dropped (no snap), and Show reopens the
@@ -1649,12 +1774,12 @@ private fun EdgeTab(
         val widthPx = if (tabWidthPx > 0f) {
             tabWidthPx
         } else {
-            with(density) { 92.dp.toPx() }
+            with(density) { PhoneWidgetFace.SHOW_WIDTH_DP.dp.toPx() }
         }
         val heightPx = if (tabHeightPx > 0f) {
             tabHeightPx
         } else {
-            with(density) { 48.dp.toPx() }
+            with(density) { PhoneWidgetFace.SHOW_HEIGHT_DP.dp.toPx() }
         }
         val maxXPx = (containerW - widthPx - marginPx)
             .coerceAtLeast(marginPx)
@@ -1683,9 +1808,8 @@ private fun EdgeTab(
         val currentContainerW by rememberUpdatedState(containerW)
         val currentContainerH by rememberUpdatedState(containerH)
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = transferWidgetColor(colorIndex, customColorArgb),
-            contentColor = transferWidgetContentColor(colorIndex),
+            shape = RoundedCornerShape(percent = 50),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = if (dragging) 0.dp else 6.dp,
             modifier = Modifier
                 .onSizeChanged {
@@ -1696,7 +1820,10 @@ private fun EdgeTab(
                     translationX = liveX
                     translationY = liveY
                 }
-                .widthIn(min = 76.dp)
+                .size(
+                    PhoneWidgetFace.SHOW_WIDTH_DP.dp,
+                    PhoneWidgetFace.SHOW_HEIGHT_DP.dp
+                )
                 .focusable()
                 .clearAndSetSemantics {
                     role = Role.Button
@@ -1819,24 +1946,25 @@ private fun EdgeTab(
                 }
         ) {
             Row(
-                modifier = Modifier.padding(
-                    start = 12.dp, end = 10.dp,
-                    top = 12.dp, bottom = 12.dp
-                ),
+                modifier = Modifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 Icon(
-                    Icons.Filled.SwapVert,
-                    contentDescription =
-                        stringResource(Res.string.bubble_show),
-                    modifier = Modifier.size(20.dp)
+                    Icons.Filled.Visibility,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = transferWidgetColor(
+                        colorIndex, customColorArgb
+                    )
                 )
-                Spacer(Modifier.width(6.dp))
                 Text(
-                    text = if (count > 0) "Show · $count" else "Show",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1
+                    text = stringResource(Res.string.bubble_show),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(start = 4.dp)
                 )
             }
         }
@@ -1844,15 +1972,17 @@ private fun EdgeTab(
 }
 
 /**
- * The bottom strip: overall percent once, counts said once,
- * pause/resume/cancel/hide buttons that work without opening
- * Transfers. Tap/click on the body opens Transfers directly;
- * drag rests exactly where dropped (no snap).
+ * The bottom strip, phone face: slim 36dp surface bar,
+ * extraLarge shape, one row — upload speed, download speed,
+ * headline counts, done/total, hide eye. No progress bar,
+ * no percent, no pause/cancel buttons (phone has none;
+ * Transfers keeps them). Click body opens Transfers
+ * directly; drag rests exactly where dropped (no snap).
+ * Colour setting is the accent (icons), face stays surface.
  */
 @Composable
 private fun TransferStrip(
     summary: TransferStripSummary,
-    compactIdle: Boolean = false,
     colorIndex: Int,
     customColorArgb: Int,
     onTap: () -> Unit,
@@ -1868,13 +1998,9 @@ private fun TransferStrip(
     onDragCancel: () -> Unit,
     /** Container width so the strip never exceeds it
      *  (480px minimum window, sidebar beside it). */
-    containerWidthPx: Float = Float.MAX_VALUE,
-    onPauseAll: () -> Unit,
-    onResumeAll: () -> Unit,
-    onCancelAll: () -> Unit
+    containerWidthPx: Float = Float.MAX_VALUE
 ) {
-    val content = transferWidgetContentColor(colorIndex)
-    val muted = content.copy(alpha = 0.82f)
+    val accent = transferWidgetColor(colorIndex, customColorArgb)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOffset by rememberUpdatedState(currentOffsetPx)
     val currentOffsetY by rememberUpdatedState(currentOffsetYPx)
@@ -1887,31 +2013,20 @@ private fun TransferStrip(
     val currentOnDragCancel by rememberUpdatedState(onDragCancel)
 
     val density = LocalDensity.current
-    // Cap to the container minus both margins: at the 480px
-    // minimum window (sidebar beside the content) a fixed
-    // 440dp strip would paint past the right edge.
-    val containerCapDp = with(density) {
-        (containerWidthPx - 2f * marginPx).coerceAtLeast(0f).toDp()
-    }
-    val stripMaxDp = minOf(
-        if (compactIdle) 320.dp else 440.dp, containerCapDp
-    )
-    val stripMinDp = minOf(
-        if (compactIdle) 208.dp else 300.dp, stripMaxDp
+    val stripWidthDp = phoneStripWidthDp(
+        with(density) { containerWidthPx.toDp().value }
     )
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = transferWidgetColor(colorIndex, customColorArgb),
-        contentColor = content,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 8.dp,
         modifier = Modifier
-            // Idle strip is small and out of the way; full width
-            // only while work runs.
-            .widthIn(min = stripMinDp, max = stripMaxDp)
-            // Drag from the WHOLE strip body (2.1.9), observed in
-            // the Initial pass so the buttons inside stay buttons:
-            // a press that never passes slop is left for the
-            // tap/click handling; a real drag consumes and moves
+            .width(stripWidthDp.dp)
+            .height(PhoneWidgetFace.STRIP_HEIGHT_DP.dp)
+            // Drag from the WHOLE strip body, observed in the
+            // Initial pass so the hide button inside stays a
+            // button: a press that never passes slop is left
+            // for tap/click; a real drag consumes and moves
             // the strip 1:1, clamped, with no snap on release.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -1943,9 +2058,9 @@ private fun TransferStrip(
                                 ?: break
                             if (!change.pressed) {
                                 // A drag release is not a click:
-                                // consume it so an inner button
-                                // (pause/hide) or the body
-                                // clickable cannot also fire.
+                                // consume it so the hide button
+                                // or body clickable cannot also
+                                // fire.
                                 if (tracker.moved) change.consume()
                                 released = true
                                 break
@@ -1996,8 +2111,9 @@ private fun TransferStrip(
                 }
             }
     ) {
-        Column(
+        Row(
             modifier = Modifier
+                .fillMaxSize()
                 .clickable(
                     interactionSource = remember {
                         MutableInteractionSource()
@@ -2007,165 +2123,81 @@ private fun TransferStrip(
                     onClickLabel = "Open Transfers",
                     onClick = { currentOnTap() }
                 )
-                .padding(
-                    start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp
-                )
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(vertical = 2.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            when {
-                                summary.movingDownloadingCount > 0 &&
-                                    summary.movingUploadingCount == 0 ->
-                                    Icons.Filled.ArrowDownward
-
-                                summary.movingUploadingCount > 0 &&
-                                    summary.movingDownloadingCount == 0 ->
-                                    Icons.Filled.ArrowUpward
-
-                                else -> Icons.Filled.SwapVert
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = content
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stripCountLines(summary).first(),
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (summary.totalBytes > 0) {
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                // The overall percent, once (2.1.2
-                                // showed it twice: "27%·%").
-                                text = "${summary.percent}%",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = muted
-                            )
-                        }
-                    }
-                    Text(
-                        text = when {
-                            summary.stageLabel != null &&
-                                summary.speedBytesPerSecond <= 0 ->
-                                summary.stageLabel + " · " +
-                                    Formatters.bytes(summary.transferredBytes) +
-                                    " of " +
-                                    Formatters.bytes(summary.totalBytes)
-
-                            summary.totalBytes > 0 ->
-                                Formatters.bytes(summary.transferredBytes) +
-                                    " of " +
-                                    Formatters.bytes(summary.totalBytes) +
-                                    if (summary.speedBytesPerSecond > 0) {
-                                        " · " + Formatters.speed(
-                                            summary.speedBytesPerSecond
-                                        )
-                                    } else {
-                                        ""
-                                    } +
-                                    if (summary.preparingCount > 0 &&
-                                        summary.movingCount > 0
-                                    ) {
-                                        " · " + summary.preparingCount +
-                                            " preparing"
-                                    } else {
-                                        ""
-                                    }
-
-                            summary.pausedCount > 0 ->
-                                "${summary.pausedCount} paused"
-
-                            else -> idleSummaryLine(summary)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (summary.retryingCount > 0) {
-                        Text(
-                            text = stringResource(
-                                Res.string.bubble_retrying,
-                                summary.retryingCount
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = muted
-                        )
-                    } else if (summary.stalledCount > 0) {
-                        Text(
-                            text = stringResource(Res.string.bubble_stalled),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = muted
-                        )
-                    }
-                }
-                if (summary.activeCount > 0) {
-                    TooltipIconButton(
-                        onClick = onPauseAll,
-                        tooltip = stringResource(Res.string.bubble_pause_all)
-                    ) {
-                        Icon(
-                            Icons.Filled.Pause,
-                            contentDescription =
-                                stringResource(Res.string.bubble_pause_all)
-                        )
-                    }
-                }
-                if (summary.pausedCount > 0) {
-                    TooltipIconButton(
-                        onClick = onResumeAll,
-                        tooltip = stringResource(Res.string.bubble_resume_all)
-                    ) {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription =
-                                stringResource(Res.string.bubble_resume_all)
-                        )
-                    }
-                }
-                if (summary.visible) {
-                    TooltipIconButton(
-                        onClick = onCancelAll,
-                        tooltip = stringResource(Res.string.bubble_cancel_all)
-                    ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription =
-                                stringResource(Res.string.bubble_cancel_all)
-                        )
-                    }
-                }
-                TooltipIconButton(
-                    onClick = onHide,
-                    tooltip = stringResource(Res.string.bubble_hide),
-                    enabled = widgetHideAllowed(summary.activeCount)
-                ) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription =
-                            stringResource(Res.string.bubble_hide)
-                    )
-                }
+            // A stage word means no bytes are moving yet, so
+            // both speeds read 0 B/s; dropping them gives the
+            // stage + counts label room to stay whole
+            // (phone behaviour).
+            if (summary.stageLabel == null) {
+                Icon(
+                    Icons.Filled.ArrowUpward,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = accent
+                )
+                Text(
+                    text = Formatters.speed(
+                        summary.uploadSpeedBytesPerSecond
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Icon(
+                    Icons.Filled.ArrowDownward,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = Formatters.speed(
+                        summary.downloadSpeedBytesPerSecond
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
-            if (summary.totalBytes > 0) {
-                LinearProgressIndicator(
-                    progress = { summary.percent / 100f },
-                    color = content,
-                    trackColor = content.copy(alpha = 0.28f),
-                    drawStopIndicator = {},
-                    modifier = Modifier
-                        .padding(end = 10.dp, top = 8.dp)
-                        .fillMaxWidth()
+            Text(
+                text = phoneStripHeadline(summary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            phoneDoneTotal(summary)?.let { (done, total) ->
+                Text(
+                    text = "$done/$total",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            // Hide button: its own click, consumed before the
+            // strip's tap/drag can claim the press, so hiding
+            // never opens Transfers.
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Hide transfer widget"
+                        role = Role.Button
+                    }
+                    .clickable(onClick = onHide),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Filled.VisibilityOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -2173,16 +2205,18 @@ private fun TransferStrip(
 }
 
 /**
- * The draggable bubble. Position is pixel state applied through
- * graphicsLayer translation only — no relayout or redraw of the
- * tree per mouse-move (the old Modifier.offset Dp state did both,
- * which is why it "behaved very badly"). Clamping is a display
- * value; the stored position is written exactly once, on release.
+ * The draggable bubble, phone face: 64dp surface circle,
+ * accent progress ring (track surfaceVariant), tick when
+ * idle/done, paused/failed icon+count, count lines while
+ * transferring, accent count badge straddling the top-end.
+ * Position is pixel state applied through graphicsLayer
+ * translation only; clamping is a display value and the
+ * stored anchor is written exactly once, on release.
+ * Right-click hides (mouse form of long-press, kept too).
  */
 @Composable
 private fun TransferBubble(
     summary: TransferStripSummary,
-    compactIdle: Boolean = false,
     colorIndex: Int,
     customColorArgb: Int,
     anchor: Pair<Float, Float>,
@@ -2192,7 +2226,6 @@ private fun TransferBubble(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val idle = !summary.visible
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnHide by rememberUpdatedState(onHide)
     val currentOnAnchor by rememberUpdatedState(onAnchorChange)
@@ -2201,10 +2234,9 @@ private fun TransferBubble(
     }
     val scope = rememberCoroutineScope()
     var bubbleDragging by remember { mutableStateOf(false) }
-    // Idle bubble is small and out of the way; full circle while
-    // work runs. The shared centre anchor keeps its place
-    // across the size change.
-    val bubbleSize = if (compactIdle) 56.dp else 88.dp
+    // One size in every state, like the phone (no compact
+    // idle shrink); the shared centre anchor keeps its place.
+    val bubbleSize = PhoneWidgetFace.BUBBLE_SIZE_DP.dp
 
     BoxWithConstraints(modifier = modifier) {
         val bubbleSizePx = with(density) { bubbleSize.toPx() }
@@ -2236,35 +2268,36 @@ private fun TransferBubble(
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
         // pointerInput(Unit) never restarts: geometry must be
-        // updated-state or resize/size-change drags use the
-        // old container and bubble size.
+        // updated-state or resize drags use the old container.
         val currentMargin by rememberUpdatedState(marginPx)
         val currentTopMargin by rememberUpdatedState(topMarginPx)
         val currentBubbleSizePx by rememberUpdatedState(bubbleSizePx)
         val currentContainerW by rememberUpdatedState(containerW)
         val currentContainerH by rememberUpdatedState(containerH)
 
-        Surface(
-            shape = CircleShape,
-            color = transferWidgetColor(colorIndex, customColorArgb),
-            contentColor = transferWidgetContentColor(colorIndex),
-            // No shadow while dragging (ghost/trail source);
-            // graphicsLayer translation only, one layer.
-            shadowElevation = if (bubbleDragging) 0.dp else 8.dp,
+        val accent = transferWidgetColor(colorIndex, customColorArgb)
+        val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+        val face = phoneBubbleFace(summary)
+        // Outer Box owns translation/size/gestures; the badge
+        // is a sibling of the circular Surface (inside,
+        // CircleShape would clip it), straddling the top-end
+        // perimeter. Its 10dp overhang fits the 12dp widget
+        // margin, so bubble + badge stay inside the window.
+        Box(
             modifier = Modifier
                 .graphicsLayer {
                     translationX = liveX
                     translationY = liveY
-                    alpha = if (idle) 0.92f else 1f
                 }
                 .size(bubbleSize)
                 .focusable()
                 .clearAndSetSemantics {
                     role = Role.Button
                     contentDescription =
-                        "Transfer widget. " +
-                            transferHeadline(summary) +
-                            ". Activate to open Transfers."
+                        "Transfer widget bubble, " +
+                            phoneStripHeadline(summary) +
+                            ". Click to open Transfers. " +
+                            "Right-click or long-press to hide."
                     onClick(label = "Open Transfers") {
                         currentOnTap(); true
                     }
@@ -2343,9 +2376,9 @@ private fun TransferBubble(
                                 ) {
                                     bubbleDragging = true
                                     change.consume()
-                                    // 1:1 tracking (slice 9): the
-                                    // pointer position is local to
-                                    // the translated bubble, so the
+                                    // 1:1 tracking: the pointer
+                                    // position is local to the
+                                    // translated bubble, so the
                                     // screen position is rebuilt
                                     // before applying the delta.
                                     val slop = tracker.slopCompensation(
@@ -2420,104 +2453,319 @@ private fun TransferBubble(
                     }
                 }
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.fillMaxSize()
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = CircleShape,
+                color = surface,
+                // No shadow while dragging (ghost/trail
+                // source); graphicsLayer translation only.
+                shadowElevation = if (bubbleDragging) 0.dp else 6.dp
             ) {
-                if (summary.totalBytes > 0 && !compactIdle) {
-                    CircularProgressIndicator(
-                        progress = { summary.percent / 100f },
-                        modifier = Modifier.size(72.dp),
-                        color = transferWidgetContentColor(colorIndex),
-                        trackColor = transferWidgetContentColor(colorIndex)
-                            .copy(alpha = 0.3f)
-                    )
-                }
-                // Inscribed-square content (2.1.9): one shared
-                // max width/height (size/√2), ellipsis on EVERY
-                // line, line count decided by bubbleTextPlan — no
-                // text can paint outside the circle at any count,
-                // stage word, speed or font scale.
-                val plan = bubbleTextPlan(
-                    summary = summary,
-                    compact = compactIdle,
-                    overallLabel = stringResource(Res.string.bubble_overall),
-                    speedLabel = if (summary.speedBytesPerSecond > 0) {
-                        // No space before the unit in the
-                        // bubble: "11.4MB/s" is the widest
-                        // line and must clear the ring/rim.
-                        Formatters.speed(summary.speedBytesPerSecond)
-                            .replace(" ", "")
-                    } else {
-                        null
-                    }
-                )
-                val inscribed = bubbleInscribedSquareDp(
-                    if (compactIdle) 56f else 88f
-                ).dp
-                // Shrink/reflow (guardian G1): icon + headline +
-                // two lines at the old sizes stacked taller
-                // than the inscribed square, so the speed line
-                // sat low where the circle narrows and its
-                // final glyph was clipped by the rim/ring.
-                // Smaller icon and tight 10sp lines keep the
-                // whole column inside the inscribed square.
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .width(inscribed)
-                        .padding(horizontal = 2.dp)
-                ) {
-                    Icon(
-                        when {
-                            bubbleShowsTick(summary) ->
-                                Icons.Filled.Check
-                            idle -> Icons.Filled.SwapVert
-                            summary.movingDownloadingCount > 0 &&
-                                summary.movingUploadingCount == 0 ->
-                                Icons.Filled.ArrowDownward
-
-                            summary.movingUploadingCount > 0 &&
-                                summary.movingDownloadingCount == 0 ->
-                                Icons.Filled.ArrowUpward
-
-                            else -> Icons.Filled.SwapVert
-                        },
-                        contentDescription =
-                            stringResource(Res.string.bubble_show_transfers),
-                        modifier = Modifier.size(
-                            if (compactIdle) 14.dp else 14.dp
+                Box(Modifier.fillMaxSize()) {
+                    val track = MaterialTheme.colorScheme.surfaceVariant
+                    Canvas(
+                        Modifier.fillMaxSize()
+                            .padding(PhoneWidgetFace.RING_INSET_DP.dp)
+                    ) {
+                        val stroke = Stroke(
+                            width = PhoneWidgetFace.RING_STROKE_DP.dp
+                                .toPx(),
+                            cap = StrokeCap.Round
                         )
-                    )
+                        drawArc(
+                            color = track,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = stroke
+                        )
+                        if (face == PhoneBubbleFace.COUNTS) {
+                            drawArc(
+                                color = accent,
+                                startAngle = -90f,
+                                sweepAngle = 360f *
+                                    (summary.percent / 100f)
+                                        .coerceIn(0f, 1f),
+                                useCenter = false,
+                                style = stroke
+                            )
+                        }
+                    }
+                    when (face) {
+                        PhoneBubbleFace.TICK -> Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(PhoneWidgetFace.TICK_SIZE_DP.dp),
+                            tint = accent
+                        )
+                        PhoneBubbleFace.PAUSED -> PhoneBubbleStatus(
+                            icon = Icons.Filled.Pause,
+                            text = "${summary.pausedCount} paused",
+                            color = accent
+                        )
+                        PhoneBubbleFace.FAILED -> PhoneBubbleStatus(
+                            icon = Icons.Filled.Warning,
+                            text = "${summary.failedCount} failed",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        PhoneBubbleFace.COUNTS ->
+                            PhoneBubbleCounts(summary, accent)
+                    }
+                }
+            }
+            if (phoneBadgeCount(summary) > 0) {
+                // A pill, not a fixed circle — width grows
+                // with the label so the full number fits
+                // whole, one line, never capped (phone form).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .graphicsLayer {
+                            translationX =
+                                PhoneWidgetFace.BADGE_OVERHANG_DP.dp
+                                    .toPx()
+                            translationY =
+                                -PhoneWidgetFace.BADGE_OVERHANG_DP.dp
+                                    .toPx()
+                        }
+                        .wrapContentWidth(unbounded = true)
+                        .height(PhoneWidgetFace.BADGE_HEIGHT_DP.dp)
+                        .widthIn(
+                            min = PhoneWidgetFace.BADGE_HEIGHT_DP.dp
+                        )
+                        .background(
+                            surface, RoundedCornerShape(percent = 50)
+                        )
+                        .padding(PhoneWidgetFace.BADGE_BORDER_DP.dp)
+                        .background(
+                            accent, RoundedCornerShape(percent = 50)
+                        )
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = plan.headline,
-                        style = if (compactIdle) {
-                            MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp, lineHeight = 12.sp
-                            )
+                        // Uncapped, phone form: the full
+                        // number, never "99+".
+                        text = phoneBadgeCount(summary).toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (accent.luminance() > 0.6f) {
+                            androidx.compose.ui.graphics.Color.Black
                         } else {
-                            MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp, lineHeight = 14.sp
-                            )
+                            transferWidgetContentColor(colorIndex)
                         },
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        softWrap = false
                     )
-                    plan.lines.forEach { line ->
-                        Text(
-                            text = line,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.sp, lineHeight = 11.sp
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Paused/failed bubble centre: icon over one count line,
+ * measured and shrunk as one column inside the ring
+ * (phone form), so "1000 paused" stays whole.
+ */
+@Composable
+private fun PhoneBubbleStatus(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    color: androidx.compose.ui.graphics.Color
+) {
+    val style = MaterialTheme.typography.labelSmall.copy(
+        fontWeight = FontWeight.Bold
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val measured = textMeasurer.measure(
+        text = AnnotatedString(text),
+        style = style,
+        maxLines = 1,
+        softWrap = false
+    )
+    val textWidthDp = measured.size.width / density.density
+    val textHeightDp = measured.size.height / density.density
+    val totalHeight = 20f + 2f + textHeightDp
+    val scale = phoneBubbleFitScale(
+        listOf(
+            20f to (-totalHeight / 2f + 10f),
+            textWidthDp to
+                (-totalHeight / 2f + 22f + textHeightDp / 2f)
+        )
+    )
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size((20f * scale).dp),
+            tint = color
+        )
+        Text(
+            text = text,
+            style = style.copy(
+                fontSize = style.fontSize * scale,
+                lineHeight = style.lineHeight * scale
+            ),
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(top = (2f * scale).dp)
+        )
+    }
+}
+
+private data class PhoneBubbleLine(
+    val text: String,
+    val style: androidx.compose.ui.text.TextStyle,
+    val color: androidx.compose.ui.graphics.Color?,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    val iconSizeDp: Float,
+    val iconTint: androidx.compose.ui.graphics.Color?
+)
+
+/**
+ * Bubble count centre, phone form: direction arrow +
+ * "done of total" (labelLarge Bold), "left - percent"
+ * under it (labelSmall, onSurfaceVariant), measured and
+ * fit-scaled inside the ring chord. Both directions
+ * moving shows one line per direction plus percent.
+ */
+@Composable
+private fun PhoneBubbleCounts(
+    summary: TransferStripSummary,
+    accent: androidx.compose.ui.graphics.Color
+) {
+    val secondary = MaterialTheme.colorScheme.secondary
+    val subColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val labelLarge = MaterialTheme.typography.labelLarge
+    val labelMedium = MaterialTheme.typography.labelMedium
+    val labelSmall = MaterialTheme.typography.labelSmall
+    val lines: List<PhoneBubbleLine> = when {
+        summary.uploadingCount > 0 && summary.downloadingCount > 0 -> {
+            val doneTotal = phoneDoneTotal(summary)
+            listOf(
+                PhoneBubbleLine(
+                    text = if (doneTotal != null) {
+                        "${doneTotal.first} of ${doneTotal.second}"
+                    } else {
+                        "Preparing…"
+                    },
+                    style = labelMedium.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = null,
+                    icon = Icons.Filled.ArrowUpward,
+                    iconSizeDp = 11f,
+                    iconTint = accent
+                ),
+                PhoneBubbleLine(
+                    text = "${summary.downloadingCount} down",
+                    style = labelMedium.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = null,
+                    icon = Icons.Filled.ArrowDownward,
+                    iconSizeDp = 11f,
+                    iconTint = secondary
+                ),
+                PhoneBubbleLine(
+                    text = "${summary.percent}%",
+                    style = labelSmall,
+                    color = subColor,
+                    icon = null, iconSizeDp = 0f, iconTint = null
+                )
+            )
+        }
+        else -> {
+            val texts = phoneBubbleCountLines(summary)
+            listOf(
+                PhoneBubbleLine(
+                    text = texts.first(),
+                    style = labelLarge.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = null,
+                    icon = if (summary.downloadingCount > 0 &&
+                        summary.uploadingCount == 0
+                    ) {
+                        Icons.Filled.ArrowDownward
+                    } else {
+                        Icons.Filled.ArrowUpward
+                    },
+                    iconSizeDp = 12f,
+                    iconTint = if (summary.downloadingCount > 0 &&
+                        summary.uploadingCount == 0
+                    ) {
+                        secondary
+                    } else {
+                        accent
+                    }
+                )
+            ) + texts.drop(1).map { text ->
+                PhoneBubbleLine(
+                    text = text,
+                    style = labelSmall,
+                    color = subColor,
+                    icon = null, iconSizeDp = 0f, iconTint = null
+                )
+            }
+        }
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val measured = lines.map { line ->
+        val result = textMeasurer.measure(
+            text = AnnotatedString(line.text),
+            style = line.style,
+            maxLines = 1,
+            softWrap = false
+        )
+        (result.size.width / density.density + line.iconSizeDp) to
+            (result.size.height / density.density)
+    }
+    val totalHeight = measured.sumOf { it.second.toDouble() }.toFloat()
+    var cursor = -totalHeight / 2f
+    val fitLines = measured.map { (width, height) ->
+        val centreOffset = cursor + height / 2f
+        cursor += height
+        width to centreOffset
+    }
+    val scale = phoneBubbleFitScale(fitLines)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            for (line in lines) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (line.icon != null) {
+                        Icon(
+                            line.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(
+                                (line.iconSizeDp * scale)
+                                    .coerceAtLeast(7f).dp
                             ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            tint = line.iconTint ?: accent
                         )
                     }
+                    Text(
+                        text = line.text,
+                        style = line.style.copy(
+                            fontSize = line.style.fontSize * scale,
+                            lineHeight = line.style.lineHeight * scale
+                        ),
+                        color = line.color
+                            ?: androidx.compose.ui.graphics.Color
+                                .Unspecified,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

@@ -1968,19 +1968,20 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                         com.drdisagree.teledrive.domain.model
                             .TransferWidgetStyle.BUBBLE
                     ) {
-                        "Round bubble: percent while moving, a " +
-                            "tick when done. Drag it anywhere — " +
+                        "Round bubble: counts and percent while " +
+                            "moving, a tick when done. Drag it " +
+                            "anywhere — " +
                             "it stays where you drop it. Click " +
                             "it to open Transfers. Right-click " +
                             "or long-press hides it behind a " +
                             "Show pill. The live bubble on this " +
                             "screen is the one you are styling."
                     } else {
-                        "Bottom strip: counts and percent while " +
+                        "Bottom strip: speeds and counts while " +
                             "moving. Drag it anywhere — it stays " +
                             "where you drop it. Click it to open " +
-                            "Transfers; its buttons pause, resume, " +
-                            "cancel and hide. Hide leaves a Show " +
+                            "Transfers; the eye button hides it. " +
+                            "Hide leaves a Show " +
                             "pill. The live strip on this screen " +
                             "is the one you are styling."
                     },
@@ -1989,9 +1990,9 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 // No preview duplicate (slice 9, D22): the widget
-                // is always visible on this screen, small while
-                // idle, so style and colour choices show on the
-                // one live bubble/strip itself.
+                // is always visible on this screen, so style and
+                // colour choices show on the one live
+                // bubble/strip itself.
                 Text(
                     text = stringResource(Res.string.settings_transfer_widget_colour),
                     style = MaterialTheme.typography.bodyLarge,

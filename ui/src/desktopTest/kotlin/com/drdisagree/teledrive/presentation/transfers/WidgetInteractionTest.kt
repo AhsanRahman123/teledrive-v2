@@ -62,7 +62,7 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("42%", substring = true, useUnmergedTree = true).assertIsDisplayed()
             onNodeWithContentDescription(
                 "Transfer widget", substring = true
             ).performClick()
@@ -80,11 +80,11 @@ class WidgetInteractionTest {
             ).assertIsDisplayed().performClick()
             waitForIdle()
             assertFalse(hidden)
-            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("42%", substring = true, useUnmergedTree = true).assertIsDisplayed()
         }
 
     @Test
-    fun stripTapOpensTransfersButtonsDoNot() =
+    fun stripTapOpensTransfersHideDoesNot() =
         runDesktopComposeUiTest(width = 1100, height = 760) {
             var opened = 0
             var hidden by mutableStateOf(false)
@@ -113,12 +113,9 @@ class WidgetInteractionTest {
             onNodeWithText(
                 "2 running", substring = true
             ).assertIsDisplayed()
-            // Pause-all button: acts, does not open Transfers.
+            // Phone strip has no pause/cancel buttons.
             onNodeWithContentDescription("Pause all")
-                .performClick()
-            waitForIdle()
-            assertEquals(1, repository.pauseAllCalls)
-            assertEquals(0, opened)
+                .assertDoesNotExist()
             // Body tap opens Transfers directly.
             onNodeWithText("2 running", substring = true)
                 .performClick()
@@ -163,10 +160,10 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            // Press on the Pause button, drag well past slop,
+            // Press on the Hide button, drag well past slop,
             // release: the strip moves and persists, but
-            // neither Pause nor Open Transfers fires.
-            onNodeWithContentDescription("Pause all")
+            // neither Hide nor Open Transfers fires.
+            onNodeWithContentDescription("Hide transfer widget")
                 .performMouseInput {
                     moveTo(center)
                     press()
@@ -176,7 +173,6 @@ class WidgetInteractionTest {
                     release()
                 }
             waitForIdle()
-            assertEquals(0, repository.pauseAllCalls)
             assertEquals(0, opened)
             assertEquals(1, anchors.size)
         }
@@ -268,7 +264,7 @@ class WidgetInteractionTest {
             ).fetchSemanticsNode().boundsInRoot
             suppressed = true
             waitForIdle()
-            onNodeWithText("42%", useUnmergedTree = true)
+            onNodeWithText("42%", substring = true, useUnmergedTree = true)
                 .assertDoesNotExist()
             suppressed = false
             waitForIdle()
@@ -325,15 +321,15 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("42%", substring = true, useUnmergedTree = true).assertIsDisplayed()
             // Viewer opens: faces gone entirely.
             suppressed = true
             waitForIdle()
-            onNodeWithText("42%", useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("42%", substring = true, useUnmergedTree = true).assertDoesNotExist()
             // Viewer closes: widget returns.
             suppressed = false
             waitForIdle()
-            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("42%", substring = true, useUnmergedTree = true).assertIsDisplayed()
             // Accessibility hide action.
             val node = onNodeWithContentDescription(
                 "Transfer widget", substring = true
