@@ -12,8 +12,6 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
-import coil3.compose.LocalImageLoader
-import androidx.compose.runtime.CompositionLocalProvider
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
@@ -111,26 +109,24 @@ class AudioCoverTile2119Test {
                     }
                     .build()
             setContent {
-              CompositionLocalProvider(
-                LocalImageLoader provides loader
-              ) {
                 MaterialTheme(colorScheme = lightColorScheme()) {
                     Row {
                         FileThumbnail(
                             file = song(
                                 "song-cover", "with-cover.mp3"
                             ),
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.size(200.dp),
+                            imageLoader = loader
                         )
                         FileThumbnail(
                             file = song(
                                 "song-plain", "no-cover.opus"
                             ),
-                            modifier = Modifier.size(200.dp)
+                            modifier = Modifier.size(200.dp),
+                            imageLoader = loader
                         )
                     }
                 }
-              }
             }
             waitForIdle()
             waitUntil(timeoutMillis = 10_000) {

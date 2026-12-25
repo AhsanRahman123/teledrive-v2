@@ -50,7 +50,9 @@ fun FileThumbnail(
      */
     generateThumbnail: Boolean = true,
     /** Item 15: 1-based position in the current listing; null = no pill. */
-    pillNumber: Int? = null
+    pillNumber: Int? = null,
+    /** Test/preview loader override; null = app singleton. */
+    imageLoader: coil3.ImageLoader? = null
 ) {
     // Text can carry one too: a note holding a link previews as that link.
     // Audio cards show the embedded cover (2.1.19): the
@@ -107,6 +109,8 @@ fun FileThumbnail(
         if (generateThumbnail && supportsThumbnail && (file.hasLocalCopy || file.hasRemoteCopy) && !failed) {
             val context = LocalPlatformContext.current
             AsyncImage(
+                imageLoader = imageLoader
+                    ?: coil3.SingletonImageLoader.get(context),
                 model = ImageRequest.Builder(context)
                     .data(ThumbnailModel(file.id))
                     // One cache key shared with album/transfer covers
