@@ -416,7 +416,7 @@ class Chrome2118RenderTest {
         }
         val useMeasured = mutableStateOf(false)
         var measuredDp = 0f
-        runDesktopComposeUiTest(width = 1600, height = 1000) {
+        runDesktopComposeUiTest(width = 1920, height = 1080) {
             setContent {
                 MaterialTheme(colorScheme = lightColorScheme()) {
                     var measured by remember {
@@ -429,7 +429,7 @@ class Chrome2118RenderTest {
                         64f
                     }
                     Box(
-                        Modifier.size(1600.dp, 1000.dp)
+                        Modifier.size(1920.dp, 1080.dp)
                             .background(
                                 MaterialTheme.colorScheme.surface
                             )
