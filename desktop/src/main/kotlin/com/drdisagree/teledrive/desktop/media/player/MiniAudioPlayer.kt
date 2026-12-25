@@ -555,6 +555,34 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         }
                     }
             )
+            Slider(
+                value = engineState.volume
+                    .coerceIn(0, MAX_PLAYER_VOLUME).toFloat(),
+                onValueChange = { value ->
+                    service.setVolume(
+                        value.toInt()
+                            .coerceIn(0, MAX_PLAYER_VOLUME)
+                    )
+                },
+                valueRange = 0f..MAX_PLAYER_VOLUME.toFloat(),
+                thumb = {
+                    ChromeSliderThumb(tokens.accent, tokens.accentEdge)
+                },
+                track = { sliderState ->
+                    ChromeSliderTrack(
+                        fraction = sliderFillFraction(
+                            sliderState.value,
+                            sliderState.valueRange.start,
+                            sliderState.valueRange.endInclusive
+                        ),
+                        accent = tokens.accent,
+                        edge = tokens.accentEdge,
+                        trackColor = tokens.seekTrack
+                    )
+                },
+                modifier = Modifier.width(90.dp).height(24.dp)
+                    .semantics { contentDescription = "Volume" }
+            )
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {

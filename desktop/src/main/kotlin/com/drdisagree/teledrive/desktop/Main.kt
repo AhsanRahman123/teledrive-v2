@@ -472,6 +472,38 @@ fun main() {
                     fullscreenHolder.detach(window)
                 }
             }
+            // Transfer-finished notification click (2.1.24):
+            // surface the window and open Transfers.
+            DisposableEffect(window) {
+                val notifications = getKoin().get<
+                    com.drdisagree.teledrive.desktop.notifications
+                        .DesktopNotifications>()
+                val handler: () -> Unit = {
+                    EventQueue.invokeLater {
+                        if (window.extendedState and
+                            Frame.ICONIFIED != 0
+                        ) {
+                            window.extendedState =
+                                window.extendedState and
+                                    Frame.ICONIFIED.inv()
+                        }
+                        window.isVisible = true
+                        window.toFront()
+                        window.requestFocus()
+                        com.drdisagree.teledrive.presentation
+                            .transfers.IslandTransfersReturn
+                            .handler.value?.invoke()
+                    }
+                }
+                notifications.onNotificationClick = handler
+                onDispose {
+                    if (notifications.onNotificationClick ===
+                        handler
+                    ) {
+                        notifications.onNotificationClick = null
+                    }
+                }
+            }
             // A second launch stamps a focus request; surface this window.
             DisposableEffect(window) {
                 val stopWatching = singleInstance.watchFocusRequests {

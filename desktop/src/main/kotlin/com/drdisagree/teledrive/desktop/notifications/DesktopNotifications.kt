@@ -18,6 +18,14 @@ class DesktopNotifications {
     @Volatile
     private var trayIcon: TrayIcon? = null
 
+    /**
+     * Balloon/tray click door (2.1.24): clicking a transfer
+     * notification surfaces the window and opens Transfers.
+     * Registered by Main for the window's life.
+     */
+    @Volatile
+    var onNotificationClick: (() -> Unit)? = null
+
     fun notifyFailure(title: String, message: String) =
         show(title, message, TrayIcon.MessageType.ERROR)
 
@@ -42,7 +50,10 @@ class DesktopNotifications {
     private fun trayIcon(): TrayIcon? {
         trayIcon?.let { return it }
         if (!SystemTray.isSupported()) return null
-        val icon = TrayIcon(trayImage(), APP_NAME).apply { isImageAutoSize = true }
+        val icon = TrayIcon(trayImage(), APP_NAME).apply {
+            isImageAutoSize = true
+            addActionListener { onNotificationClick?.invoke() }
+        }
         SystemTray.getSystemTray().add(icon)
         trayIcon = icon
         return icon
