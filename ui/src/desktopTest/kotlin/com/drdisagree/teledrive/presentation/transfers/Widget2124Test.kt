@@ -81,4 +81,23 @@ class Widget2124Test {
         )
         assertTrue(session.observe(changed))
     }
+
+    @Test
+    fun `island transfer indicator percent tick idle`() {
+        val running = TransferStripSummary(
+            activeCount = 3, pausedCount = 0, runningCount = 2,
+            uploadingCount = 2, downloadingCount = 0,
+            transferredBytes = 420, totalBytes = 1000
+        )
+        assertEquals("42%", islandTransferIndicator(running))
+        val done = TransferStripSummary(
+            activeCount = 0, pausedCount = 0, runningCount = 0,
+            uploadingCount = 0, downloadingCount = 0,
+            transferredBytes = 1000, totalBytes = 1000,
+            completedCount = 5
+        )
+        assertEquals("Done", islandTransferIndicator(done))
+        val idle = TransferStripSummary(0, 0, 0, 0, 0, 0, 0)
+        assertEquals("", islandTransferIndicator(idle))
+    }
 }

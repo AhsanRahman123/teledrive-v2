@@ -43,6 +43,8 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.ui.PreviewHeaderCountText
 import com.drdisagree.teledrive.presentation.components.AppSearchField
+import com.drdisagree.teledrive.presentation.transfers.IslandTransferCard
+import com.drdisagree.teledrive.presentation.transfers.TransferStripSummary
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.io.File
@@ -400,6 +402,65 @@ class Pc2124ScreenshotTest {
                     assertTrue(it.size == 2)
                 }
             capture("lyrics-search-03-light-prefilled")
+            setContent { }
+        }
+    }
+
+    @Test
+    fun `island transfers card percent counts tick hide`() {
+        val running = TransferStripSummary(
+            activeCount = 3, pausedCount = 0, runningCount = 2,
+            uploadingCount = 2, downloadingCount = 0,
+            transferredBytes = 420_000_000,
+            totalBytes = 1_000_000_000,
+            speedBytesPerSecond = 12_000_000,
+            movingCount = 2, movingUploadingCount = 2
+        )
+        runDesktopComposeUiTest(width = 640, height = 220) {
+            setContent {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            MaterialTheme.colorScheme.background
+                        ).padding(16.dp)
+                    ) {
+                        IslandTransferCard(
+                            summary = running,
+                            hidden = false,
+                            onHiddenChange = {},
+                            onOpenTransfers = {}
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            onNodeWithText("42%").assertIsDisplayed()
+            onNodeWithContentDescription("Hide transfers")
+                .assertIsDisplayed()
+            capture("island-transfers-01-card-dark")
+            setContent { }
+        }
+        runDesktopComposeUiTest(width = 640, height = 220) {
+            setContent {
+                MaterialTheme(colorScheme = lightColorScheme()) {
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            MaterialTheme.colorScheme.background
+                        ).padding(16.dp)
+                    ) {
+                        IslandTransferCard(
+                            summary = running,
+                            hidden = true,
+                            onHiddenChange = {},
+                            onOpenTransfers = {}
+                        )
+                    }
+                }
+            }
+            waitForIdle()
+            onNodeWithContentDescription("Show transfers")
+                .assertIsDisplayed()
+            capture("island-transfers-02-show-pill-light")
             setContent { }
         }
     }

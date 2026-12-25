@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +20,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.drdisagree.teledrive.domain.repository.SettingsRepository
+import com.drdisagree.teledrive.presentation.transfers.IslandTransferCard
+import com.drdisagree.teledrive.presentation.transfers.IslandTransfersReturn
+import com.drdisagree.teledrive.presentation.transfers.islandTransferIndicator
+import com.drdisagree.teledrive.presentation.transfers.rememberIslandTransferSummary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 
 /**
  * Dynamic island mini players (2.1.24, study
@@ -43,8 +62,36 @@ const val ISLAND_AUTO_COLLAPSE_MS = 6_000L
 const val ISLAND_SPRING_DAMPING = 0.68f
 const val ISLAND_SPRING_STIFFNESS = 380f
 
+enum class IslandTab { MEDIA, TRANSFERS }
+
+/**
+ * One top island, two tabs when both are live: Media and
+ * Downloads/Transfers. Collapsed, both indicators show (the
+ * media pill plus the transfer percent/tick chip); the tab
+ * choice is remembered; media controls are never blocked by
+ * transfer state. With no media, the floating transfer
+ * widget owns transfers exactly as before (hide/show
+ * preserved); with media, the widget is suppressed and this
+ * tab is its home.
+ */
 @Composable
-fun IslandHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun IslandHost(
+    modifier: Modifier = Modifier,
+    mediaActive: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val summary = rememberIslandTransferSummary()
+    val settingsRepository = koinInject<SettingsRepository>()
+    val prefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    var tab by rememberSaveable {
+        mutableStateOf(IslandTab.MEDIA)
+    }
+    val transferActive = summary != null &&
+        (summary.visible ||
+            islandTransferIndicator(summary).isNotEmpty())
+    val showTabs = mediaActive && transferActive &&
+        summary != null
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.TopCenter
@@ -62,8 +109,85 @@ fun IslandHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
                 ),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            content()
+            if (showTabs && summary != null) {
+                Row(
+                    horizontalArrangement =
+                        Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IslandTabChip(
+                        label = "Media",
+                        selected = tab == IslandTab.MEDIA,
+                        modifier = Modifier.weight(1f)
+                    ) { tab = IslandTab.MEDIA }
+                    IslandTabChip(
+                        label = "Transfers · " +
+                            islandTransferIndicator(summary),
+                        selected = tab == IslandTab.TRANSFERS,
+                        modifier = Modifier.weight(1f)
+                    ) { tab = IslandTab.TRANSFERS }
+                }
+                if (tab == IslandTab.TRANSFERS) {
+                    IslandTransferCard(
+                        summary = summary,
+                        hidden = prefs?.transferWidgetHidden
+                            ?: false,
+                        onHiddenChange = { hidden ->
+                            CoroutineScope(Dispatchers.IO).launch {
+                                settingsRepository.update {
+                                    it.copy(
+                                        transferWidgetHidden = hidden
+                                    )
+                                }
+                            }
+                        },
+                        onOpenTransfers = {
+                            IslandTransfersReturn.handler.value
+                                ?.invoke()
+                        }
+                    )
+                } else {
+                    content()
+                }
+            } else {
+                content()
+            }
         }
+    }
+}
+
+@Composable
+private fun IslandTabChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1
+        )
     }
 }
 

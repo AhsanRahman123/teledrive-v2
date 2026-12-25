@@ -1181,6 +1181,23 @@ private fun MainScaffold(
     // excluded by the shell) and below dialogs/menus/toasts.
     // The non-visual session observer sits outside the host so
     // the session stays truthful while the faces are away.
+    // Combined island: its Transfers tab opens Transfers
+    // through this door (Main owns the island, nav lives here).
+    DisposableEffect(navController) {
+        val handler: () -> Unit = {
+            navController.navigateOnce(Route.Transfers)
+        }
+        com.drdisagree.teledrive.presentation.transfers
+            .IslandTransfersReturn.handler.value = handler
+        onDispose {
+            if (com.drdisagree.teledrive.presentation.transfers
+                    .IslandTransfersReturn.handler.value === handler
+            ) {
+                com.drdisagree.teledrive.presentation.transfers
+                    .IslandTransfersReturn.handler.value = null
+            }
+        }
+    }
     val widgetOverlay: @Composable () -> Unit = {
         com.drdisagree.teledrive.presentation.transfers
             .TransferWidgetSessionObserver(

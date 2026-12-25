@@ -699,7 +699,7 @@ fun main() {
                         followSystemAccent = prefs.followSystemAccent,
                         accentLevel = prefs.accentLevel
                     ) {
-                        IslandHost {
+                        IslandHost(mediaActive = miniPlayerActive) {
                             if (miniVideoShown) MiniVideoPlayer()
                             MiniAudioPlayer()
                         }
