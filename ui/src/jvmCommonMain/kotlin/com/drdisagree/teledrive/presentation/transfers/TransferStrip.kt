@@ -2443,7 +2443,11 @@ private fun TransferBubble(
                     compact = compactIdle,
                     overallLabel = stringResource(Res.string.bubble_overall),
                     speedLabel = if (summary.speedBytesPerSecond > 0) {
+                        // No space before the unit in the
+                        // bubble: "11.4MB/s" is the widest
+                        // line and must clear the ring/rim.
                         Formatters.speed(summary.speedBytesPerSecond)
+                            .replace(" ", "")
                     } else {
                         null
                     }
@@ -2483,7 +2487,7 @@ private fun TransferBubble(
                         contentDescription =
                             stringResource(Res.string.bubble_show_transfers),
                         modifier = Modifier.size(
-                            if (compactIdle) 14.dp else 15.dp
+                            if (compactIdle) 14.dp else 14.dp
                         )
                     )
                     Text(
@@ -2494,7 +2498,7 @@ private fun TransferBubble(
                             )
                         } else {
                             MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 13.sp, lineHeight = 15.sp
+                                fontSize = 12.sp, lineHeight = 14.sp
                             )
                         },
                         maxLines = 1,
@@ -2506,7 +2510,7 @@ private fun TransferBubble(
                         Text(
                             text = line,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp, lineHeight = 12.sp
+                                fontSize = 9.sp, lineHeight = 11.sp
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
