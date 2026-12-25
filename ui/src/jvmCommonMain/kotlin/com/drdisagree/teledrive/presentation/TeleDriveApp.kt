@@ -1177,7 +1177,7 @@ private fun MainScaffold(
         }
     }
 
-    // Transfer-widget family gate (2026-12-24): shell routes
+    // Transfer-widget gate: shell routes
     // only, never inside any viewer (route gate + viewer-open
     // signal), never over a mini player or fullscreen, never on
     // Transfers itself, nothing before preferences load.
@@ -1205,14 +1205,13 @@ private fun MainScaffold(
                 null
             }
         )
-    // Widget session state lives above the overlay host
-    // (guardian HOLD 2026-12-25): suppression disposes the
-    // faces, never the batch baseline, announce/done deadlines
-    // or the open panel.
+    // Widget session state lives above the overlay host:
+    // suppression disposes the faces, never the batch
+    // baseline / done count.
     val widgetSession = com.drdisagree.teledrive.presentation
         .transfers.rememberTransferWidgetSession()
-    // One overlay host (Q4): while any suppression token/reason
-    // holds, the widget family is not composed at all. The host
+    // One overlay host: while any suppression token/reason
+    // holds, the widget is not composed at all. The host
     // sits inside the content rect (sidebar/tab strip/status bar
     // excluded by the shell) and below dialogs/menus/toasts.
     // The non-visual session observer sits outside the host so
@@ -1229,13 +1228,40 @@ private fun MainScaffold(
                 modifier = Modifier.fillMaxSize()
             ) {
                 com.drdisagree.teledrive.presentation.transfers
-                    .TransferWidgetFamily(
-                        prefs = appPreferences,
-                        onPrefsChange = { transform ->
+                    .TransferWidget(
+                        style = appPreferences.transferWidgetStyle,
+                        colorIndex = appPreferences.transferWidgetColor,
+                        customColorArgb =
+                            appPreferences.transferWidgetCustomColorArgb,
+                        hidden = appPreferences.transferWidgetHidden,
+                        onHiddenChange = { hidden ->
                             paletteScope.launch {
-                                settingsRepository.update(transform)
+                                settingsRepository.update {
+                                    it.copy(
+                                        transferWidgetHidden = hidden
+                                    )
+                                }
                             }
                         },
+                        anchorPosition =
+                            appPreferences.transferStripPosition,
+                        onAnchorPositionChange = { anchor ->
+                            paletteScope.launch {
+                                settingsRepository.update {
+                                    it.copy(
+                                        transferStripPosition = anchor
+                                    )
+                                }
+                            }
+                        },
+                        legacyStripPosition =
+                            appPreferences.transferStripPosition,
+                        legacyShowTabPosition =
+                            appPreferences.transferShowTabPosition,
+                        legacyBubblePosition =
+                            appPreferences.transferWidgetPosition,
+                        legacyStripXFraction =
+                            appPreferences.transferStripXFraction,
                         onOpenTransfers = {
                             navController.navigateOnce(Route.Transfers)
                         },

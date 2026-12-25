@@ -1,9 +1,7 @@
 package com.drdisagree.teledrive.presentation.transfers
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,34 +16,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -56,9 +49,16 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,16 +74,10 @@ import com.drdisagree.teledrive.presentation.common.Formatters
 import com.drdisagree.teledrive.presentation.components.TooltipIconButton
 import com.drdisagree.teledrive.presentation.navigation.Route
 import com.drdisagree.teledrive.resources.Res
-import com.drdisagree.teledrive.resources.bubble_cancel
 import com.drdisagree.teledrive.resources.bubble_cancel_all
-import com.drdisagree.teledrive.resources.bubble_close_panel
 import com.drdisagree.teledrive.resources.bubble_hide
-import com.drdisagree.teledrive.resources.bubble_open_transfers
 import com.drdisagree.teledrive.resources.bubble_overall
-import com.drdisagree.teledrive.resources.bubble_pause
 import com.drdisagree.teledrive.resources.bubble_pause_all
-import com.drdisagree.teledrive.resources.bubble_queue_waiting
-import com.drdisagree.teledrive.resources.bubble_resume
 import com.drdisagree.teledrive.resources.bubble_resume_all
 import com.drdisagree.teledrive.resources.bubble_retrying
 import com.drdisagree.teledrive.resources.bubble_show
@@ -97,12 +91,15 @@ import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 /**
- * The transfer widget, rebuilt to the mobile/version-one behaviour
- * (2.1.5): tap opens a summary panel (never straight to Transfers,
- * never inside a player), overall percent includes the queue,
- * hide collapses to an edge tab, new work un-hides, and the bubble
- * drags live through graphicsLayer with the position persisted
- * exactly once on release.
+ * The transfer widget: the old stable pair restored (2.1.18,
+ * Clean Card / Capsule / Pranto Island removed). Circular
+ * tick-mark/% bubble or bottom strip, one shared anchor,
+ * drag anywhere and rest exactly where dropped (no snap),
+ * tap/click opens the full Transfers screen directly, hide
+ * collapses to a draggable Show pill and stays hidden until
+ * Show is clicked. Never inside a player/viewer (host gate).
+ * Dragging is live through graphicsLayer with the position
+ * persisted exactly once on release.
  */
 
 /** What the widget renders, derived purely so it can be pinned by tests. */
@@ -147,7 +144,7 @@ data class TransferStripSummary(
     /** Running rows committing (post landed, mapping landing);
      *  never also counted as preparing. */
     val committingCount: Int = 0,
-    /** Fresh upload speed only (Island shows up and down apart). */
+    /** Fresh upload speed only (up/down shown apart). */
     val uploadSpeedBytesPerSecond: Long = 0,
     /** Fresh download speed only. */
     val downloadSpeedBytesPerSecond: Long = 0,
@@ -546,29 +543,70 @@ fun transferStageLabel(
     }
 }
 
-/** Which face the widget shows; panel and bubble never together. */
+/** Which face the widget shows; exactly one at a time. */
 enum class WidgetFace {
     BUBBLE,
-    PANEL,
     STRIP,
-    STRIP_WITH_PANEL,
     EDGE_TAB
 }
 
 fun widgetFace(
     style: TransferWidgetStyle,
-    hidden: Boolean,
-    panelOpen: Boolean
+    hidden: Boolean
 ): WidgetFace = when {
     hidden -> WidgetFace.EDGE_TAB
-    style == TransferWidgetStyle.BUBBLE ->
-        if (panelOpen) WidgetFace.PANEL else WidgetFace.BUBBLE
+    style == TransferWidgetStyle.BUBBLE -> WidgetFace.BUBBLE
+    else -> WidgetFace.STRIP
+}
 
-    else -> if (panelOpen) WidgetFace.STRIP_WITH_PANEL else WidgetFace.STRIP
+/** What a tap/click on a face does (2.1.18): both faces open
+ *  the full Transfers screen directly — no summary panel in
+ *  between; the Show pill restores the hidden widget. */
+enum class WidgetTapAction {
+    OPEN_TRANSFERS,
+    RESTORE
+}
+
+fun widgetTapAction(face: WidgetFace): WidgetTapAction = when (face) {
+    WidgetFace.BUBBLE, WidgetFace.STRIP -> WidgetTapAction.OPEN_TRANSFERS
+    WidgetFace.EDGE_TAB -> WidgetTapAction.RESTORE
 }
 
 /**
- * Panel rows in a stable order (createdAt, id) — never
+ * Tick on the bubble (Android-old parity): shown when work
+ * finished this session and nothing is unfinished — no
+ * active, paused, failed or still-enqueueing transfers.
+ * While transferring the bubble shows the percent instead.
+ */
+fun bubbleShowsTick(summary: TransferStripSummary): Boolean =
+    summary.completedCount > 0 &&
+        summary.activeCount == 0 &&
+        summary.pausedCount == 0 &&
+        summary.failedCount == 0 &&
+        summary.enqueueingCount == 0
+
+/**
+ * Strip count lines, truthful and said once: the headline
+ * carries running/waiting; the second line never repeats
+ * "waiting" (the old strip said it two or three times).
+ */
+fun stripCountLines(summary: TransferStripSummary): List<String> {
+    val lines = mutableListOf(transferHeadline(summary))
+    when {
+        summary.retryingCount > 0 ->
+            lines += "${summary.retryingCount} retrying"
+        summary.stalledCount > 0 -> lines += "Stalled"
+    }
+    return lines
+}
+
+/** Show-pill count: everything unfinished, enqueueing included. */
+fun showTabCount(summary: TransferStripSummary): Int =
+    summary.activeCount + summary.pausedCount +
+        summary.enqueueingCount
+
+/**
+ * Rows in a stable order (createdAt, id) — never
  * progress-sorted, which shuffled rows under the user's finger
  * on mobile.
  */
@@ -672,12 +710,6 @@ fun dragOffsetFromLocal(
 ): Float = (start + (currentLocal + currentTranslation) - (grabLocal + start))
     .coerceIn(min, max.coerceAtLeast(min))
 
-/** Where the bubble docks on release: the nearer side edge.
- * Kept only for old tests/callers; 2.1.10 free position does
- * not snap (see [freeWidgetOffset]). */
-fun bubbleSnapTargetX(offset: Float, margin: Float, max: Float): Float =
-    if (offset < (margin + max) / 2f) margin else max.coerceAtLeast(margin)
-
 /**
  * Free widget position (2.1.10): the bubble and the Show tab
  * rest exactly where they are dropped — anywhere on screen,
@@ -748,13 +780,13 @@ fun decodeFreeWidgetPosition(saved: String): Pair<Float, Float>? {
 
 
 /**
- * One widget, one anchor (2.1.12): strip, Show pill, bubble
- * and panel are faces of a single widget sharing a CENTRE
- * anchor (fractions of the container). Hiding/showing/panel
+ * One widget, one anchor (2.1.12): strip, Show pill and
+ * bubble are faces of a single widget sharing a CENTRE
+ * anchor (fractions of the container). Hiding/showing
  * therefore never jumps to another face's old spot: each
- * face centres itself on the same anchor, clamped on screen.
- * On drag end the face snaps to the nearest edge (animated
- * by the caller) so it never parks mid-screen over controls.
+ * face centres itself on the same anchor, clamped inside
+ * the content rect. On drag end the face rests exactly
+ * where it was dropped (2.1.18: NO snap to any edge).
  */
 fun widgetCentreFraction(
     offset: Float, size: Float, container: Float
@@ -768,49 +800,31 @@ fun widgetOffsetForCentre(
     centreFraction: Float,
     container: Float,
     size: Float,
-    margin: Float
+    margin: Float,
+    /** Top clamp: below the title chrome, never over it. */
+    topMargin: Float = margin
 ): Float {
-    val max = (container - size - margin).coerceAtLeast(margin)
+    val max = (container - size - margin).coerceAtLeast(topMargin)
     return (centreFraction.coerceIn(0f, 1f) * container - size / 2f)
-        .coerceIn(margin, max)
+        .coerceIn(topMargin, max)
 }
 
-/** Snapped top-left offset: nearest edge wins, other axis clamped. */
-fun snapWidgetOffsetToNearestEdge(
-    offsetX: Float,
-    offsetY: Float,
-    width: Float,
-    height: Float,
-    containerWidth: Float,
-    containerHeight: Float,
-    margin: Float
-): Pair<Float, Float> {
-    val maxX = (containerWidth - width - margin)
-        .coerceAtLeast(margin)
-    val maxY = (containerHeight - height - margin)
-        .coerceAtLeast(margin)
-    val centreX = offsetX + width / 2f
-    val centreY = offsetY + height / 2f
-    val distances = listOf(
-        centreX, containerWidth - centreX,
-        centreY, containerHeight - centreY
-    )
-    return when (distances.indices.minByOrNull { distances[it] }) {
-        0 -> margin to offsetY.coerceIn(margin, maxY)
-        1 -> maxX to offsetY.coerceIn(margin, maxY)
-        2 -> offsetX.coerceIn(margin, maxX) to margin
-        else -> offsetX.coerceIn(margin, maxX) to maxY
-    }
-}
+/** Side/bottom margin inside the content rect. */
+const val WIDGET_MARGIN_DP = 12f
 
 /**
- * Release position (Q4 drag): clamp inside the content rect,
- * snap to an edge only when dropped within [snapWithinPx] of
- * it (24 dp at the call site) — a widget dropped mid-screen
- * rests where it was dropped instead of jumping to the nearest
- * edge. Each axis snaps independently.
+ * Top margin: the content rect still carries the screen
+ * title/controls row, so no face may park over it (the
+ * family reserved the same 56 dp chrome + margin).
  */
-fun settleWidgetOffset(
+const val WIDGET_TOP_MARGIN_DP = 68f
+
+/**
+ * Release position (2.1.18): clamp inside the content rect
+ * (below the top chrome) and rest EXACTLY there — no snap
+ * to any edge, however near an edge the drop was.
+ */
+fun freeWidgetSettleOffset(
     offsetX: Float,
     offsetY: Float,
     width: Float,
@@ -818,17 +832,13 @@ fun settleWidgetOffset(
     containerWidth: Float,
     containerHeight: Float,
     margin: Float,
-    snapWithinPx: Float
+    topMargin: Float = margin
 ): Pair<Float, Float> {
     val maxX = (containerWidth - width - margin).coerceAtLeast(margin)
-    val maxY = (containerHeight - height - margin).coerceAtLeast(margin)
-    var x = offsetX.coerceIn(margin, maxX)
-    var y = offsetY.coerceIn(margin, maxY)
-    if (x - margin <= snapWithinPx) x = margin
-    if (maxX - x <= snapWithinPx) x = maxX
-    if (y - margin <= snapWithinPx) y = margin
-    if (maxY - y <= snapWithinPx) y = maxY
-    return x to y
+    val maxY = (containerHeight - height - margin)
+        .coerceAtLeast(topMargin)
+    return offsetX.coerceIn(margin, maxX) to
+        offsetY.coerceIn(topMargin, maxY)
 }
 
 fun encodeWidgetAnchor(centreX: Float, centreY: Float): String =
@@ -839,7 +849,7 @@ fun encodeWidgetAnchor(centreX: Float, centreY: Float): String =
  * itself first, then the old strip/show/bubble positions,
  * then the old bottom-strip fraction. Legacy values were
  * travel-range fractions; treating them as centre fractions
- * is approximate for one restart, then the first drag/snap
+ * is approximate for one restart, then the first drag
  * writes an exact centre.
  */
 fun migrateWidgetAnchor(
@@ -963,8 +973,7 @@ fun bubbleTextPlan(
 
 /**
  * Strip position along the bottom (2.1.9): a persisted fraction
- * of the travel range, anywhere along the bottom, NO snap to a
- * side (the bubble keeps its side snap; the strip does not).
+ * of the travel range, anywhere along the bottom, NO snap.
  * Fraction 0 = left margin, 1 = right margin (the old default
  * dock), 0.5 = centre. Offsets clamp fully inside the window.
  */
@@ -1029,16 +1038,15 @@ fun stripFractionOnPersistedEmission(
     }
 
 /**
- * Idle form (slice 9, D29 decision): the widget is always visible
- * on shell routes, small and out of the way while nothing moves —
- * compact bubble / compact strip — and full-size while work runs
- * or the panel is open. Failed-only still counts as idle; its
- * count rides on the compact form.
+ * Idle form: the widget is always visible on shell routes,
+ * small and out of the way while nothing moves — compact
+ * bubble / compact strip — and full-size while work runs.
+ * Failed-only still counts as idle; its count rides on the
+ * compact form.
  */
 fun widgetIdleCompact(
-    summary: TransferStripSummary,
-    panelOpen: Boolean
-): Boolean = !panelOpen && !summary.visible
+    summary: TransferStripSummary
+): Boolean = !summary.visible
 
 data class TransferWidgetData(
     val summary: TransferStripSummary,
@@ -1184,7 +1192,7 @@ internal fun rememberTransferWidgetData(
             }
         }
         // One snapshot for every number (Q4); the bounded row
-        // lists only fill the panel and never feed a count.
+        // lists never feed a count.
         combine(
             transferRepository.observeWidgetSnapshot(),
             transferRepository.observeSection(
@@ -1289,73 +1297,77 @@ fun transferWidgetContentColor(colorIndex: Int): androidx.compose.ui.graphics.Co
     }
 
 /**
- * The floating transfer widget in the user's chosen shape: bottom
- * strip or draggable bubble. The host gates it to shell routes
- * (see [transferWidgetVisible]). It is always visible there
- * (slice 9, D29 decision, Android parity): full-size while work
- * exists, a small compact form while idle that stays out of the
- * way of controls, tap opens the summary panel, hide leaves a
- * visible Show tab, and new work un-hides. One widget only — the
- * Appearance settings show this live one, no preview duplicate.
+ * The floating transfer widget in the user's chosen shape:
+ * bottom strip or draggable bubble (the old stable pair,
+ * restored 2.1.18). The host gates it to shell routes (see
+ * [transferWidgetVisible]) and owns the session holder above
+ * the overlay host, so suppression (viewer/player/gallery)
+ * disposes the faces but never resets the batch honesty.
+ * Always visible on shell routes: full-size while work
+ * exists, compact while idle, tap/click opens Transfers
+ * directly, hide leaves the draggable Show pill and stays
+ * hidden until Show — style changes apply immediately,
+ * behind the pill if hidden. Drag rests exactly where
+ * dropped (no snap), clamped inside the content rect below
+ * the title chrome. One widget only — Appearance settings
+ * style this live one, no preview duplicate.
  */
 @Composable
 fun TransferWidget(
     style: TransferWidgetStyle,
     colorIndex: Int,
-    position: String,
     customColorArgb: Int = 0,
-    onPositionChange: (String) -> Unit,
-    stripXFraction: Float = 1f,
-    onStripXFractionChange: (Float) -> Unit = {},
-    showTabPosition: String = "",
-    onShowTabPositionChange: (String) -> Unit = {},
     hidden: Boolean = false,
     onHiddenChange: (Boolean) -> Unit = {},
-    stripPosition: String = "",
-    onStripPositionChange: (String) -> Unit = {},
-    /** Single shared centre anchor (2.1.12); legacy positions
-     *  above are migration inputs only. */
+    /** Single shared centre anchor; legacy per-face positions
+     *  below are migration inputs only. */
     anchorPosition: String = "",
     onAnchorPositionChange: (String) -> Unit = {},
+    legacyStripPosition: String = "",
+    legacyShowTabPosition: String = "",
+    legacyBubblePosition: String = "",
+    legacyStripXFraction: Float = 1f,
     onOpenTransfers: () -> Unit,
-    /**
-     * Width of the shell sidebar the widget must never draw over
-     * (2026-12-24: the Show pill clamped only to the full-shell
-     * container, so its left anchor legitimately sat on the
-     * sidebar). Every face's anchor/drag/snap maths runs inside
-     * the inset container, so no face can cross into it.
-     */
-    leftInset: Dp = 0.dp,
     modifier: Modifier = Modifier,
-    transferRepository: TransferRepository = koinInject()
+    transferRepository: TransferRepository = koinInject(),
+    /** Session holder above the overlay host (survives
+     *  suppression); null keeps a widget-local session. */
+    session: TransferWidgetSessionState? = null
 ) {
-    val honesty = remember { TransferSessionHonesty() }
-    val data = rememberTransferWidgetData(transferRepository, honesty)
+    val ownSession = remember {
+        if (session == null) TransferWidgetSessionState() else null
+    }
+    val effectiveSession = session ?: ownSession!!
+    if (session == null) {
+        TransferWidgetSessionObserver(
+            effectiveSession, suppressed = false, transferRepository
+        )
+    }
+    val data = effectiveSession.data ?: TransferWidgetData(
+        TransferStripSummary(0, 0, 0, 0, 0, 0, 0),
+        emptyList()
+    )
     val summary = data.summary
-    // Hidden state is the persisted preference (2.1.11):
-    // permanent across restart, navigation and any app
-    // behaviour until the user clicks Show. No effect in this
-    // widget may clear it — new work included.
-    var panelOpen by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    // One shared centre anchor for every face (2.1.12):
-    // strip, Show, bubble and panel centre on it, so hide/
-    // show/panel never jump between old per-face spots.
-    // Local resting state owns the spot; persisted emissions
-    // are adopted only while resting (prefs-echo guard), and
-    // exactly one key is written (onAnchorPositionChange).
+    // One shared centre anchor for every face: strip, Show
+    // and bubble centre on it, so hide/show/style-switch
+    // never jump between old per-face spots. Local resting
+    // state owns the spot; persisted emissions are adopted
+    // only while resting (prefs-echo guard), and exactly one
+    // key is written (onAnchorPositionChange).
     var anchor by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var lastPersistedAnchor by remember { mutableStateOf<String?>(null) }
     var userMovedAnchor by remember { mutableStateOf(false) }
     LaunchedEffect(
-        anchorPosition, stripPosition, showTabPosition,
-        position, stripXFraction
+        anchorPosition, legacyStripPosition, legacyShowTabPosition,
+        legacyBubblePosition, legacyStripXFraction
     ) {
         anchor = if (anchor == null) {
             migrateWidgetAnchor(
-                anchorPosition, stripPosition, showTabPosition,
-                position, stripXFraction
+                anchorPosition, legacyStripPosition,
+                legacyShowTabPosition, legacyBubblePosition,
+                legacyStripXFraction
             )
         } else {
             widgetAnchorOnPersistedEmission(
@@ -1372,18 +1384,20 @@ fun TransferWidget(
         onAnchorPositionChange(encoded)
     }
     val effectiveAnchor = anchor ?: (1f to 1f)
-    // Live strip drag offset in px; null = resting at anchor.
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
     var stripDragOffsetYPx by remember { mutableStateOf<Float?>(null) }
-    var stripColumnWidthPx by remember { mutableFloatStateOf(0f) }
-    var stripColumnHeightPx by remember { mutableFloatStateOf(0f) }
-    var panelWidthPx by remember { mutableFloatStateOf(0f) }
-    var panelHeightPx by remember { mutableFloatStateOf(0f) }
+    var stripWidthPx by remember { mutableFloatStateOf(0f) }
+    var stripHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val compactIdle = widgetIdleCompact(summary, panelOpen)
+    val compactIdle = widgetIdleCompact(summary)
+    fun hide() {
+        if (widgetHideAllowed(summary.activeCount)) {
+            onHiddenChange(true)
+        }
+    }
 
-    BoxWithConstraints(modifier = modifier.padding(start = leftInset)) {
-        when (widgetFace(style, hidden, panelOpen)) {
+    BoxWithConstraints(modifier = modifier) {
+        when (widgetFace(style, hidden)) {
             WidgetFace.EDGE_TAB -> {
                 EdgeTab(
                     summary = summary,
@@ -1403,142 +1417,62 @@ fun TransferWidget(
                     colorIndex = colorIndex,
                     customColorArgb = customColorArgb,
                     anchor = effectiveAnchor,
-                    onTap = { panelOpen = true },
+                    onTap = onOpenTransfers,
+                    onHide = { hide() },
                     onAnchorChange = { persistAnchor(it) },
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            WidgetFace.PANEL -> {
+            WidgetFace.STRIP -> {
                 val density = LocalDensity.current
-                val marginPx = with(density) { 12.dp.toPx() }
-                val panelOffsetX = widgetOffsetForCentre(
-                    effectiveAnchor.first,
-                    constraints.maxWidth.toFloat(),
-                    panelWidthPx, marginPx
-                )
-                val panelOffsetY = widgetOffsetForCentre(
-                    effectiveAnchor.second,
-                    constraints.maxHeight.toFloat(),
-                    panelHeightPx, marginPx
-                )
-                TransferPanel(
-                    data = data,
-                    colorIndex = colorIndex,
-                    customColorArgb = customColorArgb,
-                    onClose = { panelOpen = false },
-                    onHide = {
-                        // Panel state stands: Show restores the
-                        // exact face he hid, in one tap.
-                        if (widgetHideAllowed(summary.activeCount)) {
-                            onHiddenChange(true)
-                        }
-                    },
-                    onOpenTransfers = {
-                        panelOpen = false
-                        onOpenTransfers()
-                    },
-                    transferRepository = transferRepository,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .onSizeChanged {
-                            panelWidthPx = it.width.toFloat()
-                            panelHeightPx = it.height.toFloat()
-                        }
-                        .graphicsLayer {
-                            translationX = panelOffsetX
-                            translationY = panelOffsetY
-                        }
-                )
-            }
-
-            WidgetFace.STRIP, WidgetFace.STRIP_WITH_PANEL -> {
-                // Anywhere in the window like the bubble
-                // (2.1.11): drag/snap/place the strip freely,
-                // clamped fully inside with margin, position
-                // persisted as x/y fractions across restart.
-                // Legacy installs rest at the bottom fraction.
-                val density = LocalDensity.current
-                val marginPx = with(density) { 12.dp.toPx() }
+                val marginPx = with(density) { WIDGET_MARGIN_DP.dp.toPx() }
+                val topMarginPx = with(density) {
+                    WIDGET_TOP_MARGIN_DP.dp.toPx()
+                }
                 val containerWidthPx = constraints.maxWidth.toFloat()
-                val containerHeightPx =
-                    constraints.maxHeight.toFloat()
+                val containerHeightPx = constraints.maxHeight.toFloat()
                 val maxOffsetPx = (containerWidthPx -
-                    stripColumnWidthPx - marginPx)
-                    .coerceAtLeast(marginPx)
+                    stripWidthPx - marginPx).coerceAtLeast(marginPx)
                 val maxOffsetYPx = (containerHeightPx -
-                    stripColumnHeightPx - marginPx)
-                    .coerceAtLeast(marginPx)
+                    stripHeightPx - marginPx).coerceAtLeast(topMarginPx)
                 val restingOffsetPx = widgetOffsetForCentre(
                     effectiveAnchor.first, containerWidthPx,
-                    stripColumnWidthPx, marginPx
+                    stripWidthPx, marginPx
                 )
                 val restingOffsetYPx = widgetOffsetForCentre(
                     effectiveAnchor.second, containerHeightPx,
-                    stripColumnHeightPx, marginPx
+                    stripHeightPx, marginPx, topMarginPx
                 )
                 val liveOffsetPx = stripDragOffsetPx?.let {
-                    clampStripOffset(
-                        it, marginPx, containerWidthPx,
-                        stripColumnWidthPx
-                    )
+                    it.coerceIn(marginPx, maxOffsetPx)
                 } ?: restingOffsetPx
                 val liveOffsetYPx = stripDragOffsetYPx?.let {
-                    clampStripOffset(
-                        it, marginPx, containerHeightPx,
-                        stripColumnHeightPx
-                    )
+                    it.coerceIn(topMarginPx, maxOffsetYPx)
                 } ?: restingOffsetYPx
-                Column(
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .onSizeChanged {
-                            stripColumnWidthPx = it.width.toFloat()
-                            stripColumnHeightPx =
-                                it.height.toFloat()
+                            stripWidthPx = it.width.toFloat()
+                            stripHeightPx = it.height.toFloat()
                         }
                         .graphicsLayer {
                             translationX = liveOffsetPx
                             translationY = liveOffsetYPx
-                        },
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        }
                 ) {
-                    if (panelOpen) {
-                        TransferPanel(
-                            data = data,
-                            colorIndex = colorIndex,
-                            customColorArgb = customColorArgb,
-                            onClose = { panelOpen = false },
-                            onHide = {
-                                if (widgetHideAllowed(
-                                        summary.activeCount
-                                    )
-                                ) {
-                                    onHiddenChange(true)
-                                }
-                            },
-                            onOpenTransfers = {
-                                panelOpen = false
-                                onOpenTransfers()
-                            },
-                            transferRepository = transferRepository
-                        )
-                    }
                     TransferStrip(
                         summary = summary,
                         compactIdle = compactIdle,
                         colorIndex = colorIndex,
                         customColorArgb = customColorArgb,
-                        onTap = { panelOpen = !panelOpen },
-                        onHide = {
-                            if (widgetHideAllowed(summary.activeCount)) {
-                                onHiddenChange(true)
-                            }
-                        },
+                        onTap = onOpenTransfers,
+                        onHide = { hide() },
                         currentOffsetPx = liveOffsetPx,
                         currentOffsetYPx = liveOffsetYPx,
                         marginPx = marginPx,
+                        topMarginPx = topMarginPx,
                         maxOffsetPx = maxOffsetPx,
                         maxOffsetYPx = maxOffsetYPx,
                         onDragOffset = { offsetX, offsetY ->
@@ -1546,56 +1480,26 @@ fun TransferWidget(
                             stripDragOffsetYPx = offsetY
                         },
                         onDragEnd = { offsetX, offsetY ->
-                            // Snap to nearest edge, animated,
-                            // then persist the shared centre
-                            // anchor once (single key).
-                            val snapped =
-                                snapWidgetOffsetToNearestEdge(
-                                    offsetX, offsetY,
-                                    stripColumnWidthPx,
-                                    stripColumnHeightPx,
-                                    containerWidthPx,
-                                    containerHeightPx,
-                                    marginPx
+                            // Rest exactly where dropped (no
+                            // snap), persist the shared centre
+                            // anchor once.
+                            val settled = freeWidgetSettleOffset(
+                                offsetX, offsetY,
+                                stripWidthPx, stripHeightPx,
+                                containerWidthPx, containerHeightPx,
+                                marginPx, topMarginPx
+                            )
+                            persistAnchor(
+                                widgetCentreFraction(
+                                    settled.first, stripWidthPx,
+                                    containerWidthPx
+                                ) to widgetCentreFraction(
+                                    settled.second, stripHeightPx,
+                                    containerHeightPx
                                 )
-                            scope.launch {
-                                val animX = Animatable(offsetX)
-                                val animY = Animatable(offsetY)
-                                launch {
-                                    animX.animateTo(
-                                        snapped.first,
-                                        tween(
-                                            180,
-                                            easing =
-                                                FastOutSlowInEasing
-                                        )
-                                    ) {
-                                        stripDragOffsetPx = value
-                                    }
-                                }
-                                animY.animateTo(
-                                    snapped.second,
-                                    tween(
-                                        180,
-                                        easing = FastOutSlowInEasing
-                                    )
-                                ) {
-                                    stripDragOffsetYPx = value
-                                }
-                                persistAnchor(
-                                    widgetCentreFraction(
-                                        snapped.first,
-                                        stripColumnWidthPx,
-                                        containerWidthPx
-                                    ) to widgetCentreFraction(
-                                        snapped.second,
-                                        stripColumnHeightPx,
-                                        containerHeightPx
-                                    )
-                                )
-                                stripDragOffsetPx = null
-                                stripDragOffsetYPx = null
-                            }
+                            )
+                            stripDragOffsetPx = null
+                            stripDragOffsetYPx = null
                         },
                         onDragCancel = {
                             stripDragOffsetPx = null
@@ -1619,10 +1523,10 @@ fun TransferWidget(
 
 /**
  * Hide collapses to this Show pill; tap restores (two-way).
- * Same widget, same centre anchor as the strip (2.1.12):
- * it appears centred where the strip was, drags 1:1, snaps
- * to the nearest edge on release (animated), and Show
- * reopens the strip at that same anchor.
+ * Same widget, same centre anchor as the strip/bubble: it
+ * appears centred where the widget was, drags 1:1 and rests
+ * exactly where dropped (no snap), and Show reopens the
+ * widget in the chosen style at that same anchor.
  */
 @Composable
 private fun EdgeTab(
@@ -1634,11 +1538,10 @@ private fun EdgeTab(
     onAnchorChange: (Pair<Float, Float>) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val count = summary.activeCount + summary.pausedCount
+    val count = showTabCount(summary)
     val density = LocalDensity.current
     val currentOnRestore by rememberUpdatedState(onRestore)
     val currentOnAnchor by rememberUpdatedState(onAnchorChange)
-    val scope = rememberCoroutineScope()
     var tabWidthPx by remember { mutableFloatStateOf(0f) }
     var tabHeightPx by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
@@ -1646,7 +1549,10 @@ private fun EdgeTab(
         mutableStateOf<Pair<Float, Float>?>(null)
     }
     BoxWithConstraints(modifier = modifier) {
-        val marginPx = with(density) { 12.dp.toPx() }
+        val marginPx = with(density) { WIDGET_MARGIN_DP.dp.toPx() }
+        val topMarginPx = with(density) {
+            WIDGET_TOP_MARGIN_DP.dp.toPx()
+        }
         val containerW = constraints.maxWidth.toFloat()
         val containerH = constraints.maxHeight.toFloat()
         val widthPx = if (tabWidthPx > 0f) {
@@ -1662,12 +1568,13 @@ private fun EdgeTab(
         val maxXPx = (containerW - widthPx - marginPx)
             .coerceAtLeast(marginPx)
         val maxYPx = (containerH - heightPx - marginPx)
-            .coerceAtLeast(marginPx)
+            .coerceAtLeast(topMarginPx)
         val restingX = widgetOffsetForCentre(
             anchor.first, containerW, widthPx, marginPx
         )
         val restingY = widgetOffsetForCentre(
-            anchor.second, containerH, heightPx, marginPx
+            anchor.second, containerH, heightPx, marginPx,
+            topMarginPx
         )
         val liveX = dragOffset?.first ?: restingX
         val liveY = dragOffset?.second ?: restingY
@@ -1690,6 +1597,18 @@ private fun EdgeTab(
                     translationY = liveY
                 }
                 .widthIn(min = 76.dp)
+                .focusable()
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = if (count > 0) {
+                        "Show transfer widget, $count unfinished"
+                    } else {
+                        "Show transfer widget"
+                    }
+                    onClick(label = "Show transfer widget") {
+                        currentOnRestore(); true
+                    }
+                }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
@@ -1750,7 +1669,7 @@ private fun EdgeTab(
                                                 change.position.y,
                                             currentTranslation =
                                                 liveOffsetY,
-                                            min = marginPx,
+                                            min = topMarginPx,
                                             max = currentMaxY
                                         )
                                     dragOffset =
@@ -1766,56 +1685,23 @@ private fun EdgeTab(
                                     currentOnRestore()
                                 }
                                 WidgetDragOutcome.PERSIST -> {
-                                    val snapped =
-                                        snapWidgetOffsetToNearestEdge(
+                                    val settled =
+                                        freeWidgetSettleOffset(
                                             liveOffsetX, liveOffsetY,
                                             widthPx, heightPx,
                                             containerW, containerH,
-                                            marginPx
+                                            marginPx, topMarginPx
                                         )
-                                    scope.launch {
-                                        val animX =
-                                            Animatable(liveOffsetX)
-                                        val animY =
-                                            Animatable(liveOffsetY)
-                                        launch {
-                                            animX.animateTo(
-                                                snapped.first,
-                                                tween(
-                                                    180,
-                                                    easing =
-                                                        FastOutSlowInEasing
-                                                )
-                                            ) {
-                                                dragOffset = value to
-                                                    (dragOffset?.second
-                                                        ?: snapped.second)
-                                            }
-                                        }
-                                        animY.animateTo(
-                                            snapped.second,
-                                            tween(
-                                                180,
-                                                easing =
-                                                    FastOutSlowInEasing
-                                            )
-                                        ) {
-                                            dragOffset =
-                                                (dragOffset?.first
-                                                    ?: snapped.first) to
-                                                    value
-                                        }
-                                        currentOnAnchor(
-                                            widgetCentreFraction(
-                                                snapped.first,
-                                                widthPx, containerW
-                                            ) to widgetCentreFraction(
-                                                snapped.second,
-                                                heightPx, containerH
-                                            )
+                                    currentOnAnchor(
+                                        widgetCentreFraction(
+                                            settled.first,
+                                            widthPx, containerW
+                                        ) to widgetCentreFraction(
+                                            settled.second,
+                                            heightPx, containerH
                                         )
-                                        dragOffset = null
-                                    }
+                                    )
+                                    dragOffset = null
                                 }
                                 WidgetDragOutcome.RESTORE,
                                 WidgetDragOutcome.NONE ->
@@ -1851,296 +1737,10 @@ private fun EdgeTab(
 }
 
 /**
- * The mobile summary panel: overall percent (queue included),
- * queue totals on one line, per-transfer rows with their own
- * controls, pause/resume/cancel all, Hide, and a full-width
- * Open Transfers button.
- */
-@Composable
-private fun TransferPanel(
-    data: TransferWidgetData,
-    colorIndex: Int,
-    customColorArgb: Int,
-    onClose: () -> Unit,
-    onHide: () -> Unit,
-    onOpenTransfers: () -> Unit,
-    transferRepository: TransferRepository,
-    modifier: Modifier = Modifier
-) {
-    val summary = data.summary
-    val scope = rememberCoroutineScope()
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        shadowElevation = 10.dp,
-        modifier = modifier.widthIn(min = 320.dp, max = 400.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = transferHeadline(summary),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        text = when {
-                            summary.totalBytes > 0 ->
-                                "${summary.percent}% " +
-                                    stringResource(Res.string.bubble_overall) +
-                                    " · " +
-                                    Formatters.bytes(summary.transferredBytes) +
-                                    " of " +
-                                    Formatters.bytes(summary.totalBytes) +
-                                    if (summary.speedBytesPerSecond > 0) {
-                                        " · " + Formatters.speed(
-                                            summary.speedBytesPerSecond
-                                        )
-                                    } else {
-                                        ""
-                                    }
-
-                            else -> idleSummaryLine(summary)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                TooltipIconButton(
-                    onClick = onClose,
-                    tooltip = stringResource(Res.string.bubble_close_panel)
-                ) {
-                    Icon(
-                        Icons.Filled.KeyboardArrowDown,
-                        contentDescription =
-                            stringResource(Res.string.bubble_close_panel)
-                    )
-                }
-            }
-            if (summary.totalBytes > 0) {
-                LinearProgressIndicator(
-                    progress = { summary.percent / 100f },
-                    color = transferWidgetColor(colorIndex, customColorArgb),
-                    // No stop dot: at 0% it sat at the track end
-                    // like progress that had not happened.
-                    drawStopIndicator = {},
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            // Queue totals, one line, ellipsis (mobile lesson: a
-            // wrapped totals line reshaped the whole panel).
-            Text(
-                text = buildString {
-                    if (summary.queuedCount > 0) {
-                        append(
-                            stringResource(
-                                Res.string.bubble_queue_waiting,
-                                summary.queuedCount
-                            )
-                        )
-                    }
-                    if (summary.uploadedBytes > 0 ||
-                        summary.downloadedBytes > 0
-                    ) {
-                        if (isNotEmpty()) append(" · ")
-                        append("↑ ")
-                        append(Formatters.bytes(summary.uploadedBytes))
-                        append(" · ↓ ")
-                        append(Formatters.bytes(summary.downloadedBytes))
-                    }
-                    if (summary.retryingCount > 0) {
-                        if (isNotEmpty()) append(" · ")
-                        append(
-                            stringResource(
-                                Res.string.bubble_retrying,
-                                summary.retryingCount
-                            )
-                        )
-                    } else if (summary.stalledCount > 0) {
-                        if (isNotEmpty()) append(" · ")
-                        append(stringResource(Res.string.bubble_stalled))
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (data.rows.isNotEmpty()) {
-                HorizontalDivider()
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 264.dp)
-                ) {
-                    items(data.rows, key = { it.id }) { task ->
-                        PanelRow(
-                            task = task,
-                            onPause = {
-                                scope.launch {
-                                    transferRepository.pause(task.id)
-                                }
-                            },
-                            onResume = {
-                                scope.launch {
-                                    transferRepository.resume(task.id)
-                                }
-                            },
-                            onCancel = {
-                                scope.launch {
-                                    transferRepository.cancel(task.id)
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (summary.activeCount > 0) {
-                    TextButton(onClick = {
-                        scope.launch { transferRepository.pauseAll() }
-                    }) {
-                        Text(stringResource(Res.string.bubble_pause_all))
-                    }
-                }
-                if (summary.pausedCount > 0) {
-                    TextButton(onClick = {
-                        scope.launch { transferRepository.resumeAll() }
-                    }) {
-                        Text(stringResource(Res.string.bubble_resume_all))
-                    }
-                }
-                if (summary.visible) {
-                    TextButton(onClick = {
-                        scope.launch { transferRepository.cancelAll() }
-                    }) {
-                        Text(stringResource(Res.string.bubble_cancel_all))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = onHide,
-                    enabled = widgetHideAllowed(summary.activeCount)
-                ) {
-                    Text(stringResource(Res.string.bubble_hide))
-                }
-            }
-            Button(onClick = onOpenTransfers, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.bubble_open_transfers))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PanelRow(
-    task: TransferTask,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onCancel: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            if (task.type.isIncoming) {
-                Icons.Filled.ArrowDownward
-            } else {
-                Icons.Filled.ArrowUpward
-            },
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = task.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = when (task.state) {
-                    TransferState.RUNNING -> {
-                        val stage = transferStageLabel(listOf(task))
-                        (if (stage != null) "$stage · " else "") +
-                            "${(task.progress * 100).toInt()}% · " +
-                            Formatters.bytes(task.transferredBytes) +
-                            " of " + Formatters.bytes(task.sizeBytes) +
-                            if (task.speedBytesPerSecond > 0) {
-                                " · " +
-                                    Formatters.speed(task.speedBytesPerSecond)
-                            } else {
-                                ""
-                            }
-                    }
-
-                    TransferState.QUEUED -> "Queued · " +
-                        Formatters.bytes(task.sizeBytes)
-
-                    TransferState.PAUSED -> "Paused · " +
-                        "${(task.progress * 100).toInt()}%"
-
-                    else -> task.state.name.lowercase()
-                        .replaceFirstChar { it.uppercase() }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        when (task.state) {
-            TransferState.RUNNING -> TooltipIconButton(
-                onClick = onPause,
-                tooltip = stringResource(Res.string.bubble_pause)
-            ) {
-                Icon(
-                    Icons.Filled.Pause,
-                    contentDescription = stringResource(Res.string.bubble_pause)
-                )
-            }
-
-            TransferState.PAUSED -> TooltipIconButton(
-                onClick = onResume,
-                tooltip = stringResource(Res.string.bubble_resume)
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = stringResource(Res.string.bubble_resume)
-                )
-            }
-
-            else -> Unit
-        }
-        TooltipIconButton(
-            onClick = onCancel,
-            tooltip = stringResource(Res.string.bubble_cancel)
-        ) {
-            Icon(
-                Icons.Filled.Close,
-                contentDescription = stringResource(Res.string.bubble_cancel)
-            )
-        }
-    }
-}
-
-/**
- * The bottom strip: overall percent once, queue line, all-controls,
- * hide to the edge tab. Tap opens the panel; drag docks it to the
- * left or right bottom corner instead of sitting fixed over
- * content (2.1.4: "not draggable and it sits there all the time").
+ * The bottom strip: overall percent once, counts said once,
+ * pause/resume/cancel/hide buttons that work without opening
+ * Transfers. Tap/click on the body opens Transfers directly;
+ * drag rests exactly where dropped (no snap).
  */
 @Composable
 private fun TransferStrip(
@@ -2153,6 +1753,7 @@ private fun TransferStrip(
     currentOffsetPx: Float,
     currentOffsetYPx: Float,
     marginPx: Float,
+    topMarginPx: Float,
     maxOffsetPx: Float,
     maxOffsetYPx: Float,
     onDragOffset: (Float, Float) -> Unit,
@@ -2168,6 +1769,7 @@ private fun TransferStrip(
     val currentOffset by rememberUpdatedState(currentOffsetPx)
     val currentOffsetY by rememberUpdatedState(currentOffsetYPx)
     val currentMargin by rememberUpdatedState(marginPx)
+    val currentTopMargin by rememberUpdatedState(topMarginPx)
     val currentMaxOffset by rememberUpdatedState(maxOffsetPx)
     val currentMaxOffsetY by rememberUpdatedState(maxOffsetYPx)
     val currentOnDragOffset by rememberUpdatedState(onDragOffset)
@@ -2181,8 +1783,7 @@ private fun TransferStrip(
         shadowElevation = 8.dp,
         modifier = Modifier
             // Idle strip is small and out of the way; full width
-            // only while work runs (bottom-strip behaviour itself
-            // — dock, tap-for-panel, hide — is unchanged).
+            // only while work runs.
             .widthIn(
                 min = if (compactIdle) 208.dp else 300.dp,
                 max = if (compactIdle) 320.dp else 440.dp
@@ -2243,7 +1844,7 @@ private fun TransferStrip(
                                     grabLocal = down.position.y,
                                     currentLocal = change.position.y,
                                     currentTranslation = liveOffsetY,
-                                    min = currentMargin,
+                                    min = currentTopMargin,
                                     max = currentMaxOffsetY
                                 )
                                 currentOnDragOffset(
@@ -2272,6 +1873,7 @@ private fun TransferStrip(
                     },
                     indication = null,
                     role = Role.Button,
+                    onClickLabel = "Open Transfers",
                     onClick = { currentOnTap() }
                 )
                 .padding(
@@ -2303,7 +1905,7 @@ private fun TransferStrip(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = transferHeadline(summary),
+                            text = stripCountLines(summary).first(),
                             style = MaterialTheme.typography.titleSmall
                         )
                         if (summary.totalBytes > 0) {
@@ -2324,12 +1926,7 @@ private fun TransferStrip(
                                 summary.stageLabel + " · " +
                                     Formatters.bytes(summary.transferredBytes) +
                                     " of " +
-                                    Formatters.bytes(summary.totalBytes) +
-                                    if (summary.queuedCount > 0) {
-                                        " · ${summary.queuedCount} waiting"
-                                    } else {
-                                        ""
-                                    }
+                                    Formatters.bytes(summary.totalBytes)
 
                             summary.totalBytes > 0 ->
                                 Formatters.bytes(summary.transferredBytes) +
@@ -2350,11 +1947,6 @@ private fun TransferStrip(
                                     } else {
                                         ""
                                     }
-
-                            summary.queuedCount > 0 -> stringResource(
-                                Res.string.bubble_queue_waiting,
-                                summary.queuedCount
-                            )
 
                             summary.pausedCount > 0 ->
                                 "${summary.pausedCount} paused"
@@ -2378,18 +1970,6 @@ private fun TransferStrip(
                     } else if (summary.stalledCount > 0) {
                         Text(
                             text = stringResource(Res.string.bubble_stalled),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = muted
-                        )
-                    }
-                    if (summary.queuedCount > 0 &&
-                        summary.runningCount > 0
-                    ) {
-                        Text(
-                            text = stringResource(
-                                Res.string.bubble_queue_waiting,
-                                summary.queuedCount
-                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = muted
                         )
@@ -2473,39 +2053,44 @@ private fun TransferBubble(
     customColorArgb: Int,
     anchor: Pair<Float, Float>,
     onTap: () -> Unit,
+    onHide: () -> Unit,
     onAnchorChange: (Pair<Float, Float>) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val idle = !summary.visible
     val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnHide by rememberUpdatedState(onHide)
     val currentOnAnchor by rememberUpdatedState(onAnchorChange)
     var dragOffset by remember {
         mutableStateOf<Pair<Float, Float>?>(null)
     }
     val scope = rememberCoroutineScope()
-    var snapJob by remember { mutableStateOf<Job?>(null) }
     var bubbleDragging by remember { mutableStateOf(false) }
     // Idle bubble is small and out of the way; full circle while
-    // work runs. Docked edges stay docked across the size change.
+    // work runs. The shared centre anchor keeps its place
+    // across the size change.
     val bubbleSize = if (compactIdle) 56.dp else 88.dp
 
     BoxWithConstraints(modifier = modifier) {
         val bubbleSizePx = with(density) { bubbleSize.toPx() }
-        val marginPx = with(density) { 12.dp.toPx() }
+        val marginPx = with(density) { WIDGET_MARGIN_DP.dp.toPx() }
+        val topMarginPx = with(density) {
+            WIDGET_TOP_MARGIN_DP.dp.toPx()
+        }
         val maxXPx = (constraints.maxWidth - bubbleSizePx - marginPx)
             .coerceAtLeast(marginPx)
         val maxYPx = (constraints.maxHeight - bubbleSizePx - marginPx)
-            .coerceAtLeast(marginPx)
+            .coerceAtLeast(topMarginPx)
 
-        // Resting spot = shared centre anchor (2.1.12).
+        // Resting spot = shared centre anchor.
         val restingX = widgetOffsetForCentre(
             anchor.first, constraints.maxWidth.toFloat(),
             bubbleSizePx, marginPx
         )
         val restingY = widgetOffsetForCentre(
             anchor.second, constraints.maxHeight.toFloat(),
-            bubbleSizePx, marginPx
+            bubbleSizePx, marginPx, topMarginPx
         )
         val liveX = dragOffset?.first ?: restingX
         val liveY = dragOffset?.second ?: restingY
@@ -2531,22 +2116,53 @@ private fun TransferBubble(
                     alpha = if (idle) 0.92f else 1f
                 }
                 .size(bubbleSize)
+                .focusable()
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription =
+                        "Transfer widget. " +
+                            transferHeadline(summary) +
+                            ". Activate to open Transfers."
+                    onClick(label = "Open Transfers") {
+                        currentOnTap(); true
+                    }
+                    customActions = listOf(
+                        CustomAccessibilityAction(
+                            "Hide transfer widget"
+                        ) { currentOnHide(); true }
+                    )
+                }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
                             val downEvent = awaitPointerEvent(
                                 PointerEventPass.Initial
                             )
-                            if (downEvent.type != PointerEventType.Press ||
-                                !downEvent.buttons.isPrimaryPressed
+                            if (downEvent.type !=
+                                PointerEventType.Press
+                            ) {
+                                continue
+                            }
+                            // Right-click hides the bubble (the
+                            // strip has its hide button; settings
+                            // text and the accessibility action
+                            // say the same).
+                            if (downEvent.buttons
+                                    .isSecondaryPressed
+                            ) {
+                                downEvent.changes.forEach {
+                                    it.consume()
+                                }
+                                currentOnHide()
+                                continue
+                            }
+                            if (!downEvent.buttons
+                                    .isPrimaryPressed
                             ) {
                                 continue
                             }
                             val down = downEvent.changes.firstOrNull()
                                 ?: continue
-                            // A grab mid-snap takes over instantly.
-                            snapJob?.cancel()
-                            snapJob = null
                             val grabX = down.position.x
                             val grabY = down.position.y
                             val startX = currentLiveX
@@ -2555,6 +2171,18 @@ private fun TransferBubble(
                             var liveOffsetY = startY
                             val tracker = WidgetDragTracker(grabX, grabY)
                             var released = false
+                            var longPressed = false
+                            // Long-press hides too; a drag or a
+                            // release before the deadline cancels
+                            // it, and the release after a long
+                            // press never also opens Transfers.
+                            val longPressJob = scope.launch {
+                                kotlinx.coroutines.delay(550)
+                                if (!released && !tracker.moved) {
+                                    longPressed = true
+                                    currentOnHide()
+                                }
+                            }
                             while (!released) {
                                 val event = awaitPointerEvent(
                                     PointerEventPass.Initial
@@ -2591,7 +2219,7 @@ private fun TransferBubble(
                                         grabLocal = grabY,
                                         currentLocal = change.position.y,
                                         currentTranslation = liveOffsetY,
-                                        min = marginPx,
+                                        min = topMarginPx,
                                         max = currentMaxY
                                     )
                                     dragOffset =
@@ -2600,72 +2228,41 @@ private fun TransferBubble(
                             }
                             when (tracker.finish(cancelled = !released)) {
                                 WidgetDragOutcome.TAP -> {
+                                    longPressJob.cancel()
                                     bubbleDragging = false
                                     dragOffset = null
-                                    currentOnTap()
+                                    if (!longPressed) currentOnTap()
                                 }
                                 WidgetDragOutcome.PERSIST -> {
+                                    longPressJob.cancel()
                                     bubbleDragging = false
-                                    val snapped =
-                                        snapWidgetOffsetToNearestEdge(
+                                    val settled =
+                                        freeWidgetSettleOffset(
                                             liveOffsetX, liveOffsetY,
                                             bubbleSizePx, bubbleSizePx,
                                             containerW, containerH,
-                                            marginPx
+                                            marginPx, topMarginPx
                                         )
-                                    snapJob = scope.launch {
-                                        val animX =
-                                            Animatable(liveOffsetX)
-                                        val animY =
-                                            Animatable(liveOffsetY)
-                                        launch {
-                                            animX.animateTo(
-                                                snapped.first,
-                                                tween(
-                                                    180,
-                                                    easing =
-                                                        FastOutSlowInEasing
-                                                )
-                                            ) {
-                                                dragOffset = value to
-                                                    (dragOffset?.second
-                                                        ?: snapped.second)
-                                            }
-                                        }
-                                        animY.animateTo(
-                                            snapped.second,
-                                            tween(
-                                                180,
-                                                easing =
-                                                    FastOutSlowInEasing
-                                            )
-                                        ) {
-                                            dragOffset =
-                                                (dragOffset?.first
-                                                    ?: snapped.first) to
-                                                    value
-                                        }
-                                        currentOnAnchor(
-                                            widgetCentreFraction(
-                                                snapped.first,
-                                                bubbleSizePx,
-                                                containerW
-                                            ) to widgetCentreFraction(
-                                                snapped.second,
-                                                bubbleSizePx,
-                                                containerH
-                                            )
+                                    currentOnAnchor(
+                                        widgetCentreFraction(
+                                            settled.first,
+                                            bubbleSizePx, containerW
+                                        ) to widgetCentreFraction(
+                                            settled.second,
+                                            bubbleSizePx, containerH
                                         )
-                                        dragOffset = null
-                                    }
+                                    )
+                                    dragOffset = null
                                 }
 
                                 WidgetDragOutcome.RESTORE -> {
+                                    longPressJob.cancel()
                                     bubbleDragging = false
                                     dragOffset = null
                                 }
 
-                                WidgetDragOutcome.NONE -> Unit
+                                WidgetDragOutcome.NONE ->
+                                    longPressJob.cancel()
                             }
                         }
                     }
@@ -2709,6 +2306,8 @@ private fun TransferBubble(
                 ) {
                     Icon(
                         when {
+                            bubbleShowsTick(summary) ->
+                                Icons.Filled.Check
                             idle -> Icons.Filled.SwapVert
                             summary.movingDownloadingCount > 0 &&
                                 summary.movingUploadingCount == 0 ->
