@@ -659,6 +659,18 @@ internal fun MpvAudioPlayer(
                         ) {
                             lyricsSearchingSource = sourceId
                         }
+                    },
+                    onPlainFound = { plain ->
+                        // Plain shown instantly (2.1.24); the
+                        // race keeps running silently and a
+                        // synced cut upgrades in place.
+                        if (service.session.value.token == token) {
+                            chosenDocument =
+                                LyricsDocumentMerge.keepBest(
+                                    chosenDocument, plain
+                                )
+                            lyricsSearchingSource = null
+                        }
                     }
                 )
             }

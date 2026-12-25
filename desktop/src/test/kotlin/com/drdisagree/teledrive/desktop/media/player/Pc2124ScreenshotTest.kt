@@ -8,13 +8,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -32,6 +40,7 @@ import com.drdisagree.teledrive.core.telegram.TelegramCredentials
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioPlaybackService
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.ui.PreviewHeaderCountText
+import com.drdisagree.teledrive.presentation.components.AppSearchField
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import java.io.File
@@ -294,6 +303,79 @@ class Pc2124ScreenshotTest {
             waitForIdle()
             onNodeWithText("3/42").assertIsDisplayed()
             capture("header-count-03-wide-count-only")
+            setContent { }
+        }
+    }
+
+    @Composable
+    private fun SearchContrastHost(dark: Boolean) {
+        MaterialTheme(
+            colorScheme = if (dark) darkColorScheme()
+            else lightColorScheme()
+        ) {
+            // Hostile inherited content colour: a light player
+            // panel (dark content) over a dark dialog, and the
+            // reverse — the dark-on-dark Title/Artist search.
+            CompositionLocalProvider(
+                LocalContentColor provides
+                    if (dark) Color.Black else Color.White
+            ) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(
+                            MaterialTheme.colorScheme.surface
+                        )
+                        .padding(16.dp)
+                ) {
+                    var query by remember {
+                        mutableStateOf("Eminem Rap God")
+                    }
+                    var empty by remember { mutableStateOf("") }
+                    androidx.compose.foundation.layout.Column {
+                        AppSearchField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = "Title or artist",
+                            label = "Title or artist",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(
+                            Modifier.width(8.dp)
+                        )
+                        AppSearchField(
+                            value = empty,
+                            onValueChange = { empty = it },
+                            placeholder = "Title or artist",
+                            label = "Title or artist",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `lyrics search text visible dark and light`() {
+        runDesktopComposeUiTest(width = 640, height = 260) {
+            setContent { SearchContrastHost(dark = true) }
+            waitForIdle()
+            onNodeWithText("Eminem Rap God").assertIsDisplayed()
+            capture("lyrics-search-01-dark-prefilled")
+            // Typed text path.
+            onNodeWithText("Eminem Rap God")
+                .performTextInput(" fast verse")
+            waitForIdle()
+            onNodeWithText("Eminem Rap God fast verse")
+                .assertIsDisplayed()
+            capture("lyrics-search-02-dark-typed")
+            setContent { }
+        }
+        runDesktopComposeUiTest(width = 640, height = 260) {
+            setContent { SearchContrastHost(dark = false) }
+            waitForIdle()
+            onNodeWithText("Eminem Rap God").assertIsDisplayed()
+            capture("lyrics-search-03-light-prefilled")
             setContent { }
         }
     }

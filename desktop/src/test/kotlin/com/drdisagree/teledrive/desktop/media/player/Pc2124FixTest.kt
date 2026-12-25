@@ -2,7 +2,17 @@ package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsKind
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsParser
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsClient
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocument
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsParser
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsService
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSourceIds
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsSourceStatus
+import com.drdisagree.teledrive.desktop.media.player.audio.LyricsStore
+import com.drdisagree.teledrive.desktop.media.player.audio.TrackMetadata
+import java.nio.file.Files
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -436,5 +446,182 @@ class Pc2124FixTest {
             )
         ).first { it.isFile }.readText()
         assertTrue(vm.contains("contextFolderName"))
+    }
+
+    // ---- Point 7: lyrics finding speed ----
+
+    private class DelayClient(
+        override val sourceId: String,
+        private val delayMs: Long,
+        private val raw: String?
+    ) : LyricsClient {
+        var fetches = 0
+        override suspend fun fetch(
+            meta: TrackMetadata
+        ): LyricsDocument? {
+            fetches++
+            if (delayMs > 0) delay(delayMs)
+            return raw?.let { LyricsParser.parse(it, sourceId) }
+        }
+    }
+
+    @Test
+    fun `lyrics sources race parallel not serial`() = runBlocking {
+        val store = LyricsStore(
+            Files.createTempDirectory("lyrics-race").toFile()
+        )
+        // Three slow plain sources + one synced: serial would
+        // take 4 x 400 ms; racing settles near one delay.
+        val service = LyricsService(
+            store = store,
+            clients = mapOf(
+                LyricsSourceIds.UNISON to DelayClient(
+                    LyricsSourceIds.UNISON, 400, "plain a"
+                ),
+                LyricsSourceIds.LYRICS_PLUS to DelayClient(
+                    LyricsSourceIds.LYRICS_PLUS, 400, "plain b"
+                ),
+                LyricsSourceIds.LRCLIB to DelayClient(
+                    LyricsSourceIds.LRCLIB, 400, "plain c"
+                ),
+                LyricsSourceIds.NETEASE to DelayClient(
+                    LyricsSourceIds.NETEASE, 400, "[00:01.00]synced"
+                )
+            )
+        )
+        val started = System.nanoTime()
+        val resolution = service.resolve(
+            "race1", TrackMetadata("Song", "Artist")
+        )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(
+            LyricsSourceIds.NETEASE, resolution.document?.sourceId
+        )
+        assertTrue(
+            "raced resolve took ${elapsedMs}ms, serial would be " +
+                "1600ms+",
+            elapsedMs < 1_100
+        )
+    }
+
+    @Test
+    fun `plain lyrics shown instantly then upgraded synced`() =
+        runBlocking {
+            val store = LyricsStore(
+                Files.createTempDirectory("lyrics-plain").toFile()
+            )
+            val service = LyricsService(
+                store = store,
+                clients = mapOf(
+                    LyricsSourceIds.LRCLIB to DelayClient(
+                        LyricsSourceIds.LRCLIB, 0, "plain now"
+                    ),
+                    LyricsSourceIds.NETEASE to DelayClient(
+                        LyricsSourceIds.NETEASE, 500,
+                        "[00:01.00]synced later"
+                    )
+                )
+            )
+            var plainAtMs = -1L
+            val started = System.nanoTime()
+            val resolution = service.resolve(
+                "plain1", TrackMetadata("Song", "Artist"),
+                onPlainFound = {
+                    plainAtMs =
+                        (System.nanoTime() - started) / 1_000_000
+                }
+            )
+            assertTrue(
+                "plain callback at ${plainAtMs}ms",
+                plainAtMs in 0 until 300
+            )
+            assertEquals(
+                LyricsSourceIds.NETEASE,
+                resolution.document?.sourceId
+            )
+            assertTrue(resolution.document!!.isSynced)
+        }
+
+    @Test
+    fun `lyrics hard timeout ends loading honestly`() = runBlocking {
+        val store = LyricsStore(
+            Files.createTempDirectory("lyrics-timeout").toFile()
+        )
+        val service = LyricsService(
+            store = store,
+            clients = mapOf(
+                LyricsSourceIds.LRCLIB to DelayClient(
+                    LyricsSourceIds.LRCLIB, 60_000, "[00:01.00]late"
+                )
+            ),
+            sourceTimeoutMs = 300,
+            totalTimeoutMs = 500
+        )
+        val started = System.nanoTime()
+        val resolution = service.resolve(
+            "slow1", TrackMetadata("Song", "Artist")
+        )
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertNull(resolution.document)
+        assertEquals(
+            LyricsSourceStatus.UNAVAILABLE,
+            resolution.statuses[LyricsSourceIds.LRCLIB]
+        )
+        assertTrue(
+            "timeout path took ${elapsedMs}ms",
+            elapsedMs < 2_000
+        )
+    }
+
+    @Test
+    fun `cached and prefetched lyrics replay with zero fetches`() =
+        runBlocking {
+            val store = LyricsStore(
+                Files.createTempDirectory("lyrics-cached").toFile()
+            )
+            val client = DelayClient(
+                LyricsSourceIds.LRCLIB, 0, "[00:01.00]synced"
+            )
+            val service = LyricsService(
+                store = store,
+                clients = mapOf(LyricsSourceIds.LRCLIB to client)
+            )
+            val meta = TrackMetadata("Song", "Artist")
+            // Prefetch (next-song warm-up) fills the cache.
+            service.resolve("next1", meta)
+            assertEquals(1, client.fetches)
+            val started = System.nanoTime()
+            val replay = service.resolve("next1", meta)
+            val elapsedMs =
+                (System.nanoTime() - started) / 1_000_000
+            assertEquals(1, client.fetches)
+            assertTrue(replay.document!!.isSynced)
+            assertTrue(
+                "cached replay took ${elapsedMs}ms",
+                elapsedMs < 250
+            )
+        }
+
+    @Test
+    fun `search field text colours are explicit`() {
+        val field = listOf(
+            java.io.File(
+                "../ui/src/jvmCommonMain/kotlin/com/drdisagree/" +
+                    "teledrive/presentation/components/" +
+                    "AppSearchField.kt"
+            ),
+            java.io.File(
+                "ui/src/jvmCommonMain/kotlin/com/drdisagree/" +
+                    "teledrive/presentation/components/" +
+                    "AppSearchField.kt"
+            )
+        ).first { it.isFile }.readText()
+        // Never inherit the player panel content colour onto a
+        // dialog surface (dark-on-dark Title/Artist search).
+        assertTrue(field.contains("focusedTextColor"))
+        assertTrue(field.contains("unfocusedPlaceholderColor"))
+        assertTrue(field.contains("cursorColor"))
+        val dialogs = player("LyricsDialogs.kt")
+        assertTrue(dialogs.contains("lyricsFieldColors"))
     }
 }

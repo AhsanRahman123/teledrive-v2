@@ -61,16 +61,26 @@ fun AppSearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        colors = colors ?: OutlinedTextFieldDefaults.colors(),
+        colors = colors ?: appSearchFieldColors(),
         placeholder = {
             Text(
                 placeholder,
                 style = textStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         },
-        label = label?.let { { Text(it, maxLines = 1) } },
+        label = label?.let {
+            {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        },
         leadingIcon = leadingIcon,
         trailingIcon = trailingIcon,
         singleLine = true,
@@ -101,15 +111,26 @@ fun AppSearchField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        colors = appSearchFieldColors(),
         placeholder = {
             Text(
                 placeholder,
                 style = textStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         },
-        label = label?.let { { Text(it, maxLines = 1) } },
+        label = label?.let {
+            {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        },
         singleLine = true,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
@@ -117,3 +138,41 @@ fun AppSearchField(
         modifier = modifier.heightIn(min = SEARCH_FIELD_MIN_HEIGHT_DP.dp)
     )
 }
+
+/**
+ * Explicit field colours (2.1.24 point 8): text, hint, label
+ * and cursor always come from the colour scheme that owns the
+ * surface under the field — never inherited from a player
+ * panel's content colour, which put dark Title/Artist search
+ * text on a dark dialog (invisible). Callers on a themed
+ * panel still pass their own [TextFieldColors].
+ */
+@Composable
+fun appSearchFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+        disabledTextColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        focusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        disabledContainerColor = MaterialTheme.colorScheme.surface,
+        cursorColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        unfocusedLabelColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        focusedPlaceholderColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        unfocusedPlaceholderColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        focusedLeadingIconColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        unfocusedLeadingIconColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        focusedTrailingIconColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        unfocusedTrailingIconColor = MaterialTheme.colorScheme
+            .onSurfaceVariant
+    )

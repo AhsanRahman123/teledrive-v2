@@ -26,6 +26,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -426,6 +428,7 @@ internal fun LyricsEditorDialog(
                 }
             }
             OutlinedTextField(
+                colors = lyricsFieldColors(),
                 value = pasteText,
                 onValueChange = { pasteText = it },
                 label = { Text(stringResource(Res.string.player_paste_lrc)) },
@@ -479,6 +482,7 @@ internal fun LyricsEditorDialog(
                         )
                         if (index == selected) {
                             OutlinedTextField(
+                                colors = lyricsFieldColors(),
                                 value = line.text,
                                 onValueChange = { newText ->
                                     lines = lines.toMutableList().also {
@@ -664,3 +668,28 @@ internal fun lyricsLengthGapText(
         "$shown length gap"
     }
 }
+
+/**
+ * Explicit editor field colours (2.1.24 point 8): the dialog
+ * surface is the app colour scheme's surface, so text, hint,
+ * label and cursor come from that scheme — never inherited
+ * from the player panel behind the dialog.
+ */
+@Composable
+internal fun lyricsFieldColors(): TextFieldColors =
+    OutlinedTextFieldDefaults.colors(
+        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+        focusedContainerColor = MaterialTheme.colorScheme.surface,
+        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+        cursorColor = MaterialTheme.colorScheme.primary,
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        unfocusedLabelColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        focusedPlaceholderColor = MaterialTheme.colorScheme
+            .onSurfaceVariant,
+        unfocusedPlaceholderColor = MaterialTheme.colorScheme
+            .onSurfaceVariant
+    )

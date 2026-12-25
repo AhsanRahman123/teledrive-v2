@@ -6,7 +6,12 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -131,8 +136,8 @@ internal object LyricsHttp {
 
     fun get(url: String, headers: Map<String, String> = emptyMap()): String? = runCatching {
         val connection = URI(url).toURL().openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 15_000
+        connection.connectTimeout = 4_000
+        connection.readTimeout = 6_000
         connection.instanceFollowRedirects = true
         connection.setRequestProperty("User-Agent", USER_AGENT)
         headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
@@ -653,8 +658,38 @@ data class LyricsResolution(
  */
 class LyricsService(
     private val store: LyricsStore,
-    private val clients: Map<String, LyricsClient> = defaultClients()
+    private val clients: Map<String, LyricsClient> = defaultClients(),
+    /** Hard per-source budget inside the race (2.1.24). */
+    private val sourceTimeoutMs: Long = SOURCE_TIMEOUT_MS,
+    /** Hard whole-search budget: loading always ends. */
+    private val totalTimeoutMs: Long = TOTAL_TIMEOUT_MS
 ) {
+
+    /**
+     * Parsed-document memory cache (2.1.24): prefetched and
+     * replayed songs answer without re-reading/re-parsing the
+     * disk cache. Validation still runs on every resolve.
+     */
+    private val memoryCache =
+        ConcurrentHashMap<String, LyricsDocument>()
+
+    private fun loadCached(
+        fileId: String, sourceId: String
+    ): LyricsDocument? =
+        memoryCache["$fileId|$sourceId"]
+            ?: store.loadCached(fileId, sourceId)?.also {
+                memoryCache["$fileId|$sourceId"] = it
+            }
+
+    private fun saveCached(fileId: String, document: LyricsDocument) {
+        memoryCache["$fileId|${document.sourceId}"] = document
+        store.saveCached(fileId, document)
+    }
+
+    private fun evictCached(fileId: String, sourceId: String) {
+        memoryCache.remove("$fileId|$sourceId")
+        evictCached(fileId, sourceId)
+    }
 
     /**
      * [forceRetry] ignores the negative cache (the player's
@@ -666,7 +701,14 @@ class LyricsService(
         fileId: String,
         meta: TrackMetadata,
         forceRetry: Boolean = false,
-        onProgress: (String) -> Unit = {} // source id being searched
+        onProgress: (String) -> Unit = {}, // source id being searched
+        /**
+         * Plain lyrics the moment one lands (2.1.24): shown
+         * instantly while the race continues for a synced cut,
+         * which then upgrades in place. Never called when the
+         * user picked a source — their pick is not pre-empted.
+         */
+        onPlainFound: (LyricsDocument) -> Unit = {}
     ): LyricsResolution {
         store.loadLocal(fileId)?.let { local ->
             logFound(local, meta, "local", fileId)
@@ -742,7 +784,7 @@ class LyricsService(
                 statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
                 continue
             }
-            val document = store.loadCached(fileId, sourceId) ?: continue
+            val document = loadCached(fileId, sourceId) ?: continue
             // Even a remembered pick revalidates (2.1.19): a
             // cached synced cut beyond the 5 s gate is demoted
             // to a re-search, never served silently.
@@ -809,23 +851,31 @@ class LyricsService(
             )
         }
 
-        // Network, in the user's source order, bounded: the first
-        // synced document stops the search outright; plain text
-        // is kept as the fallback while the remaining sources are
-        // asked for a synced one; each source gets a hard time
-        // budget so no source can spin the panel forever. A
-        // source that times out is unavailable, not a miss — it
-        // was never truly searched, so it is not negative-cached.
+        // Network race (2.1.24, point 7): every candidate
+        // source is asked in parallel, not one after another —
+        // serial 25 s budgets made finding lyrics take minutes.
+        // First validated synced cut wins after a short grace
+        // for a better (word-by-word) cut already in flight;
+        // plain text is shown the moment it lands and upgraded
+        // when synced arrives; the user's remembered pick is
+        // never pre-empted and answers from cache with zero
+        // fetches when present. Hard budgets end loading
+        // honestly: per source and for the whole search, after
+        // which the panel shows plain/no-lyrics with retry and
+        // the source picker reachable — never infinite loading.
+        // A timed-out source is unavailable, not a miss: it was
+        // never truly searched, so it is not negative-cached.
         var plainFallback: LyricsDocument? = cached.values.firstOrNull {
             !it.isSynced && !it.instrumental
         }
+        if (plainFallback != null && override == null) {
+            onPlainFound(plainFallback)
+        }
+        val candidates = mutableListOf<Pair<String, LyricsClient>>()
         for (sourceId in order) {
-            currentCoroutineContext().ensureActive()
             if (sourceId in disabled) continue
             val client = clients[sourceId]
             if (client == null || !client.available) continue
-            // An upgrade search re-asks sources holding only the
-            // plain cut: the refined identity may find synced.
             if (!forceRetry && !isUpgradeSearch &&
                 cached[sourceId] != null
             ) {
@@ -839,80 +889,165 @@ class LyricsService(
                 statuses[sourceId] = LyricsSourceStatus.NOT_FOUND
                 continue
             }
-            onProgress(sourceId)
-            var timedOut = false
-            val fetched = try {
-                // Boxed so a timeout (null box) is not confused
-                // with a source honestly answering "not found".
-                val box = withTimeoutOrNull(SOURCE_TIMEOUT_MS) {
-                    listOf(client.fetch(meta))
+            candidates += sourceId to client
+        }
+        if (candidates.isNotEmpty()) {
+            data class RaceResult(
+                val sourceId: String,
+                val fetched: LyricsDocument?,
+                val timedOut: Boolean
+            )
+            val results = Channel<RaceResult>(Channel.UNLIMITED)
+            // Detached supervisor: an early synced win must not
+            // wait on a straggler stuck in a blocking socket
+            // read (cancellation cannot interrupt it; the HTTP
+            // timeouts bound its linger). Parent cancellation
+            // still cancels the race.
+            val raceJob = SupervisorJob(
+                currentCoroutineContext()[
+                    kotlinx.coroutines.Job
+                ]
+            )
+            val raceScope = CoroutineScope(
+                currentCoroutineContext() + raceJob
+            )
+            for ((sourceId, client) in candidates) {
+                onProgress(sourceId)
+                raceScope.launch {
+                    var timedOut = false
+                    val fetched = try {
+                        val box = withTimeoutOrNull(
+                            sourceTimeoutMs
+                        ) {
+                            listOf(client.fetch(meta))
+                        }
+                        if (box == null) timedOut = true
+                        box?.firstOrNull()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        null
+                    }
+                    results.trySend(
+                        RaceResult(sourceId, fetched, timedOut)
+                    )
                 }
-                if (box == null) {
-                    timedOut = true
-                    networkTimedOut = true
-                }
-                box?.firstOrNull()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                null
             }
-            // The song may have changed while this source was
-            // answering: a cancelled resolve writes nothing.
-            currentCoroutineContext().ensureActive()
-            var rejected = false
-            val document = when {
-                fetched == null -> null
-                LyricsMatch.validate(meta, fetched).accepted ->
-                    fetched.also { store.saveCached(fileId, it) }
-                // Same song, cut a few seconds off: show it (the
-                // nudge exists for this) but do not cache it, so an
-                // exact cut found later still wins.
-                LyricsMatch.validate(
-                    meta, fetched, strictDuration = false
-                ).accepted -> fetched
-                else -> {
-                    rejected = true
-                    null
-                }
-            }
-            if (document == null) {
-                if (timedOut) {
-                    statuses[sourceId] = LyricsSourceStatus.UNAVAILABLE
-                } else {
-                    store.markMissed(fileId, sourceId, identity)
-                    statuses[sourceId] = if (rejected) {
-                        LyricsSourceStatus.REJECTED
+            val pending = candidates.map { it.first }
+                .toMutableSet()
+            var plainShown = plainFallback != null
+            var syncedArrived = false
+            val deadlineMs = System.currentTimeMillis() +
+                totalTimeoutMs
+            var graceDeadlineMs = Long.MAX_VALUE
+            try {
+                while (pending.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val waitMs = minOf(deadlineMs, graceDeadlineMs) - now
+                    if (waitMs <= 0) {
+                        if (syncedArrived &&
+                            graceDeadlineMs <= deadlineMs &&
+                            override !in pending
+                        ) {
+                            // The remembered pick, while still
+                            // pending, is never pre-empted by
+                            // a faster synced cut.
+                            break
+                        }
+                        if (syncedArrived &&
+                            graceDeadlineMs < deadlineMs &&
+                            override in pending
+                        ) {
+                            graceDeadlineMs = Long.MAX_VALUE
+                            continue
+                        }
+                        networkTimedOut = true
+                        for (sourceId in pending) {
+                            perSource[sourceId] = null
+                            statuses[sourceId] =
+                                LyricsSourceStatus.UNAVAILABLE
+                        }
+                        pending.clear()
+                        break
+                    }
+                    val result = withTimeoutOrNull(waitMs) {
+                        results.receive()
+                    } ?: continue
+                    if (!pending.remove(result.sourceId)) continue
+                    currentCoroutineContext().ensureActive()
+                    if (result.timedOut) networkTimedOut = true
+                    var rejected = false
+                    val fetched = result.fetched
+                    val document = when {
+                        fetched == null -> null
+                        LyricsMatch.validate(meta, fetched)
+                            .accepted ->
+                            fetched.also { saveCached(fileId, it) }
+                        LyricsMatch.validate(
+                            meta, fetched, strictDuration = false
+                        ).accepted -> fetched
+                        else -> {
+                            rejected = true
+                            null
+                        }
+                    }
+                    if (document == null) {
+                        if (result.timedOut) {
+                            statuses[result.sourceId] =
+                                LyricsSourceStatus.UNAVAILABLE
+                        } else {
+                            store.markMissed(
+                                fileId, result.sourceId, identity
+                            )
+                            statuses[result.sourceId] =
+                                if (rejected) {
+                                    LyricsSourceStatus.REJECTED
+                                } else {
+                                    LyricsSourceStatus.NOT_FOUND
+                                }
+                        }
+                        perSource[result.sourceId] = null
+                        continue
+                    }
+                    perSource[result.sourceId] = document
+                    statuses[result.sourceId] =
+                        LyricsSourceStatus.FOUND
+                    if (override == result.sourceId) {
+                        return finish(
+                            LyricsResolution(
+                                document = document,
+                                perSource = perSource,
+                                statuses = statuses
+                            )
+                        )
+                    }
+                    if (document.isSynced ||
+                        document.instrumental
+                    ) {
+                        if (!syncedArrived) {
+                            syncedArrived = true
+                            // Short grace for a word-by-word
+                            // cut already in flight; the
+                            // selector then picks the best of
+                            // what arrived.
+                            graceDeadlineMs =
+                                System.currentTimeMillis() +
+                                    SYNCED_GRACE_MS
+                        }
                     } else {
-                        LyricsSourceStatus.NOT_FOUND
+                        if (plainFallback == null) {
+                            plainFallback = document
+                        }
+                        if (!plainShown && override == null) {
+                            plainShown = true
+                            onPlainFound(document)
+                        }
                     }
                 }
-                perSource[sourceId] = null
-                continue
+            } finally {
+                raceJob.cancel()
+                results.close()
             }
-            perSource[sourceId] = document
-            statuses[sourceId] = LyricsSourceStatus.FOUND
-            if (userPicked) {
-                return finish(
-                    LyricsResolution(
-                        document = document,
-                        perSource = perSource,
-                        statuses = statuses
-                    )
-                )
-            }
-            if (document.isSynced || document.instrumental) {
-                // Found: stop searching. The remaining sources are
-                // not asked, so the panel settles on these lyrics.
-                return finish(
-                    LyricsResolution(
-                        document = document,
-                        perSource = perSource,
-                        statuses = statuses
-                    )
-                )
-            }
-            if (plainFallback == null) plainFallback = document
         }
         val chosen = when {
             override != null && perSource[override] != null ->
@@ -968,20 +1103,55 @@ class LyricsService(
      *  that support search. */
     suspend fun search(query: String): List<LyricsSearchHit> {
         val disabled = store.disabledSources()
-        val hits = mutableListOf<LyricsSearchHit>()
-        for (sourceId in store.sourceOrder()) {
-            if (sourceId in disabled) continue
-            val client = clients[sourceId] ?: continue
-            if (!client.available) continue
-            hits += try {
-                client.search(query)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                emptyList()
+        val candidates = store.sourceOrder().filter { sourceId ->
+            sourceId !in disabled &&
+                clients[sourceId]?.available == true
+        }
+        if (candidates.isEmpty()) return emptyList()
+        // Parallel race (2.1.24): the rematch picker no longer
+        // waits source by source; hits keep source order, and
+        // the whole search has a hard budget.
+        val results = Channel<Pair<String, List<LyricsSearchHit>>>(
+            Channel.UNLIMITED
+        )
+        val raceJob = SupervisorJob(
+            currentCoroutineContext()[kotlinx.coroutines.Job]
+        )
+        val raceScope = CoroutineScope(
+            currentCoroutineContext() + raceJob
+        )
+        for (sourceId in candidates) {
+            val client = clients.getValue(sourceId)
+            raceScope.launch {
+                val hits = try {
+                    withTimeoutOrNull(sourceTimeoutMs) {
+                        client.search(query)
+                    } ?: emptyList()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    emptyList()
+                }
+                results.trySend(sourceId to hits)
             }
         }
-        return hits
+        val bySource = mutableMapOf<String, List<LyricsSearchHit>>()
+        try {
+            val deadlineMs = System.currentTimeMillis() +
+                totalTimeoutMs
+            while (bySource.size < candidates.size) {
+                val waitMs = deadlineMs - System.currentTimeMillis()
+                if (waitMs <= 0) break
+                val result = withTimeoutOrNull(waitMs) {
+                    results.receive()
+                } ?: break
+                bySource[result.first] = result.second
+            }
+        } finally {
+            raceJob.cancel()
+            results.close()
+        }
+        return candidates.flatMap { bySource[it].orEmpty() }
     }
 
     suspend fun fetchHit(hit: LyricsSearchHit): LyricsDocument? {
@@ -998,9 +1168,16 @@ class LyricsService(
     companion object {
         const val TAG = "LyricsService"
 
-        /** Hard budget per source: eight sources can no longer
-         *  spin the lyrics panel for minutes. */
-        const val SOURCE_TIMEOUT_MS = 25_000L
+        /** Hard budget per source inside the parallel race. */
+        const val SOURCE_TIMEOUT_MS = 8_000L
+
+        /** Hard whole-search budget: loading always ends in
+         *  plain/no-lyrics with retry reachable. */
+        const val TOTAL_TIMEOUT_MS = 12_000L
+
+        /** Grace after the first synced cut for a better cut
+         *  already in flight. */
+        const val SYNCED_GRACE_MS = 250L
 
         fun defaultClients(): Map<String, LyricsClient> = mapOf(
             LyricsSourceIds.LIMUSIC to UnavailableLyricsClient(LyricsSourceIds.LIMUSIC),
