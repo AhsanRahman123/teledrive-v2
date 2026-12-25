@@ -866,6 +866,7 @@ fun DesktopPreviewScreen(
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
                         if (entryNav != null && entryNav.entryTypeLabel.isNotEmpty()) {

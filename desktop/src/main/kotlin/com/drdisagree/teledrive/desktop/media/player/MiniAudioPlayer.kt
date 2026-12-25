@@ -402,14 +402,17 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     )
                 }
             }
-        } else Row(
+        } else Column(
             modifier = modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(tokens.sheetContainer)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
             Box(
                 modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
                     .clickable { expanded = true }
@@ -540,6 +543,34 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 onClick = { service.next() }) {
                 ChromeIcon(Icons.Filled.SkipNext, contentDescription = stringResource(Res.string.player_next), tint = tokens.icon, halo = tokens.halo)
             }
+            SlimIconButton(
+                tooltip = stringResource(Res.string.player_open_player),
+                onClick = { expanded = true }) {
+                ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
+            }
+            SlimIconButton(
+                tooltip = "Collapse island",
+                onClick = { islandExpanded = false }) {
+                ChromeIcon(Icons.Filled.ExpandLess, contentDescription = "Collapse island", tint = tokens.icon, halo = tokens.halo)
+            }
+            SlimIconButton(
+                tooltip = "Hide mini player",
+                onClick = {
+                    sessionHidden = true
+                    islandExpanded = false
+                }) {
+                ChromeIcon(Icons.Filled.VisibilityOff, contentDescription = "Hide mini player", tint = tokens.icon, halo = tokens.halo)
+            }
+            SlimIconButton(
+                tooltip = stringResource(Res.string.player_stop_playback),
+                onClick = { service.stop() }) {
+                ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback), tint = tokens.icon, halo = tokens.halo)
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
             Slider(
                 value = (seekDrag.targetMs ?: livePositionMs)
                     .coerceIn(0L, seekDurationMs.coerceAtLeast(0L))
@@ -574,7 +605,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                         trackColor = tokens.seekTrack
                     )
                 },
-                modifier = Modifier.width(220.dp).height(24.dp)
+                modifier = Modifier.weight(1f).height(24.dp)
                     .semantics { contentDescription = "Seek" }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown &&
@@ -616,29 +647,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 modifier = Modifier.width(90.dp).height(24.dp)
                     .semantics { contentDescription = "Volume" }
             )
-            SlimIconButton(
-                tooltip = stringResource(Res.string.player_open_player),
-                onClick = { expanded = true }) {
-                ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
-            }
-            SlimIconButton(
-                tooltip = "Collapse island",
-                onClick = { islandExpanded = false }) {
-                ChromeIcon(Icons.Filled.ExpandLess, contentDescription = "Collapse island", tint = tokens.icon, halo = tokens.halo)
-            }
-            SlimIconButton(
-                tooltip = "Hide mini player",
-                onClick = {
-                    sessionHidden = true
-                    islandExpanded = false
-                }) {
-                ChromeIcon(Icons.Filled.VisibilityOff, contentDescription = "Hide mini player", tint = tokens.icon, halo = tokens.halo)
-            }
-            SlimIconButton(
-                tooltip = stringResource(Res.string.player_stop_playback),
-                onClick = { service.stop() }) {
-                ChromeIcon(Icons.Filled.Close, contentDescription = stringResource(Res.string.player_stop_playback), tint = tokens.icon, halo = tokens.halo)
-            }
+          }
         }
       }
     }
