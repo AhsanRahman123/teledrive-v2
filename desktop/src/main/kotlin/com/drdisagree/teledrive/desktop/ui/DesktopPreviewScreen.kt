@@ -176,6 +176,9 @@ import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
+import com.drdisagree.teledrive.presentation.components.FileLoading
+import com.drdisagree.teledrive.presentation.components.FileLoadingState
+import com.drdisagree.teledrive.presentation.components.LoadingStage
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
@@ -188,6 +191,7 @@ import com.drdisagree.teledrive.presentation.preview.PreviewViewModel
 import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
 import com.drdisagree.teledrive.presentation.preview.isResolveOnlyVideoWarmable
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
+import com.drdisagree.teledrive.desktop.media.player.BackgroundPlayback
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioSwitchOutcome
 import com.drdisagree.teledrive.desktop.window.PreviewArrowAction
 import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
@@ -269,6 +273,7 @@ fun DesktopPreviewScreen(
     viewModel: PreviewViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    val targetCategory by viewModel.targetCategory.collectAsState()
     LaunchedEffect(state.closed) { if (state.closed) onBack() }
 
     // Leaving the preview ends every stream's data (2.1.2 verdict:
@@ -289,6 +294,44 @@ fun DesktopPreviewScreen(
 
     var index by remember(state.ready) { mutableStateOf(state.initialIndex) }
     val file = state.files.getOrNull(index.coerceIn(0, (state.files.size - 1).coerceAtLeast(0)))
+
+    // 2.1.19 video-switch fix: claim the file this viewer shows —
+    // route target before the queue is ready, switch target the
+    // moment the index moves — in this same composition pass,
+    // ahead of the old player's disposal. The switched-away
+    // player is then superseded and releases instead of parking
+    // into the mini bar over the resolving target, and the mini
+    // stays hidden while any viewer claim stands (re-expand
+    // included). See BackgroundPlayback.viewerClaim.
+    var claimedFileId by remember { mutableStateOf<String?>(null) }
+    val latestClaimedFileId =
+        androidx.compose.runtime.rememberUpdatedState(claimedFileId)
+    val claimTargetId = file?.id ?: viewModel.routeFileId
+    // Only claim when the screen-level target itself moves: while
+    // an archive entry is open the pane claims the entry id, and
+    // this must not fight it back to the archive file.
+    var lastScreenClaimTarget by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.SideEffect {
+        if (lastScreenClaimTarget != claimTargetId) {
+            lastScreenClaimTarget = claimTargetId
+            claimedFileId = claimTargetId
+            BackgroundPlayback.claimViewer(claimTargetId)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            // Clear this viewer's claim, including an archive
+            // entry claim the pane made under this screen's file.
+            val claim = BackgroundPlayback.viewerClaim.value
+            val mine = latestClaimedFileId.value
+            if (claim != null && mine != null &&
+                (claim == mine ||
+                    (claim.startsWith("archive-entry:") && claim.contains(mine)))
+            ) {
+                BackgroundPlayback.clearViewerClaim(claim)
+            }
+        }
+    }
 
     // The image viewer's slideshow (spec Part 5) lives here, above the
     // per-file panes, so it survives page changes. Its whole world is the
@@ -1228,11 +1271,29 @@ fun DesktopPreviewScreen(
                 }
         ) {
             when {
-                !state.ready || file == null -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = headerReserve)
-                ) { LoadingState() }
+                !state.ready || file == null -> if (
+                    targetCategory == FileCategory.VIDEO
+                ) {
+                    // 2.1.19: video open/re-expand on the dark
+                    // stage, never a white Opening screen.
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .background(Color.Black)
+                    ) {
+                        FileLoading(
+                            state = FileLoadingState(
+                                stage = LoadingStage.OPENING
+                            ),
+                            contentColor = Color.White
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = headerReserve)
+                    ) { LoadingState() }
+                }
                 else -> AnimatedContent(
                     targetState = index to file,
                     modifier = Modifier
@@ -2099,6 +2160,14 @@ private fun PreviewPane(
                     null
                 }
             )
+            // 2.1.19: the pane claims the effective file (archive
+            // entry included) so an entry switch supersedes the
+            // old entry's player instead of parking it. Reading
+            // the claim inside the effect keeps this out of
+            // composition, so claiming never recomposes the pane.
+            if (BackgroundPlayback.viewerClaim.value != effectiveFile.id) {
+                BackgroundPlayback.claimViewer(effectiveFile.id)
+            }
         }
     }
 
@@ -2951,8 +3020,17 @@ private fun PreviewPane(
                 // image/archive, slice B for HTML/PDF/documents):
                 // named stage + true size, one indicator — never a
                 // bare spinner for any preview kind.
+                // 2.1.19: image/video load on the black stage (as
+                // the handover branch above), so switching videos
+                // never flashes a white Opening screen.
+                val mediaStage = MimeTypes.isImage(displayFile.mimeType) ||
+                    MimeTypes.isVideo(displayFile.mimeType)
                 Column(
                     modifier = Modifier.fillMaxSize()
+                        .background(
+                            if (mediaStage) Color.Black
+                            else MaterialTheme.colorScheme.surface
+                        )
                         .padding(horizontal = 48.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -2963,7 +3041,8 @@ private fun PreviewPane(
                     Text(
                         text = "Opening " + displayFile.name + "\u2026",
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (mediaStage) Color.White
+                        else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -2972,7 +3051,8 @@ private fun PreviewPane(
                     Text(
                         text = Formatters.bytes(displayFile.sizeBytes),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (mediaStage) Color.White.copy(alpha = 0.75f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }

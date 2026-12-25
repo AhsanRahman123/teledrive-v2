@@ -179,4 +179,28 @@ class BackgroundPlaybackDecisionTest {
         state.onPersisted(false)
         assertFalse(state.effective)
     }
+
+    @Test
+    fun `video switch claim supersedes park and hides mini`() {
+        // 2.1.19 video-switch regression (parity with Android
+        // vc265): switching A -> B inside the full player disposed
+        // A's player composable while B was still resolving, and
+        // the dispose-time park put A in the mini bar over B's
+        // Opening page. The preview now claims the switch target
+        // before the old player disposes: A may not park, the mini
+        // stays hidden while the viewer claims any file, and only
+        // a deliberate leave (claim still on the playing file, or
+        // already cleared by the preview leaving) parks.
+        assertFalse(viewerClaimAllowsPark(claimFileId = "file-b", mediaId = "file-a"))
+        assertFalse(viewerClaimAllowsPark(claimFileId = "file-c", mediaId = "file-b"))
+        assertTrue(viewerClaimAllowsPark(claimFileId = "file-b", mediaId = "file-b"))
+        assertTrue(viewerClaimAllowsPark(claimFileId = null, mediaId = "file-b"))
+        // An unidentified session never parks under a claim.
+        assertFalse(viewerClaimAllowsPark(claimFileId = "file-b", mediaId = ""))
+
+        assertFalse(miniVideoVisible(hasParkedVideo = true, claimFileId = "file-b"))
+        assertFalse(miniVideoVisible(hasParkedVideo = true, claimFileId = "file-a"))
+        assertTrue(miniVideoVisible(hasParkedVideo = true, claimFileId = null))
+        assertFalse(miniVideoVisible(hasParkedVideo = false, claimFileId = null))
+    }
 }

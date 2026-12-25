@@ -59,6 +59,7 @@ import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
+import com.drdisagree.teledrive.desktop.media.player.miniVideoVisible
 import com.drdisagree.teledrive.desktop.ui.FullscreenController
 import com.drdisagree.teledrive.desktop.ui.FullscreenExecutor
 import com.drdisagree.teledrive.desktop.ui.FullscreenRestore
@@ -640,9 +641,16 @@ fun main() {
             val fullPlayerSurfaces by audioService.fullPlayerSurfaces
                 .collectAsState()
             val backgroundVideo by BackgroundPlayback.state.collectAsState()
+            // 2.1.19: no mini video bar while the full viewer
+            // claims a file (switch target resolving, re-expand).
+            val viewerClaim by BackgroundPlayback.viewerClaim.collectAsState()
+            val miniVideoShown = miniVideoVisible(
+                hasParkedVideo = backgroundVideo != null,
+                claimFileId = viewerClaim
+            )
             val miniPlayerActive =
                 (audioSession.hasSession && fullPlayerSurfaces == 0) ||
-                    backgroundVideo != null
+                    miniVideoShown
             CompositionLocalProvider(
                 LocalFullscreenController provides fullscreenController,
                 LocalWindowFullscreen provides fullscreenHolder.isFullscreen,
@@ -697,7 +705,7 @@ fun main() {
                         followSystemAccent = prefs.followSystemAccent,
                         accentLevel = prefs.accentLevel
                     ) {
-                        MiniVideoPlayer()
+                        if (miniVideoShown) MiniVideoPlayer()
                         MiniAudioPlayer()
                     }
                 }

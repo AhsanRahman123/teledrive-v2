@@ -1495,7 +1495,17 @@ internal fun RestoredVideoPlayer(
                     durationMs = latestDurationMs.value,
                     buffering = latestBuffering.value
                 ),
-                finished = latestFinished.value
+                finished = latestFinished.value,
+                // 2.1.19: a switch inside the viewer claims the
+                // target before this player disposes — superseded,
+                // so it releases instead of parking into the mini
+                // bar over the resolving target. A deliberate leave
+                // still parks (claim names this file, or the
+                // preview already cleared it).
+                supersededByNewSurface = !viewerClaimAllowsPark(
+                    claimFileId = BackgroundPlayback.viewerClaim.value,
+                    mediaId = mediaId
+                )
             )
             if (action == BackgroundLeaveAction.KEEP_PLAYING) {
                 player.parkCurrent(mediaTitle, mediaId)

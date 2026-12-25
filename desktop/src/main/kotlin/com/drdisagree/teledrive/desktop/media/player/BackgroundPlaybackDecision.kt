@@ -52,6 +52,30 @@ internal fun backgroundLeaveAction(
 }
 
 /**
+ * 2.1.19 video-switch fix (parity with Android vc265): the
+ * preview claims the file it is showing — route target on entry,
+ * switch target the moment the index moves — before the old
+ * player's composable disposes. A disposing player may park only
+ * when the claim still names it (deliberate leave from that
+ * video) or no claim stands (preview already gone). A claim
+ * naming another file means a switch superseded this player:
+ * it releases, never parks into the mini bar over the resolving
+ * target's Opening page. An unidentified session never parks
+ * under a claim.
+ */
+internal fun viewerClaimAllowsPark(claimFileId: String?, mediaId: String): Boolean =
+    claimFileId == null || (mediaId.isNotBlank() && claimFileId == mediaId)
+
+/**
+ * The mini video bar shows only for a parked video with no
+ * viewer claiming a file: while the full viewer is open (switch
+ * target resolving, or re-expanding the parked video) the mini
+ * must not overlay the Opening/black frame.
+ */
+internal fun miniVideoVisible(hasParkedVideo: Boolean, claimFileId: String?): Boolean =
+    hasParkedVideo && claimFileId == null
+
+/**
  * A video session exists while media is loaded — playing,
  * paused, or buffering (G6). Gating park on `playing` alone
  * released a paused/buffering video with background-play on.
