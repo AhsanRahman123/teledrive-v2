@@ -111,7 +111,7 @@ internal fun downloadingSnapshot() = TransferWidgetSnapshot(
 )
 
 /**
- * 2.1.18 widget-revert screenshot matrix: old bubble + strip
+ * 2.1.20 phone-faces screenshot matrix: phone bubble + strip
  * in idle/uploading/downloading/done-tick/failed/paused,
  * hidden+Show, light+dark, viewer-suppressed and returned,
  * small/maximised windows, drag-anchor corners. PNGs land in
@@ -316,6 +316,51 @@ class WidgetCountsScreenshotTest {
             "bubble-maximised", width = 1920, height = 1080,
             style = TransferWidgetStyle.BUBBLE,
             steps = listOf(uploadingSnapshot())
+        )
+        // Phone-face extras: large badge, both directions,
+        // stage label (speeds dropped), dark idle/show.
+        render(
+            "bubble-badge-500", style = TransferWidgetStyle.BUBBLE,
+            steps = listOf(counts)
+        )
+        render(
+            "bubble-both-ways", style = TransferWidgetStyle.BUBBLE,
+            steps = listOf(
+                TransferWidgetSnapshot(
+                    activeCount = 5, runningCount = 4, queuedCount = 1,
+                    uploadingCount = 2, downloadingCount = 2,
+                    movingUploadingCount = 2,
+                    movingDownloadingCount = 2,
+                    transferredBytes = 500_000_000,
+                    totalBytes = 1_000_000_000,
+                    speedBytesPerSecond = 20_000_000,
+                    uploadSpeedBytesPerSecond = 12_000_000,
+                    downloadSpeedBytesPerSecond = 8_000_000,
+                    speedFreshUntilMs = Long.MAX_VALUE
+                )
+            )
+        )
+        render(
+            "strip-stage",
+            steps = listOf(
+                TransferWidgetSnapshot(
+                    activeCount = 3, runningCount = 2, queuedCount = 1,
+                    stagedCount = 2, preparingCount = 2,
+                    stage = com.drdisagree.teledrive.domain.model
+                        .TransferStage.PREPARING
+                )
+            )
+        )
+        render(
+            "strip-idle-dark", dark = true, steps = listOf(idle)
+        )
+        render(
+            "show-dark", dark = true, hidden = true,
+            steps = listOf(uploadingSnapshot())
+        )
+        render(
+            "bubble-tick-idle", style = TransferWidgetStyle.BUBBLE,
+            steps = listOf(idle)
         )
         for ((posName, anchor) in listOf(
             "top-left" to "0.0,0.0",
