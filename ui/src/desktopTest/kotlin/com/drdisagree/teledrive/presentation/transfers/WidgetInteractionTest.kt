@@ -129,7 +129,7 @@ class WidgetInteractionTest {
             waitForIdle()
             assertTrue(hidden)
             assertEquals(1, opened)
-            onNodeWithText("Show", substring = true)
+            onNodeWithText("Show", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
         }
 

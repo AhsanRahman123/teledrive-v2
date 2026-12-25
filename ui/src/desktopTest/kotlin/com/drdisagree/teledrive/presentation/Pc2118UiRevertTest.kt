@@ -181,12 +181,30 @@ class Pc2118UiRevertTest {
             (1..41).forEach { viewModel.toggleSelection("doc-$it") }
             setContent {
                 MaterialTheme {
-                    CollectionScreen(
-                        onBack = {},
-                        onOpenFile = { _, _ -> },
-                        onOpenFolder = {},
-                        viewModel = viewModel
-                    )
+                    CompositionLocalProvider(
+                        LocalDeleteConsentLauncher provides
+                            DeleteConsentLauncher { _, _ -> },
+                        LocalFileSharer provides FileSharer { _, _, _ ->
+                            com.drdisagree.teledrive.presentation.platform
+                                .FileShareResult.Copied(0)
+                        },
+                        LocalPlatformCapabilities provides
+                            object : PlatformCapabilities {
+                                override val supportsAutoBackup = false
+                                override val requiresPermissions = false
+                                override val supportsPullToRefresh = false
+                                override val supportsAppLock = false
+                                override val supportsScreenCaptureBlocking = false
+                                override val supportsDynamicColor = false
+                            }
+                    ) {
+                        CollectionScreen(
+                            onBack = {},
+                            onOpenFile = { _, _ -> },
+                            onOpenFolder = {},
+                            viewModel = viewModel
+                        )
+                    }
                 }
             }
             waitForIdle()
