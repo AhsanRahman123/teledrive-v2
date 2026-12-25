@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -150,14 +149,6 @@ fun SettingsScreen(
         ) {
         Column(
             modifier = Modifier
-                // Settings max width 640dp, centred (Q3): rows no
-                // longer stretch the full 1920dp, and the right
-                // band stays clear for the transfer widget.
-                .widthIn(
-                    max = com.drdisagree.teledrive.presentation
-                        .components.LayoutMaxWidth.SETTINGS_DP.dp
-                )
-                .align(Alignment.TopCenter)
                 .fillMaxSize()
                 .middleMouseAutoscroll(scrollState)
                 .verticalScroll(scrollState)

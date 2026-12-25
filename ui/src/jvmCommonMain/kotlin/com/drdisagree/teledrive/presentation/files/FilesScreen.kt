@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -210,7 +209,7 @@ import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollecti
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
 import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.skeleton.CollectionSkeleton
-import com.drdisagree.teledrive.presentation.components.adaptiveGridMinTileDp
+import com.drdisagree.teledrive.presentation.components.windowWidthDp
 import com.drdisagree.teledrive.resources.app_no_results
 import com.drdisagree.teledrive.resources.common_retry
 import com.drdisagree.teledrive.resources.files_load_failed
@@ -241,7 +240,6 @@ import com.drdisagree.teledrive.resources.common_add
 import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
 import com.drdisagree.teledrive.resources.common_cancel
-import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_create
 import com.drdisagree.teledrive.resources.common_deselect_all
@@ -954,17 +952,7 @@ fun FilesScreen(
                                     selectedItems = state.selectionCount
                                 ),
                             navigationIcon = {
-                                TooltipIconButton(
-                                    tooltip = stringResource(Res.string.common_clear_selection),
-                                    onClick = viewModel::clearSelection
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = stringResource(
-                                            Res.string.common_clear_selection
-                                        )
-                                    )
-                                }
+                                com.drdisagree.teledrive.presentation.components.SelectionCancelButton(onClick = viewModel::clearSelection)
                             },
                             actions = listOf(
                                 PaneAction(
@@ -1316,8 +1304,9 @@ fun FilesScreen(
                     if (!loadingNow) everLoaded = true
                 }
                 val isLoading = loadingNow && !everLoaded
-                // Q2: Loading / Content / Empty / Error are distinct —
-                // a failed page load is Error with retry, never Empty.
+                // Q2 (kept engine truth): Loading / Content / Empty /
+                // Error are distinct - a failed page load is Error
+                // with retry, never Empty.
                 val loadError = files.loadState.refresh as? LoadState.Error
                 val isEmpty = files.itemCount == 0 && state.folders.isEmpty() &&
                     !loadingNow && loadError == null
@@ -1785,11 +1774,14 @@ private fun FilesContent(
     viewModel: FilesViewModel,
     selectionMode: Boolean = state.selectionMode
 ) {
-    // Adaptive grid (order 8): columns come from the PANE width
-    // below, not the window — split view previously computed 8
-    // columns from a 1920dp window for a 600dp pane (63dp tiles).
-    // This is only the pre-measure keyboard seed.
-    val columns = if (state.viewMode == ViewMode.GRID) state.gridSize else 1
+    // One tile band (R5/B12): Files grid had no cap, so a saved
+    // 2-3 column choice made ~540dp tiles on a wide window. Phone
+    // widths keep the chosen count (band floor is below it).
+    val columns = if (state.viewMode == ViewMode.GRID) {
+        galleryColumns(state.gridSize, windowWidthDp().value.toInt())
+    } else {
+        1
+    }
     val keyboard = rememberKeyboardCollection(gridState, columns)
     val itemCount = state.folders.size + files.itemCount
     val toggleAt: (Int) -> Unit = { index ->
@@ -1981,28 +1973,13 @@ private fun FilesContent(
             fontScale = baseDensity.fontScale
         )
     ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-    val paneDp = maxWidth.value.toInt()
-    // 44dp scrollbar/chevron gutter sits inside the pane.
-    val minTile = adaptiveGridMinTileDp(
-        paneDp, state.gridSize, paddingDp = 68
-    )
-    keyboard.columns = if (state.viewMode == ViewMode.GRID) {
-        galleryColumns(state.gridSize, paneDp, paddingDp = 68)
-    } else {
-        1
-    }
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
     ) {
     LazyVerticalGrid(
         state = gridState,
-        columns = if (state.viewMode == ViewMode.GRID) {
-            GridCells.Adaptive(minTile.dp)
-        } else {
-            GridCells.Fixed(1)
-        },
+        columns = GridCells.Fixed(columns),
         modifier = Modifier
             .fillMaxSize()
             .keyboardCollection(
@@ -2293,7 +2270,6 @@ private fun FilesContent(
                 )
             }
         }
-    }
     }
     }
     }

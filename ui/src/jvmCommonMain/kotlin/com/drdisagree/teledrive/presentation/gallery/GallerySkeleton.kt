@@ -40,8 +40,7 @@ fun GallerySkeleton(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     // Same column function as the real media grid (R5/B21).
     val effectiveColumns = if (list) 1 else galleryColumns(
-        columns, maxWidth.value.toInt(),
-        defaultGridSize = 6, spacingDp = 6, paddingDp = 68
+        columns, maxWidth.value.toInt()
     )
     LazyVerticalGrid(
         columns = GridCells.Fixed(effectiveColumns),

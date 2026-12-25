@@ -385,7 +385,10 @@ class TrashViewModel(
         if (id in it) it - id else it + id
     }
 
-    fun clearSelection() = selection.update { emptySet() }
+    fun clearSelection() {
+        rangeBase = null
+        selection.update { emptySet() }
+    }
 
     fun selectAll() = selection.update {
         uiState.value.rows.filter { row -> row.selectable }.map { row -> row.item.id }.toSet()

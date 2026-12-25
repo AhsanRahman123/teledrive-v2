@@ -334,17 +334,7 @@ fun TrashScreen(
                         selectedItems = state.selection.size
                     ),
                     navigationIcon = {
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_clear_selection),
-                            onClick = viewModel::clearSelection
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = stringResource(
-                                    Res.string.common_clear_selection
-                                )
-                            )
-                        }
+                        com.drdisagree.teledrive.presentation.components.SelectionCancelButton(onClick = viewModel::clearSelection)
                     },
                     actions = listOf(
                         PaneAction(

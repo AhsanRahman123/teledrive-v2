@@ -5,7 +5,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,7 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Download
@@ -48,12 +46,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
@@ -139,7 +139,6 @@ import com.drdisagree.teledrive.resources.files_copy_files
 import com.drdisagree.teledrive.resources.files_copy_link
 import kotlinx.coroutines.launch
 import com.drdisagree.teledrive.resources.common_select
-import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_move_trash
@@ -259,6 +258,7 @@ fun CollectionScreen(
     val gridState = rememberSaveable(viewModel.type, saver = LazyGridState.Saver) {
         LazyGridState()
     }
+    var gridWidthPx by remember { mutableIntStateOf(0) }
     val viewState by viewModel.viewState.collectAsStateWithLifecycle()
     val gridView = viewState.viewMode ==
         com.drdisagree.teledrive.domain.model.ViewMode.GRID
@@ -379,28 +379,23 @@ fun CollectionScreen(
                         stringResource(viewModel.type.titleRes)
                     },
                     navigationIcon = {
-                        TooltipIconButton(
-                            tooltip = if (selectionMode) {
-                                stringResource(Res.string.common_clear_selection)
-                            } else {
-                                stringResource(Res.string.common_back)
-                            },
-                            onClick = {
-                                if (selectionMode) viewModel.clearSelection() else onBack()
+                        if (selectionMode) {
+                            com.drdisagree.teledrive.presentation.components
+                                .SelectionCancelButton(
+                                    onClick = viewModel::clearSelection
+                                )
+                        } else {
+                            TooltipIconButton(
+                                tooltip = stringResource(Res.string.common_back),
+                                onClick = onBack
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(
+                                        Res.string.common_back
+                                    )
+                                )
                             }
-                        ) {
-                            Icon(
-                                imageVector = if (selectionMode) {
-                                    Icons.Filled.Close
-                                } else {
-                                    Icons.AutoMirrored.Filled.ArrowBack
-                                },
-                                contentDescription = if (selectionMode) {
-                                    stringResource(Res.string.common_clear_selection)
-                                } else {
-                                    stringResource(Res.string.common_back)
-                                }
-                            )
                         }
                     },
                     actions = buildList {
@@ -639,13 +634,17 @@ fun CollectionScreen(
             moveZone = { _, local, size -> isRowMoveZone(local, size) }
         )
         val keyboard = rememberKeyboardCollection(listState)
-        // Adaptive grid (order 8): pane width from
-        // BoxWithConstraints below. The old onSizeChanged width
-        // was 0 on the first frame, painting ~625dp tiles at
-        // 1920dp before the real width arrived.
-        val gridKeyboard = rememberKeyboardCollection(
-            gridState, viewState.gridSize
-        )
+        // Tile cap: a saved 3-column choice on a wide window made
+        // giant tiles (the Archives category's huge pink squares).
+        // Same cap Gallery already applies; the chosen count wins
+        // whenever it keeps tiles sane.
+        val gridColumns = com.drdisagree.teledrive.presentation.components
+            .galleryColumns(
+                viewState.gridSize,
+                (gridWidthPx / androidx.compose.ui.platform.LocalDensity
+                    .current.density).toInt(),
+            )
+        val gridKeyboard = rememberKeyboardCollection(gridState, gridColumns)
         val gridDragSelect = rememberDragSelect(
             gridState = gridState,
             onStart = viewModel::startRangeSelection,
@@ -763,9 +762,12 @@ fun CollectionScreen(
                 )
             }
         }
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { size ->
+                    gridWidthPx = size.width
+                }
                 .pinchZoom(
                     onZoomIn = viewModel::zoomIn,
                     onZoomOut = viewModel::zoomOut
@@ -786,16 +788,6 @@ fun CollectionScreen(
                     onSurfaceActivated = { selectAllRegistration.activate() }
                 )
         ) {
-        val paneDp = maxWidth.value.toInt()
-        gridKeyboard.columns = com.drdisagree.teledrive.presentation
-            .components.galleryColumns(
-                viewState.gridSize, paneDp, paddingDp = 68
-            )
-        val gridMinTile = com.drdisagree.teledrive.presentation
-            .components.adaptiveGridMinTileDp(
-                paneDp, viewState.gridSize,
-                paddingDp = 68
-            )
         if (gridView) {
             DesktopVerticalScrollContainer(
                 state = gridState,
@@ -805,7 +797,7 @@ fun CollectionScreen(
             ) {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(gridMinTile.dp),
+                columns = GridCells.Fixed(gridColumns),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = padding.calculateTopPadding())
@@ -925,7 +917,8 @@ fun CollectionScreen(
                     )
                 }
             )
-        } else {
+            return@Scaffold
+        }
         com.drdisagree.teledrive.presentation.components.LayoutZoomDensity(
             viewState.layoutZoom
         ) {
@@ -1087,6 +1080,6 @@ fun CollectionScreen(
             }
         )
         }
-        }
     }
 }
+

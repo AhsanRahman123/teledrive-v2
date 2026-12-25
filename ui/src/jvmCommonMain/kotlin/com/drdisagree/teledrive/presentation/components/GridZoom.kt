@@ -13,27 +13,19 @@ const val MIN_GRID_COLUMNS = 2
 const val MAX_GRID_COLUMNS = 12
 
 /**
- * Columns a grid of pane width [widthDp] renders: the keyboard
- * twin of GridCells.Adaptive(adaptiveGridMinTileDp(...)) — see
- * AdaptiveLayout. [widthDp] must be the grid pane's own width
- * (BoxWithConstraints), never the window. Unknown width keeps
- * the chosen count; the Adaptive min tile still prevents a
- * giant-tile first frame.
+ * Columns for a gallery grid of [widthDp]: the chosen [gridSize],
+ * but never so few that tiles become huge on a wide window (field
+ * test 2.1.0 #24: 2-per-row giant tiles from a saved small column
+ * count). Tiles cap at about [maxTileDp]; on a phone the chosen
+ * count always wins.
  */
-fun galleryColumns(
-    gridSize: Int,
-    widthDp: Int,
-    defaultGridSize: Int = 3,
-    spacingDp: Int = 10,
-    paddingDp: Int = 24
-): Int {
+/** One tile band for every grid (R5): tiles never exceed ~260dp. */
+const val MAX_TILE_DP = 260
+
+fun galleryColumns(gridSize: Int, widthDp: Int, maxTileDp: Int = MAX_TILE_DP): Int {
     if (widthDp <= 0) return gridSize.coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
-    return adaptiveGridColumns(
-        widthDp,
-        adaptiveGridMinTileDp(widthDp, gridSize, defaultGridSize, spacingDp, paddingDp),
-        spacingDp,
-        paddingDp
-    )
+    val floor = (widthDp + maxTileDp - 1) / maxTileDp
+    return maxOf(gridSize, floor).coerceIn(MIN_GRID_COLUMNS, MAX_GRID_COLUMNS)
 }
 
 fun GridZoomLevel.zoomedIn(): GridZoomLevel = when {
