@@ -1,10 +1,13 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * Background-play toggle on the song screen too (2.1.10):
@@ -202,5 +205,174 @@ class BackgroundPlaybackDecisionTest {
         assertFalse(miniVideoVisible(hasParkedVideo = true, claimFileId = "file-a"))
         assertTrue(miniVideoVisible(hasParkedVideo = true, claimFileId = null))
         assertFalse(miniVideoVisible(hasParkedVideo = false, claimFileId = null))
+    }
+
+    @Test
+    fun `non-media viewer never claims over a parked video`() {
+        // Bug-hunt HIGH-1 (2.1.22, Android H6 mirror): the PC
+        // preview claimed ANY target, so opening a photo/PDF/text
+        // over a parked video hid the mini bar AND its return
+        // pill while playback continued. Only audio/video claim.
+        val parked = "parked-video"
+        val nonMedia = listOf(
+            Triple(FileCategory.IMAGE, "image/jpeg", "photo.jpg"),
+            Triple(FileCategory.DOCUMENT, "application/pdf", "doc.pdf"),
+            Triple(FileCategory.DOCUMENT, "text/plain", "notes.txt"),
+            Triple(FileCategory.DOCUMENT, "text/html", "page.html"),
+            Triple(FileCategory.ARCHIVE, "application/zip", "pack.zip"),
+            Triple(FileCategory.OTHER, "application/octet-stream", "blob.bin")
+        )
+        for ((category, mime, name) in nonMedia) {
+            assertFalse(
+                name,
+                viewerClaimAllowed(category, mime, name, isParkedOwnFile = false)
+            )
+            val claim = viewerClaimTargetId(
+                targetId = "target-$name",
+                category = category,
+                mimeType = mime,
+                fileName = name,
+                parkedMediaId = parked
+            )
+            assertNull(name, claim)
+            // No claim stands, so the parked bar / return pill
+            // stays composed over the non-media viewer.
+            assertTrue(miniVideoVisible(hasParkedVideo = true, claimFileId = claim))
+        }
+        // Still resolving (category unknown, not the parked file):
+        // no claim yet.
+        assertFalse(viewerClaimAllowed(null, null, null, isParkedOwnFile = false))
+        assertNull(
+            viewerClaimTargetId("resolving", null, null, null, parkedMediaId = parked)
+        )
+    }
+
+    @Test
+    fun `audio and video targets still claim and hide the mini`() {
+        val parked = "parked-video"
+        val media = listOf(
+            Triple(FileCategory.AUDIO, "audio/mpeg", "song.mp3"),
+            Triple(FileCategory.VIDEO, "video/mp4", "clip.mp4"),
+            // A movie/song uploaded as a document: generic MIME,
+            // category OTHER, the name is the honest signal. It
+            // must claim or a switch to it parks the old video
+            // over its Opening page (the 2.1.19 switch bug).
+            Triple(FileCategory.OTHER, "application/octet-stream", "movie.mkv"),
+            Triple(FileCategory.OTHER, "application/octet-stream", "song.flac")
+        )
+        for ((category, mime, name) in media) {
+            assertTrue(
+                name,
+                viewerClaimAllowed(category, mime, name, isParkedOwnFile = false)
+            )
+            val claim = viewerClaimTargetId(
+                targetId = "target-$name",
+                category = category,
+                mimeType = mime,
+                fileName = name,
+                parkedMediaId = parked
+            )
+            assertEquals(name, "target-$name", claim)
+            assertFalse(miniVideoVisible(hasParkedVideo = true, claimFileId = claim))
+        }
+        // Expanding the parked playback itself claims at once,
+        // even before its category loads.
+        assertTrue(viewerClaimAllowed(null, null, null, isParkedOwnFile = true))
+        assertEquals(
+            parked,
+            viewerClaimTargetId(parked, null, null, null, parkedMediaId = parked)
+        )
+        // Video switch stays fullscreen: B claimed, A may not
+        // park, mini hidden; deliberate leave from B parks.
+        val switchClaim = viewerClaimTargetId(
+            "file-b", FileCategory.VIDEO, "video/mp4", "b.mp4",
+            parkedMediaId = null
+        )
+        assertEquals("file-b", switchClaim)
+        assertFalse(viewerClaimAllowsPark(switchClaim, mediaId = "file-a"))
+        assertTrue(viewerClaimAllowsPark(switchClaim, mediaId = "file-b"))
+        assertFalse(miniVideoVisible(hasParkedVideo = true, claimFileId = switchClaim))
+    }
+
+    @Test
+    fun `archive entries claim only when audio or video`() {
+        // In-zip twin of HIGH-1: the pane claims the effective
+        // entry; image/PDF/text entries keep the parked surface.
+        val parked = "parked-video"
+        assertEquals(
+            "archive-entry:zip1:clip.mp4",
+            viewerClaimTargetId(
+                "archive-entry:zip1:clip.mp4", FileCategory.VIDEO,
+                "video/mp4", "clip.mp4", parkedMediaId = parked
+            )
+        )
+        assertEquals(
+            "archive-entry:zip1:song.mp3",
+            viewerClaimTargetId(
+                "archive-entry:zip1:song.mp3", FileCategory.AUDIO,
+                "audio/mpeg", "song.mp3", parkedMediaId = parked
+            )
+        )
+        for ((category, mime, name) in listOf(
+            Triple(FileCategory.IMAGE, "image/png", "pic.png"),
+            Triple(FileCategory.DOCUMENT, "application/pdf", "doc.pdf"),
+            Triple(FileCategory.DOCUMENT, "text/plain", "readme.txt")
+        )) {
+            assertNull(
+                name,
+                viewerClaimTargetId(
+                    "archive-entry:zip1:$name", category, mime, name,
+                    parkedMediaId = parked
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `archive claim ownership is exact prefix not substring`() {
+        // M10: the dispose clear used claim.contains(mine), so a
+        // claim whose entry path merely contained this file's id
+        // (or a longer owner id sharing a prefix) could be
+        // cleared by the wrong viewer.
+        assertTrue(viewerClaimBelongsTo("file-a", "file-a"))
+        assertTrue(
+            viewerClaimBelongsTo("archive-entry:zip1:clip.mp4", "zip1")
+        )
+        // Nested archive: still owned by the outer archive.
+        assertTrue(
+            viewerClaimBelongsTo(
+                "archive-entry:archive-entry:zip1:inner.zip:clip.mp4", "zip1"
+            )
+        )
+        assertFalse(
+            viewerClaimBelongsTo("archive-entry:zip12:clip.mp4", "zip1")
+        )
+        assertFalse(
+            viewerClaimBelongsTo("archive-entry:other:zip1.mp4", "zip1")
+        )
+        assertFalse(viewerClaimBelongsTo("file-b", "file-a"))
+        assertFalse(viewerClaimBelongsTo(null, "file-a"))
+        assertFalse(viewerClaimBelongsTo("file-a", null))
+    }
+
+    @Test
+    fun `preview claim sites are gated in source`() {
+        // Wiring pin: both claim sites in DesktopPreviewScreen
+        // (screen target and archive-entry pane) must go through
+        // the gate; neither may claim unconditionally again.
+        val roots = listOf(
+            File("src/main/kotlin"),
+            File("desktop/src/main/kotlin")
+        )
+        val dir = roots.firstOrNull { it.isDirectory }
+            ?: error("sources not found from ${File(".").absolutePath}")
+        val screen = File(
+            dir,
+            "com/drdisagree/teledrive/desktop/ui/DesktopPreviewScreen.kt"
+        ).readText()
+        assertTrue(screen.split("viewerClaimTargetId(").size - 1 >= 2)
+        assertFalse(screen.contains("claimViewer(claimTargetId)"))
+        assertFalse(screen.contains("claimViewer(effectiveFile.id)"))
+        assertFalse(screen.contains("claim.contains("))
     }
 }
