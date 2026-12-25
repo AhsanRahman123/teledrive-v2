@@ -155,3 +155,18 @@ Generic-MIME songs now also reach embedded-cover extraction by
 category. Evidence: `AudioCoverTile2119Test` screenshot
 `08-audio-cover-tiles.png` (cover song paints cover, coverless
 song keeps icon) in CI ui-screenshots artifact.
+
+## 8. Draggable sidebar/panel dividers (Pranto's idea)
+
+Sequenced after the core fixes in this same round, not dropped:
+main sidebar (160–420dp, default 232) and viewer side panels
+(PDF outline/pages/favorites, book chapters; 180–480dp) get a
+10dp grab divider with resize cursor and hover highlight; drag
+reflows content/cards at every width (content is weight-based,
+cards adaptive), double-click resets, widths persist in
+UserPreferences (sidebarWidthDp / viewerSidePanelWidthDp) on
+drag end. Evidence: `DraggableDivider2119Test` clamp math +
+width matrix 160/232/320/420dp screenshots
+`09-sidebar-<w>dp.png`, asserting first card starts right of
+sidebar+divider at every width (no overlap/clipping).
+Audio lyrics/queue panel not yet draggable — named held-back.

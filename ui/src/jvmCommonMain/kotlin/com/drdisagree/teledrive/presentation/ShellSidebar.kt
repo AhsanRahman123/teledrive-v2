@@ -105,13 +105,14 @@ internal fun ShellSidebar(
     shelfCount: Int = 0,
     onOpenShelf: () -> Unit = {},
     onToggleExpanded: () -> Unit,
+    widthDp: Float = 232f,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
-            .width(if (expanded) 232.dp else 64.dp)
+            .width(if (expanded) widthDp.dp else 64.dp)
             .fillMaxHeight()
     ) {
         Column(modifier = Modifier.fillMaxHeight()) {

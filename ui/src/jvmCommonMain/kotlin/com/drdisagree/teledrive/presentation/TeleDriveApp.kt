@@ -377,7 +377,9 @@ internal fun RailShell(
      * for the old full-shell widget is no longer needed here;
      * TransferWidget.leftInset stays for any full-shell host.
      */
-    widgetOverlay: @Composable () -> Unit = {}
+    widgetOverlay: @Composable () -> Unit = {},
+    sidebarWidthDp: Float = 232f,
+    onSidebarWidthCommit: (Float) -> Unit = {}
 ) {
     // Drag a file/folder onto a tab, folder, pane or sidebar place
     // (audit item 54, field test #21). The state lives in the shell:
@@ -392,6 +394,11 @@ internal fun RailShell(
     }
     var splitFraction by androidx.compose.runtime.saveable.rememberSaveable {
         mutableFloatStateOf(0.5f)
+    }
+    // Draggable sidebar divider (2.1.19): live width here,
+    // persisted by the caller on drag end / double-click reset.
+    var sidebarWidth by remember(sidebarWidthDp) {
+        mutableFloatStateOf(sidebarWidthDp)
     }
     val currentRoute = shellRouteOf(backStackEntry)
     CompositionLocalProvider(
@@ -450,8 +457,20 @@ internal fun RailShell(
             onOpenChannel = onOpenChannel,
             shelfCount = shelfCount,
             onOpenShelf = onOpenShelf,
-            onToggleExpanded = { sidebarExpanded = !sidebarExpanded }
+            onToggleExpanded = { sidebarExpanded = !sidebarExpanded },
+            widthDp = sidebarWidth
         )
+        if (effectiveExpanded) {
+            com.drdisagree.teledrive.presentation.components
+                .DraggableDivider(
+                    currentWidthDp = sidebarWidth,
+                    minWidthDp = 160f,
+                    maxWidthDp = 420f,
+                    defaultWidthDp = 232f,
+                    onWidthChange = { sidebarWidth = it },
+                    onWidthCommit = onSidebarWidthCommit
+                )
+        }
         // weight, not fillMaxSize: inside a Row, fillMaxSize measures
         // at the full row width and shifts the content past the right
         // edge by the sidebar's width.
@@ -1321,7 +1340,16 @@ private fun MainScaffold(
             hasLastFilesPlace = hasLastFilesPlace,
             shelfCount = shelfFiles.size,
             onOpenShelf = { showShelfPanel = true },
-            widgetOverlay = widgetOverlay
+            widgetOverlay = widgetOverlay,
+            sidebarWidthDp = loadedPreferences?.sidebarWidthDp
+                ?: 232f,
+            onSidebarWidthCommit = { width ->
+                paletteScope.launch {
+                    settingsRepository.update {
+                        it.copy(sidebarWidthDp = width)
+                    }
+                }
+            }
         )
     } else {
         Box(

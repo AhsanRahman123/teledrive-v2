@@ -70,6 +70,10 @@ data class UserPreferences(
     val showAudioMiniBar: Boolean = true,
     /** Cover colour wash/accent from artwork; off = theme only. */
     val adaptColorsToArtwork: Boolean = true,
+    /** Draggable main sidebar width (dp), double-click resets. */
+    val sidebarWidthDp: Float = 232f,
+    /** Draggable viewer side-panel width (dp): PDF/book panels. */
+    val viewerSidePanelWidthDp: Float = 264f,
     val streamBeforeDownload: Boolean = true,
     /** Which engine opens PDFs (Part 11.2). Desktop honours SYSTEM; elsewhere built-in. */
     val pdfEngine: PdfEngine = PdfEngine.BUILT_IN,

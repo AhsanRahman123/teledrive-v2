@@ -147,6 +147,7 @@ jobs:
             ui/build/widget-revert-screenshots/*.png
             desktop/build/chrome2118-proof/*.png
             ui/build/audio-cover-proof/*.png
+            ui/build/divider-proof/*.png
           if-no-files-found: warn
 
       - name: Upload test results

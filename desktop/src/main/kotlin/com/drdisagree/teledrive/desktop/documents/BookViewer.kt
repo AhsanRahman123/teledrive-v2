@@ -35,6 +35,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -105,6 +106,18 @@ fun BookViewer(
     modifier: Modifier = Modifier
 ) {
     val stateStore = koinInject<DocumentStateStore>()
+    val settingsRepository = koinInject<
+        com.drdisagree.teledrive.domain.repository
+            .SettingsRepository>()
+    val panelPrefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    var chaptersWidth by remember(
+        panelPrefs?.viewerSidePanelWidthDp
+    ) {
+        mutableFloatStateOf(
+            panelPrefs?.viewerSidePanelWidthDp ?: 260f
+        )
+    }
     val scope = rememberCoroutineScope()
     val initial = remember(file.id) { stateStore.bookStateFor(file.id) }
 
@@ -360,7 +373,8 @@ fun BookViewer(
         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (chaptersOpen) {
                 LazyColumn(
-                    modifier = Modifier.width(260.dp).fillMaxHeight()
+                    modifier = Modifier.width(chaptersWidth.dp)
+                        .fillMaxHeight()
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
                     itemsIndexed(parsed.chapters) { chapterIndex, chapter ->
@@ -385,6 +399,24 @@ fun BookViewer(
                         )
                     }
                 }
+                com.drdisagree.teledrive.presentation
+                    .components.DraggableDivider(
+                        currentWidthDp = chaptersWidth,
+                        minWidthDp = 180f,
+                        maxWidthDp = 480f,
+                        defaultWidthDp = 260f,
+                        onWidthChange = { chaptersWidth = it },
+                        onWidthCommit = { width ->
+                            scope.launch {
+                                settingsRepository.update {
+                                    it.copy(
+                                        viewerSidePanelWidthDp =
+                                            width
+                                    )
+                                }
+                            }
+                        }
+                    )
             }
             SelectionContainer {
                 LazyColumn(

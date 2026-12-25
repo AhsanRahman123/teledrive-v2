@@ -91,6 +91,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
@@ -386,6 +387,20 @@ private fun PdfViewerContent(
     modifier: Modifier = Modifier
 ) {
     val stateStore = koinInject<DocumentStateStore>()
+    // Draggable side panel (2.1.19): persisted width,
+    // double-click divider resets to 264dp.
+    val settingsRepository = koinInject<
+        com.drdisagree.teledrive.domain.repository
+            .SettingsRepository>()
+    val panelPrefs by settingsRepository.preferences
+        .collectAsState(initial = null)
+    var sidePanelWidth by remember(
+        panelPrefs?.viewerSidePanelWidthDp
+    ) {
+        mutableFloatStateOf(
+            panelPrefs?.viewerSidePanelWidthDp ?: 264f
+        )
+    }
     val fullscreen = com.drdisagree.teledrive.desktop.ui
         .LocalFullscreenController.current
     val scope = rememberCoroutineScope()
@@ -5294,9 +5309,30 @@ private fun PdfViewerContent(
                 // ---- side panel ----
                 val tab = panelTab
                 if (tab != null && document != null) {
+                    com.drdisagree.teledrive.presentation
+                        .components.DraggableDivider(
+                            currentWidthDp = sidePanelWidth,
+                            minWidthDp = 180f,
+                            maxWidthDp = 480f,
+                            defaultWidthDp = 264f,
+                            onWidthChange = {
+                                sidePanelWidth = it
+                            },
+                            onWidthCommit = { width ->
+                                scope.launch {
+                                    settingsRepository.update {
+                                        it.copy(
+                                            viewerSidePanelWidthDp =
+                                                width
+                                        )
+                                    }
+                                }
+                            },
+                            invertDrag = true
+                        )
                     Column(
                         modifier = Modifier
-                            .width(264.dp)
+                            .width(sidePanelWidth.dp)
                             .fillMaxHeight()
                             .background(MaterialTheme.colorScheme.surface)
                             .padding(8.dp)
