@@ -68,6 +68,21 @@ class PreviewViewModel(
 
     private val route: Route.Preview = savedStateHandle.toRoute()
 
+    /**
+     * 2.1.19: the file this viewer was opened on, known before the
+     * queue loads. The desktop viewer claims it as the full-player
+     * surface on entry so re-expanding the mini video hides it at
+     * once instead of overlaying the Opening frame.
+     */
+    val routeFileId: String get() = route.fileId
+
+    private val _targetCategory = MutableStateFlow<FileCategory?>(null)
+
+    /** Category of the opened file, published as soon as it loads
+     * (before the queue is ready) so a video open can show its
+     * dark stage instead of a white Opening screen. */
+    val targetCategory: StateFlow<FileCategory?> = _targetCategory.asStateFlow()
+
     private val _uiState = MutableStateFlow(PreviewUiState())
     val uiState: StateFlow<PreviewUiState> = _uiState.asStateFlow()
 
@@ -86,6 +101,7 @@ class PreviewViewModel(
                 _uiState.update { it.copy(closed = true) }
                 return@launch
             }
+            _targetCategory.value = target.category
             // Every open funnels through here, so this is where the
             // search ranking's open history is recorded (§3.2).
             fileRepository.recordFileOpened(target.id)

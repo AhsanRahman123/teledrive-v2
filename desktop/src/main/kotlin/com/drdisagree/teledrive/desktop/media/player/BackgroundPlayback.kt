@@ -116,6 +116,29 @@ internal object BackgroundPlayback {
     private val _state = MutableStateFlow<BackgroundVideoState?>(null)
     val state: StateFlow<BackgroundVideoState?> = _state.asStateFlow()
 
+    /**
+     * 2.1.19 video-switch fix: the file the full viewer currently
+     * claims (route target on entry, switch target the moment the
+     * index moves), or null when no viewer is open. The disposing
+     * player's park decision and the mini bar's visibility key off
+     * it — see viewerClaimAllowsPark / miniVideoVisible. Claiming
+     * never stops a parked player: re-expanding claims its own
+     * file and then adopts it; opening another file claims that
+     * file while the parked one keeps playing hidden, so Back
+     * during the resolve returns to the mini bar untouched.
+     */
+    private val _viewerClaim = MutableStateFlow<String?>(null)
+    val viewerClaim: StateFlow<String?> = _viewerClaim.asStateFlow()
+
+    fun claimViewer(fileId: String) {
+        _viewerClaim.value = fileId
+    }
+
+    /** Identity-checked: a stale viewer never clears a newer claim. */
+    fun clearViewerClaim(fileId: String) {
+        if (_viewerClaim.value == fileId) _viewerClaim.value = null
+    }
+
     private var parkedPlayer: MediaPlayer? = null
     private var parkedFactory: MediaPlayerFactory? = null
     private var parkedMediaId: String = ""
