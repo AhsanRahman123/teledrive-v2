@@ -737,17 +737,31 @@ internal fun MpvAudioPlayer(
         displayEnginePositionMs, engineState.playing, engineState.rate
     ) {
         val anchorPosition = displayEnginePositionMs
-        // Never-backwards clock (ytm-rs rule): poll jitter must
-        // not pull the sweep back; real seeks snap past 250 ms.
-        displayPositionMs = neverBackwardsPosition(
-            displayPositionMs, anchorPosition
+        // Animated-sync clock (2.1.24): interpolate between
+        // polls, cap the lead so a stalled poll never runs the
+        // sweep ahead of the sound, never run backwards on
+        // poll jitter; a real seek snaps past 250 ms. The old
+        // loop overwrote the held position with anchor+elapsed
+        // every frame, so a jittered poll pulled the sweep
+        // back and a buffering stall ran it seconds ahead.
+        displayPositionMs = lyricsDisplayPositionMs(
+            previousMs = displayPositionMs,
+            anchorMs = anchorPosition,
+            elapsedMs = 0L,
+            rate = engineState.rate,
+            playing = engineState.playing
         )
         if (!engineState.playing) return@LaunchedEffect
         val anchorFrame = withFrameMillis { it }
         while (true) {
             val frame = withFrameMillis { it }
-            displayPositionMs = anchorPosition +
-                ((frame - anchorFrame) * engineState.rate).toLong()
+            displayPositionMs = lyricsDisplayPositionMs(
+                previousMs = displayPositionMs,
+                anchorMs = anchorPosition,
+                elapsedMs = frame - anchorFrame,
+                rate = engineState.rate,
+                playing = true
+            )
         }
     }
 
@@ -1047,7 +1061,17 @@ internal fun MpvAudioPlayer(
                             lyricsStore.setTimingOffsetMs(currentFileId, 0)
                         },
                         onSeekLine = { line ->
-                            service.seekTo(line.startMs + effectiveOffsetMs)
+                            // Click a line = play that part
+                            // (2.1.24): timed lines seek and
+                            // play; plain/untimed lines are
+                            // inert and never seek.
+                            lyricSeekTargetMs(
+                                lineStartMs = line.startMs,
+                                offsetMs = effectiveOffsetMs,
+                                durationMs = displayDurationMs
+                            )?.let { target ->
+                                service.seekToLineAndPlay(target)
+                            }
                         },
                         textScale = maxCacheMb?.lyricsTextScale ?: 1f,
                         onTextScale = { scale ->
@@ -2705,14 +2729,50 @@ private fun LyricsPanel(
                             lastUserScrollAt = System.currentTimeMillis()
                         }
                     }
+                    var lastFollowedIndex by remember {
+                        mutableIntStateOf(-1)
+                    }
                     suspend fun glideTo(index: Int) {
                         following = true
                         try {
                             val viewport =
                                 listState.layoutInfo.viewportSize.height
-                            listState.animateScrollToItem(
-                                index, scrollOffset = -(viewport / 3)
-                            )
+                            val line = document.lines
+                                .getOrNull(index)
+                            val lineDurationMs = if (line != null &&
+                                line.endMs > line.startMs
+                            ) {
+                                line.endMs - line.startMs
+                            } else {
+                                0L
+                            }
+                            // Fast verse / seek jump: snap to
+                            // the same resting offset instead
+                            // of piling up overlapping glides
+                            // that ghost lines over each other
+                            // (2.1.24). Normal lines glide.
+                            when (
+                                lyricsFollowMode(
+                                    activeIndex = index,
+                                    lastFollowedIndex =
+                                        lastFollowedIndex,
+                                    lineDurationMs = lineDurationMs
+                                )
+                            ) {
+                                LyricsFollowMode.SNAP ->
+                                    listState.scrollToItem(
+                                        index,
+                                        scrollOffset =
+                                            -(viewport / 3)
+                                    )
+                                LyricsFollowMode.GLIDE ->
+                                    listState.animateScrollToItem(
+                                        index,
+                                        scrollOffset =
+                                            -(viewport / 3)
+                                    )
+                            }
+                            lastFollowedIndex = index
                         } finally {
                             following = false
                         }
@@ -2929,7 +2989,16 @@ private fun LyricsLineRow(
     Column(
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .then(
+                // Only timed lines are click-to-play; plain
+                // lines carry no stamp and stay inert
+                // (2.1.24) instead of seeking nowhere.
+                if (line.startMs >= 0L) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = 8.dp, vertical = 7.dp)
     ) {
         line.singer?.let { singer ->

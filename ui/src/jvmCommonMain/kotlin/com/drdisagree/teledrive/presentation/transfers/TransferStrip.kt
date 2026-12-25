@@ -635,6 +635,35 @@ fun phoneStripWidthDp(containerWidthDp: Float): Float = minOf(
     (containerWidthDp - 2f * WIDGET_MARGIN_DP).coerceAtLeast(0f)
 )
 
+/**
+ * Widget shadow (2.1.24 stability): no face keeps its shadow
+ * while dragging. The bubble and Show pill already dropped
+ * theirs (ghost/trail source); the strip kept 8dp through
+ * every drag, painting a shadow trail behind the moving bar.
+ */
+fun widgetShadowElevationDp(
+    dragging: Boolean,
+    restingDp: Float
+): Float = if (dragging) 0f else restingDp
+
+/**
+ * Strip size on the first frame (2.1.24): width is
+ * deterministic (phoneStripWidthDp) and height is the fixed
+ * 36dp face, so the strip is seeded exact. The old 0-size
+ * seed painted the first frame at a wrong offset, then
+ * jumped when onSizeChanged landed — a flicker on every
+ * mount, face switch and suppression return.
+ */
+fun stripSeedSizePx(
+    containerWidthPx: Float,
+    density: Float
+): Pair<Float, Float> {
+    val safeDensity = if (density > 0f) density else 1f
+    val containerWidthDp = containerWidthPx / safeDensity
+    return phoneStripWidthDp(containerWidthDp) * safeDensity to
+        PhoneWidgetFace.STRIP_HEIGHT_DP * safeDensity
+}
+
 /** What the bubble centre shows, phone decision order. */
 enum class PhoneBubbleFace { TICK, COUNTS, PAUSED, FAILED }
 
@@ -1605,8 +1634,6 @@ fun TransferWidget(
     val effectiveAnchor = effectiveSession.anchor ?: DEFAULT_WIDGET_ANCHOR
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
     var stripDragOffsetYPx by remember { mutableStateOf<Float?>(null) }
-    var stripWidthPx by remember { mutableFloatStateOf(0f) }
-    var stripHeightPx by remember { mutableFloatStateOf(0f) }
 
     fun hide() {
         if (widgetHideAllowed(summary.activeCount)) {
@@ -1649,6 +1676,11 @@ fun TransferWidget(
                 }
                 val containerWidthPx = constraints.maxWidth.toFloat()
                 val containerHeightPx = constraints.maxHeight.toFloat()
+                // Seeded exact (stripSeedSizePx): the first
+                // frame already rests at the anchor.
+                val (stripWidthPx, stripHeightPx) = stripSeedSizePx(
+                    containerWidthPx, density.density
+                )
                 val maxOffsetPx = (containerWidthPx -
                     stripWidthPx - marginPx).coerceAtLeast(marginPx)
                 val maxOffsetYPx = (containerHeightPx -
@@ -1677,10 +1709,6 @@ fun TransferWidget(
                                 }
                             ).dp
                         )
-                        .onSizeChanged {
-                            stripWidthPx = it.width.toFloat()
-                            stripHeightPx = it.height.toFloat()
-                        }
                         .graphicsLayer {
                             translationX = liveOffsetPx
                             translationY = liveOffsetYPx
@@ -1810,7 +1838,7 @@ private fun EdgeTab(
         Surface(
             shape = RoundedCornerShape(percent = 50),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = if (dragging) 0.dp else 6.dp,
+            shadowElevation = widgetShadowElevationDp(dragging, 6f).dp,
             modifier = Modifier
                 .onSizeChanged {
                     tabWidthPx = it.width.toFloat()
@@ -2016,10 +2044,16 @@ private fun TransferStrip(
     val stripWidthDp = phoneStripWidthDp(
         with(density) { containerWidthPx.toDp().value }
     )
+    var stripDragging by remember { mutableStateOf(false) }
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 8.dp,
+        // No shadow while dragging, like the bubble and Show
+        // pill: the 8dp shadow trailed a ghost behind the
+        // moving strip (2.1.24).
+        shadowElevation = widgetShadowElevationDp(
+            stripDragging, 8f
+        ).dp,
         modifier = Modifier
             .width(stripWidthDp.dp)
             .height(PhoneWidgetFace.STRIP_HEIGHT_DP.dp)
@@ -2070,6 +2104,7 @@ private fun TransferStrip(
                                     change.position.y
                                 )
                             ) {
+                                stripDragging = true
                                 change.consume()
                                 val slop = tracker.slopCompensation(
                                     change.position.x,
@@ -2098,6 +2133,7 @@ private fun TransferStrip(
                                 )
                             }
                         }
+                        stripDragging = false
                         when (tracker.finish(cancelled = !released)) {
                             WidgetDragOutcome.PERSIST ->
                                 currentOnDragEnd(
@@ -2459,7 +2495,9 @@ private fun TransferBubble(
                 color = surface,
                 // No shadow while dragging (ghost/trail
                 // source); graphicsLayer translation only.
-                shadowElevation = if (bubbleDragging) 0.dp else 6.dp
+                shadowElevation = widgetShadowElevationDp(
+                    bubbleDragging, 6f
+                ).dp
             ) {
                 Box(Modifier.fillMaxSize()) {
                     val track = MaterialTheme.colorScheme.surfaceVariant

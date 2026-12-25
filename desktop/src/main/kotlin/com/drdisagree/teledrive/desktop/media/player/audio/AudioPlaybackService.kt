@@ -5,7 +5,9 @@ import com.drdisagree.teledrive.core.media.StreamProgress
 import com.drdisagree.teledrive.desktop.media.player.MediaKeyHub
 import com.drdisagree.teledrive.desktop.media.player.PlaybackPositions
 import com.drdisagree.teledrive.desktop.media.player.SleepTimer
+import com.drdisagree.teledrive.desktop.media.player.LyricClickAction
 import com.drdisagree.teledrive.desktop.media.player.audioEndedShouldAdvance
+import com.drdisagree.teledrive.desktop.media.player.lyricClickAction
 import com.drdisagree.teledrive.desktop.media.player.sleepTimerAfterAutoplayOffEnd
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
@@ -1459,6 +1461,62 @@ internal class AudioPlaybackService internal constructor(
         ensureEngine()?.setPaused(paused)
     }
     fun seekTo(positionMs: Long) = ensureEngine()?.seekTo(positionMs)
+
+    /**
+     * Lyric-line click (2.1.24, vc269): seek to that part and
+     * play it. Playing already = seek only; paused = seek then
+     * resume; finished/idle/failed = reload the track and land
+     * on the line through the pending-resume seam, playing.
+     * The seek is issued before the resume so playback starts
+     * on the clicked line, not a beat before it.
+     */
+    fun seekToLineAndPlay(positionMs: Long) {
+        val engine = ensureEngine() ?: return
+        synchronized(identityLock) {
+            val session = _session.value
+            val item = session.currentItem ?: return
+            val state = _engineState.value
+            val loadInFlight = loadIssuedAtMs > 0L &&
+                System.currentTimeMillis() - loadIssuedAtMs <
+                AUDIO_LOAD_IDLE_GRACE_MS && !session.engineConfirmed
+            when (
+                lyricClickAction(
+                    hasTarget = true,
+                    finished = session.finished,
+                    idle = state.idle && !loadInFlight,
+                    failed = state.failed ||
+                        session.loadError != null,
+                    paused = state.paused,
+                    intendedPaused = _intendedPaused.value
+                )
+            ) {
+                LyricClickAction.SEEK -> engine.seekTo(positionMs)
+                LyricClickAction.SEEK_AND_PLAY -> {
+                    engine.seekTo(positionMs)
+                    _intendedPaused.value = false
+                    engine.setPaused(false)
+                }
+                LyricClickAction.RELOAD_AND_PLAY_AT_LINE -> {
+                    _intendedPaused.value = false
+                    val index = session.currentIndex
+                    val fresh = session.loadError != null
+                    val token = advanceIdentityLocked(index)
+                    scope.launch {
+                        // resumePositionMs carries the clicked
+                        // line through the reload (loadWindow
+                        // owns pendingResume; a saved resume
+                        // position must not outrank the click).
+                        loadWindow(
+                            index, token, forceFresh = fresh,
+                            resumePositionMs =
+                                positionMs.coerceAtLeast(1L)
+                        )
+                    }
+                }
+                LyricClickAction.NONE -> Unit
+            }
+        }
+    }
     fun seekBy(deltaMs: Long) = ensureEngine()?.seekBy(deltaMs)
     fun setVolume(volume: Int) = ensureEngine()?.setVolume(volume)
     fun setMuted(muted: Boolean) = ensureEngine()?.setMuted(muted)

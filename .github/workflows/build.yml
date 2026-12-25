@@ -142,6 +142,8 @@ jobs:
             ui/build/widget-preset-matrix/*.png
             desktop/build/pc2119-screenshots/*.png
             desktop/build/pc2123-screenshots/*.png
+            desktop/build/pc2124-screenshots/*.png
+            ui/build/widget-2124-screenshots/*.png
             ui/build/widget-q4-proof/*.png
             ui/build/upload-screenshots/*.png
             ui/build/pc2118-gallery-1920.png

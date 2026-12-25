@@ -36,8 +36,17 @@ class TransferWidgetSessionState {
     var lastPersistedAnchor by mutableStateOf<String?>(null)
     var userMovedAnchor by mutableStateOf(false)
 
-    fun observe(next: TransferWidgetData) {
+    /**
+     * Feed the session; true when the paint actually changed.
+     * The 1 s clock tick re-emits an equal summary while
+     * idle — observing it again is a no-op, so the faces
+     * never recompose/repaint on a timer alone (2.1.24
+     * flicker). A changed summary still lands at once.
+     */
+    fun observe(next: TransferWidgetData): Boolean {
+        if (data == next) return false
         data = next
+        return true
     }
 }
 

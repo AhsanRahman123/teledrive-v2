@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -65,7 +66,10 @@ internal data class BackgroundVideoState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     /** File id of the parked video; the return door's key. */
-    val mediaId: String = ""
+    val mediaId: String = "",
+    /** Native player identity: same media re-parked on a new
+     *  player is a new mini, never the dead player's sink. */
+    val playerIdentity: Int = 0
 )
 
 /**
@@ -168,7 +172,8 @@ internal object BackgroundPlayback {
         parkedFactory = factory
         parkedMediaId = mediaId
         _state.value = BackgroundVideoState(
-            title = title, playing = true, mediaId = mediaId
+            title = title, playing = true, mediaId = mediaId,
+            playerIdentity = System.identityHashCode(player)
         )
         unregisterMediaKeys = MediaKeyHub.register(
             this,
@@ -188,6 +193,8 @@ internal object BackgroundPlayback {
                         BackgroundVideoState(
                             title = title,
                             mediaId = mediaId,
+                            playerIdentity =
+                                System.identityHashCode(current),
                             playing = current.status().isPlaying,
                             positionMs = current.status().time().coerceAtLeast(0L),
                             durationMs = current.status().length().coerceAtLeast(0L)
@@ -328,11 +335,15 @@ fun MiniVideoPlayer(
         com.drdisagree.teledrive.domain.repository.SettingsRepository>()
     val lookPrefs by settingsRepository.preferences
         .collectAsState(initial = null)
-    val visibility = miniBarVisibility(
-        videoBarShown = lookPrefs?.showVideoFloatingBar ?: true,
-        audioBarShown = true,
-        hasVideoSession = true,
-        hasAudioSession = false,
+    val settingsShown = lookPrefs?.showVideoFloatingBar ?: true
+    // Hide (2.1.24): same contract as the audio mini — bar
+    // hides for the session, playback continues, the Now
+    // Playing pill brings it back. Stop stays distinct.
+    var sessionHidden by remember { mutableStateOf(false) }
+    val face = miniBarFace(
+        settingsShown = settingsShown,
+        sessionHidden = sessionHidden,
+        hasSession = true,
         fullPlayerOpen = false
     )
     val registeredReturn by BackgroundPlayback.returnHandler
@@ -343,7 +354,10 @@ fun MiniVideoPlayer(
         }
     // 2.1.16: hoisted out of the duration check so a duration
     // flicker mid-drag cannot drop the scrub state.
-    val seekDrag = remember(parked.mediaId) { SeekDragController() }
+    val miniKey = miniVideoPlayerKey(
+        parked.mediaId, parked.playerIdentity
+    )
+    val seekDrag = remember(miniKey) { SeekDragController() }
     // Mini and full draw the same frame state (2.1.16): one
     // surface for the player's whole life, the wakeup sink
     // repoints full -> mini on park and mini -> full on
@@ -352,20 +366,20 @@ fun MiniVideoPlayer(
     // frames then take from the same pooled slot the full
     // player uses. Providers stay the full viewer's
     // (attachMini), so the buffer cap never shrinks.
-    val parkedPlayer = remember(parked.mediaId) {
+    val parkedPlayer = remember(miniKey) {
         BackgroundPlayback.parkedPlayerOrNull()
     }
-    var miniFrame by remember(parked.mediaId) {
+    var miniFrame by remember(miniKey) {
         mutableStateOf<ImageBitmap?>(
             parkedPlayer?.let { player ->
                 (VideoFrameSinkRegistry.takeFrame(player)
                     ?: VideoFrameSinkRegistry
                         .lastFrame(player))
-                    ?.toImageBitmap()
+                    ?.toMiniImageBitmap()
             }
         )
     }
-    val miniWakeups = remember(parked.mediaId) {
+    val miniWakeups = remember(miniKey) {
         Channel<Unit>(Channel.CONFLATED)
     }
     LaunchedEffect(parkedPlayer, miniWakeups) {
@@ -378,8 +392,11 @@ fun MiniVideoPlayer(
         for (wakeup in miniWakeups) {
             val next = VideoFrameSinkRegistry
                 .takeFrame(player) ?: continue
+            // Sample down before the bitmap: full stage-size
+            // conversion per frame to draw 96x54 dp froze the
+            // mini picture like a thumbnail on his PC.
             val image = withContext(Dispatchers.Default) {
-                next.toImageBitmap()
+                next.toMiniImageBitmap()
             }
             if (image != null) miniFrame = image
         }
@@ -387,7 +404,7 @@ fun MiniVideoPlayer(
     DisposableEffect(miniWakeups) {
         onDispose { miniWakeups.close() }
     }
-    if (visibility.videoReturnPill) {
+    if (face == MiniBarFace.RETURN_PILL) {
         // Video floating bar hidden in Settings: playback keeps
         // going and this pill is the obvious way back.
         Row(
@@ -399,8 +416,20 @@ fun MiniVideoPlayer(
             Row(
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable(enabled = returnAction != null) {
-                        returnAction?.invoke(parked.mediaId)
+                    .clickable(
+                        enabled = returnAction != null ||
+                            miniReturnPillRestoresBar(
+                                settingsShown, sessionHidden
+                            )
+                    ) {
+                        if (miniReturnPillRestoresBar(
+                                settingsShown, sessionHidden
+                            )
+                        ) {
+                            sessionHidden = false
+                        } else {
+                            returnAction?.invoke(parked.mediaId)
+                        }
                     }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .semantics { contentDescription = "Now playing video" },
@@ -528,6 +557,12 @@ fun MiniVideoPlayer(
                     )
                 }
             }
+            IconButton(onClick = { sessionHidden = true }) {
+                Icon(
+                    Icons.Filled.VisibilityOff,
+                    contentDescription = "Hide mini player"
+                )
+            }
             IconButton(onClick = { BackgroundPlayback.stopParked() }) {
                 Icon(
                     Icons.Filled.Close,
@@ -571,4 +606,22 @@ fun MiniVideoPlayer(
                 }
         )
     }
+}
+
+/**
+ * Mini-size bitmap from a full stage-size frame: sampled to
+ * [miniVideoSampleSize] first, so the mini bar draws the
+ * video actually playing at a cost its 96x54 dp picture
+ * needs — never a full-resolution conversion per frame.
+ */
+internal fun VideoFramePixels.toMiniImageBitmap(): ImageBitmap? {
+    val (sampleWidth, sampleHeight) = miniVideoSampleSize(
+        width, height
+    )
+    if (sampleWidth <= 0 || sampleHeight <= 0) return null
+    if (sampleWidth == width && sampleHeight == height) {
+        return toImageBitmap()
+    }
+    return sampleFramePixels(this, sampleWidth, sampleHeight)
+        ?.toImageBitmap()
 }

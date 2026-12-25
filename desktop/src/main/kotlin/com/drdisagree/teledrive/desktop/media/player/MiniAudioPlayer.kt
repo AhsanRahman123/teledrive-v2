@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -132,6 +133,15 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     val fullPlayerSurfaces by service.fullPlayerSurfaces.collectAsState()
     val current = session.currentItem
     var expanded by remember { mutableStateOf(false) }
+    // (x) hide (2.1.24, vc269): hides only this bar for the
+    // session; playback continues and the Now Playing pill
+    // below is the clear way back. Distinct from Stop, which
+    // ends the session. A new session (stop, then play again)
+    // starts with the bar shown.
+    var sessionHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(session.hasSession) {
+        if (!session.hasSession) sessionHidden = false
+    }
     // 2.1.16 mini seek: the full player's drag contract — drag
     // moves thumb/readout only, release issues one seek, Esc
     // cancels. Reset per song so a drag never carries over.
@@ -189,14 +199,14 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             lookPrefs?.adaptColorsToArtwork != false
     )
 
-    val visibility = miniBarVisibility(
-        videoBarShown = true,
-        audioBarShown = lookPrefs?.showAudioMiniBar ?: true,
-        hasVideoSession = false,
-        hasAudioSession = session.hasSession && current != null,
+    val settingsShown = lookPrefs?.showAudioMiniBar ?: true
+    val face = miniBarFace(
+        settingsShown = settingsShown,
+        sessionHidden = sessionHidden,
+        hasSession = session.hasSession && current != null,
         fullPlayerOpen = fullPlayerSurfaces > 0 || expanded
     )
-    if (visibility.audioReturnPill && current != null) {
+    if (face == MiniBarFace.RETURN_PILL && current != null) {
         // Audio mini bar hidden in Settings: the song keeps
         // playing and this small pill is the obvious way back.
         Row(
@@ -207,7 +217,16 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             Row(
                 modifier = Modifier.clip(RoundedCornerShape(999.dp))
                     .background(tokens.sheetContainer)
-                    .clickable { expanded = true }
+                    .clickable {
+                        if (miniReturnPillRestoresBar(
+                                settingsShown, sessionHidden
+                            )
+                        ) {
+                            sessionHidden = false
+                        } else {
+                            expanded = true
+                        }
+                    }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
                     .semantics { contentDescription = "Now playing" },
                 verticalAlignment = Alignment.CenterVertically
@@ -225,7 +244,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             }
         }
     }
-    if (visibility.audioBar && current != null) {
+    if (face == MiniBarFace.BAR && current != null) {
       // R1 audit: hover/default colour = panel foreground.
       androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides
@@ -442,6 +461,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {
                 ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
+            }
+            SlimIconButton(
+                tooltip = "Hide mini player",
+                onClick = { sessionHidden = true }) {
+                ChromeIcon(Icons.Filled.VisibilityOff, contentDescription = "Hide mini player", tint = tokens.icon, halo = tokens.halo)
             }
             SlimIconButton(
                 tooltip = stringResource(Res.string.player_stop_playback),
