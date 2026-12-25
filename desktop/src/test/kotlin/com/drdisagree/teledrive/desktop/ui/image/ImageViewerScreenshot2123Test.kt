@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
@@ -133,7 +135,7 @@ class ImageViewerScreenshot2123Test {
                 waitForIdle(); Thread.sleep(400); waitForIdle()
                 act?.invoke(this)
                 waitForIdle(); Thread.sleep(250); waitForIdle()
-                val bitmap = onRoot().captureToImage()
+                val bitmap = onAllNodes(isRoot())[0].captureToImage()
                 val pixels = IntArray(bitmap.width * bitmap.height)
                 bitmap.readPixels(pixels)
                 val image = BufferedImage(
