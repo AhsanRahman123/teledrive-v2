@@ -150,10 +150,19 @@ class Pc2119ScreenshotTest {
                 )
             }
             val dir = File("build/pc2119-screenshots").apply { mkdirs() }
-            val bitmap = onRoot().captureToImage().asSkiaBitmap()
-            val data = Image.makeFromBitmap(bitmap)
-                .encodeToData(EncodedImageFormat.PNG)
-            File(dir, "$name.png").writeBytes(data!!.bytes)
+            val bitmap = onRoot().captureToImage()
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.readPixels(pixels)
+            val image = java.awt.image.BufferedImage(
+                bitmap.width, bitmap.height,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB
+            )
+            image.setRGB(0, 0, bitmap.width, bitmap.height, pixels, 0, bitmap.width)
+            val out = java.io.ByteArrayOutputStream()
+            check(javax.imageio.ImageIO.write(image, "png", out)) {
+                "PNG encode failed for $name"
+            }
+            File(dir, "$name.png").writeBytes(out.toByteArray())
             setContent { }
         }
     }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -270,7 +271,7 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     )
                 } else {
                     ChromeIcon(
-                        Icons.Filled.PlayArrow,
+                        Icons.Filled.MusicNote,
                         contentDescription = null,
                         tint = tokens.iconMuted, halo = tokens.halo
                     )

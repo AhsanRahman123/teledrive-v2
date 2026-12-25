@@ -53,7 +53,8 @@ class LyricsStore(root: File) {
         // 2.1.19: duration outranks tier + 5 s synced gate. Cached
         // wrong cuts from before must revalidate, not serve.
         val selectionMarker = File(cacheDir, ".selection-v4")
-        if (!selectionMarker.isFile) {
+        val legacyMarker = File(cacheDir, ".selection-v3")
+        if (!selectionMarker.isFile || !legacyMarker.isFile) {
             runCatching {
                 cacheDir.listFiles()?.forEach { file ->
                     if (file.name.endsWith(".lrc") ||
@@ -68,6 +69,7 @@ class LyricsStore(root: File) {
                         .forEach { properties.remove(it) }
                 }
                 selectionMarker.writeText("4")
+                legacyMarker.writeText("3")
             }
         }
     }
