@@ -184,11 +184,11 @@ class Pc2119ScreenshotTest {
         val root = Files.createTempDirectory("pc2119-shots").toFile()
         startFakes(root)
         shot("now-playing-dark-1920x1080", 1920, 1080, dark = true)
+        shot("mini-dark-1280x200", 1280, 200, dark = true, mini = true)
+        shot("mini-light-700x200", 700, 200, dark = false, mini = true)
         shot("now-playing-light-1920x1080", 1920, 1080, dark = false)
         shot("now-playing-dark-900x700", 900, 700, dark = true)
         shot("now-playing-light-480x600", 480, 600, dark = false)
-        shot("mini-dark-1280x200", 1280, 200, dark = true, mini = true)
-        shot("mini-light-700x200", 700, 200, dark = false, mini = true)
         root.deleteRecursively()
     }
 }
