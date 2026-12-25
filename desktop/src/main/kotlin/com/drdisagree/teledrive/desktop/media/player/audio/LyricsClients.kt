@@ -704,7 +704,7 @@ class LyricsService(
         val isUpgradeSearch = settled != null && networkAllowed
         var networkTimedOut = false
         fun finish(resolution: LyricsResolution): LyricsResolution {
-            resolution.document?.let { logFound(it, meta, if (override == it.sourceId) "remembered" else "automatic", fileId) }
+            resolution.document?.let { logFound(it, meta, if (store.sourceOverride(fileId) == it.sourceId) "remembered" else "automatic", fileId) }
             // A none verdict reached while a source timed out is
             // not settled: that source was never truly searched.
             // (Unavailable-by-design sources do not count.)
