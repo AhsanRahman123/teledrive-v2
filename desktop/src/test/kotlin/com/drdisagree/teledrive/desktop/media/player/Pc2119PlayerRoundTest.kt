@@ -123,6 +123,14 @@ class Pc2119PlayerRoundTest {
     }
 
     @Test
+    fun `lyrics clock never runs backwards on poll jitter`() {
+        assertEquals(1_500L, neverBackwardsPosition(1_400L, 1_500L))
+        assertEquals(1_500L, neverBackwardsPosition(1_500L, 1_420L))
+        // A real seek snaps.
+        assertEquals(500L, neverBackwardsPosition(1_500L, 500L))
+    }
+
+    @Test
     fun `autoplay off stops at song end, repeat one still loops`() {
         assertTrue(audioEndedShouldAdvance(autoplay = true, repeatOne = false))
         assertFalse(audioEndedShouldAdvance(autoplay = false, repeatOne = false))

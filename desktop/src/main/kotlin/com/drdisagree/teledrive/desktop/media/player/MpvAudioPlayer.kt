@@ -737,7 +737,11 @@ internal fun MpvAudioPlayer(
         displayEnginePositionMs, engineState.playing, engineState.rate
     ) {
         val anchorPosition = displayEnginePositionMs
-        displayPositionMs = anchorPosition
+        // Never-backwards clock (ytm-rs rule): poll jitter must
+        // not pull the sweep back; real seeks snap past 250 ms.
+        displayPositionMs = neverBackwardsPosition(
+            displayPositionMs, anchorPosition
+        )
         if (!engineState.playing) return@LaunchedEffect
         val anchorFrame = withFrameMillis { it }
         while (true) {

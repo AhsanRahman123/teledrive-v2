@@ -97,3 +97,17 @@ internal fun audioEndedShouldAdvance(
     autoplay: Boolean,
     repeatOne: Boolean
 ): Boolean = autoplay || repeatOne
+
+/**
+ * ytm-rs speed rule (clean-room): the lyrics clock never runs
+ * backwards. Small backward jitter from engine polls is held;
+ * a real seek (error past 250 ms) snaps to truth at once.
+ */
+internal fun neverBackwardsPosition(
+    previousMs: Long,
+    candidateMs: Long
+): Long = when {
+    candidateMs >= previousMs -> candidateMs
+    previousMs - candidateMs > 250L -> candidateMs
+    else -> previousMs
+}
