@@ -143,4 +143,63 @@ class Pc2119BugHuntTest {
         assertTrue(hidden.showHidden)
         assertFalse(hidden.showArchived)
     }
+
+    /**
+     * Albums/Audio separation on a mixed real-library-shaped
+     * folder (2.1.18 recording: opening an album landed on the
+     * Audio screen, "No audio, 0 items"): the album view over
+     * a folder holding photos, videos, songs and documents
+     * lists photos/videos only and never false-empties; the
+     * audio view over the same folder lists songs only.
+     */
+    @Test
+    fun `album and audio views separate a mixed folder`() {
+        data class Item(val name: String, val category: FileCategory)
+        val folder = listOf(
+            Item("IMG_001.jpg", FileCategory.IMAGE),
+            Item("IMG_002.png", FileCategory.IMAGE),
+            Item("clip.mp4", FileCategory.VIDEO),
+            Item("song-one.mp3", FileCategory.AUDIO),
+            Item("song-two.opus", FileCategory.AUDIO),
+            Item("song-three.m4a", FileCategory.AUDIO),
+            Item("notes.txt", FileCategory.DOCUMENT)
+        )
+        fun visible(
+            tab: GalleryTab,
+            audioFolder: Boolean,
+            album: Boolean
+        ) = folder.filter {
+            it.category in galleryCategories(tab, audioFolder, album)
+        }.map { it.name }
+
+        // Opening the album: photos/videos, never the Audio
+        // screen's song list, never 0 items over real media.
+        assertEquals(
+            listOf("IMG_001.jpg", "IMG_002.png", "clip.mp4"),
+            visible(GalleryTab.ALL, audioFolder = false, album = true)
+        )
+        // Albums tab itself: same separation.
+        assertEquals(
+            listOf("IMG_001.jpg", "IMG_002.png", "clip.mp4"),
+            visible(GalleryTab.ALBUMS, audioFolder = false, album = false)
+        )
+        // Audio folder + Audio tab: songs only.
+        assertEquals(
+            listOf("song-one.mp3", "song-two.opus", "song-three.m4a"),
+            visible(GalleryTab.AUDIO, audioFolder = true, album = false)
+        )
+        assertEquals(
+            listOf("song-one.mp3", "song-two.opus", "song-three.m4a"),
+            visible(GalleryTab.AUDIO, audioFolder = false, album = false)
+        )
+        // Even if both flags were somehow set, audio-folder
+        // wins deterministically and album never shows songs.
+        assertTrue(
+            galleryCategories(
+                GalleryTab.ALL,
+                isAudioFolderView = false,
+                isAlbumView = true
+            ).none { it == FileCategory.AUDIO }
+        )
+    }
 }

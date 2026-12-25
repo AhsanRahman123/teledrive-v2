@@ -125,3 +125,19 @@ space query vs hyphen heading split across inline span = 2 matches
 ## CI / MSI
 
 Filled after the green Windows run: run id, MSI size/SHA below.
+
+## 6. Albums/Audio separation (2.1.18 recording)
+
+Cause: GalleryAlbum and GalleryAudioFolder shared SavedStateHandle
+keys (folderId/title), so each route parsed as the other — opening
+an album landed on the Audio view ("Search songs/folders,
+Play/Shuffle, No audio, 0 items"). Route-key fix in `0524a233`:
+audio route args renamed audioFolderId/audioTitle. Evidence rows:
+- `Pc2119BugHuntTest.audio folder route keys cannot parse as album
+  route` — neither handle parses as the other route.
+- `Pc2119BugHuntTest.album and audio views separate a mixed
+  folder` — mixed folder (2 photos, 1 video, 3 songs, 1 document):
+  album view and Albums tab list exactly the photos/video; audio
+  folder and Audio tab list exactly the songs; album categories
+  never contain AUDIO. Real-library-shaped fixture, Florence-side;
+  Pranto's exact library remains his confirmation, not claimed.
