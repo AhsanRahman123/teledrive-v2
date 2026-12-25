@@ -1,6 +1,10 @@
 package com.drdisagree.teledrive.desktop.media.player
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.asSkiaBitmap
@@ -121,11 +125,9 @@ class Pc2119ScreenshotTest {
                     else lightColorScheme()
                 ) {
                     if (mini) {
-                        androidx.compose.foundation.layout.Box(
-                            androidx.compose.ui.Modifier
-                                .androidx.compose.foundation.layout
-                                .fillMaxSize()
-                                .androidx.compose.foundation.background(
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(
                                     MaterialTheme.colorScheme.background
                                 )
                         ) {
