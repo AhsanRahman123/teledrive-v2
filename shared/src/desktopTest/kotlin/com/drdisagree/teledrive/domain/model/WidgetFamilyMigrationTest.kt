@@ -202,6 +202,19 @@ class WidgetFamilyMigrationTest {
     }
 
     @Test
+    fun `non-finite placement never poisons migrated anchor`() {
+        // NaN/Infinity placements are dropped; the legacy
+        // anchor survives instead of migrating to "NaN,...".
+        val result = migrateWidgetFamilyToLegacy(
+            legacy(anchor = "0.5,1.0"),
+            enabled = "CAPSULE",
+            colours = "",
+            placements = "CAPSULE=NaN,Infinity,0"
+        )
+        assertEquals("0.5,1.0", result.anchorPosition)
+    }
+
+    @Test
     fun `fresh install default is master on strip`() {
         val defaults = UserPreferences()
         assertTrue(defaults.showTransferWidget)

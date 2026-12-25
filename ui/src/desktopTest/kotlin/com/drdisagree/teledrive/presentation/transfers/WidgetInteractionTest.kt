@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -131,6 +132,151 @@ class WidgetInteractionTest {
             assertEquals(1, opened)
             onNodeWithText("Show", substring = true, useUnmergedTree = true)
                 .assertIsDisplayed()
+        }
+
+    @Test
+    fun dragFromInnerButtonDoesNotAlsoClickIt() =
+        runDesktopComposeUiTest(width = 1100, height = 760) {
+            var opened = 0
+            val anchors = mutableListOf<String>()
+            val repository = FakeWidgetRepository(uploadingSnapshot())
+            setContent {
+                TeleDriveTheme(darkTheme = false, dynamicColor = false) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            TransferWidget(
+                                style = TransferWidgetStyle.STRIP,
+                                colorIndex = 1,
+                                hidden = false,
+                                anchorPosition = "1.0,1.0",
+                                onAnchorPositionChange = {
+                                    anchors += it
+                                },
+                                onOpenTransfers = { opened++ },
+                                modifier = Modifier.fillMaxSize(),
+                                transferRepository = repository
+                            )
+                        }
+                    }
+                }
+            }
+            // Press on the Pause button, drag well past slop,
+            // release: the strip moves and persists, but
+            // neither Pause nor Open Transfers fires.
+            onNodeWithContentDescription("Pause all")
+                .performMouseInput {
+                    moveTo(center)
+                    press()
+                    moveBy(Offset(-40f, -30f))
+                    moveBy(Offset(-80f, -60f))
+                    moveBy(Offset(-80f, -60f))
+                    release()
+                }
+            waitForIdle()
+            assertEquals(0, repository.pauseAllCalls)
+            assertEquals(0, opened)
+            assertEquals(1, anchors.size)
+        }
+
+    @Test
+    fun resetPlaceMovesWidgetToDefaultAnchor() =
+        runDesktopComposeUiTest(width = 1100, height = 760) {
+            var anchor by mutableStateOf("0.0,0.0")
+            val repository = FakeWidgetRepository(uploadingSnapshot())
+            setContent {
+                TeleDriveTheme(darkTheme = false, dynamicColor = false) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            TransferWidget(
+                                style = TransferWidgetStyle.BUBBLE,
+                                colorIndex = 1,
+                                hidden = false,
+                                anchorPosition = anchor,
+                                onOpenTransfers = {},
+                                modifier = Modifier.fillMaxSize(),
+                                transferRepository = repository
+                            )
+                        }
+                    }
+                }
+            }
+            val before = onNodeWithContentDescription(
+                "Transfer widget", substring = true
+            ).fetchSemanticsNode().boundsInRoot
+            assertTrue(before.left < 100f && before.top < 200f)
+            // Settings "Reset place" clears the anchor key.
+            anchor = ""
+            waitForIdle()
+            val after = onNodeWithContentDescription(
+                "Transfer widget", substring = true
+            ).fetchSemanticsNode().boundsInRoot
+            assertTrue(
+                "reset must land bottom-right, was $after",
+                after.left > 800f && after.top > 500f
+            )
+        }
+
+    @Test
+    fun suppressionReturnKeepsAnchorPlace() =
+        runDesktopComposeUiTest(width = 1100, height = 760) {
+            var suppressed by mutableStateOf(false)
+            val repository = FakeWidgetRepository(uploadingSnapshot())
+            val session = TransferWidgetSessionState()
+            setContent {
+                TeleDriveTheme(darkTheme = false, dynamicColor = false) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.background,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(Modifier.fillMaxSize()) {
+                            TransferWidgetSessionObserver(
+                                session = session,
+                                suppressed = suppressed,
+                                transferRepository = repository
+                            )
+                            WidgetOverlayHost(
+                                suppressions = if (suppressed) {
+                                    setOf(WidgetSuppression.VIEWER_OPEN)
+                                } else {
+                                    emptySet()
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                TransferWidget(
+                                    style = TransferWidgetStyle.BUBBLE,
+                                    colorIndex = 1,
+                                    hidden = false,
+                                    anchorPosition = "0.25,0.75",
+                                    onOpenTransfers = {},
+                                    modifier = Modifier.fillMaxSize(),
+                                    transferRepository = repository,
+                                    session = session
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val before = onNodeWithContentDescription(
+                "Transfer widget", substring = true
+            ).fetchSemanticsNode().boundsInRoot
+            suppressed = true
+            waitForIdle()
+            onNodeWithText("42%", useUnmergedTree = true)
+                .assertDoesNotExist()
+            suppressed = false
+            waitForIdle()
+            val after = onNodeWithContentDescription(
+                "Transfer widget", substring = true
+            ).fetchSemanticsNode().boundsInRoot
+            assertEquals(before.left, after.left, 1f)
+            assertEquals(before.top, after.top, 1f)
         }
 
     @Test

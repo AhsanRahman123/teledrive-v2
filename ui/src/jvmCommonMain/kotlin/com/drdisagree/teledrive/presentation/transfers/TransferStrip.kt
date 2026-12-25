@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.domain.model.TransferByteTotals
 import com.drdisagree.teledrive.domain.model.TransferSection
@@ -697,6 +698,24 @@ class WidgetDragTracker(
         return moved
     }
 
+    /**
+     * Slop to subtract along the drag direction (fix round
+     * 2026-12-25): without it the widget jumps the whole
+     * ~16px slop the frame the drag goes live. The returned
+     * vector has Manhattan magnitude [slopPx], split along
+     * the current drag direction, so at crossing the widget
+     * moves only the overshoot and afterwards trails the
+     * pointer by exactly the slop while tracking 1:1.
+     */
+    fun slopCompensation(x: Float, y: Float): Pair<Float, Float> {
+        val dx = x - startX
+        val dy = y - startY
+        val manhattan = kotlin.math.abs(dx) + kotlin.math.abs(dy)
+        if (!moved || manhattan <= 0f) return 0f to 0f
+        val scale = slopPx / manhattan
+        return dx * scale to dy * scale
+    }
+
     fun finish(cancelled: Boolean): WidgetDragOutcome {
         if (finished) return WidgetDragOutcome.NONE
         finished = true
@@ -730,8 +749,12 @@ fun dragOffsetFromLocal(
     currentLocal: Float,
     currentTranslation: Float,
     min: Float,
-    max: Float
-): Float = (start + (currentLocal + currentTranslation) - (grabLocal + start))
+    max: Float,
+    /** This axis' share of the drag slop, subtracted along
+     *  the drag direction so crossing slop never jumps. */
+    slopCompensation: Float = 0f
+): Float = (start + (currentLocal + currentTranslation) -
+    (grabLocal + start) - slopCompensation)
     .coerceIn(min, max.coerceAtLeast(min))
 
 /**
@@ -799,6 +822,9 @@ fun encodeFreeWidgetPosition(
 fun decodeFreeWidgetPosition(saved: String): Pair<Float, Float>? {
     val parts = saved.split(',').mapNotNull { it.toFloatOrNull() }
     if (parts.size != 2) return null
+    // NaN/Infinity parse as floats and coerceIn(NaN) stays
+    // NaN, which would poison the anchor forever.
+    if (!parts[0].isFinite() || !parts[1].isFinite()) return null
     return parts[0].coerceIn(0f, 1f) to parts[1].coerceIn(0f, 1f)
 }
 
@@ -865,8 +891,16 @@ fun freeWidgetSettleOffset(
         offsetY.coerceIn(topMargin, maxY)
 }
 
-fun encodeWidgetAnchor(centreX: Float, centreY: Float): String =
-    "${centreX.coerceIn(0f, 1f)},${centreY.coerceIn(0f, 1f)}"
+/** Default anchor: bottom-right, the old dock. */
+val DEFAULT_WIDGET_ANCHOR: Pair<Float, Float> = 1f to 1f
+
+fun encodeWidgetAnchor(centreX: Float, centreY: Float): String {
+    // A poisoned centre writes the finite default, never
+    // "NaN" back into prefs.
+    val x = if (centreX.isFinite()) centreX else DEFAULT_WIDGET_ANCHOR.first
+    val y = if (centreY.isFinite()) centreY else DEFAULT_WIDGET_ANCHOR.second
+    return "${x.coerceIn(0f, 1f)},${y.coerceIn(0f, 1f)}"
+}
 
 /**
  * Legacy migration to the single anchor: the anchor key
@@ -887,7 +921,11 @@ fun migrateWidgetAnchor(
         ?: decodeFreeWidgetPosition(stripPosition)
         ?: decodeFreeWidgetPosition(showTabPosition)
         ?: decodeFreeWidgetPosition(bubblePosition)
-        ?: (stripXFraction.coerceIn(0f, 1f) to 1f)
+        ?: ((if (stripXFraction.isFinite()) {
+            stripXFraction
+        } else {
+            1f
+        }).coerceIn(0f, 1f) to 1f)
 
 /**
  * Prefs-echo guard: adopt an incoming persisted anchor only
@@ -899,8 +937,23 @@ fun widgetAnchorOnPersistedEmission(
     current: Pair<Float, Float>?,
     lastPersisted: String?,
     incoming: String,
-    userMoved: Boolean
+    userMoved: Boolean,
+    /**
+     * True when the legacy per-face positions are also
+     * cleared. Settings "Reset place" clears the anchor AND
+     * every legacy key, so blank+cleared is an explicit
+     * reset; blank with a legacy place still saved is the
+     * never-written anchor key of a legacy-seeded widget
+     * (viewer return must not jump it to default).
+     */
+    legacyCleared: Boolean = true
 ): Pair<Float, Float>? {
+    if (incoming.isBlank()) {
+        // Explicit reset: default anchor immediately, even
+        // after a drag. (Before this, blank was undecodable
+        // and Reset place did nothing.)
+        return if (legacyCleared) DEFAULT_WIDGET_ANCHOR else current
+    }
     val decoded = decodeFreeWidgetPosition(incoming)
         ?: return current
     if (incoming == lastPersisted) return current
@@ -1380,14 +1433,15 @@ fun TransferWidget(
     // state owns the spot; persisted emissions are adopted
     // only while resting (prefs-echo guard), and exactly one
     // key is written (onAnchorPositionChange).
-    var anchor by remember { mutableStateOf<Pair<Float, Float>?>(null) }
-    var lastPersistedAnchor by remember { mutableStateOf<String?>(null) }
-    var userMovedAnchor by remember { mutableStateOf(false) }
+    // Anchor state lives in the session holder above the
+    // overlay host, so suppression (viewer/player) disposing
+    // this composition never reseeds or jumps the widget.
     LaunchedEffect(
         anchorPosition, legacyStripPosition, legacyShowTabPosition,
         legacyBubblePosition, legacyStripXFraction
     ) {
-        anchor = if (anchor == null) {
+        val sessionAnchor = effectiveSession.anchor
+        effectiveSession.anchor = if (sessionAnchor == null) {
             migrateWidgetAnchor(
                 anchorPosition, legacyStripPosition,
                 legacyShowTabPosition, legacyBubblePosition,
@@ -1395,19 +1449,31 @@ fun TransferWidget(
             )
         } else {
             widgetAnchorOnPersistedEmission(
-                anchor, lastPersistedAnchor,
-                anchorPosition, userMovedAnchor
+                sessionAnchor, effectiveSession.lastPersistedAnchor,
+                anchorPosition, effectiveSession.userMovedAnchor,
+                legacyCleared = legacyStripPosition.isBlank() &&
+                    legacyShowTabPosition.isBlank() &&
+                    legacyBubblePosition.isBlank() &&
+                    legacyStripXFraction == 1f
             )
+        }
+        if (anchorPosition.isBlank() &&
+            effectiveSession.anchor == DEFAULT_WIDGET_ANCHOR
+        ) {
+            // Reset (or fresh default): forget the drag so a
+            // later emission is adopted while resting again.
+            effectiveSession.lastPersistedAnchor = null
+            effectiveSession.userMovedAnchor = false
         }
     }
     fun persistAnchor(centre: Pair<Float, Float>) {
-        anchor = centre
-        userMovedAnchor = true
+        effectiveSession.anchor = centre
+        effectiveSession.userMovedAnchor = true
         val encoded = encodeWidgetAnchor(centre.first, centre.second)
-        lastPersistedAnchor = encoded
+        effectiveSession.lastPersistedAnchor = encoded
         onAnchorPositionChange(encoded)
     }
-    val effectiveAnchor = anchor ?: (1f to 1f)
+    val effectiveAnchor = effectiveSession.anchor ?: DEFAULT_WIDGET_ANCHOR
     var stripDragOffsetPx by remember { mutableStateOf<Float?>(null) }
     var stripDragOffsetYPx by remember { mutableStateOf<Float?>(null) }
     var stripWidthPx by remember { mutableFloatStateOf(0f) }
@@ -1529,6 +1595,7 @@ fun TransferWidget(
                             stripDragOffsetPx = null
                             stripDragOffsetYPx = null
                         },
+                        containerWidthPx = containerWidthPx,
                         onPauseAll = {
                             scope.launch { transferRepository.pauseAll() }
                         },
@@ -1606,6 +1673,15 @@ private fun EdgeTab(
         val currentMaxY by rememberUpdatedState(maxYPx)
         val currentLiveX by rememberUpdatedState(liveX)
         val currentLiveY by rememberUpdatedState(liveY)
+        // pointerInput(Unit) never restarts: every geometry
+        // value it reads must be updated-state, or a resize /
+        // size change drags against the old container.
+        val currentMargin by rememberUpdatedState(marginPx)
+        val currentTopMargin by rememberUpdatedState(topMarginPx)
+        val currentWidth by rememberUpdatedState(widthPx)
+        val currentHeight by rememberUpdatedState(heightPx)
+        val currentContainerW by rememberUpdatedState(containerW)
+        val currentContainerH by rememberUpdatedState(containerH)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = transferWidgetColor(colorIndex, customColorArgb),
@@ -1674,6 +1750,10 @@ private fun EdgeTab(
                                 ) {
                                     dragging = true
                                     change.consume()
+                                    val slop = tracker.slopCompensation(
+                                        change.position.x,
+                                        change.position.y
+                                    )
                                     liveOffsetX =
                                         dragOffsetFromLocal(
                                             start = startX,
@@ -1682,8 +1762,9 @@ private fun EdgeTab(
                                                 change.position.x,
                                             currentTranslation =
                                                 liveOffsetX,
-                                            min = marginPx,
-                                            max = currentMaxX
+                                            min = currentMargin,
+                                            max = currentMaxX,
+                                            slopCompensation = slop.first
                                         )
                                     liveOffsetY =
                                         dragOffsetFromLocal(
@@ -1693,8 +1774,9 @@ private fun EdgeTab(
                                                 change.position.y,
                                             currentTranslation =
                                                 liveOffsetY,
-                                            min = topMarginPx,
-                                            max = currentMaxY
+                                            min = currentTopMargin,
+                                            max = currentMaxY,
+                                            slopCompensation = slop.second
                                         )
                                     dragOffset =
                                         liveOffsetX to liveOffsetY
@@ -1712,17 +1794,18 @@ private fun EdgeTab(
                                     val settled =
                                         freeWidgetSettleOffset(
                                             liveOffsetX, liveOffsetY,
-                                            widthPx, heightPx,
-                                            containerW, containerH,
-                                            marginPx, topMarginPx
+                                            currentWidth, currentHeight,
+                                            currentContainerW,
+                                            currentContainerH,
+                                            currentMargin, currentTopMargin
                                         )
                                     currentOnAnchor(
                                         widgetCentreFraction(
                                             settled.first,
-                                            widthPx, containerW
+                                            currentWidth, currentContainerW
                                         ) to widgetCentreFraction(
                                             settled.second,
-                                            heightPx, containerH
+                                            currentHeight, currentContainerH
                                         )
                                     )
                                     dragOffset = null
@@ -1783,6 +1866,9 @@ private fun TransferStrip(
     onDragOffset: (Float, Float) -> Unit,
     onDragEnd: (Float, Float) -> Unit,
     onDragCancel: () -> Unit,
+    /** Container width so the strip never exceeds it
+     *  (480px minimum window, sidebar beside it). */
+    containerWidthPx: Float = Float.MAX_VALUE,
     onPauseAll: () -> Unit,
     onResumeAll: () -> Unit,
     onCancelAll: () -> Unit
@@ -1800,6 +1886,19 @@ private fun TransferStrip(
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentOnDragCancel by rememberUpdatedState(onDragCancel)
 
+    val density = LocalDensity.current
+    // Cap to the container minus both margins: at the 480px
+    // minimum window (sidebar beside the content) a fixed
+    // 440dp strip would paint past the right edge.
+    val containerCapDp = with(density) {
+        (containerWidthPx - 2f * marginPx).coerceAtLeast(0f).toDp()
+    }
+    val stripMaxDp = minOf(
+        if (compactIdle) 320.dp else 440.dp, containerCapDp
+    )
+    val stripMinDp = minOf(
+        if (compactIdle) 208.dp else 300.dp, stripMaxDp
+    )
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = transferWidgetColor(colorIndex, customColorArgb),
@@ -1808,10 +1907,7 @@ private fun TransferStrip(
         modifier = Modifier
             // Idle strip is small and out of the way; full width
             // only while work runs.
-            .widthIn(
-                min = if (compactIdle) 208.dp else 300.dp,
-                max = if (compactIdle) 320.dp else 440.dp
-            )
+            .widthIn(min = stripMinDp, max = stripMaxDp)
             // Drag from the WHOLE strip body (2.1.9), observed in
             // the Initial pass so the buttons inside stay buttons:
             // a press that never passes slop is left for the
@@ -1846,6 +1942,11 @@ private fun TransferStrip(
                                 .firstOrNull { it.id == down.id }
                                 ?: break
                             if (!change.pressed) {
+                                // A drag release is not a click:
+                                // consume it so an inner button
+                                // (pause/hide) or the body
+                                // clickable cannot also fire.
+                                if (tracker.moved) change.consume()
                                 released = true
                                 break
                             }
@@ -1855,13 +1956,18 @@ private fun TransferStrip(
                                 )
                             ) {
                                 change.consume()
+                                val slop = tracker.slopCompensation(
+                                    change.position.x,
+                                    change.position.y
+                                )
                                 liveOffset = dragOffsetFromLocal(
                                     start = startOffset,
                                     grabLocal = down.position.x,
                                     currentLocal = change.position.x,
                                     currentTranslation = liveOffset,
                                     min = currentMargin,
-                                    max = currentMaxOffset
+                                    max = currentMaxOffset,
+                                    slopCompensation = slop.first
                                 )
                                 liveOffsetY = dragOffsetFromLocal(
                                     start = startOffsetY,
@@ -1869,7 +1975,8 @@ private fun TransferStrip(
                                     currentLocal = change.position.y,
                                     currentTranslation = liveOffsetY,
                                     min = currentTopMargin,
-                                    max = currentMaxOffsetY
+                                    max = currentMaxOffsetY,
+                                    slopCompensation = slop.second
                                 )
                                 currentOnDragOffset(
                                     liveOffset, liveOffsetY
@@ -1930,7 +2037,10 @@ private fun TransferStrip(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = stripCountLines(summary).first(),
-                            style = MaterialTheme.typography.titleSmall
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         if (summary.totalBytes > 0) {
                             Spacer(Modifier.width(8.dp))
@@ -2125,6 +2235,14 @@ private fun TransferBubble(
 
         val currentMaxX by rememberUpdatedState(maxXPx)
         val currentMaxY by rememberUpdatedState(maxYPx)
+        // pointerInput(Unit) never restarts: geometry must be
+        // updated-state or resize/size-change drags use the
+        // old container and bubble size.
+        val currentMargin by rememberUpdatedState(marginPx)
+        val currentTopMargin by rememberUpdatedState(topMarginPx)
+        val currentBubbleSizePx by rememberUpdatedState(bubbleSizePx)
+        val currentContainerW by rememberUpdatedState(containerW)
+        val currentContainerH by rememberUpdatedState(containerH)
 
         Surface(
             shape = CircleShape,
@@ -2230,21 +2348,27 @@ private fun TransferBubble(
                                     // the translated bubble, so the
                                     // screen position is rebuilt
                                     // before applying the delta.
+                                    val slop = tracker.slopCompensation(
+                                        change.position.x,
+                                        change.position.y
+                                    )
                                     liveOffsetX = dragOffsetFromLocal(
                                         start = startX,
                                         grabLocal = grabX,
                                         currentLocal = change.position.x,
                                         currentTranslation = liveOffsetX,
-                                        min = marginPx,
-                                        max = currentMaxX
+                                        min = currentMargin,
+                                        max = currentMaxX,
+                                        slopCompensation = slop.first
                                     )
                                     liveOffsetY = dragOffsetFromLocal(
                                         start = startY,
                                         grabLocal = grabY,
                                         currentLocal = change.position.y,
                                         currentTranslation = liveOffsetY,
-                                        min = topMarginPx,
-                                        max = currentMaxY
+                                        min = currentTopMargin,
+                                        max = currentMaxY,
+                                        slopCompensation = slop.second
                                     )
                                     dragOffset =
                                         liveOffsetX to liveOffsetY
@@ -2263,17 +2387,21 @@ private fun TransferBubble(
                                     val settled =
                                         freeWidgetSettleOffset(
                                             liveOffsetX, liveOffsetY,
-                                            bubbleSizePx, bubbleSizePx,
-                                            containerW, containerH,
-                                            marginPx, topMarginPx
+                                            currentBubbleSizePx,
+                                            currentBubbleSizePx,
+                                            currentContainerW,
+                                            currentContainerH,
+                                            currentMargin, currentTopMargin
                                         )
                                     currentOnAnchor(
                                         widgetCentreFraction(
                                             settled.first,
-                                            bubbleSizePx, containerW
+                                            currentBubbleSizePx,
+                                            currentContainerW
                                         ) to widgetCentreFraction(
                                             settled.second,
-                                            bubbleSizePx, containerH
+                                            currentBubbleSizePx,
+                                            currentContainerH
                                         )
                                     )
                                     dragOffset = null
@@ -2323,10 +2451,19 @@ private fun TransferBubble(
                 val inscribed = bubbleInscribedSquareDp(
                     if (compactIdle) 56f else 88f
                 ).dp
+                // Shrink/reflow (guardian G1): icon + headline +
+                // two lines at the old sizes stacked taller
+                // than the inscribed square, so the speed line
+                // sat low where the circle narrows and its
+                // final glyph was clipped by the rim/ring.
+                // Smaller icon and tight 10sp lines keep the
+                // whole column inside the inscribed square.
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.size(inscribed)
+                    modifier = Modifier
+                        .width(inscribed)
+                        .padding(horizontal = 2.dp)
                 ) {
                     Icon(
                         when {
@@ -2346,15 +2483,19 @@ private fun TransferBubble(
                         contentDescription =
                             stringResource(Res.string.bubble_show_transfers),
                         modifier = Modifier.size(
-                            if (compactIdle) 16.dp else 18.dp
+                            if (compactIdle) 14.dp else 15.dp
                         )
                     )
                     Text(
                         text = plan.headline,
                         style = if (compactIdle) {
-                            MaterialTheme.typography.labelSmall
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp, lineHeight = 12.sp
+                            )
                         } else {
-                            MaterialTheme.typography.labelMedium
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 13.sp, lineHeight = 15.sp
+                            )
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -2364,7 +2505,9 @@ private fun TransferBubble(
                     plan.lines.forEach { line ->
                         Text(
                             text = line,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp, lineHeight = 12.sp
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,

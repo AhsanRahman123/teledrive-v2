@@ -25,6 +25,17 @@ class TransferWidgetSessionState {
     var data by mutableStateOf<TransferWidgetData?>(null)
         private set
 
+    /**
+     * Shared centre anchor + prefs-echo bookkeeping, held
+     * ABOVE the overlay host (fix round 2026-12-25): when
+     * this was `remember` inside TransferWidget, viewer
+     * suppression disposed it and the widget reseeded (and
+     * could jump) on return. Null anchor = not seeded yet.
+     */
+    var anchor by mutableStateOf<Pair<Float, Float>?>(null)
+    var lastPersistedAnchor by mutableStateOf<String?>(null)
+    var userMovedAnchor by mutableStateOf(false)
+
     fun observe(next: TransferWidgetData) {
         data = next
     }

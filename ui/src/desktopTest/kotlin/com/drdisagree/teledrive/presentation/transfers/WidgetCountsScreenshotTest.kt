@@ -293,6 +293,21 @@ class WidgetCountsScreenshotTest {
             style = TransferWidgetStyle.BUBBLE,
             steps = listOf(uploadingSnapshot())
         )
+        // Minimum window (480px) and the content width left
+        // beside the sidebar rail: strip must stay inside.
+        render(
+            "strip-min-window-480", width = 480, height = 640,
+            steps = listOf(counts)
+        )
+        render(
+            "strip-min-window-sidebar-content", width = 360,
+            height = 640, steps = listOf(counts)
+        )
+        render(
+            "bubble-min-window-480", width = 480, height = 640,
+            style = TransferWidgetStyle.BUBBLE,
+            steps = listOf(uploadingSnapshot())
+        )
         render(
             "strip-maximised", width = 1920, height = 1080,
             steps = listOf(uploadingSnapshot())

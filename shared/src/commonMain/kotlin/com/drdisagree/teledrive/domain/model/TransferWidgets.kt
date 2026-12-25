@@ -104,6 +104,9 @@ private fun decodeFamilyPlacements(
         if (fields.size != 3) continue
         val x = fields[0].toFloatOrNull() ?: continue
         val y = fields[1].toFloatOrNull() ?: continue
+        // NaN/Infinity parse as floats; coerceIn(NaN) stays
+        // NaN and would poison the migrated anchor.
+        if (!x.isFinite() || !y.isFinite()) continue
         result[kind] = FamilyPlacement(
             centreX = x.coerceIn(0f, 1f),
             centreY = y.coerceIn(0f, 1f),
