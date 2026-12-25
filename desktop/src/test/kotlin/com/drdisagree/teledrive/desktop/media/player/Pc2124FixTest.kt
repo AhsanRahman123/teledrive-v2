@@ -1,7 +1,6 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsKind
-import com.drdisagree.teledrive.desktop.media.player.audio.LyricsParser
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsClient
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsDocument
 import com.drdisagree.teledrive.desktop.media.player.audio.LyricsParser

@@ -701,14 +701,15 @@ class LyricsService(
         fileId: String,
         meta: TrackMetadata,
         forceRetry: Boolean = false,
-        onProgress: (String) -> Unit = {}, // source id being searched
         /**
          * Plain lyrics the moment one lands (2.1.24): shown
          * instantly while the race continues for a synced cut,
          * which then upgrades in place. Never called when the
          * user picked a source — their pick is not pre-empted.
          */
-        onPlainFound: (LyricsDocument) -> Unit = {}
+        onPlainFound: (LyricsDocument) -> Unit = {},
+        // Last so existing trailing-lambda progress callers bind.
+        onProgress: (String) -> Unit = {} // source id being searched
     ): LyricsResolution {
         store.loadLocal(fileId)?.let { local ->
             logFound(local, meta, "local", fileId)
