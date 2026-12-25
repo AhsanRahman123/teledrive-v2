@@ -105,22 +105,21 @@ data class UserPreferences(
     val transferWidgetHidden: Boolean = false,
     /**
      * THE transfer-widget anchor (2.1.12): shared centre
-     * "xFraction,yFraction" for strip, Show pill, bubble and
-     * panel — one widget, one spot, snapped to the nearest
-     * edge on drag end. The per-face positions above are
+     * "xFraction,yFraction" for strip, Show pill and bubble —
+     * one widget, one spot, resting exactly where dropped
+     * (2.1.18: no snap). The per-face positions above are
      * legacy migration inputs only and are no longer written.
      */
     val transferStripPosition: String = "",
     /**
-     * Transfer-widget family (2026-12-24): which of Clean Card /
-     * Capsule / Pranto Island are enabled, encoded by
-     * [encodeEnabledWidgets]. Empty = migrate the legacy single
-     * style above; "NONE" = explicitly all off.
+     * Transfer-widget family strings (2.1.14-2.1.17 Clean Card /
+     * Capsule / Pranto Island), kept only so the read-time
+     * migration in [withWidgetFamilyMigrated] can move the
+     * choice onto the legacy fields above; cleared after
+     * migration and never written again.
      */
     val transferWidgetsEnabled: String = "",
-    /** Per-widget colours, encoded by [encodeWidgetColours]. */
     val transferWidgetColours: String = "",
-    /** Per-widget anchor + hidden, encoded by [encodeWidgetPlacements]. */
     val transferWidgetPlacements: String = "",
 
     /** Legacy combined limit; migrated into the split limits below on read. */

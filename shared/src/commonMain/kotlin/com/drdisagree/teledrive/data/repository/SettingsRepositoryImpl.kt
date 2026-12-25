@@ -21,6 +21,7 @@ import com.drdisagree.teledrive.domain.model.filePickerChoiceFromStored
 import com.drdisagree.teledrive.domain.model.UserPreferences
 import com.drdisagree.teledrive.domain.model.WindowMaterial
 import com.drdisagree.teledrive.domain.model.migratedWindowMaterial
+import com.drdisagree.teledrive.domain.model.withWidgetFamilyMigrated
 import com.drdisagree.teledrive.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -95,6 +96,10 @@ class SettingsRepositoryImpl(
 
     private fun Preferences.toUserPreferences(): UserPreferences {
         val defaults = UserPreferences()
+        // 2.1.18 widget revert: a saved Clean Card / Capsule /
+        // Pranto Island choice migrates onto the old strip /
+        // bubble fields at read time (family strings cleared in
+        // the returned value, persisted on the next write).
         return UserPreferences(
             onboardingComplete = this[PreferenceKeys.ONBOARDING_COMPLETE]
                 ?: defaults.onboardingComplete,
@@ -213,8 +218,10 @@ class SettingsRepositoryImpl(
                 ?: defaults.failureNotifications,
             transferNotifications = this[PreferenceKeys.TRANSFER_NOTIFICATIONS]
                 ?: defaults.transferNotifications,
-            showTransferWidget = this[PreferenceKeys.SHOW_TRANSFER_WIDGET]
-                ?: defaults.showTransferWidget,
+            showTransferWidget =
+                this[PreferenceKeys.SHOW_TRANSFER_WIDGET_OPTIN_V2]
+                    ?: this[PreferenceKeys.SHOW_TRANSFER_WIDGET]
+                    ?: defaults.showTransferWidget,
             transferWidgetStyle = enumOrDefault(
                 this[PreferenceKeys.TRANSFER_WIDGET_STYLE], defaults.transferWidgetStyle
             ),
@@ -239,7 +246,8 @@ class SettingsRepositoryImpl(
                 this[PreferenceKeys.TRANSFER_STRIP_POSITION]
                     ?: defaults.transferStripPosition,
             transferWidgetsEnabled =
-                this[PreferenceKeys.TRANSFER_WIDGETS_ENABLED]
+                this[PreferenceKeys.TRANSFER_WIDGETS_ENABLED_OPTIN_V2]
+                    ?: this[PreferenceKeys.TRANSFER_WIDGETS_ENABLED]
                     ?: defaults.transferWidgetsEnabled,
             transferWidgetColours =
                 this[PreferenceKeys.TRANSFER_WIDGET_COLOURS]
@@ -328,7 +336,7 @@ class SettingsRepositoryImpl(
             recentDismissedIds = this[PreferenceKeys.RECENT_DISMISSED_IDS]
                 ?: defaults.recentDismissedIds,
             searchMemory = this[PreferenceKeys.SEARCH_MEMORY] ?: defaults.searchMemory
-        )
+        ).withWidgetFamilyMigrated()
     }
 
     private fun androidx.datastore.preferences.core.MutablePreferences.write(prefs: UserPreferences) {
@@ -414,6 +422,11 @@ class SettingsRepositoryImpl(
             prefs.transferWidgetColours
         this[PreferenceKeys.TRANSFER_WIDGET_PLACEMENTS] =
             prefs.transferWidgetPlacements
+        // The _optin_v2 mirrors were read-time inputs only;
+        // clearing them stops a stale sibling-build choice from
+        // overriding the migrated legacy fields on the next read.
+        remove(PreferenceKeys.SHOW_TRANSFER_WIDGET_OPTIN_V2)
+        remove(PreferenceKeys.TRANSFER_WIDGETS_ENABLED_OPTIN_V2)
         // Keep the legacy key in step (the larger direction) so an older
         // build reading this store still gets a sane combined limit.
         this[PreferenceKeys.TRANSFER_CONCURRENCY] =

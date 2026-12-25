@@ -78,9 +78,18 @@ object PreferenceKeys {
     val TRANSFER_SHOW_TAB_POSITION = stringPreferencesKey("transfer_show_tab_position")
     val TRANSFER_WIDGET_HIDDEN = booleanPreferencesKey("transfer_widget_hidden")
     val TRANSFER_STRIP_POSITION = stringPreferencesKey("transfer_strip_position")
+    // Family keys (2.1.14-2.1.17) stay defined for downgrade /
+    // backup safety; 2.1.18 migrates them onto the legacy keys
+    // above and clears the strings. The _optin_v2 pair is read
+    // defensively: a sibling build renamed the master/enabled
+    // keys, and a choice saved there must not be lost.
     val TRANSFER_WIDGETS_ENABLED = stringPreferencesKey("transfer_widgets_enabled")
     val TRANSFER_WIDGET_COLOURS = stringPreferencesKey("transfer_widget_colours")
     val TRANSFER_WIDGET_PLACEMENTS = stringPreferencesKey("transfer_widget_placements")
+    val SHOW_TRANSFER_WIDGET_OPTIN_V2 =
+        booleanPreferencesKey("show_transfer_widget_optin_v2")
+    val TRANSFER_WIDGETS_ENABLED_OPTIN_V2 =
+        stringPreferencesKey("transfer_widgets_enabled_optin_v2")
 
     val TRANSFER_CONCURRENCY = intPreferencesKey("transfer_concurrency")
     val UPLOAD_CONCURRENCY = intPreferencesKey("upload_concurrency")

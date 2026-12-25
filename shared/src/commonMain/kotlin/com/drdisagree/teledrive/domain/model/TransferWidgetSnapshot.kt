@@ -3,7 +3,7 @@ package com.drdisagree.teledrive.domain.model
 /**
  * One transfer snapshot for every widget (Q4, 2026-12-25): all
  * counts, byte totals, fresh speeds and the stage word come from
- * ONE aggregate database read, so Clean Card, Capsule and Island
+ * ONE aggregate database read, so the strip, bubble and Show pill
  * can never disagree and no count is summed from a capped row
  * list (the old running count came from the first 50 active
  * rows, so queued rows ahead of running ones hid them).
