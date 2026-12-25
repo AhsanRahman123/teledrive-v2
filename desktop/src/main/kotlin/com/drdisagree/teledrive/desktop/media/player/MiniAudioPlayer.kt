@@ -628,7 +628,10 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             }
             SlimIconButton(
                 tooltip = "Hide mini player",
-                onClick = { sessionHidden = true }) {
+                onClick = {
+                    sessionHidden = true
+                    islandExpanded = false
+                }) {
                 ChromeIcon(Icons.Filled.VisibilityOff, contentDescription = "Hide mini player", tint = tokens.icon, halo = tokens.halo)
             }
             SlimIconButton(

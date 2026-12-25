@@ -686,7 +686,10 @@ fun MiniVideoPlayer(
                     contentDescription = "Collapse island"
                 )
             }
-            IconButton(onClick = { sessionHidden = true }) {
+            IconButton(onClick = {
+                sessionHidden = true
+                islandExpanded = false
+            }) {
                 Icon(
                     Icons.Filled.VisibilityOff,
                     contentDescription = "Hide mini player"
