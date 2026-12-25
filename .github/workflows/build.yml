@@ -140,6 +140,7 @@ jobs:
             ui/build/layout-matrix/*.png
             ui/build/widget-screenshots/*.png
             ui/build/widget-preset-matrix/*.png
+            desktop/build/pc2119-screenshots/*.png
             ui/build/widget-q4-proof/*.png
             ui/build/upload-screenshots/*.png
           if-no-files-found: warn

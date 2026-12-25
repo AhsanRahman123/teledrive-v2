@@ -294,6 +294,8 @@ fun audioFolderSequence(
     sortField = sortField,
     sortDirection = sortDirection,
     includeSubfolders = subtree,
+    showHidden = true,
+    showArchived = true,
     queueScope = com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
         FileKind.AUDIO
     )
@@ -317,4 +319,22 @@ internal fun audioFolderPath(
     }
     return segments.takeIf { it.isNotEmpty() }
         ?.joinToString(AUDIO_PATH_SEPARATOR)
+}
+
+/**
+ * Separation rule (2.1.19, mixed folders): Albums and album views
+ * are photos/videos only, never audio; Audio and audio-folder
+ * views are songs only. One helper so spec, queue and tests agree.
+ */
+fun galleryCategories(
+    tab: GalleryTab,
+    isAudioFolderView: Boolean,
+    isAlbumView: Boolean
+): List<FileCategory> = when {
+    isAudioFolderView -> listOf(FileCategory.AUDIO)
+    isAlbumView -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
+    tab == GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
+    tab == GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
+    tab == GalleryTab.AUDIO -> listOf(FileCategory.AUDIO)
+    else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
 }

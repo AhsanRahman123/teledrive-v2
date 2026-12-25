@@ -143,6 +143,7 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.media.player.PlayerQueueItem
 import com.drdisagree.teledrive.desktop.media.player.neighbourVideoIds
+import com.drdisagree.teledrive.desktop.media.player.previewSideArrowsVisible
 import com.drdisagree.teledrive.desktop.ui.image.FolderImageScope
 import com.drdisagree.teledrive.desktop.ui.image.ImageViewer
 import com.drdisagree.teledrive.desktop.ui.image.SlideshowState
@@ -1309,7 +1310,13 @@ fun DesktopPreviewScreen(
             // standing down while the panel is a modal sheet.
             val nav = entryNavigation
             // HTML pages get header arrows instead of side arrows.
-            if ((nav != null || (state.files.size > 1 &&
+            // Audio pages get NO corner arrows at all (2.1.19,
+            // Pranto: they covered the lyrics card edges and
+            // changed songs by accident; transport prev/next,
+            // W/E and cover swipe remain, space reclaimed, no
+            // dead tap zones). Video/image/archive unchanged.
+            if (previewSideArrowsVisible(isAudioPage) &&
+                (nav != null || (state.files.size > 1 &&
                     file?.let { !isArchivePreviewFile(it) } == true) ||
                     (audioSessionOwnsPage && audioSession.queue.size > 1)) &&
                 file?.let { !isHtmlPreviewFile(it) } != false

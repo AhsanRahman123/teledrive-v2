@@ -2578,6 +2578,38 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
                 }
             )
         }
+        // 2.1.19: two independent bar switches. Off hides only
+        // that bar; playback keeps going with a return pill.
+        add {
+            SettingsSwitchRow(
+                title = "Video floating bar",
+                subtitle = "Off hides the bar; the video keeps playing",
+                checked = prefs.showVideoFloatingBar,
+                onChange = { value ->
+                    viewModel.update { it.copy(showVideoFloatingBar = value) }
+                }
+            )
+        }
+        add {
+            SettingsSwitchRow(
+                title = "Colours from cover",
+                subtitle = "Off keeps the theme colours while a song plays",
+                checked = prefs.adaptColorsToArtwork,
+                onChange = { value ->
+                    viewModel.update { it.copy(adaptColorsToArtwork = value) }
+                }
+            )
+        }
+        add {
+            SettingsSwitchRow(
+                title = "Audio mini bar",
+                subtitle = "Off hides the bar; the song keeps playing",
+                checked = prefs.showAudioMiniBar,
+                onChange = { value ->
+                    viewModel.update { it.copy(showAudioMiniBar = value) }
+                }
+            )
+        }
         add {
             SettingsClickRow(
                 title = stringResource(Res.string.settings_preferred_audio_language),

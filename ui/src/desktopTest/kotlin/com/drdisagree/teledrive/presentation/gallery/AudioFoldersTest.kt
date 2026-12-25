@@ -189,6 +189,57 @@ class AudioFoldersTest {
     }
 
     @Test
+    fun `dot hidden folder counts truthfully and queues its songs`() {
+        // ".adult" false-empty (2.1.19): hidden folder, real songs.
+        val hiddenFolders = listOf(
+            folder("adult", null, ".adult").copy(isHidden = true),
+            folder("deep", "adult", "Deep")
+        )
+        val hiddenAlbums = listOf(
+            album("adult", ".adult", 3),
+            album("deep", "Deep", 2)
+        )
+        val tree = buildAudioFolderTree(hiddenAlbums, hiddenFolders)
+        val node = tree.byId.getValue("adult")
+        assertEquals(3, node.directCount)
+        assertEquals(5, node.subtreeCount)
+        assertEquals(listOf("deep"), node.childIds)
+        // Play all enabled condition + folder-only queue, hidden shown.
+        assertTrue(node.directCount > 0)
+        val seq = audioFolderSequence(
+            folderId = "adult",
+            sortField = FileSortField.NAME,
+            sortDirection = SortDirection.ASCENDING,
+            nameQuery = null,
+            subtree = false
+        )
+        assertTrue(seq.showHidden)
+        assertTrue(seq.showArchived)
+        assertEquals(listOf(FileCategory.AUDIO), seq.categories)
+    }
+
+    @Test
+    fun `albums and audio separation holds for mixed folders`() {
+        assertEquals(
+            listOf(FileCategory.IMAGE, FileCategory.VIDEO),
+            galleryCategories(GalleryTab.ALL, false, isAlbumView = true)
+        )
+        assertFalse(
+            FileCategory.AUDIO in galleryCategories(
+                GalleryTab.AUDIO, false, isAlbumView = true
+            )
+        )
+        assertEquals(
+            listOf(FileCategory.AUDIO),
+            galleryCategories(GalleryTab.ALL, true, isAlbumView = false)
+        )
+        assertEquals(
+            listOf(FileCategory.AUDIO),
+            galleryCategories(GalleryTab.AUDIO, false, isAlbumView = false)
+        )
+    }
+
+    @Test
     fun `large library tree build stays linear and fast`() {
         // Fixture scale: 12,540 folders; audio in every 10th leaf.
         val manyFolders = (0 until 12_540).map { i ->

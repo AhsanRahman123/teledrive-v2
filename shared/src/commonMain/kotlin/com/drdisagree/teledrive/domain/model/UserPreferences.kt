@@ -64,6 +64,12 @@ data class UserPreferences(
     val gallerySortDirection: SortDirection = SortDirection.DESCENDING,
 
     val backgroundPlayback: Boolean = false,
+    /** 2.1.19: show the video floating/mini bar (off = hidden, still playing, return pill). */
+    val showVideoFloatingBar: Boolean = true,
+    /** 2.1.19: show the audio mini bar (off = hidden, still playing, return pill). */
+    val showAudioMiniBar: Boolean = true,
+    /** Cover colour wash/accent from artwork; off = theme only. */
+    val adaptColorsToArtwork: Boolean = true,
     val streamBeforeDownload: Boolean = true,
     /** Which engine opens PDFs (Part 11.2). Desktop honours SYSTEM; elsewhere built-in. */
     val pdfEngine: PdfEngine = PdfEngine.BUILT_IN,
@@ -195,6 +201,8 @@ data class UserPreferences(
     /** Lyrics Settings surface (Android prefs). */
     val showLyrics: Boolean = true,
     val lyricsSyncOffsetMs: Long = 0L,
+    /** Aa lyrics text size, 0.7..1.5 (2.1.19). */
+    val lyricsTextScale: Float = 1f,
     val lyricsRomanizationLanguages: Set<String> = emptySet(),
     /** Item 23: Recent entries dismissed/cleared, RecentDismissedCodec string. */
     val recentDismissedIds: String = "",

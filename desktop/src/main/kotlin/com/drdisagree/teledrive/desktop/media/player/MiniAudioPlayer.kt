@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive.desktop.media.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -183,9 +184,43 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         )
     )
 
-    if (session.hasSession && current != null &&
-        fullPlayerSurfaces == 0 && !expanded
-    ) {
+    val visibility = miniBarVisibility(
+        videoBarShown = true,
+        audioBarShown = lookPrefs?.showAudioMiniBar ?: true,
+        hasVideoSession = false,
+        hasAudioSession = session.hasSession && current != null,
+        fullPlayerOpen = fullPlayerSurfaces > 0 || expanded
+    )
+    if (visibility.audioReturnPill && current != null) {
+        // Audio mini bar hidden in Settings: the song keeps
+        // playing and this small pill is the obvious way back.
+        Row(
+            modifier = modifier.fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End
+        ) {
+            Row(
+                modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                    .background(tokens.sheetContainer)
+                    .clickable { expanded = true }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Now playing" },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ChromeIcon(
+                    Icons.Filled.PlayArrow, contentDescription = null,
+                    tint = tokens.accent, halo = tokens.halo
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Now Playing",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = tokens.content, maxLines = 1
+                )
+            }
+        }
+    }
+    if (visibility.audioBar && current != null) {
       // R1 audit: hover/default colour = panel foreground.
       androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides
@@ -221,7 +256,9 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = true }
+                    .semantics { contentDescription = "Open player" },
                 contentAlignment = Alignment.Center
             ) {
                 if (coverBytes != null) {
@@ -240,12 +277,15 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 }
             }
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f)
+                    .clickable { expanded = true }
+            ) {
                 Text(
                     text = current.title,
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.content,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 val loadError = session.loadError

@@ -63,6 +63,9 @@ object PreferenceKeys {
     val GALLERY_SORT_DIRECTION = stringPreferencesKey("gallery_sort_direction")
 
     val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
+    val SHOW_VIDEO_FLOATING_BAR = booleanPreferencesKey("show_video_floating_bar")
+    val SHOW_AUDIO_MINI_BAR = booleanPreferencesKey("show_audio_mini_bar")
+    val ADAPT_COLORS_TO_ARTWORK = booleanPreferencesKey("adapt_colors_to_artwork")
     val STREAM_BEFORE_DOWNLOAD = booleanPreferencesKey("stream_before_download")
     val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
     val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
@@ -121,6 +124,7 @@ object PreferenceKeys {
     val ARCHIVE_THUMBNAIL_SIZE = stringPreferencesKey("archive_thumbnail_size")
     val SHOW_LYRICS = booleanPreferencesKey("show_lyrics")
     val LYRICS_SYNC_OFFSET_MS = longPreferencesKey("lyrics_sync_offset_ms")
+    val LYRICS_TEXT_SCALE = floatPreferencesKey("lyrics_text_scale")
     val LYRICS_ROMANIZATION_LANGUAGES = stringSetPreferencesKey("lyrics_romanization_languages")
     val RECENT_DISMISSED_IDS = stringPreferencesKey("recent_dismissed_ids")
     val SEARCH_MEMORY = stringPreferencesKey("search_memory")

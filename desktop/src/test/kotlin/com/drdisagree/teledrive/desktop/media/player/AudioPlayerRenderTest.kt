@@ -79,12 +79,26 @@ class AudioPlayerRenderTest {
             override suspend fun importSettingsBackup(json: String): Boolean = false
             override suspend fun clearTelegramCredentials() {}
         }
+        val files = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(
+                com.drdisagree.teledrive.domain.repository
+                    .FileRepository::class.java
+            )
+        ) { _, method, _ ->
+            when (method.name) {
+                "observeFile" -> kotlinx.coroutines.flow.flowOf(null)
+                else -> null
+            }
+        } as com.drdisagree.teledrive.domain.repository.FileRepository
         startKoin {
             allowOverride(true)
             modules(module {
                 single<AppStoragePaths> { paths }
                 single<ThumbnailStore> { thumbnails }
                 single<SettingsRepository> { settings }
+                single<com.drdisagree.teledrive.domain.repository
+                    .FileRepository> { files }
             })
         }
     }

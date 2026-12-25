@@ -137,8 +137,8 @@ class PreviewViewModel(
                     maxSizeBytes = route.maxSizeBytes,
                     modifiedAfter = route.modifiedAfter,
                     modifiedBefore = route.modifiedBefore,
-                    showHidden = route.hiddenOnly || target.isHidden,
-                    showArchived = route.archivedOnly || target.isArchived,
+                    showHidden = route.showHidden || route.hiddenOnly || target.isHidden,
+                    showArchived = route.showArchived || route.archivedOnly || target.isArchived,
                     sortField = sortField,
                     sortDirection = if (route.sortDescending) {
                         SortDirection.DESCENDING

@@ -669,7 +669,7 @@ class LyricsService(
         onProgress: (String) -> Unit = {} // source id being searched
     ): LyricsResolution {
         store.loadLocal(fileId)?.let { local ->
-            logFound(local, meta)
+            logFound(local, meta, "local", fileId)
             return LyricsResolution(
                 document = local,
                 perSource = mapOf(LyricsSourceIds.LOCAL to local),
@@ -704,7 +704,7 @@ class LyricsService(
         val isUpgradeSearch = settled != null && networkAllowed
         var networkTimedOut = false
         fun finish(resolution: LyricsResolution): LyricsResolution {
-            resolution.document?.let { logFound(it, meta) }
+            resolution.document?.let { logFound(it, meta, if (override == it.sourceId) "remembered" else "automatic", fileId) }
             // A none verdict reached while a source timed out is
             // not settled: that source was never truly searched.
             // (Unavailable-by-design sources do not count.)
@@ -743,9 +743,10 @@ class LyricsService(
                 continue
             }
             val document = store.loadCached(fileId, sourceId) ?: continue
-            val userPicked = override == sourceId
-            if (userPicked ||
-                LyricsMatch.validate(meta, document).accepted ||
+            // Even a remembered pick revalidates (2.1.19): a
+            // cached synced cut beyond the 5 s gate is demoted
+            // to a re-search, never served silently.
+            if (LyricsMatch.validate(meta, document).accepted ||
                 LyricsMatch.validate(
                     meta, document, strictDuration = false
                 ).accepted
@@ -862,8 +863,7 @@ class LyricsService(
             var rejected = false
             val document = when {
                 fetched == null -> null
-                userPicked ||
-                    LyricsMatch.validate(meta, fetched).accepted ->
+                LyricsMatch.validate(meta, fetched).accepted ->
                     fetched.also { store.saveCached(fileId, it) }
                 // Same song, cut a few seconds off: show it (the
                 // nudge exists for this) but do not cache it, so an
@@ -939,7 +939,7 @@ class LyricsService(
      * A wrong-cut pick shows up as a multi-second gap and a
      * first line shifted against the recording.
      */
-    private fun logFound(document: LyricsDocument, meta: TrackMetadata) {
+    private fun logFound(document: LyricsDocument, meta: TrackMetadata, path: String, fileId: String) {
         val candidateDurationMs = document.declaredLengthMs.takeIf { it > 0 }
         val queryDurationMs = meta.durationMs.takeIf { it > 0 }
         val gapMs = if (candidateDurationMs != null && queryDurationMs != null) {
@@ -952,7 +952,8 @@ class LyricsService(
             ?.effectiveStartMs(document.fileOffsetMs)
         SafeLog.w(
             TAG,
-            "lookup outcome=Found source=${document.sourceId} " +
+            "lookup outcome=Found path=$path source=${document.sourceId} " +
+                "offsetMs=${store.timingOffsetMs(fileId)} " +
                 "matched='${document.title.ifBlank { "unknown" }}' " +
                 "by '${document.artist.ifBlank { "unknown" }}' " +
                 "candidateDurationMs=${candidateDurationMs ?: "unknown"} " +

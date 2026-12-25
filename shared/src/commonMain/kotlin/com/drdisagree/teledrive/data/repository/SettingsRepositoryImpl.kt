@@ -200,6 +200,12 @@ class SettingsRepositoryImpl(
             ),
             backgroundPlayback = this[PreferenceKeys.BACKGROUND_PLAYBACK]
                 ?: defaults.backgroundPlayback,
+            showVideoFloatingBar = this[PreferenceKeys.SHOW_VIDEO_FLOATING_BAR]
+                ?: defaults.showVideoFloatingBar,
+            showAudioMiniBar = this[PreferenceKeys.SHOW_AUDIO_MINI_BAR]
+                ?: defaults.showAudioMiniBar,
+            adaptColorsToArtwork = this[PreferenceKeys.ADAPT_COLORS_TO_ARTWORK]
+                ?: defaults.adaptColorsToArtwork,
             streamBeforeDownload = this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD]
                 ?: defaults.streamBeforeDownload,
             pdfEngine = enumOrDefault(this[PreferenceKeys.PDF_ENGINE], defaults.pdfEngine),
@@ -323,6 +329,8 @@ class SettingsRepositoryImpl(
             showLyrics = this[PreferenceKeys.SHOW_LYRICS] ?: defaults.showLyrics,
             lyricsSyncOffsetMs = this[PreferenceKeys.LYRICS_SYNC_OFFSET_MS]
                 ?: defaults.lyricsSyncOffsetMs,
+            lyricsTextScale = (this[PreferenceKeys.LYRICS_TEXT_SCALE]
+                ?: defaults.lyricsTextScale).coerceIn(0.7f, 1.5f),
             lyricsRomanizationLanguages = this[PreferenceKeys.LYRICS_ROMANIZATION_LANGUAGES]
                 ?: defaults.lyricsRomanizationLanguages,
             recentDismissedIds = this[PreferenceKeys.RECENT_DISMISSED_IDS]
@@ -387,6 +395,9 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.GALLERY_SORT_FIELD] = prefs.gallerySortField.name
         this[PreferenceKeys.GALLERY_SORT_DIRECTION] = prefs.gallerySortDirection.name
         this[PreferenceKeys.BACKGROUND_PLAYBACK] = prefs.backgroundPlayback
+        this[PreferenceKeys.SHOW_VIDEO_FLOATING_BAR] = prefs.showVideoFloatingBar
+        this[PreferenceKeys.SHOW_AUDIO_MINI_BAR] = prefs.showAudioMiniBar
+        this[PreferenceKeys.ADAPT_COLORS_TO_ARTWORK] = prefs.adaptColorsToArtwork
         this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD] = prefs.streamBeforeDownload
         this[PreferenceKeys.PDF_ENGINE] = prefs.pdfEngine.name
         this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE] = prefs.preferredAudioLanguage
@@ -452,6 +463,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.ARCHIVE_THUMBNAIL_SIZE] = prefs.archiveThumbnailSize.name
         this[PreferenceKeys.SHOW_LYRICS] = prefs.showLyrics
         this[PreferenceKeys.LYRICS_SYNC_OFFSET_MS] = prefs.lyricsSyncOffsetMs
+        this[PreferenceKeys.LYRICS_TEXT_SCALE] = prefs.lyricsTextScale
         this[PreferenceKeys.LYRICS_ROMANIZATION_LANGUAGES] = prefs.lyricsRomanizationLanguages
         this[PreferenceKeys.RECENT_DISMISSED_IDS] = prefs.recentDismissedIds
         this[PreferenceKeys.SEARCH_MEMORY] = prefs.searchMemory

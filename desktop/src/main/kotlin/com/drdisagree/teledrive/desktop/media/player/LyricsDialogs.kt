@@ -101,7 +101,12 @@ internal fun LyricsSourcePickerDialog(
     resolution: LyricsResolution?,
     currentSourceId: String?,
     onPick: (String?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    showingSourceId: String? = null,
+    trackDurationMs: Long = 0L,
+    nudgeMs: Long = 0L,
+    onNudge: (Long) -> Unit = {},
+    onWrongSong: () -> Unit = {}
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -113,15 +118,22 @@ internal fun LyricsSourcePickerDialog(
             Spacer(Modifier.height(8.dp))
             PickerRow(
                 label = stringResource(Res.string.player_source_automatic),
-                detail = stringResource(Res.string.player_source_automatic_detail),
+                detail = if (showingSourceId != null) {
+                    "Showing " + lyricsSourceText(showingSourceId)
+                } else {
+                    stringResource(Res.string.player_source_automatic_detail)
+                },
+                badge = null,
                 selected = currentSourceId == null,
                 enabled = true,
                 onClick = { onPick(null) }
             )
             if (resolution?.perSource?.containsKey(LyricsSourceIds.LOCAL) == true) {
+                val localDoc = resolution.perSource[LyricsSourceIds.LOCAL]
                 PickerRow(
                     label = lyricsSourceText(LyricsSourceIds.LOCAL),
-                    detail = lyricsKindText(LyricsSelector.kindKey(resolution.perSource[LyricsSourceIds.LOCAL])),
+                    detail = matchedDetail(localDoc, trackDurationMs),
+                    badge = lyricsKindText(LyricsSelector.kindKey(localDoc)),
                     selected = currentSourceId == LyricsSourceIds.LOCAL,
                     enabled = true,
                     onClick = { onPick(LyricsSourceIds.LOCAL) }
@@ -130,33 +142,92 @@ internal fun LyricsSourcePickerDialog(
             LyricsSourceIds.DEFAULT_ORDER.forEach { sourceId ->
                 val document = resolution?.perSource?.get(sourceId)
                 val status = resolution?.statuses?.get(sourceId)
-                val detail = when (status) {
-                    LyricsSourceStatus.FOUND -> lyricsKindText(LyricsSelector.kindKey(document))
-                    LyricsSourceStatus.NOT_FOUND -> stringResource(Res.string.player_kind_not_found)
-                    LyricsSourceStatus.UNAVAILABLE -> stringResource(Res.string.player_source_not_in_build)
-                    LyricsSourceStatus.DISABLED -> stringResource(Res.string.player_source_disabled)
-                    LyricsSourceStatus.REJECTED -> stringResource(Res.string.player_source_rejected)
+                val badge = when (status) {
+                    LyricsSourceStatus.FOUND ->
+                        lyricsKindText(LyricsSelector.kindKey(document))
+                    LyricsSourceStatus.NOT_FOUND ->
+                        stringResource(Res.string.player_kind_not_found)
+                    LyricsSourceStatus.UNAVAILABLE ->
+                        stringResource(Res.string.player_source_not_in_build)
+                    LyricsSourceStatus.DISABLED ->
+                        stringResource(Res.string.player_source_disabled)
+                    LyricsSourceStatus.REJECTED ->
+                        stringResource(Res.string.player_source_rejected)
                     null -> "…"
                 }
                 PickerRow(
                     label = lyricsSourceText(sourceId),
-                    detail = detail,
+                    detail = matchedDetail(document, trackDurationMs),
+                    badge = badge,
                     selected = currentSourceId == sourceId,
                     enabled = status == LyricsSourceStatus.FOUND,
                     onClick = { onPick(sourceId) }
                 )
             }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.player_close)) }
+            Spacer(Modifier.height(8.dp))
+            // Timing offset + wrong-song search live in the picker
+            // too (Limusic, 2.1.19); playback never stops here.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Timing offset",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onNudge(-250) }) { Text("Earlier") }
+                Text("%+.2f s".format(nudgeMs / 1000.0))
+                TextButton(onClick = { onNudge(250) }) { Text("Later") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onWrongSong) {
+                    Text(stringResource(Res.string.player_wrong_song))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(Res.string.player_close))
+                }
             }
         }
     }
+}
+
+/** Matched recording + length gap, so a wrong cut is visible
+ *  before picking it; a synced gap over 5 s warns of drift. */
+@Composable
+private fun matchedDetail(
+    document: LyricsDocument?,
+    trackDurationMs: Long
+): String {
+    if (document == null) return ""
+    val parts = mutableListOf<String>()
+    val who = listOf(document.title, document.artist)
+        .filter { it.isNotBlank() }.joinToString(" — ")
+    if (who.isNotBlank()) parts += who
+    if (document.declaredLengthMs > 0) {
+        parts += Formatters.duration(document.declaredLengthMs)
+        if (trackDurationMs > 0) {
+            val gapSec = kotlin.math.abs(
+                trackDurationMs - document.declaredLengthMs
+            ) / 1000
+            if (gapSec > 5 && document.isSynced) {
+                parts += "may drift (${gapSec}s length gap)"
+            } else if (gapSec > 0) {
+                parts += "${gapSec}s length gap"
+            }
+        }
+    } else if (document.isSynced) {
+        parts += "length unknown"
+    }
+    return parts.joinToString(" · ")
 }
 
 @Composable
 private fun PickerRow(
     label: String,
     detail: String,
+    badge: String?,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit
@@ -174,11 +245,28 @@ private fun PickerRow(
                 color = if (enabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (detail.isNotBlank()) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+        }
+        if (badge != null) {
             Text(
-                text = detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = badge.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .background(
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             )
+            Spacer(Modifier.width(8.dp))
         }
         if (selected) {
             Text(stringResource(Res.string.player_current), color = MaterialTheme.colorScheme.primary)

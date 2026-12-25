@@ -394,13 +394,9 @@ class GalleryViewModel(
             folderId = scopedFolderId,
             filterByFolder = isFolderScopedView,
             nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
-            categories = when {
-                isAudioFolderView -> listOf(FileCategory.AUDIO)
-                currentTab == GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
-                currentTab == GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
-                currentTab == GalleryTab.AUDIO -> listOf(FileCategory.AUDIO)
-                else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
-            },
+            categories = galleryCategories(
+                currentTab, isAudioFolderView, isAlbumView
+            ),
             favoritesOnly = f.favoritesOnly,
             availableOfflineOnly = f.availableOfflineOnly,
             backedUpOnly = f.backedUpOnly,
@@ -413,8 +409,16 @@ class GalleryViewModel(
             maxSizeBytes = f.maxSizeMb.toSizeBytes(),
             modifiedAfter = f.modifiedAfterDate.toStartOfDayMillis(),
             modifiedBefore = f.modifiedBeforeDate.toEndOfDayMillis(),
-            showHidden = false,
-            showArchived = false,
+            // 2.1.19 false-empty fix: a folder the user opened
+            // shows its real contents — dot/hidden/archived
+            // included (Files already did this; Gallery did
+            // not, so ".adult" opened empty). Root lists keep
+            // hidden out. Search inside a folder reaches its
+            // whole subtree, like Files search.
+            includeSubfolders = isFolderScopedView &&
+                currentFilters.searchQuery.isNotBlank(),
+            showHidden = isFolderScopedView,
+            showArchived = isFolderScopedView,
             sortField = field,
             sortDirection = direction
         )
@@ -443,7 +447,7 @@ class GalleryViewModel(
                 flow<List<MediaAlbum>?> {
                     emit(null)
                     emitAll(
-                        fileRepository.observeAlbums(showHidden = false, showArchived = false)
+                        fileRepository.observeAlbums(showHidden = true, showArchived = false)
                     .mapLatest { rows ->
                         val filtered = rows.asSequence()
                             .filter { album ->
@@ -488,8 +492,11 @@ class GalleryViewModel(
             flowOf(null)
         } else {
             combine(
+                // Hidden/dot folders' songs count truthfully
+                // (2.1.19): the card already showed, its count
+                // and Play/Shuffle said zero.
                 fileRepository.observeAlbums(
-                    showHidden = false,
+                    showHidden = true,
                     showArchived = false,
                     categories = listOf(FileCategory.AUDIO)
                 ),
@@ -563,8 +570,8 @@ class GalleryViewModel(
                 includeSubfolders = subtree,
                 categories = listOf(FileCategory.AUDIO),
                 nameQuery = query,
-                showHidden = false,
-                showArchived = false,
+                showHidden = true,
+                showArchived = true,
                 sortField = field,
                 sortDirection = direction
             )
@@ -625,19 +632,18 @@ class GalleryViewModel(
                 sortField = field,
                 sortDirection = dir,
                 nameQuery = currentFilters.searchQuery,
-                subtree = false
+                // Searching inside the folder queues the subtree
+                // results it shows; browsing queues direct only.
+                subtree = currentFilters.searchQuery.isNotBlank()
             )
         }
         PreviewSequence(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
             nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
-            categories = when (current) {
-                GalleryTab.PHOTOS -> listOf(FileCategory.IMAGE)
-                GalleryTab.VIDEOS -> listOf(FileCategory.VIDEO)
-                GalleryTab.AUDIO -> listOf(FileCategory.AUDIO)
-                else -> listOf(FileCategory.IMAGE, FileCategory.VIDEO)
-            },
+            categories = galleryCategories(
+                current, isAudioFolderView = false, isAlbumView
+            ),
             favoritesOnly = currentFilters.favoritesOnly,
             availableOfflineOnly = currentFilters.availableOfflineOnly,
             backedUpOnly = currentFilters.backedUpOnly,
@@ -652,6 +658,10 @@ class GalleryViewModel(
             modifiedBefore = currentFilters.modifiedBeforeDate.toEndOfDayMillis(),
             sortField = field,
             sortDirection = dir,
+            includeSubfolders = isAlbumView &&
+                currentFilters.searchQuery.isNotBlank(),
+            showHidden = isAlbumView,
+            showArchived = isAlbumView,
             // Albums queues stay photo+video; Audio queues stay audio.
             queueScope = when {
                 isAlbumView ->
