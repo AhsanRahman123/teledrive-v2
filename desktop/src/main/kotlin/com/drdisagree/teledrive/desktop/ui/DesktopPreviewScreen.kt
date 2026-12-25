@@ -176,9 +176,6 @@ import com.drdisagree.teledrive.presentation.components.TooltipAnchor
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.ErrorState
 import com.drdisagree.teledrive.presentation.components.FileInfoSheet
-import com.drdisagree.teledrive.presentation.components.FileLoading
-import com.drdisagree.teledrive.presentation.components.FileLoadingState
-import com.drdisagree.teledrive.presentation.components.LoadingStage
 import com.drdisagree.teledrive.presentation.components.LoadingState
 import com.drdisagree.teledrive.presentation.components.RenameDialog
 import com.drdisagree.teledrive.presentation.files.FolderPickerHost
@@ -1280,12 +1277,7 @@ fun DesktopPreviewScreen(
                         modifier = Modifier.fillMaxSize()
                             .background(Color.Black)
                     ) {
-                        FileLoading(
-                            state = FileLoadingState(
-                                stage = LoadingStage.OPENING
-                            ),
-                            contentColor = Color.White
-                        )
+                        LoadingState()
                     }
                 } else {
                     Box(
