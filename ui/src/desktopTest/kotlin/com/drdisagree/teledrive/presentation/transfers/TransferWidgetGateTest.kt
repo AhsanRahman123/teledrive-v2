@@ -62,11 +62,11 @@ class TransferWidgetGateTest {
         // tap restores (two-way door).
         assertEquals(
             WidgetFace.EDGE_TAB,
-            widgetFace(TransferWidgetStyle.BUBBLE, hidden = true, panelOpen = false)
+            widgetFace(TransferWidgetStyle.BUBBLE, hidden = true)
         )
         assertEquals(
             WidgetFace.EDGE_TAB,
-            widgetFace(TransferWidgetStyle.STRIP, hidden = true, panelOpen = true)
+            widgetFace(TransferWidgetStyle.STRIP, hidden = true)
         )
     }
 
@@ -173,31 +173,27 @@ class TransferWidgetGateTest {
     }
 
     @Test
-    fun `panel and bubble are never composed together, hide is an edge tab`() {
+    fun `one face at a time, hide is the Show pill`() {
         assertEquals(
             WidgetFace.BUBBLE,
-            widgetFace(TransferWidgetStyle.BUBBLE, hidden = false, panelOpen = false)
+            widgetFace(TransferWidgetStyle.BUBBLE, hidden = false)
         )
         assertEquals(
-            WidgetFace.PANEL,
-            widgetFace(TransferWidgetStyle.BUBBLE, hidden = false, panelOpen = true)
-        )
-        assertEquals(
-            WidgetFace.EDGE_TAB,
-            widgetFace(TransferWidgetStyle.BUBBLE, hidden = true, panelOpen = false)
-        )
-        assertEquals(
-            WidgetFace.STRIP_WITH_PANEL,
-            widgetFace(TransferWidgetStyle.STRIP, hidden = false, panelOpen = true)
+            WidgetFace.STRIP,
+            widgetFace(TransferWidgetStyle.STRIP, hidden = false)
         )
         assertEquals(
             WidgetFace.EDGE_TAB,
-            widgetFace(TransferWidgetStyle.STRIP, hidden = true, panelOpen = true)
+            widgetFace(TransferWidgetStyle.BUBBLE, hidden = true)
+        )
+        assertEquals(
+            WidgetFace.EDGE_TAB,
+            widgetFace(TransferWidgetStyle.STRIP, hidden = true)
         )
     }
 
     @Test
-    fun `panel rows keep a stable created order across active and paused`() {
+    fun `rows keep a stable created order across active and paused`() {
         val rows = panelRows(
             active = listOf(
                 task("b", TransferType.DOWNLOAD, TransferState.RUNNING, 90, 100, createdAt = 2),
@@ -377,21 +373,20 @@ class TransferWidgetGateTest {
     }
 
     @Test
-    fun `hide then show restores exact face including open panel`() {
+    fun `hide then show restores exact face, style applies hidden`() {
         for (style in TransferWidgetStyle.entries) {
-            for (panelOpen in listOf(false, true)) {
-                val before = widgetFace(style, hidden = false, panelOpen)
-                assertEquals(
-                    WidgetFace.EDGE_TAB,
-                    widgetFace(style, hidden = true, panelOpen)
-                )
-                // Panel state is not force-closed on hide, so the
-                // one Show tap returns this exact face.
-                assertEquals(
-                    before, widgetFace(style, hidden = false, panelOpen)
-                )
-            }
+            val before = widgetFace(style, hidden = false)
+            assertEquals(
+                WidgetFace.EDGE_TAB,
+                widgetFace(style, hidden = true)
+            )
+            assertEquals(before, widgetFace(style, hidden = false))
         }
+        // Style changed while hidden: Show reveals the new style.
+        assertEquals(
+            WidgetFace.BUBBLE,
+            widgetFace(TransferWidgetStyle.BUBBLE, hidden = false)
+        )
     }
 
     @Test

@@ -15,7 +15,7 @@ import com.drdisagree.teledrive.presentation.tabs.ShellDetailKind
 import com.drdisagree.teledrive.presentation.tabs.shellDetailOf
 import com.drdisagree.teledrive.presentation.tabs.shellTabDisplayLabel
 import com.drdisagree.teledrive.presentation.transfers.TransferStripSummary
-import com.drdisagree.teledrive.presentation.transfers.bubbleSnapTargetX
+import com.drdisagree.teledrive.presentation.transfers.freeWidgetSettleOffset
 import com.drdisagree.teledrive.presentation.transfers.dragOffsetFromLocal
 import com.drdisagree.teledrive.presentation.transfers.widgetIdleCompact
 import org.junit.Assert.assertEquals
@@ -101,23 +101,39 @@ class BubbleShellSlice9Test {
     }
 
     @Test
-    fun `snap target is the nearer side edge`() {
-        assertEquals(12f, bubbleSnapTargetX(100f, 12f, 900f), 0.001f)
-        assertEquals(900f, bubbleSnapTargetX(800f, 12f, 900f), 0.001f)
-        // Exactly mid-window docks right (the resting side).
-        assertEquals(900f, bubbleSnapTargetX(456f, 12f, 900f), 0.001f)
-        // Degenerate window (narrower than the bubble): margin wins.
-        assertEquals(12f, bubbleSnapTargetX(12f, 12f, 12f), 0.001f)
+    fun `release rests where dropped, no snap to a side`() {
+        // Mid-window and near-edge drops stay put (2.1.18).
+        assertEquals(
+            456f to 300f,
+            freeWidgetSettleOffset(
+                456f, 300f, 88f, 88f, 1000f, 700f,
+                margin = 12f, topMargin = 68f
+            )
+        )
+        assertEquals(
+            30f to 300f,
+            freeWidgetSettleOffset(
+                30f, 300f, 88f, 88f, 1000f, 700f,
+                margin = 12f, topMargin = 68f
+            )
+        )
+        // Degenerate window: margin/top wins, never negative.
+        assertEquals(
+            12f to 68f,
+            freeWidgetSettleOffset(
+                100f, 100f, 88f, 88f, 90f, 120f,
+                margin = 12f, topMargin = 68f
+            )
+        )
     }
 
     @Test
-    fun `idle widget takes the compact form, work and panel take full`() {
-        assertTrue(widgetIdleCompact(summary(), panelOpen = false))
+    fun `idle widget takes the compact form, work takes full`() {
+        assertTrue(widgetIdleCompact(summary()))
         // Failed-only is still idle: compact, with the count shown.
-        assertTrue(widgetIdleCompact(summary(failed = 2), panelOpen = false))
-        assertFalse(widgetIdleCompact(summary(active = 1), panelOpen = false))
-        assertFalse(widgetIdleCompact(summary(paused = 1), panelOpen = false))
-        assertFalse(widgetIdleCompact(summary(), panelOpen = true))
+        assertTrue(widgetIdleCompact(summary(failed = 2)))
+        assertFalse(widgetIdleCompact(summary(active = 1)))
+        assertFalse(widgetIdleCompact(summary(paused = 1)))
     }
 
     @Test
