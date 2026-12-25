@@ -22,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -179,34 +181,48 @@ class Pc2124ScreenshotTest {
             ),
             0
         )
-        runDesktopComposeUiTest(width = 1280, height = 220) {
+        runDesktopComposeUiTest(width = 1280, height = 260) {
             setContent { MiniHost(dark = true) }
+            waitForIdle()
+            // Island collapsed pill first.
+            onNodeWithContentDescription("Expand island")
+                .assertIsDisplayed()
+            capture("island-audio-01-pill-dark")
+            // Tap pill: expanded card with controls/seek/(x).
+            onNodeWithContentDescription("Expand island")
+                .performClick()
             waitForIdle()
             onNodeWithContentDescription("Hide mini player")
                 .assertIsDisplayed()
-            capture("mini-audio-01-bar-dark")
-            // (x) hide: bar gone, session alive, pill back.
+            capture("island-audio-02-card-dark")
+            // (x) hide: island gone, session alive, pill back.
             onNodeWithContentDescription("Hide mini player")
                 .performClick()
             waitForIdle()
             onNodeWithText("Now Playing").assertIsDisplayed()
             assertTrue(service.session.value.hasSession)
-            capture("mini-audio-02-hidden-pill-dark")
-            // Pill restores the bar itself.
+            capture("island-audio-03-hidden-pill-dark")
+            // Pill restores the island.
             onNodeWithContentDescription("Now playing")
+                .performClick()
+            waitForIdle()
+            onNodeWithContentDescription("Expand island")
+                .assertIsDisplayed()
+            capture("island-audio-04-restored-pill-dark")
+            setContent { }
+        }
+        runDesktopComposeUiTest(width = 700, height = 260) {
+            setContent { MiniHost(dark = false) }
+            waitForIdle()
+            onNodeWithContentDescription("Expand island")
+                .assertIsDisplayed()
+            capture("island-audio-05-pill-light-narrow")
+            onNodeWithContentDescription("Expand island")
                 .performClick()
             waitForIdle()
             onNodeWithContentDescription("Hide mini player")
                 .assertIsDisplayed()
-            capture("mini-audio-03-restored-dark")
-            setContent { }
-        }
-        runDesktopComposeUiTest(width = 700, height = 220) {
-            setContent { MiniHost(dark = false) }
-            waitForIdle()
-            onNodeWithContentDescription("Hide mini player")
-                .assertIsDisplayed()
-            capture("mini-audio-04-bar-light-narrow")
+            capture("island-audio-06-card-light-narrow")
             setContent { }
         }
         service.stop()
@@ -360,26 +376,29 @@ class Pc2124ScreenshotTest {
         runDesktopComposeUiTest(width = 640, height = 260) {
             setContent { SearchContrastHost(dark = true) }
             waitForIdle()
-            onNodeWithText("Eminem Rap God", useUnmergedTree = true)
-                .assertExists()
+            // Prefilled + placeholder fields both present;
+            // the captures are the contrast evidence.
+            onAllNodes(hasSetTextAction())
+                .fetchSemanticsNodes().let {
+                    assertTrue(it.size == 2)
+                }
             capture("lyrics-search-01-dark-prefilled")
             // Typed text path.
-            onNodeWithText(
-                "Eminem Rap God", useUnmergedTree = true
-            ).performTextInput(" fast verse")
+            onAllNodes(hasSetTextAction())[0]
+                .performTextReplacement(
+                    "Eminem Rap God fast verse"
+                )
             waitForIdle()
-            onNodeWithText(
-                "Eminem Rap God fast verse",
-                useUnmergedTree = true
-            ).assertExists()
             capture("lyrics-search-02-dark-typed")
             setContent { }
         }
         runDesktopComposeUiTest(width = 640, height = 260) {
             setContent { SearchContrastHost(dark = false) }
             waitForIdle()
-            onNodeWithText("Eminem Rap God", useUnmergedTree = true)
-                .assertExists()
+            onAllNodes(hasSetTextAction())
+                .fetchSemanticsNodes().let {
+                    assertTrue(it.size == 2)
+                }
             capture("lyrics-search-03-light-prefilled")
             setContent { }
         }

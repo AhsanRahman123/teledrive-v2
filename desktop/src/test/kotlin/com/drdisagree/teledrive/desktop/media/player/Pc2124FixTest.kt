@@ -638,4 +638,27 @@ class Pc2124FixTest {
         val mini = player("MiniAudioPlayer.kt")
         assertTrue(mini.contains("miniExpandedResets"))
     }
+
+    @Test
+    fun `island replaces bottom mini bars`() {
+        assertEquals(560, ISLAND_MAX_WIDTH_DP)
+        assertEquals(6_000L, ISLAND_AUTO_COLLAPSE_MS)
+        val main = listOf(
+            java.io.File(
+                "src/main/kotlin/com/drdisagree/teledrive/" +
+                    "desktop/Main.kt"
+            ),
+            java.io.File(
+                "desktop/src/main/kotlin/com/drdisagree/" +
+                    "teledrive/desktop/Main.kt"
+            )
+        ).first { it.isFile }.readText()
+        assertTrue(main.contains("IslandHost"))
+        val audio = player("MiniAudioPlayer.kt")
+        assertTrue(audio.contains("Expand island"))
+        assertTrue(audio.contains("IslandEqBars"))
+        val video = player("BackgroundPlayback.kt")
+        assertTrue(video.contains("Expand island"))
+        assertTrue(video.contains("aspectRatio(16f / 9f)"))
+    }
 }

@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -141,6 +143,13 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     var sessionHidden by remember { mutableStateOf(false) }
     LaunchedEffect(session.hasSession) {
         if (!session.hasSession) sessionHidden = false
+    }
+    // Dynamic island (2.1.24): collapsed pill by default, tap
+    // expands the card, auto-collapse after idle. Session end
+    // resets to the pill.
+    var islandExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(session.hasSession) {
+        if (!session.hasSession) islandExpanded = false
     }
     // Point 9: expanded-from-mini never outlives its session.
     LaunchedEffect(session.hasSession, current?.fileId) {
@@ -280,11 +289,90 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
         } else {
             0L
         }
-        Row(
+        // Auto-collapse the expanded card after idle; a seek
+        // drag in flight holds it open.
+        LaunchedEffect(islandExpanded, seekDrag.dragging) {
+            if (islandExpanded && !seekDrag.dragging) {
+                kotlinx.coroutines.delay(ISLAND_AUTO_COLLAPSE_MS)
+                islandExpanded = false
+            }
+        }
+        if (!islandExpanded) {
+            Row(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(tokens.sheetContainer)
+                    .clickable { islandExpanded = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .semantics {
+                        contentDescription = "Expand island"
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(28.dp)
+                        .clip(RoundedCornerShape(999.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverBytes != null) {
+                        AsyncImage(
+                            model = coverBytes,
+                            contentDescription = current.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        ChromeIcon(
+                            Icons.Filled.MusicNote,
+                            contentDescription = null,
+                            tint = tokens.iconMuted,
+                            halo = tokens.halo
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = current.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val pillPlaying = audioGlyphPlaying(
+                    paused = engineState.paused,
+                    idle = engineState.idle,
+                    intendedPaused = intendedPaused,
+                    finished = session.finished
+                )
+                if (pillPlaying) {
+                    IslandEqBars(color = tokens.accent)
+                    Spacer(Modifier.width(8.dp))
+                }
+                SlimIconButton(
+                    tooltip = stringResource(
+                        Res.string.player_play_pause
+                    ),
+                    onClick = { service.togglePlay() }
+                ) {
+                    ChromeIcon(
+                        if (pillPlaying) {
+                            Icons.Filled.Pause
+                        } else {
+                            Icons.Filled.PlayArrow
+                        },
+                        contentDescription = stringResource(
+                            Res.string.player_play_pause
+                        ),
+                        tint = tokens.icon, halo = tokens.halo
+                    )
+                }
+            }
+        } else Row(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(24.dp))
                 .background(tokens.sheetContainer)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -471,6 +559,11 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                 tooltip = stringResource(Res.string.player_open_player),
                 onClick = { expanded = true }) {
                 ChromeIcon(Icons.Filled.OpenInFull, contentDescription = stringResource(Res.string.player_open_player), tint = tokens.icon, halo = tokens.halo)
+            }
+            SlimIconButton(
+                tooltip = "Collapse island",
+                onClick = { islandExpanded = false }) {
+                ChromeIcon(Icons.Filled.ExpandLess, contentDescription = "Collapse island", tint = tokens.icon, halo = tokens.halo)
             }
             SlimIconButton(
                 tooltip = "Hide mini player",

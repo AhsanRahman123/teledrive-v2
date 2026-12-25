@@ -4,6 +4,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -340,6 +343,15 @@ fun MiniVideoPlayer(
     // hides for the session, playback continues, the Now
     // Playing pill brings it back. Stop stays distinct.
     var sessionHidden by remember { mutableStateOf(false) }
+    // Dynamic island (2.1.24): collapsed pill, tap expands
+    // the card with the playing video surface.
+    var islandExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(islandExpanded) {
+        if (islandExpanded) {
+            delay(ISLAND_AUTO_COLLAPSE_MS)
+            islandExpanded = false
+        }
+    }
     val face = miniBarFace(
         settingsShown = settingsShown,
         sessionHidden = sessionHidden,
@@ -449,14 +461,125 @@ fun MiniVideoPlayer(
         }
         return
     }
+    if (!islandExpanded) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+                .clickable { islandExpanded = true }
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+                .semantics {
+                    contentDescription = "Expand island"
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val pillThumb = miniFrame
+            if (pillThumb != null) {
+                Image(
+                    bitmap = pillThumb,
+                    contentDescription = "Background video",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 27.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Color.Black
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(width = 48.dp, height = 27.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Color.Black
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Movie,
+                        contentDescription = "Background video",
+                        tint = MaterialTheme.colorScheme
+                            .onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = parked.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (parked.durationMs > 0L) {
+                Text(
+                    text = "-" + Formatters.duration(
+                        (parked.durationMs - parked.positionMs)
+                            .coerceAtLeast(0L)
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant
+                )
+                Spacer(Modifier.width(4.dp))
+            }
+            IconButton(
+                onClick = { BackgroundPlayback.togglePlay() }
+            ) {
+                Icon(
+                    imageVector = if (parked.playing) {
+                        Icons.Filled.Pause
+                    } else {
+                        Icons.Filled.PlayArrow
+                    },
+                    contentDescription =
+                        "Play or pause background video"
+                )
+            }
+        }
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        // Expanded card: the playing video surface itself
+        // (same parked player, frames from its one sink —
+        // never a second player, never a restart).
+        val cardFrame = miniFrame
+        if (cardFrame != null) {
+            Image(
+                bitmap = cardFrame,
+                contentDescription = "Background video",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Color.Black
+                    )
+                    .then(
+                        if (returnAction != null &&
+                            parked.mediaId.isNotBlank()
+                        ) {
+                            Modifier.clickable {
+                                returnAction(parked.mediaId)
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
+            Spacer(Modifier.height(8.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val thumb = miniFrame
             if (thumb != null) {
@@ -556,6 +679,12 @@ fun MiniVideoPlayer(
                             "Return to full video player"
                     )
                 }
+            }
+            IconButton(onClick = { islandExpanded = false }) {
+                Icon(
+                    Icons.Filled.ExpandLess,
+                    contentDescription = "Collapse island"
+                )
             }
             IconButton(onClick = { sessionHidden = true }) {
                 Icon(

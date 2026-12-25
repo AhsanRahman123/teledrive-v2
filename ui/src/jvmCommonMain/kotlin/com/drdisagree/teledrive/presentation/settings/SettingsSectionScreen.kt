@@ -2238,8 +2238,8 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
         // that bar; playback keeps going with a return pill.
         add {
             SettingsSwitchRow(
-                title = "Video floating bar",
-                subtitle = "Off hides the bar; the video keeps playing",
+                title = "Video island",
+                subtitle = "Off hides the island; the video keeps playing",
                 checked = prefs.showVideoFloatingBar,
                 onChange = { value ->
                     viewModel.update { it.copy(showVideoFloatingBar = value) }
@@ -2258,8 +2258,8 @@ private fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewModel
         }
         add {
             SettingsSwitchRow(
-                title = "Audio mini bar",
-                subtitle = "Off hides the bar; the song keeps playing",
+                title = "Audio island",
+                subtitle = "Off hides the island; the song keeps playing",
                 checked = prefs.showAudioMiniBar,
                 onChange = { value ->
                     viewModel.update { it.copy(showAudioMiniBar = value) }

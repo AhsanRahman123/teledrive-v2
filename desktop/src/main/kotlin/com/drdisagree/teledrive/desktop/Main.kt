@@ -56,6 +56,7 @@ import com.drdisagree.teledrive.desktop.directlook.DirectLookHostState
 import com.drdisagree.teledrive.desktop.documents.HtmlControllerHostSurface
 import com.drdisagree.teledrive.desktop.documents.LocalSwingInteropHost
 import com.drdisagree.teledrive.desktop.media.ThumbnailQueueWorker
+import com.drdisagree.teledrive.desktop.media.player.IslandHost
 import com.drdisagree.teledrive.desktop.media.player.MiniAudioPlayer
 import com.drdisagree.teledrive.desktop.media.player.VlcPlayback
 import com.drdisagree.teledrive.desktop.media.player.MiniVideoPlayer
@@ -674,26 +675,19 @@ fun main() {
               // preview and needs the full provider set.
               ProvideDesktopPlatformActions {
               Box(modifier = Modifier.fillMaxSize()) {
-                // The mini players take real layout space at the
-                // bottom instead of floating over the app: they
-                // never cover list rows or the upload menu's
-                // close button (2.1.6). They also render inside
-                // the app theme — outside it they wore the
-                // default Material purple instead of his accent.
+                // The island mini players take real layout
+                // space at the top instead of floating over
+                // the app: they never cover list rows or
+                // header controls. They render inside the app
+                // theme — outside it they wore the default
+                // Material purple instead of his accent.
                 androidx.compose.foundation.layout.Column(
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Box(
-                        modifier = Modifier.weight(1f)
-                            .fillMaxSize()
-                    ) {
-                        TeleDriveApp(
-                            pendingShare = getKoin().get<PendingShare>(),
-                            notificationDestination = null,
-                            onDestinationHandled = {},
-                            hoistedViewerOpenState = viewerOpenState
-                        )
-                    }
+                    // Dynamic island (2.1.24): mini players live
+                    // top-centre in real layout space — content
+                    // pads down by the island height, so it
+                    // never overlaps header controls or rows.
                     TeleDriveTheme(
                         resolvedTheme = ThemeResolution.resolve(
                             theme = prefs.theme,
@@ -705,8 +699,21 @@ fun main() {
                         followSystemAccent = prefs.followSystemAccent,
                         accentLevel = prefs.accentLevel
                     ) {
-                        if (miniVideoShown) MiniVideoPlayer()
-                        MiniAudioPlayer()
+                        IslandHost {
+                            if (miniVideoShown) MiniVideoPlayer()
+                            MiniAudioPlayer()
+                        }
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f)
+                            .fillMaxSize()
+                    ) {
+                        TeleDriveApp(
+                            pendingShare = getKoin().get<PendingShare>(),
+                            notificationDestination = null,
+                            onDestinationHandled = {},
+                            hoistedViewerOpenState = viewerOpenState
+                        )
                     }
                 }
                 DirectLookHost(directLookHost, viewerOpenState)
