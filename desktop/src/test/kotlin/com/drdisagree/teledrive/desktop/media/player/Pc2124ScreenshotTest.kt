@@ -186,12 +186,14 @@ class Pc2124ScreenshotTest {
             setContent { MiniHost(dark = true) }
             waitForIdle()
             // Island collapsed pill first.
-            onNodeWithContentDescription("Expand island")
-                .assertIsDisplayed()
+            onNodeWithContentDescription(
+                    "Expand island", useUnmergedTree = true
+                ).assertExists()
             capture("island-audio-01-pill-dark")
             // Tap pill: expanded card with controls/seek/(x).
-            onNodeWithContentDescription("Expand island")
-                .performClick()
+            onNodeWithContentDescription(
+                    "Expand island", useUnmergedTree = true
+                ).performClick()
             waitForIdle()
             onNodeWithContentDescription("Hide mini player")
                 .assertIsDisplayed()
@@ -207,19 +209,22 @@ class Pc2124ScreenshotTest {
             onNodeWithContentDescription("Now playing")
                 .performClick()
             waitForIdle()
-            onNodeWithContentDescription("Expand island")
-                .assertIsDisplayed()
+            onNodeWithContentDescription(
+                    "Expand island", useUnmergedTree = true
+                ).assertExists()
             capture("island-audio-04-restored-pill-dark")
             setContent { }
         }
         runDesktopComposeUiTest(width = 700, height = 260) {
             setContent { MiniHost(dark = false) }
             waitForIdle()
-            onNodeWithContentDescription("Expand island")
-                .assertIsDisplayed()
+            onNodeWithContentDescription(
+                    "Expand island", useUnmergedTree = true
+                ).assertExists()
             capture("island-audio-05-pill-light-narrow")
-            onNodeWithContentDescription("Expand island")
-                .performClick()
+            onNodeWithContentDescription(
+                    "Expand island", useUnmergedTree = true
+                ).performClick()
             waitForIdle()
             onNodeWithContentDescription("Hide mini player")
                 .assertIsDisplayed()

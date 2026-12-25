@@ -31,12 +31,14 @@ class MiniSeekSurfacesTest {
     )
 
     @Test
-    fun miniAudioSeeksAndHasNoVolumeSlider() {
+    fun miniAudioSeeksAndIslandCardHasVolume() {
         val mini = player("MiniAudioPlayer.kt")
         assertTrue(mini.contains("SeekDragController()"))
         assertTrue(mini.contains("service.seekTo(it)"))
-        assertFalse(mini.contains("service.setVolume"))
-        assertFalse(mini.contains("MAX_PLAYER_VOLUME"))
+        // 2.1.24 island media tab: volume joins seek in the
+        // expanded card (Pranto final order).
+        assertTrue(mini.contains("service.setVolume"))
+        assertTrue(mini.contains("MAX_PLAYER_VOLUME"))
     }
 
     @Test

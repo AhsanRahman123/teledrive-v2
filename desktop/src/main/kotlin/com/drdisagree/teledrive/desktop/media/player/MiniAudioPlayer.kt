@@ -340,6 +340,39 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                // Sleep timer counts down on the island pill
+                // too, like in the app.
+                if (session.sleepTimer != SleepTimer.Off) {
+                    var pillSleepNowMs by remember(
+                        session.sleepDeadlineMs
+                    ) {
+                        androidx.compose.runtime
+                            .mutableLongStateOf(
+                                System.currentTimeMillis()
+                            )
+                    }
+                    LaunchedEffect(session.sleepDeadlineMs) {
+                        while (true) {
+                            pillSleepNowMs =
+                                System.currentTimeMillis()
+                            kotlinx.coroutines.delay(1_000)
+                        }
+                    }
+                    SleepTimerDisplay.label(
+                        session.sleepTimer,
+                        session.sleepDeadlineMs,
+                        pillSleepNowMs
+                    )?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography
+                                .labelSmall,
+                            color = tokens.accentText,
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
                 val pillPlaying = audioGlyphPlaying(
                     paused = engineState.paused,
                     idle = engineState.idle,
