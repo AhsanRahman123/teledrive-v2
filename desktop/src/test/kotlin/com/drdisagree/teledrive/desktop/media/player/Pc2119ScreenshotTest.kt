@@ -121,7 +121,16 @@ class Pc2119ScreenshotTest {
                     else lightColorScheme()
                 ) {
                     if (mini) {
-                        MiniAudioPlayer()
+                        androidx.compose.foundation.layout.Box(
+                            androidx.compose.ui.Modifier
+                                .androidx.compose.foundation.layout
+                                .fillMaxSize()
+                                .androidx.compose.foundation.background(
+                                    MaterialTheme.colorScheme.background
+                                )
+                        ) {
+                            MiniAudioPlayer()
+                        }
                     } else {
                         MpvAudioPlayer(
                             fileId = "song-1",
