@@ -53,7 +53,7 @@ class SettingsResetsTest {
             transferWidgetPosition = "0.0,1.0"
         )
         val reset = SettingsResets.resetPage(prefs, ResettableSettingsPage.APPEARANCE)
-        assertTrue(reset.showTransferWidget)
+        assertFalse(reset.showTransferWidget)
         assertEquals(TransferWidgetStyle.STRIP, reset.transferWidgetStyle)
         assertEquals(0, reset.transferWidgetColor)
         assertEquals(0, reset.transferWidgetCustomColorArgb)

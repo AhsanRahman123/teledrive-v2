@@ -79,14 +79,10 @@ fun decodeEnabledWidgets(
     encoded: String,
     legacyStyle: TransferWidgetStyle
 ): Set<TransferWidgetKind> {
-    if (encoded.isBlank()) {
-        return setOf(
-            when (legacyStyle) {
-                TransferWidgetStyle.STRIP -> TransferWidgetKind.CLEAN_CARD
-                TransferWidgetStyle.BUBBLE -> TransferWidgetKind.CAPSULE
-            }
-        )
-    }
+    // 2.1.18: blank = not opted in = none. The legacy style
+    // never auto-enables a widget again (Pranto disliked all
+    // three always-on); Settings opt-in writes the set.
+    if (encoded.isBlank()) return emptySet()
     if (encoded == "NONE") return emptySet()
     return encoded.split(',')
         .mapNotNull { name ->

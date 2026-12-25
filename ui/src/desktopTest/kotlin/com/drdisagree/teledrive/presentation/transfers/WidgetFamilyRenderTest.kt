@@ -326,6 +326,23 @@ class WidgetFamilyRenderTest {
             "widget-all-idle-800x360-light", 800, 360,
             prefs(all), FakeRepository()
         )
+        // 2.1.18: 1920x1080 proof + default-off paints nothing.
+        render(
+            "widget2118-all-idle-1920-light", 1920, 1080,
+            prefs(all), FakeRepository()
+        )
+        render(
+            "widget2118-all-active-1920-light", 1920, 1080,
+            prefs(all), activeRepo
+        )
+        render(
+            "widget2118-all-hidden-corner-1920-light", 1920, 1080,
+            prefs(all, hidden = all), activeRepo
+        )
+        render(
+            "widget2118-default-off-1920-light", 1920, 1080,
+            UserPreferences(), activeRepo
+        )
         for (kind in TransferWidgetKind.entries) {
             render(
                 "widget-${kind.name.lowercase()}-active-360-light",

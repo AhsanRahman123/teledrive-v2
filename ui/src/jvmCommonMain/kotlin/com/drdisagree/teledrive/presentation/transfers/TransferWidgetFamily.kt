@@ -1,6 +1,5 @@
 package com.drdisagree.teledrive.presentation.transfers
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -28,8 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -440,13 +437,22 @@ fun TransferWidgetFamily(
             val form = forms.getValue(kind)
             val (width, height) = sizeFor(kind, form)
             val placement = placements.getValue(kind)
-            val anchor = widgetAnchorFor(
-                kind, placement.centreX, placement.centreY
-            )
-            val (x, y) = widgetTopLeftForAnchor(
-                kind, anchor, width, height, safe
-            )
-            WidgetRectDp(x, y, x + width, y + height)
+            if (form == WidgetForm.HIDDEN) {
+                // 2.1.18 hide corner: the tab tucks into the
+                // nearest corner, not the resting anchor.
+                hiddenCornerRect(
+                    placement.centreX, placement.centreY,
+                    width, height, safe
+                )
+            } else {
+                val anchor = widgetAnchorFor(
+                    kind, placement.centreX, placement.centreY
+                )
+                val (x, y) = widgetTopLeftForAnchor(
+                    kind, anchor, width, height, safe
+                )
+                WidgetRectDp(x, y, x + width, y + height)
+            }
         }
         val priority = buildList {
             openPanel?.let { add(it) }
@@ -690,6 +696,9 @@ private fun WidgetSurface(
     var dragOffset by remember(kind) {
         mutableStateOf<Pair<Float, Float>?>(null)
     }
+    var settleJob by remember(kind) {
+        mutableStateOf<kotlinx.coroutines.Job?>(null)
+    }
     var measuredWidthDp by remember(kind) { mutableFloatStateOf(rect.width) }
     var measuredHeightDp by remember(kind) { mutableFloatStateOf(rect.height) }
     val currentRect by rememberUpdatedState(rect)
@@ -708,22 +717,16 @@ private fun WidgetSurface(
             snapped.first + width, snapped.second + height
         )
         val placedRect = currentArbitrate(candidate)
-        scope.launch {
-            val animX = Animatable(fromX)
-            val animY = Animatable(fromY)
-            launch {
-                animX.animateTo(
-                    placedRect.left,
-                    spring(dampingRatio = 0.9f, stiffness = 700f)
-                ) {
-                    dragOffset = value to (dragOffset?.second ?: placedRect.top)
-                }
-            }
-            animY.animateTo(
-                placedRect.top,
-                spring(dampingRatio = 0.9f, stiffness = 700f)
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            // One driver for both axes: two springs writing the
+            // same offset raced and the face jumped/ghosted.
+            val anim = Animatable(0f)
+            anim.animateTo(
+                1f, spring(dampingRatio = 0.9f, stiffness = 700f)
             ) {
-                dragOffset = (dragOffset?.first ?: placedRect.left) to value
+                dragOffset = (fromX + (placedRect.left - fromX) * value) to
+                    (fromY + (placedRect.top - fromY) * value)
             }
             val centre = widgetCentreFractions(
                 placedRect.left, placedRect.top,
@@ -835,13 +838,7 @@ private fun WidgetSurface(
                 measuredHeightDp = with(density) { size.height.toDp().value }
                 onMeasured(measuredWidthDp, measuredHeightDp)
             }
-            .animateContentSize(
-                spring(
-                    dampingRatio = 0.85f,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-            .pointerInput(kind, form, panelOpen) {
+            .pointerInput(kind) {
                 if (panelOpen) return@pointerInput
                 val slopPx = with(density) { 12.dp.toPx() }
                 awaitPointerEventScope {
@@ -850,10 +847,11 @@ private fun WidgetSurface(
                         if (event.type != PointerEventType.Press) continue
                         if (!event.buttons.isPrimaryPressed) continue
                         val down = event.changes.firstOrNull() ?: continue
+                        settleJob?.cancel()
                         val grabX = down.position.x
                         val grabY = down.position.y
-                        val startX = currentRect.left
-                        val startY = currentRect.top
+                        val startX = dragOffset?.first ?: currentRect.left
+                        val startY = dragOffset?.second ?: currentRect.top
                         var liveOffsetX = startX
                         var liveOffsetY = startY
                         val tracker = WidgetDragTracker(grabX, grabY, slopPx)
@@ -1004,6 +1002,7 @@ private fun WidgetSurface(
                     }
                 ) {
                     WidgetFace(
+                        showHide = hovering || form != WidgetForm.IDLE_MINIMAL,
                         kind = kind,
                         form = form,
                         facts = facts,
@@ -1022,7 +1021,17 @@ private fun WidgetSurface(
 
 /** Separate hide button inside the bounds: 48dp target, attached. */
 @Composable
-private fun HideButton(colours: WidgetFaceColours, onHide: () -> Unit) {
+private fun HideButton(
+    colours: WidgetFaceColours,
+    onHide: () -> Unit,
+    visible: Boolean = true
+) {
+    if (!visible) {
+        // Quiet idle: keep the 48dp slot so hover never shifts
+        // layout, paint nothing, take no clicks.
+        Box(Modifier.size(48.dp))
+        return
+    }
     val description = "Hide"
     Box(
         contentAlignment = Alignment.Center,
@@ -1341,6 +1350,7 @@ private fun CountChips(
  */
 @Composable
 private fun WidgetFace(
+    showHide: Boolean = true,
     kind: TransferWidgetKind,
     form: WidgetForm,
     facts: WidgetSummaryFacts,
@@ -1381,7 +1391,7 @@ private fun WidgetFace(
                         )
                 )
                 Spacer(Modifier.weight(1f))
-                HideButton(colours, onHide)
+                HideButton(colours, onHide, visible = showHide)
             }
 
             form == WidgetForm.IDLE_MINIMAL -> Row(
@@ -1401,7 +1411,7 @@ private fun WidgetFace(
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-                HideButton(colours, onHide)
+                HideButton(colours, onHide, visible = showHide)
             }
 
             kind == TransferWidgetKind.CLEAN_CARD -> Column(
@@ -1623,7 +1633,6 @@ private fun SpaciousPanel(
         modifier = Modifier
             .width(widgetPanelWidthDp(safe.width).dp)
             .heightIn(max = (safe.height - 24f).coerceAtLeast(240f).dp)
-            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {

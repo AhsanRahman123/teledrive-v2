@@ -21,6 +21,6 @@ data class AppUiState(
     val appLockPinHash: String = "",
     val accentLevel: AccentLevel = AccentLevel.MEDIUM,
     val showThumbnailPills: Boolean = true,
-    val showTransferWidget: Boolean = true,
+    val showTransferWidget: Boolean = false,
     val fileIconColors: Map<FileIconKind, Long> = emptyMap()
 )

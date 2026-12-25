@@ -144,9 +144,9 @@ fun widgetFaceWidthDp(
         WidgetForm.PANEL -> widgetPanelWidthDp(safeWidthDp)
         WidgetForm.HIDDEN -> 204f
         WidgetForm.IDLE_MINIMAL -> when (kind) {
-            TransferWidgetKind.CLEAN_CARD -> 216f
-            TransferWidgetKind.CAPSULE -> 184f
-            TransferWidgetKind.ISLAND -> 112f
+            TransferWidgetKind.CLEAN_CARD -> 176f
+            TransferWidgetKind.CAPSULE -> 160f
+            TransferWidgetKind.ISLAND -> 76f
         }
         WidgetForm.PAUSED, WidgetForm.FAILED, WidgetForm.DONE ->
             when (kind) {
@@ -326,7 +326,7 @@ fun arbitrateWidgetRects(
         val chosen = if (taken.none { clamped.intersects(it, WIDGET_GAP_DP) }) {
             clamped
         } else {
-            nearestFreeSlot(clamped, safe, taken) ?: clamped
+            nearestFreeSlot(kind, clamped, safe, taken) ?: clamped
         }
         placed[kind] = chosen
         taken += chosen
@@ -335,6 +335,7 @@ fun arbitrateWidgetRects(
 }
 
 private fun nearestFreeSlot(
+    kind: TransferWidgetKind,
     want: WidgetRectDp,
     safe: WidgetRectDp,
     taken: List<WidgetRectDp>
@@ -380,13 +381,49 @@ private fun nearestFreeSlot(
         }
         .filter { candidate ->
             safe.containsRect(candidate) &&
-                taken.none { candidate.intersects(it, WIDGET_GAP_DP) }
+                taken.none { candidate.intersects(it, WIDGET_GAP_DP) } &&
+                // 2.1.18 Island stray: arbitration never moves a
+                // face out of its identity zone. A tall panel is
+                // exempt (it must fit), faces are not.
+                (want.height > 200f || when (kind) {
+                    TransferWidgetKind.ISLAND ->
+                        candidate.top <= safe.top + WIDGET_MARGIN_DP + 1f
+                    TransferWidgetKind.CLEAN_CARD ->
+                        candidate.bottom >=
+                            safe.bottom - WIDGET_MARGIN_DP - 1f
+                    TransferWidgetKind.CAPSULE ->
+                        candidate.left <= safe.left + WIDGET_MARGIN_DP + 1f ||
+                            candidate.right >=
+                            safe.right - WIDGET_MARGIN_DP - 1f
+                })
         }
         .minByOrNull { candidate ->
             val dx = candidate.centreX - want.centreX
             val dy = candidate.centreY - want.centreY
             dx * dx + dy * dy
         }
+}
+
+/** Hidden corner tab rect: tucked in the nearest corner. */
+fun hiddenCornerRect(
+    centreXFraction: Float,
+    centreYFraction: Float,
+    width: Float,
+    height: Float,
+    safe: WidgetRectDp
+): WidgetRectDp {
+    val x = if (centreXFraction < 0.5f) {
+        safe.left + WIDGET_MARGIN_DP
+    } else {
+        safe.right - WIDGET_MARGIN_DP - width
+    }
+    val y = if (centreYFraction < 0.5f) {
+        safe.top + WIDGET_MARGIN_DP
+    } else {
+        safe.bottom - WIDGET_MARGIN_DP - height
+    }
+    val (cx, cy) = clampWidgetTopLeft(x, y, width, height, safe, margin = 0f)
+    return WidgetRectDp(cx, cy, cx + width, cy + height)
 }
 
 /** The hide target: inside the widget's top-end, 48dp, attached. */

@@ -75,7 +75,8 @@ data class UserPreferences(
     /** Desktop tray balloon when a batch of downloads/uploads finishes. */
     val transferNotifications: Boolean = true,
     /** The floating transfer strip over the desktop shell. */
-    val showTransferWidget: Boolean = true,
+    /** 2.1.18: OFF by default, opt-in in Settings only. */
+    val showTransferWidget: Boolean = false,
     /** Strip or draggable bubble (old-app carry-over, restored). */
     val transferWidgetStyle: TransferWidgetStyle = TransferWidgetStyle.STRIP,
     /**
@@ -117,7 +118,7 @@ data class UserPreferences(
      * [encodeEnabledWidgets]. Empty = migrate the legacy single
      * style above; "NONE" = explicitly all off.
      */
-    val transferWidgetsEnabled: String = "",
+    val transferWidgetsEnabled: String = "NONE",
     /** Per-widget colours, encoded by [encodeWidgetColours]. */
     val transferWidgetColours: String = "",
     /** Per-widget anchor + hidden, encoded by [encodeWidgetPlacements]. */

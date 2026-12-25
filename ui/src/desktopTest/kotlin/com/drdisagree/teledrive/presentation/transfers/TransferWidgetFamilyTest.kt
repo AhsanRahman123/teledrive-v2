@@ -83,13 +83,14 @@ class TransferWidgetFamilyTest {
     }
 
     @Test
-    fun `legacy style migrates and explicit sets round trip`() {
+    fun `off by default and explicit sets round trip`() {
+        // 2.1.18: blank = not opted in = none, either legacy style.
         assertEquals(
-            setOf(TransferWidgetKind.CLEAN_CARD),
+            emptySet<TransferWidgetKind>(),
             decodeEnabledWidgets("", TransferWidgetStyle.STRIP)
         )
         assertEquals(
-            setOf(TransferWidgetKind.CAPSULE),
+            emptySet<TransferWidgetKind>(),
             decodeEnabledWidgets("", TransferWidgetStyle.BUBBLE)
         )
         val all = TransferWidgetKind.entries.toSet()

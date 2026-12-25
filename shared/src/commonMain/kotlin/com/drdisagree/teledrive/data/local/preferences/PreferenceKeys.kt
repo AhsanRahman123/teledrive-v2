@@ -69,7 +69,7 @@ object PreferenceKeys {
     val BACKUP_NOTIFICATIONS = booleanPreferencesKey("backup_notifications")
     val FAILURE_NOTIFICATIONS = booleanPreferencesKey("failure_notifications")
     val TRANSFER_NOTIFICATIONS = booleanPreferencesKey("transfer_notifications")
-    val SHOW_TRANSFER_WIDGET = booleanPreferencesKey("show_transfer_widget")
+    val SHOW_TRANSFER_WIDGET = booleanPreferencesKey("show_transfer_widget_optin_v2")
     val TRANSFER_WIDGET_STYLE = stringPreferencesKey("transfer_widget_style")
     val TRANSFER_WIDGET_COLOR = intPreferencesKey("transfer_widget_color")
     val TRANSFER_WIDGET_CUSTOM_COLOR = intPreferencesKey("transfer_widget_custom_color")
@@ -78,7 +78,7 @@ object PreferenceKeys {
     val TRANSFER_SHOW_TAB_POSITION = stringPreferencesKey("transfer_show_tab_position")
     val TRANSFER_WIDGET_HIDDEN = booleanPreferencesKey("transfer_widget_hidden")
     val TRANSFER_STRIP_POSITION = stringPreferencesKey("transfer_strip_position")
-    val TRANSFER_WIDGETS_ENABLED = stringPreferencesKey("transfer_widgets_enabled")
+    val TRANSFER_WIDGETS_ENABLED = stringPreferencesKey("transfer_widgets_enabled_optin_v2")
     val TRANSFER_WIDGET_COLOURS = stringPreferencesKey("transfer_widget_colours")
     val TRANSFER_WIDGET_PLACEMENTS = stringPreferencesKey("transfer_widget_placements")
 

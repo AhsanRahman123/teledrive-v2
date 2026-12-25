@@ -2205,7 +2205,7 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(
-                                            "Uploading",
+                                            kindName + " preview",
                                             fontWeight =
                                                 androidx.compose.ui.text
                                                     .font.FontWeight
@@ -2215,19 +2215,12 @@ private fun AppearanceSection(state: SettingsUiState, viewModel: SettingsViewMod
                                             )
                                         )
                                         Text(
-                                            "42% · 3 active",
+                                            "Quiet when idle · percent and counts show only while transfers move",
                                             color = Color(
                                                 previewColours.mutedArgb
                                             )
                                         )
                                     }
-                                    Text(
-                                        "42%",
-                                        fontWeight = androidx.compose.ui
-                                            .text.font.FontWeight.Bold,
-                                        color = Color(
-                                            previewColours.accentArgb
-                                        )
                                     )
                                 }
                             }
