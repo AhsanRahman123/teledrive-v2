@@ -551,7 +551,20 @@ fun DesktopPreviewScreen(
             held.clear()
         }
     }
-    LaunchedEffect(file?.id) { playerChromeVisible = true }
+    // 2.1.23 image restore: chrome resets visible only on first
+    // open / kind change. Image-to-image next/previous keeps the
+    // viewer's hide/show state — the old per-file reset popped
+    // header + side arrows back over every next picture while
+    // toolbar/filmstrip stayed hidden.
+    var prevChromeIsImage by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(file?.id) {
+        val nextIsImage = file?.let { MimeTypes.isImage(it.mimeType) }
+            ?: false
+        if (previewChromeResetOnSwitch(prevChromeIsImage, nextIsImage)) {
+            playerChromeVisible = true
+        }
+        prevChromeIsImage = nextIsImage
+    }
     // One owner of "current song" (2.1.5): on an audio page the
     // header, its share/info/more targets and the side arrows
     // follow the audio session's current item — the same
@@ -750,14 +763,14 @@ fun DesktopPreviewScreen(
                     // Toast never covers thumbnails/controls: on an
                     // image page it rides above toolbar + filmstrip.
                     modifier = Modifier.padding(
-                        bottom = if (file != null &&
-                            MimeTypes.isImage(file.mimeType) ||
-                            entryNavigation?.entryIsImage == true
-                        ) {
-                            176.dp
-                        } else {
-                            0.dp
-                        }
+                        bottom = imageToastBottomDp(
+                            isImage = (file != null &&
+                                MimeTypes.isImage(file.mimeType)) ||
+                                entryNavigation?.entryIsImage == true,
+                            chromeVisible = playerChromeVisible,
+                            hasFilmstrip = state.files.size > 1 ||
+                                entryNavigation != null
+                        ).dp
                     )
                 )
         },
@@ -3339,6 +3352,7 @@ private fun PreviewPane(
                             if (target != null) switchEntry(target)
                         }
                     },
+                    onNavigate = onSwitchFile,
                     onControlsVisibilityChange =
                         onPlayerControlsVisibilityChange,
                     filmstripBitmaps = filmstripBitmaps,

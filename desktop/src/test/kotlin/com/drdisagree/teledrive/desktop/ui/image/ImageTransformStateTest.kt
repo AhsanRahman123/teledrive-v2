@@ -164,7 +164,7 @@ class ZoomBarMappingTest {
         org.junit.Assert.assertEquals(
             1f, ImageTransformState.zoomBarFraction(ImageTransformState.MAX_ZOOM), 0.001f
         )
-        listOf(0.25f, 1f, 2.5f, 10f).forEach { zoom ->
+        listOf(0.25f, 1f, 2.5f, 8f).forEach { zoom ->
             org.junit.Assert.assertEquals(
                 zoom,
                 ImageTransformState.zoomForBarFraction(

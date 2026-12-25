@@ -1,6 +1,8 @@
 package com.drdisagree.teledrive.desktop.ui.image
 
 import com.drdisagree.teledrive.desktop.ui.ViewerTextInputFocus
+import com.drdisagree.teledrive.desktop.ui.imageLoadingPillVisible
+import com.drdisagree.teledrive.desktop.ui.imageNavDirection
 import com.drdisagree.teledrive.desktop.ui.selectImageBitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -189,6 +191,10 @@ fun ImageViewer(
     scopeImages: List<DriveFile>,
     slideshow: SlideshowState,
     onOpenImage: (String) -> Unit,
+    /** Arrow/Page next-previous (2.1.23): keyboard navigation
+     *  lives in the viewer itself, so it cannot die when focus
+     *  sits on the slider/toolbar or on the failure screen. */
+    onNavigate: (Int) -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit = {},
     /** Filmstrip bitmaps the caller already holds (archive entry
      *  thumbnails); gallery images resolve through ThumbnailModel. */
@@ -553,6 +559,33 @@ fun ImageViewer(
 
     val failedLoad = loadState as? ImageLoadState.Failed
     if (failedLoad != null && gifForId != file.id) {
+        // Failure never kills keyboard navigation (2.1.23): the
+        // old early return dropped focus and every key handler,
+        // so one rapid-nav fetch failure stranded the viewer.
+        val failureFocus = remember { FocusRequester() }
+        LaunchedEffect(file.id) { failureFocus.requestFocus() }
+        Box(
+            modifier = modifier.fillMaxSize()
+                .focusRequester(failureFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown ||
+                        ViewerTextInputFocus.isTextInputFocused
+                    ) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val direction = imageNavDirection(
+                        imageNavKeyName(event.key)
+                    )
+                    if (direction != 0) {
+                        slideshow.onUserInteraction()
+                        onNavigate(direction)
+                        true
+                    } else {
+                        false
+                    }
+                }
+        ) {
         EmptyState(
             icon = Icons.Filled.BrokenImage,
             title = stringResource(Res.string.preview_image_undecodable),
@@ -563,8 +596,9 @@ fun ImageViewer(
                 loadState = loadState.onRetry(System.currentTimeMillis())
                 retryTick++
             },
-            modifier = modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize()
         )
+        }
         return
     }
 
@@ -617,6 +651,15 @@ fun ImageViewer(
                     return@onPreviewKeyEvent false
                 }
                 val size = dims
+                // Arrow/Page navigation (2.1.23), preview phase so
+                // it wins over a focused slider/toolbar: keyboard
+                // nav must not stop after touching the controls.
+                val navDirection = imageNavDirection(imageNavKeyName(event.key))
+                if (navDirection != 0) {
+                    slideshow.onUserInteraction()
+                    onNavigate(navDirection)
+                    return@onPreviewKeyEvent true
+                }
                 when (event.key) {
                     Key.Plus, Key.Equals -> {
                         slideshow.onUserInteraction()
@@ -941,21 +984,19 @@ fun ImageViewer(
             }
         }
 
-        if (sharpening || (loadState.isLoading &&
-                shownBitmap == null && gifBitmap == null &&
-                filmstripBitmaps[file.id] == null &&
-                !isGif && !vectorFallback)
+        if (imageLoadingPillVisible(
+                isLoading = loadState.isLoading && !isGif &&
+                    !vectorFallback,
+                hasDisplayedBitmap = displayedBitmap != null
+            )
         ) {
-            // One honest loading line everywhere: name + true size,
-            // the same language as the fetching counts — never a
-            // bare spinner, never a second one beside it.
+            // One honest loading line, only while nothing is on
+            // screen: name + true size. A keep-prior picture and
+            // sharpening over a shown picture stay silent — no
+            // Opening/Sharpening flash between photos (2.1.23).
             Text(
-                text = if (sharpening) {
-                    "Sharpening to full resolution\u2026"
-                } else {
-                    "Loading picture\u2026 " + file.name +
-                        " (" + Formatters.bytes(file.sizeBytes) + ")"
-                },
+                text = "Loading picture\u2026 " + file.name +
+                    " (" + Formatters.bytes(file.sizeBytes) + ")",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
@@ -1000,7 +1041,12 @@ fun ImageViewer(
             )
         }
 
-        if (scopeImages.size > 1 && controlsVisible) {
+        AnimatedVisibility(
+            visible = scopeImages.size > 1 && controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
             Filmstrip(
                 images = scopeImages,
                 bitmaps = filmstripBitmaps,
@@ -1009,7 +1055,7 @@ fun ImageViewer(
                     slideshow.onUserInteraction()
                     onOpenImage(id)
                 },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
             )
         }
 
@@ -1729,4 +1775,13 @@ private fun Modifier.imageClickAndPan(
             }
         }
     }
+}
+
+/** Compose Key -> the pure nav-name table (2.1.23). */
+private fun imageNavKeyName(key: Key): String = when (key) {
+    Key.DirectionLeft -> "DirectionLeft"
+    Key.DirectionRight -> "DirectionRight"
+    Key.PageUp -> "PageUp"
+    Key.PageDown -> "PageDown"
+    else -> ""
 }

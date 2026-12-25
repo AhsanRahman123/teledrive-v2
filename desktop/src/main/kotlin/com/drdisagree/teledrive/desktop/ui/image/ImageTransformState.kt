@@ -350,20 +350,30 @@ class ImageTransformState {
         const val MIN_ZOOM = 0.1f
         const val MAX_ZOOM = 50f
 
-        /** Zoom-bar position 0..1 for [zoom], logarithmic so the
-         *  low end (where framing lives) gets most of the bar. */
+        /**
+         * Zoom-bar range (2.1.23 restore): the slider is a framing
+         * control, 0.25x..8x about fit, logarithmic so fit sits
+         * near the middle. Full-right must not jump to the 50x
+         * extreme crop; deep zoom stays on wheel/buttons/keys
+         * exactly as the known-good viewer had it.
+         */
+        const val ZOOM_BAR_MIN = 0.25f
+        const val ZOOM_BAR_MAX = 8f
+
+        /** Zoom-bar position 0..1 for [zoom]. */
         fun zoomBarFraction(zoom: Float): Float {
-            val clamped = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
-            return ((ln(clamped) - ln(MIN_ZOOM)) /
-                (ln(MAX_ZOOM) - ln(MIN_ZOOM))).toFloat().coerceIn(0f, 1f)
+            val clamped = zoom.coerceIn(ZOOM_BAR_MIN, ZOOM_BAR_MAX)
+            return ((ln(clamped) - ln(ZOOM_BAR_MIN)) /
+                (ln(ZOOM_BAR_MAX) - ln(ZOOM_BAR_MIN))).toFloat()
+                .coerceIn(0f, 1f)
         }
 
         /** Inverse of [zoomBarFraction]. */
         fun zoomForBarFraction(fraction: Float): Float {
             val f = fraction.coerceIn(0f, 1f)
             return kotlin.math.exp(
-                ln(MIN_ZOOM) + f * (ln(MAX_ZOOM) - ln(MIN_ZOOM))
-            ).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                ln(ZOOM_BAR_MIN) + f * (ln(ZOOM_BAR_MAX) - ln(ZOOM_BAR_MIN))
+            ).coerceIn(ZOOM_BAR_MIN, ZOOM_BAR_MAX)
         }
         private const val BUTTON_STEP = 1.25f
         private const val WHEEL_BASE = 1.15f

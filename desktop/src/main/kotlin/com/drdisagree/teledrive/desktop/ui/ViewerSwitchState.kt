@@ -67,3 +67,45 @@ internal fun <T> selectImageBitmap(
     if (vectorReady || failed) return null
     return gifBitmap ?: shownBitmap ?: filmstripBitmap
 }
+
+/**
+ * 2.1.23 stable image viewer restore. Chrome (header + side
+ * arrows) resets visible only on first open or a kind change:
+ * image-to-image next/previous keeps the viewer's own hide/show
+ * state, so hidden controls never pop back stacked over the
+ * next picture (the per-file reset left header/arrows up while
+ * toolbar/filmstrip stayed hidden, with nothing re-reporting).
+ */
+internal fun previewChromeResetOnSwitch(
+    prevIsImage: Boolean?,
+    nextIsImage: Boolean
+): Boolean = prevIsImage == null || prevIsImage != nextIsImage
+
+/** Toast inset: above toolbar+filmstrip only while chrome is up. */
+internal fun imageToastBottomDp(
+    isImage: Boolean,
+    chromeVisible: Boolean,
+    hasFilmstrip: Boolean
+): Int = when {
+    !isImage -> 0
+    !chromeVisible -> 24
+    hasFilmstrip -> 176
+    else -> 92
+}
+
+/**
+ * Honest loading line only when nothing is on screen: a
+ * keep-prior picture during a switch, and sharpening over a
+ * shown picture, never flash an Opening pill over the image.
+ */
+internal fun imageLoadingPillVisible(
+    isLoading: Boolean,
+    hasDisplayedBitmap: Boolean
+): Boolean = isLoading && !hasDisplayedBitmap
+
+/** Arrow/Page navigation direction for the image viewer, 0 = not nav. */
+internal fun imageNavDirection(keyName: String): Int = when (keyName) {
+    "DirectionLeft", "PageUp" -> -1
+    "DirectionRight", "PageDown" -> 1
+    else -> 0
+}
