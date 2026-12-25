@@ -85,10 +85,6 @@ import com.drdisagree.teledrive.resources.files_move_here
 import com.drdisagree.teledrive.presentation.common.AppBackHandler
 import com.drdisagree.teledrive.presentation.common.rememberFolderLocation
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -153,7 +149,6 @@ import androidx.paging.compose.itemKey
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.common_add_favorites
 import com.drdisagree.teledrive.resources.common_back
-import com.drdisagree.teledrive.resources.common_clear_selection
 import com.drdisagree.teledrive.resources.common_confirm_trash_count_title
 import com.drdisagree.teledrive.resources.common_deselect_all
 import com.drdisagree.teledrive.resources.common_download
@@ -248,7 +243,6 @@ import com.drdisagree.teledrive.presentation.components.selectionClick
 import com.drdisagree.teledrive.presentation.components.keyboardCollectionItem
 import com.drdisagree.teledrive.presentation.components.pinchZoom
 import com.drdisagree.teledrive.presentation.components.rememberDragSelect
-import com.drdisagree.teledrive.presentation.components.adaptiveGridMinTileDp
 import com.drdisagree.teledrive.presentation.components.galleryColumns
 import com.drdisagree.teledrive.presentation.components.rememberKeyboardCollection
 import com.drdisagree.teledrive.presentation.components.rememberToolbarLift
@@ -448,22 +442,14 @@ private fun AlbumGrid(
     val gridState = rememberLazyGridState()
     val keyboard = rememberKeyboardCollection(gridState, columns)
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Pane width, Adaptive min tile (albums default 5); the
-        // 44dp scrollbar/chevron gutter is inside the pane.
-        val paneDp = maxWidth.value.toInt()
-        keyboard.columns = galleryColumns(
-            columns, paneDp, defaultGridSize = 5, paddingDp = 68
-        )
-        val minTile = adaptiveGridMinTileDp(
-            paneDp, columns, defaultGridSize = 5, paddingDp = 68
-        )
+        val effectiveColumns = galleryColumns(columns, maxWidth.value.toInt())
     DesktopVerticalScrollContainer(
         state = gridState,
         modifier = Modifier.fillMaxSize()
     ) {
     LazyVerticalGrid(
         state = gridState,
-        columns = GridCells.Adaptive(minTile.dp),
+        columns = GridCells.Fixed(effectiveColumns),
         modifier = Modifier
             .fillMaxSize()
             .keyboardCollection(keyboard, albums.size)
@@ -523,6 +509,7 @@ fun GalleryScreen(
     val touchSelection =
         LocalPlatformCapabilities.current.supportsTouchSelectionActionBar
     val media = viewModel.pagedMedia.collectAsLazyPagingItems()
+    val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     // Item 15 live numbering: media only, day headers do not count.
     val mediaNumbers = remember(media.itemSnapshotList) {
         var count = 0
@@ -910,17 +897,7 @@ fun GalleryScreen(
                             selectedItems = state.selection.size
                         ),
                     navigationIcon = {
-                        TooltipIconButton(
-                            tooltip = stringResource(Res.string.common_clear_selection),
-                            onClick = viewModel::clearSelection
-                        ) {
-                            Icon(
-                                Icons.Filled.Close,
-                                contentDescription = stringResource(
-                                    Res.string.common_clear_selection
-                                )
-                            )
-                        }
+                        com.drdisagree.teledrive.presentation.components.SelectionCancelButton(onClick = viewModel::clearSelection)
                     },
                     actions = buildList {
                         add(
@@ -1361,13 +1338,13 @@ fun GalleryScreen(
             if (!state.isAlbumView && !state.isAudioFolderView) {
                 AnimatedVisibility(
                     visible = !state.headerCollapsed,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
+                    enter = androidx.compose.animation.EnterTransition.None,
+                    exit = androidx.compose.animation.ExitTransition.None
                 ) {
                     GalleryTabSelector(
                         selected = state.tab,
                         onSelect = viewModel::setTab,
-                        itemCount = media.observedItemCount
+                        itemCount = maxOf(totalCount, media.observedItemCount)
                     )
                 }
             }
@@ -1425,7 +1402,7 @@ fun GalleryScreen(
             if (!selectionMode) {
                 TextButton(
                     onClick = viewModel::toggleHeaderCollapsed,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.padding(start = 8.dp)
                 ) {
                     Text(
                         if (state.headerCollapsed) "Show filters" else "Hide filters",
@@ -1603,7 +1580,8 @@ fun GalleryScreen(
                                     }
                                 }
                             },
-                            enabled = directCount > 0 || subtreeOnly
+                            enabled = directCount > 0 || subtreeOnly || node == null ||
+                                (node.subtreeCount > 0)
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
                             Text(
@@ -1627,7 +1605,8 @@ fun GalleryScreen(
                                     }
                                 }
                             },
-                            enabled = directCount > 0 || subtreeOnly
+                            enabled = directCount > 0 || subtreeOnly || node == null ||
+                                (node.subtreeCount > 0)
                         ) {
                             Icon(Icons.Filled.Shuffle, contentDescription = null)
                             Text(
@@ -1817,7 +1796,11 @@ fun GalleryScreen(
                 modifier = Modifier.fillMaxSize()
             ) {
                 when {
-                    media.isInitialLoad || !state.loaded -> {
+                    // False-empty gate (item 9): an album/folder
+                    // whose true total is > 0 never paints "No
+                    // audio / 0 items" while paging catches up.
+                    media.isInitialLoad || !state.loaded ||
+                        (media.itemCount == 0 && totalCount > 0) -> {
                         val list = state.viewMode == ViewMode.LIST
                         val edge = if (list) 8.dp else 12.dp
                         GallerySkeleton(
@@ -2019,20 +2002,9 @@ fun GalleryScreen(
 
                         }
                     else -> BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        // Pane width (not window), Adaptive min
-                        // tile (media default 6, 6dp spacing, 44dp
-                        // gutter); keyboard columns are the same
-                        // arithmetic, one truth.
-                        val paneDp = maxWidth.value.toInt()
-                        gridKeyboard.columns = galleryColumns(
-                            state.gridSize, paneDp,
-                            defaultGridSize = 6, spacingDp = 6,
-                            paddingDp = 68
-                        )
-                        val minTile = adaptiveGridMinTileDp(
-                            paneDp, state.gridSize,
-                            defaultGridSize = 6, spacingDp = 6,
-                            paddingDp = 68
+                        val columns = galleryColumns(
+                            state.gridSize,
+                            maxWidth.value.toInt()
                         )
                         DesktopVerticalScrollContainer(
                         state = mediaGridState,
@@ -2040,7 +2012,7 @@ fun GalleryScreen(
                     ) {
                         LazyVerticalGrid(
                         state = mediaGridState,
-                        columns = GridCells.Adaptive(minTile.dp),
+                        columns = GridCells.Fixed(columns),
                         modifier = Modifier
                             .fillMaxSize()
                             .keyboardCollection(
@@ -2153,7 +2125,7 @@ fun GalleryScreen(
                 owner = "gallery",
                 status = {
                     ShellStatus(
-                        itemCount = media.observedItemCount,
+                        itemCount = maxOf(totalCount, media.observedItemCount),
                         selectedCount = state.selection.size,
                         selectedBytes = state.capabilities.selectedBytes,
                         note = if (state.filters.missingThumbnailOnly) {

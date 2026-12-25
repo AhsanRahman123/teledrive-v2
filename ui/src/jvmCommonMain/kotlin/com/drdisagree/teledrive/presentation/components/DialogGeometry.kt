@@ -37,18 +37,17 @@ fun windowWidthDp(): Dp {
 }
 
 /**
- * Max height for a list inside a dialog (Q3): the dialog hugs
- * content, grows to 90% of the window height, then the list
- * scrolls with title/actions pinned outside it. The cap leaves
- * room for that pinned chrome (~140dp) inside the 90%.
+ * Max height for a list inside a dialog: [fraction] of the window,
+ * clamped to [[min], [max]] so short windows keep a usable list and
+ * tall windows do not grow a dialog past readability. Below the cap
+ * the list hugs its items — no empty band under the last row.
  */
 @Composable
 fun dialogListMaxHeight(
-    fraction: Float = 0.9f,
-    min: Dp = 200.dp,
-    max: Dp = 880.dp
-): Dp = dialogListMaxHeightFor(windowHeightDp(), fraction)
-    .coerceIn(min, max)
+    fraction: Float = 0.62f,
+    min: Dp = 220.dp,
+    max: Dp = 720.dp
+): Dp = (windowHeightDp() * fraction).coerceIn(min, max)
 
 /**
  * Max height for scrolling dialog content (info sheets, confirms):
@@ -56,17 +55,11 @@ fun dialogListMaxHeight(
  */
 @Composable
 fun dialogContentMaxHeight(
-    fraction: Float = 0.9f,
-    min: Dp = 240.dp,
-    max: Dp = 920.dp
-): Dp = dialogListMaxHeightFor(windowHeightDp(), fraction)
-    .coerceIn(min, max)
+    fraction: Float = 0.72f,
+    min: Dp = 280.dp,
+    max: Dp = 760.dp
+): Dp = (windowHeightDp() * fraction).coerceIn(min, max)
 
-/** Pure form of [dialogListMaxHeight] for tests: hug to 90% of
- *  the window, minus pinned title/action chrome. */
-fun dialogListMaxHeightFor(windowHeight: Dp, fraction: Float = 0.9f): Dp =
-    minOf(windowHeight * fraction, windowHeight * 0.9f - 140.dp)
-        .coerceIn(200.dp, 880.dp)
-
-/** Total dialog height cap: 90% of the window (Q3). */
-fun dialogMaxHeightFor(windowHeight: Dp): Dp = windowHeight * 0.9f
+/** Pure form of [dialogListMaxHeight] for tests. */
+fun dialogListMaxHeightFor(windowHeight: Dp, fraction: Float = 0.62f): Dp =
+    (windowHeight * fraction).coerceIn(220.dp, 720.dp)

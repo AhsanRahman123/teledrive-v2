@@ -413,6 +413,9 @@ class CollectionViewModel(
     }
 
     fun clearSelection() {
+        // Cancel must also drop the band base, or a later range
+        // extension resurrects the cancelled selection (item 4).
+        rangeBase = null
         _selectionModeEnabled.update { false }
         _allSelected.update { false }
         _selection.update { emptySet() }

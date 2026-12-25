@@ -34,7 +34,9 @@ import com.drdisagree.teledrive.domain.repository.ThumbnailManagerSummary
 import com.drdisagree.teledrive.domain.repository.ThumbnailQueueItem
 import com.drdisagree.teledrive.domain.repository.ThumbnailTargetType
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class CacheRepositoryImpl(
@@ -77,7 +79,7 @@ class CacheRepositoryImpl(
         val nonThumbnail: Long get() = preview + stream + temp + tdlib
     }
 
-    private suspend fun measure(): Measured {
+    private suspend fun measure(): Measured = withContext(Dispatchers.IO) {
         var preview = 0L; var stream = 0L; var temp = 0L
         var thumbnail = 0L; var other = 0L; var partial = false
         val counted = mutableSetOf<String>()
@@ -159,7 +161,7 @@ class CacheRepositoryImpl(
                 .filter { it.isFile }
                 .forEach { total += it.length() }
         }
-        return Measured(
+        Measured(
             preview = preview, stream = stream, temp = temp,
             thumbnail = thumbnail, thumbnailEntries = thumbnailEntries,
             entryCount = entries.size, otherCache = other,

@@ -16,6 +16,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
+ * Lane geometry (2.1.17 item 8): the scrollbar owns the last
+ * [SCROLLBAR_LANE_DP] at the end edge (12dp thumb + breathing
+ * room). The first/last chevron pill sits INSIDE that lane's
+ * inner edge, never over the scrollbar; content ends before the
+ * pill. Direct pill usages already offset 14dp; the containers
+ * used 2dp and covered the scrollbar top.
+ */
+const val SCROLLBAR_LANE_DP = 16
+const val SCROLL_EDGE_PILL_DP = 40
+const val SCROLL_GUTTER_WITH_PILL_DP = SCROLLBAR_LANE_DP + SCROLL_EDGE_PILL_DP + 4
+
+/**
  * Desktop mouse scrollbar. Android supplies a no-op actual; desktop renders a draggable bar.
  *
  * Geometry contract (empty-space audit A26/R2, 2026-12-24): the
@@ -160,7 +172,7 @@ fun DesktopVerticalScrollContainer(
                 DesktopScrollEdgeControls(
                     state = state,
                     vertical = true,
-                    modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+                    modifier = Modifier.padding(end = SCROLLBAR_LANE_DP.dp, top = edgeControlsTopPadding)
                 )
             }
         } else {
@@ -171,7 +183,7 @@ fun DesktopVerticalScrollContainer(
         // chevron pill/scrollbar, never under them.
         Box(
             modifier = Modifier.fillMaxWidth()
-                .padding(end = if (showEdgeControls) 44.dp else 14.dp)
+                .padding(end = if (showEdgeControls) SCROLL_GUTTER_WITH_PILL_DP.dp else SCROLLBAR_LANE_DP.dp)
         ) { content() }
     }
 }
@@ -193,7 +205,7 @@ fun DesktopVerticalScrollContainer(
                 DesktopScrollEdgeControls(
                     state = state,
                     vertical = true,
-                    modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+                    modifier = Modifier.padding(end = SCROLLBAR_LANE_DP.dp, top = edgeControlsTopPadding)
                 )
             }
         } else {
@@ -202,7 +214,7 @@ fun DesktopVerticalScrollContainer(
     ) {
         Box(
             modifier = Modifier.fillMaxWidth()
-                .padding(end = if (showEdgeControls) 44.dp else 14.dp)
+                .padding(end = if (showEdgeControls) SCROLL_GUTTER_WITH_PILL_DP.dp else SCROLLBAR_LANE_DP.dp)
         ) { content() }
     }
 }
@@ -222,13 +234,13 @@ fun DesktopVerticalScrollContainer(
             DesktopScrollEdgeControls(
                 state = state,
                 vertical = true,
-                modifier = Modifier.padding(end = 2.dp, top = edgeControlsTopPadding)
+                modifier = Modifier.padding(end = SCROLLBAR_LANE_DP.dp, top = edgeControlsTopPadding)
             )
         }
     ) {
         Box(
             modifier = Modifier.fillMaxWidth()
-                .padding(end = 44.dp)
+                .padding(end = SCROLL_GUTTER_WITH_PILL_DP.dp)
         ) { content() }
     }
 }

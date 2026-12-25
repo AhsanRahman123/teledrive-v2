@@ -313,7 +313,10 @@ class SearchViewModel(
         if (id in current) current - id else current + id
     }
 
-    fun clearSelection() = selection.update { emptySet() }
+    fun clearSelection() {
+        rangeBase = null
+        selection.update { emptySet() }
+    }
 
     fun selectAll() {
         selection.value = uiState.value.results.map { it.id }.toSet()

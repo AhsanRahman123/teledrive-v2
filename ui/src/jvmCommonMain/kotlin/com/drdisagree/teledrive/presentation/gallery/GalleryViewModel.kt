@@ -671,6 +671,15 @@ class GalleryViewModel(
         }
         .cachedIn(viewModelScope)
 
+    /**
+     * True total for the current scope (item 9 counts truth): the
+     * tab/footer count must never be paging's loaded-so-far count,
+     * which flipped as pages landed and on every tab switch.
+     */
+    val totalCount: StateFlow<Int> = spec
+        .flatMapLatest { fileRepository.observeCount(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     private val selectionCapabilities: Flow<Pair<Set<String>, SelectionCapabilities>> = selection
         .flatMapLatest { ids ->
             flow {
@@ -926,6 +935,7 @@ class GalleryViewModel(
     }
 
     fun clearSelection() {
+        rangeBase = null
         _allSelected.update { false }
         _selectionModeEnabled.update { false }
         selection.update { emptySet() }

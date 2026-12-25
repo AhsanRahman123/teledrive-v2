@@ -520,19 +520,13 @@ fun SettingsSectionScreen(
         ) {
         Column(
             modifier = Modifier
-                // Settings max width 640dp, centred (Q3). The
-                // chevron pill/scrollbar gutter is the scroll
-                // container's 44dp at the pane edge; centring
-                // keeps toggles clear of it and of the widget.
-                .widthIn(
-                    max = com.drdisagree.teledrive.presentation
-                        .components.LayoutMaxWidth.SETTINGS_DP.dp
-                )
-                .align(Alignment.TopCenter)
                 .fillMaxSize()
                 .middleMouseAutoscroll(scrollState)
                 .verticalScroll(scrollState)
-                .padding(bottom = 24.dp)
+                // Right gutter for the floating first/last
+                // chevron pill and the scrollbar: they float
+                // over empty space, never over a toggle.
+                .padding(end = 88.dp, bottom = 24.dp)
         ) {
             Spacer(Modifier.height(8.dp))
             when (section) {
