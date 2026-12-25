@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.desktop.documents.pdfium
 
 import com.sun.jna.Callback
 import com.sun.jna.Library
+import com.sun.jna.NativeLong
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.ptr.DoubleByReference
@@ -39,10 +40,30 @@ interface LibPdfium : Library {
     fun FPDF_DestroyLibrary()
 
     fun FPDF_LoadDocument(filePath: String, password: String?): Pointer?
+
+    /**
+     * fpdfview.h: load through [FpdfFileAccess] block reads.
+     * The open path uses this, never FPDF_LoadDocument: that
+     * call takes a UTF-8 path, but JNA marshals a String with
+     * the JVM default charset (windows-1252 on the Java 17
+     * Windows runtime), so a Bengali file name reached PDFium
+     * as '????' and most of Pranto's PDFs failed to open
+     * (2.1.18 field test, 19/19 Bengali-named books). Block
+     * reads keep the path in Java entirely — name encoding,
+     * long names and MAX_PATH cannot break the open, and the
+     * file is streamed, not loaded whole.
+     */
+    fun FPDF_LoadCustomDocument(
+        fileAccess: FpdfFileAccess,
+        password: String?
+    ): Pointer?
+
     /** fpdfview.h: last load error (2 file, 3 format,
      * 4 password, 5 security, 6 page). Read immediately after a
-     * failed FPDF_LoadDocument on the same thread. */
-    fun FPDF_GetLastError(): Long
+     * failed load on the same thread. C unsigned long, so
+     * NativeLong: a JNA Long read 64 bits of a 32-bit Windows
+     * return value. */
+    fun FPDF_GetLastError(): NativeLong
     fun FPDF_CloseDocument(document: Pointer)
     fun FPDF_GetPageCount(document: Pointer): Int
     fun FPDF_LoadPage(document: Pointer, pageIndex: Int): Pointer?
@@ -201,6 +222,34 @@ class IfsdkPause : Structure() {
     @JvmField var user: Pointer? = null
 
     override fun getFieldOrder() = listOf("version", "NeedToPauseNow", "user")
+}
+
+/**
+ * The m_GetBlock callback of [FpdfFileAccess] (fpdfview.h):
+ * fill [buffer] with [size] bytes starting at [position];
+ * non-zero on success. Position/size are C unsigned long.
+ */
+interface FpdfGetBlockCallback : Callback {
+    fun invoke(
+        param: Pointer?,
+        position: NativeLong,
+        buffer: Pointer?,
+        size: NativeLong
+    ): Int
+}
+
+/**
+ * FPDF_FILEACCESS (fpdfview.h): file length, block reader,
+ * opaque param. Must stay alive, with its callback, for the
+ * whole life of the document PDFium opened through it.
+ */
+class FpdfFileAccess : Structure() {
+    @JvmField var fileLen: NativeLong = NativeLong(0)
+    @JvmField var getBlock: FpdfGetBlockCallback? = null
+    @JvmField var param: Pointer? = null
+
+    override fun getFieldOrder() =
+        listOf("fileLen", "getBlock", "param")
 }
 
 /** The WriteBlock callback of [FpdfFileWrite]. */

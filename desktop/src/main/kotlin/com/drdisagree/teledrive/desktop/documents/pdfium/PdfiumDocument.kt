@@ -3,11 +3,13 @@ package com.drdisagree.teledrive.desktop.documents.pdfium
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import com.sun.jna.Memory
+import com.sun.jna.NativeLong
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.DoubleByReference
 import com.sun.jna.ptr.IntByReference
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.desktop.documents.PdfNativePriority
@@ -94,7 +96,10 @@ data class PdfRenderedPage(
 class PdfiumDocument private constructor(
     private val lib: LibPdfium,
     private val document: Pointer,
-    val pageCount: Int
+    val pageCount: Int,
+    /** Block-read source PDFium reads through; released only
+     * after the native close, never before (2.1.18). */
+    private val source: PdfiumFileSource? = null
 ) : AutoCloseable {
 
     private val closed = AtomicBoolean(false)
@@ -657,6 +662,9 @@ class PdfiumDocument private constructor(
             this, CLOSE_RANK, PdfiumTaskKind.CLOSE
         ) {
             runCatching { lib.FPDF_CloseDocument(document) }
+            // Only now may the block-read source go: PDFium
+            // reads through it until the document is closed.
+            runCatching { source?.close() }
             SafeLog.d("Pdfium", "close done pages=$pageCount")
         }
     }
@@ -732,11 +740,35 @@ class PdfiumDocument private constructor(
                     val gateWaitMs =
                         System.currentTimeMillis() - submittedAtMs
                     val loadStartedMs = System.currentTimeMillis()
-                    val document = lib.FPDF_LoadDocument(path, null)
+                    // Block reads from Java, never the path into
+                    // native code (2.1.18): FPDF_LoadDocument
+                    // wants a UTF-8 path, JNA sent the JVM
+                    // default charset, and every Bengali-named
+                    // book arrived as '????' and failed. The
+                    // source stays alive inside the document
+                    // until its native close.
+                    val source = PdfiumFileSource.open(file)
+                    val document = source?.let {
+                        lib.FPDF_LoadCustomDocument(
+                            it.fileAccess, null
+                        )
+                    }
                     if (document == null) {
-                        val code = runCatching {
-                            lib.FPDF_GetLastError().toInt()
-                        }.getOrDefault(1)
+                        runCatching { source?.close() }
+                        // No source = the file itself could not
+                        // be read; GetLastError would be stale
+                        // from an earlier load, so name it file.
+                        val rawCode = if (source == null) {
+                            2
+                        } else {
+                            runCatching {
+                                lib.FPDF_GetLastError().toInt()
+                            }.getOrDefault(1)
+                        }
+                        // 0 is FPDF_ERR_SUCCESS: a failed load
+                        // reporting it is an unknown fault, and
+                        // the user must never read "error 0".
+                        val code = if (rawCode == 0) 1 else rawCode
                         val error = pdfOpenErrorFor(
                             code, fileExists = true,
                             fileSizeBytes = sizeBytes
@@ -759,6 +791,7 @@ class PdfiumDocument private constructor(
                             lib.FPDF_GetLastError().toInt()
                         }.getOrDefault(6)
                         lib.FPDF_CloseDocument(document)
+                        runCatching { source.close() }
                         val error = pdfOpenErrorFor(
                             if (code == 0) 6 else code,
                             fileExists = true,
@@ -782,7 +815,10 @@ class PdfiumDocument private constructor(
                             " name=${file.name}"
                     )
                     PdfOpenOutcome(
-                        PdfiumDocument(lib, document, count), null
+                        PdfiumDocument(
+                            lib, document, count, source
+                        ),
+                        null
                     )
                 }.get()
             }.getOrElse { failure ->
@@ -811,3 +847,93 @@ data class PdfOpenOutcome(
     val document: PdfiumDocument?,
     val error: PdfOpenError?
 )
+
+/**
+ * The Java side of FPDF_LoadCustomDocument (2.1.18): PDFium
+ * asks for byte blocks, this reads them from the real file,
+ * whose name never crosses into native code. One instance
+ * per open document; [close] runs only after
+ * FPDF_CloseDocument. Reads are synchronised even though
+ * every native call already serialises on the gate thread —
+ * the callback must never observe a half-moved file pointer
+ * if a future caller leaves the gate.
+ */
+internal class PdfiumFileSource private constructor(
+    private val file: RandomAccessFile,
+    private val lengthBytes: Long
+) : AutoCloseable {
+
+    // Kept as fields, not locals: JNA callbacks and structures
+    // handed to native code must stay reachable for as long
+    // as PDFium can call them.
+    private val getBlock = object : FpdfGetBlockCallback {
+        override fun invoke(
+            param: Pointer?,
+            position: NativeLong,
+            buffer: Pointer?,
+            size: NativeLong
+        ): Int {
+            val offset = position.toLong()
+            val count = size.toLong()
+            if (buffer == null || offset < 0L || count < 0L ||
+                offset > lengthBytes - count
+            ) {
+                return 0
+            }
+            if (count == 0L) return 1
+            // PDFium asks for bounded blocks (its own read
+            // sizes); refuse anything that cannot be one
+            // honest byte array instead of truncating.
+            if (count > Int.MAX_VALUE) return 0
+            return synchronized(this@PdfiumFileSource) {
+                runCatching {
+                    val bytes = ByteArray(count.toInt())
+                    file.seek(offset)
+                    file.readFully(bytes)
+                    buffer.write(0, bytes, 0, bytes.size)
+                    1
+                }.getOrDefault(0)
+            }
+        }
+    }
+
+    val fileAccess: FpdfFileAccess = FpdfFileAccess().apply {
+        fileLen = NativeLong(lengthBytes)
+        getBlock = this@PdfiumFileSource.getBlock
+        param = null
+        write()
+    }
+
+    override fun close() {
+        runCatching { file.close() }
+    }
+
+    companion object {
+        /**
+         * Null when the file cannot be opened for reading, or
+         * is larger than the platform's unsigned long can
+         * name (4 GB on Windows — the FPDF_FILEACCESS limit
+         * itself, named in the log instead of truncating).
+         */
+        fun open(file: File): PdfiumFileSource? {
+            val length = file.length()
+            val maxNamed = if (NativeLong.SIZE == 4) {
+                0xFFFF_FFFFL
+            } else {
+                Long.MAX_VALUE
+            }
+            if (length <= 0L || length > maxNamed) {
+                SafeLog.w(
+                    "Pdfium",
+                    "open source refused size=$length " +
+                        "name=${file.name}"
+                )
+                return null
+            }
+            val raf = runCatching {
+                RandomAccessFile(file, "r")
+            }.getOrNull() ?: return null
+            return PdfiumFileSource(raf, length)
+        }
+    }
+}
