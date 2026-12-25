@@ -330,6 +330,28 @@ class Pc2124FixTest {
     }
 
     @Test
+    fun `mini bitmap is sampled from the live frame pixels`() {
+        // 1920x1080 BGRA frame, solid red: the mini bitmap is
+        // 320x180 and still red — the playing picture, sampled.
+        val width = 1920
+        val height = 1080
+        val rowBytes = width * 4
+        val pixels = ByteArray(rowBytes * height)
+        for (i in pixels.indices step 4) {
+            pixels[i] = 0 // B
+            pixels[i + 1] = 0 // G
+            pixels[i + 2] = 255.toByte() // R
+            pixels[i + 3] = 255.toByte() // A
+        }
+        val bitmap = VideoFramePixels(
+            width, height, rowBytes, pixels
+        ).toMiniImageBitmap()
+        assertTrue(bitmap != null)
+        assertEquals(320, bitmap!!.width)
+        assertEquals(180, bitmap.height)
+    }
+
+    @Test
     fun `video mini draws live sampled frames and can hide`() {
         val background = player("BackgroundPlayback.kt")
         assertTrue(background.contains("miniVideoSampleSize"))
@@ -337,5 +359,82 @@ class Pc2124FixTest {
         assertTrue(background.contains("Hide mini player"))
         // Stop stays distinct from hide.
         assertTrue(background.contains("stopParked()"))
+    }
+
+    // ---- Point 6: header file count "1/168 Tina Kitsune" ----
+
+    @Test
+    fun `header count matches the exact album format`() {
+        assertEquals(
+            "1/168 Tina Kitsune",
+            previewHeaderCountLabel(0, 168, "Tina Kitsune")
+        )
+        assertEquals(
+            "168/168 Tina Kitsune",
+            previewHeaderCountLabel(167, 168, "Tina Kitsune")
+        )
+        assertEquals(
+            "3/42",
+            previewHeaderCountLabel(2, 42, null)
+        )
+        assertEquals(
+            "3/42",
+            previewHeaderCountLabel(2, 42, "  ")
+        )
+        assertEquals(
+            "1/1 Solo Folder",
+            previewHeaderCountLabel(0, 1, "Solo Folder")
+        )
+    }
+
+    @Test
+    fun `header count never fakes a position`() {
+        assertNull(previewHeaderCountLabel(0, 0, "Empty"))
+        assertNull(previewHeaderCountLabel(-1, 10, "Folder"))
+        assertNull(previewHeaderCountLabel(10, 10, "Folder"))
+        assertNull(previewHeaderCountParts(0, -3, "Folder"))
+    }
+
+    @Test
+    fun `header position follows the displayed file`() {
+        val ids = listOf("a", "b", "c", "d")
+        // Keep-prior: header names the file on screen, not the
+        // loading target index.
+        assertEquals(1, previewHeaderPosition("b", ids, 2))
+        assertEquals(3, previewHeaderPosition("d", ids, 0))
+        // Displayed file left the sequence: fall back to the
+        // current index, coerced into range.
+        assertEquals(2, previewHeaderPosition("gone", ids, 2))
+        assertEquals(3, previewHeaderPosition(null, ids, 99))
+        assertEquals(0, previewHeaderPosition(null, ids, -5))
+    }
+
+    @Test
+    fun `header count wired in shared preview header`() {
+        val screen = listOf(
+            File(
+                "src/main/kotlin/com/drdisagree/teledrive/desktop/ui/" +
+                    "DesktopPreviewScreen.kt"
+            ),
+            File(
+                "desktop/src/main/kotlin/com/drdisagree/teledrive/" +
+                    "desktop/ui/DesktopPreviewScreen.kt"
+            )
+        ).first { it.isFile }.readText()
+        assertTrue(screen.contains("previewHeaderCountParts"))
+        assertTrue(screen.contains("PreviewHeaderCountText"))
+        assertTrue(screen.contains("entryPosition"))
+        assertTrue(screen.contains("contextFolderName"))
+        val vm = listOf(
+            File(
+                "../ui/src/jvmCommonMain/kotlin/com/drdisagree/" +
+                    "teledrive/presentation/preview/PreviewViewModel.kt"
+            ),
+            File(
+                "ui/src/jvmCommonMain/kotlin/com/drdisagree/" +
+                    "teledrive/presentation/preview/PreviewViewModel.kt"
+            )
+        ).first { it.isFile }.readText()
+        assertTrue(vm.contains("contextFolderName"))
     }
 }

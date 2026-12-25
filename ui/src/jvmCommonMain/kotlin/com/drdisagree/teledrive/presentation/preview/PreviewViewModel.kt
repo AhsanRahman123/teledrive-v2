@@ -113,12 +113,24 @@ class PreviewViewModel(
                 val byId = fileRepository.observeFilesByIds(explicitIds).first()
                     .associateBy { it.id }
                 val files = explicitIds.mapNotNull { byId[it] }
+                // Header count context: an explicit sequence
+                // opened from a folder (audio-folder shuffle)
+                // keeps that folder's name; a bare selection /
+                // search sequence has no folder name to show.
+                val explicitContextName = if (route.filterByFolder) {
+                    route.folderId?.let {
+                        fileRepository.getFolder(it)?.name
+                    }
+                } else {
+                    null
+                }
                 _uiState.update {
                     it.copy(
                         files = files,
                         initialIndex = files.indexOfFirst { file -> file.id == target.id }
                             .coerceAtLeast(0),
-                        ready = true
+                        ready = true,
+                        contextFolderName = explicitContextName
                     )
                 }
                 return@launch
@@ -191,12 +203,25 @@ class PreviewViewModel(
                 com.drdisagree.teledrive.domain.model.QueueScope(scopeKinds).filter(siblings)
             }
             val files = if (scoped.any { it.id == target.id }) scoped else listOf(target)
+            // Header count context: album/files/audio folder
+            // when folder-scoped; the target's own folder for
+            // the bare-preview sibling fallback; none for
+            // global media or cross-folder queries.
+            val contextFolderId = when {
+                route.filterByFolder -> route.folderId
+                sortField == null && !route.mediaOnly -> target.folderId
+                else -> null
+            }
+            val contextName = contextFolderId?.let {
+                fileRepository.getFolder(it)?.name
+            }
             _uiState.update {
                 it.copy(
                     files = files,
                     initialIndex = files.indexOfFirst { file -> file.id == target.id }
                         .coerceAtLeast(0),
-                    ready = true
+                    ready = true,
+                    contextFolderName = contextName
                 )
             }
         }

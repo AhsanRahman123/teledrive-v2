@@ -144,6 +144,8 @@ import com.drdisagree.teledrive.desktop.media.player.audio.AudioQueueItem
 import com.drdisagree.teledrive.desktop.media.player.DesktopMediaPlayer
 import com.drdisagree.teledrive.desktop.media.player.PlayerQueueItem
 import com.drdisagree.teledrive.desktop.media.player.neighbourVideoIds
+import com.drdisagree.teledrive.desktop.media.player.previewHeaderCountParts
+import com.drdisagree.teledrive.desktop.media.player.previewHeaderPosition
 import com.drdisagree.teledrive.desktop.media.player.previewSideArrowsVisible
 import com.drdisagree.teledrive.desktop.ui.image.FolderImageScope
 import com.drdisagree.teledrive.desktop.ui.image.ImageViewer
@@ -597,6 +599,38 @@ fun DesktopPreviewScreen(
     val headerFile = playingFile
         ?: displayedPriorFile?.takeIf { entryNavigation == null }
         ?: file
+    // 2.1.24 point 6: header file count "1/168 Tina Kitsune"
+    // beside the filename, every viewer/player opened from an
+    // album/files folder (and truthfully, count-only, where a
+    // sequence has no folder context). Live by construction:
+    // archive entries read sibling position, an audio page
+    // reads the queue position next/previous actually walks
+    // (shuffled explicit ids are the queue order; the shuffle
+    // toggle keeps folder position), every other viewer reads
+    // the displayed file's place in the sequence the arrows
+    // walk — filtered totals are the filtered sequence total.
+    val entryNavForCount = entryNavigation
+    val headerCountParts = when {
+        entryNavForCount != null -> previewHeaderCountParts(
+            positionIndex = entryNavForCount.entryPosition - 1,
+            total = entryNavForCount.entryTotal,
+            contextName = entryNavForCount.archiveName
+        )
+        audioSessionOwnsPage -> previewHeaderCountParts(
+            positionIndex = audioSession.currentIndex,
+            total = audioSession.queue.size,
+            contextName = state.contextFolderName
+        )
+        else -> previewHeaderCountParts(
+            positionIndex = previewHeaderPosition(
+                displayedFileId = headerFile?.id,
+                sequenceFileIds = state.files.map { it.id },
+                fallbackIndex = index
+            ),
+            total = state.files.size,
+            contextName = state.contextFolderName
+        )
+    }
     // Any Compose menu/dialog above the viewer: the HTML heavyweight
     // surface stands down while one is up (see HtmlViewer).
     val overlayOpen = showOverflow || infoTarget != null ||
@@ -808,6 +842,15 @@ fun DesktopPreviewScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val entryNav = entryNavigation
+                        headerCountParts?.let { countParts ->
+                            PreviewHeaderCountText(
+                                parts = countParts,
+                                modifier = Modifier.weight(
+                                    0.45f, fill = false
+                                )
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         Text(
                             text = AudioFaceIdentity.headerTitle(
                                 entryName = entryNav?.entryName,
@@ -2043,6 +2086,10 @@ internal data class EntryNavigation(
     val entryTypeLabel: String = "",
     val entrySizeBytes: Long = 0L,
     val archiveName: String = "",
+    /** 2.1.24 header count inside an archive: 1-based sibling
+     *  position and sibling total, "3/42 Archive.zip". */
+    val entryPosition: Int = 0,
+    val entryTotal: Int = 0,
     val entryPath: String = "",
     val entryIsImage: Boolean = false,
     /** Entry media kinds: arrows seek inside entry audio/video. */
@@ -2758,6 +2805,8 @@ private fun PreviewPane(
                         .ifEmpty { entryFile.mimeType },
                     entrySizeBytes = entryFile.sizeBytes,
                     archiveName = file.name,
+                    entryPosition = siblingIndex + 1,
+                    entryTotal = siblingCount,
                     // Info names the current entry: the opening
                     // target while a switch is in flight, else
                     // the opened entry (2.1.9).
