@@ -265,6 +265,7 @@ class Pc2124ScreenshotTest {
                     Text(
                         text = fileName,
                         style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
