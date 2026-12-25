@@ -572,6 +572,30 @@ fun widgetTapAction(face: WidgetFace): WidgetTapAction = when (face) {
     WidgetFace.EDGE_TAB -> WidgetTapAction.RESTORE
 }
 
+/** What kind of moment the widget is describing. */
+enum class WidgetMoment {
+    UPLOADING, DOWNLOADING, BOTH_WAYS, WAITING_STAGE, STALLED,
+    WAITING_QUEUE, PREPARING, PAUSED, ALL_DONE, FAILED, IDLE
+}
+
+fun widgetMoment(summary: TransferStripSummary): WidgetMoment = when {
+    summary.stageLabel != null && summary.runningCount > 0 &&
+        summary.movingCount == 0 -> WidgetMoment.WAITING_STAGE
+    summary.movingUploadingCount > 0 &&
+        summary.movingDownloadingCount > 0 -> WidgetMoment.BOTH_WAYS
+    summary.movingUploadingCount > 0 -> WidgetMoment.UPLOADING
+    summary.movingDownloadingCount > 0 -> WidgetMoment.DOWNLOADING
+    summary.stalledCount > 0 -> WidgetMoment.STALLED
+    summary.queuedCount > 0 -> WidgetMoment.WAITING_QUEUE
+    summary.enqueueingCount > 0 -> WidgetMoment.PREPARING
+    summary.failedCount > 0 && summary.activeCount == 0 ->
+        WidgetMoment.FAILED
+    summary.pausedCount > 0 -> WidgetMoment.PAUSED
+    summary.completedCount > 0 && summary.activeCount == 0 ->
+        WidgetMoment.ALL_DONE
+    else -> WidgetMoment.IDLE
+}
+
 /**
  * Tick on the bubble (Android-old parity): shown when work
  * finished this session and nothing is unfinished — no

@@ -61,7 +61,7 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%").assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
             onNodeWithContentDescription(
                 "Transfer widget", substring = true
             ).performClick()
@@ -79,7 +79,7 @@ class WidgetInteractionTest {
             ).assertIsDisplayed().performClick()
             waitForIdle()
             assertFalse(hidden)
-            onNodeWithText("42%").assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
         }
 
     @Test
@@ -179,23 +179,22 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%").assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
             // Viewer opens: faces gone entirely.
             suppressed = true
             waitForIdle()
-            onNodeWithText("42%").assertDoesNotExist()
+            onNodeWithText("42%", useUnmergedNode = true).assertDoesNotExist()
             // Viewer closes: widget returns.
             suppressed = false
             waitForIdle()
-            onNodeWithText("42%").assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
             // Accessibility hide action.
-            onNodeWithContentDescription(
+            val node = onNodeWithContentDescription(
                 "Transfer widget", substring = true
-            ).performSemanticsAction(SemanticsActions.CustomActions) {
-                it.first { action ->
-                    action.label == "Hide transfer widget"
-                }.action()
-            }
+            ).fetchSemanticsNode()
+            node.config[SemanticsActions.CustomActions]
+                .first { it.label == "Hide transfer widget" }
+                .action()
             waitForIdle()
             assertTrue(hidden)
         }
