@@ -274,21 +274,22 @@ class PdfGear213Test {
         assertTrue(fallback.all { it in tiles })
     }
 
-    // ---- bottom bar plan ----
+    // ---- compact chrome geometry (2.1.18) ----
 
     @Test
-    fun bottomBarGroupsOverflowInsteadOfClipping() {
-        val wide = PdfGear213.bottomBarPlan(1400)
-        assertTrue(PdfBottomGroup.ZOOM_SLIDER in wide.inRow)
-        assertTrue(PdfBottomGroup.PAGE_NAV in wide.inRow)
-        val narrow = PdfGear213.bottomBarPlan(420)
-        assertTrue(PdfBottomGroup.PAGE_NAV in narrow.inRow)
-        assertTrue(PdfBottomGroup.ZOOM_SLIDER in narrow.inOverflow)
+    fun compactChromeKeepsReadingAtLeast85Percent() {
+        // 1920x1080 at 100% and the same screen at 150%
+        // scaling (720dp logical height): header + one
+        // toolbar row, tabs collapsed, no bottom duplicate.
+        assertTrue(PdfGear213.pdfReadingFraction(1080, false) >= 0.85f)
+        assertTrue(PdfGear213.pdfReadingFraction(720, false) >= 0.85f)
+        // Opening the tabs costs exactly their row, nothing else.
+        val open = PdfGear213.pdfReadingFraction(1080, true)
+        val closed = PdfGear213.pdfReadingFraction(1080, false)
         assertEquals(
-            PdfBottomGroup.entries.toSet(),
-            narrow.inRow + narrow.inOverflow
+            PdfGear213.SIBLING_TABS_HEIGHT_DP / 1080f,
+            closed - open, 0.0001f
         )
-        assertTrue(narrow.inRow.intersect(narrow.inOverflow).isEmpty())
     }
 
     // ---- toolbar plan with new groups ----

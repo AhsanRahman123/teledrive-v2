@@ -78,6 +78,12 @@ internal object HtmlControllerHost {
         private set
     var sessionActive by mutableStateOf(false)
         private set
+    // Compose-facing overlay truth (2.1.18): the root surface
+    // shrinks to its 1px corner while a dialog/menu is open so
+    // no heavyweight canvas can paint over the sheet. Written
+    // on the EDT alongside the plain field below.
+    var overlayOpenState by mutableStateOf(false)
+        private set
 
     // Proof counters (CI gate + logs): creations must stay 1 across
     // open-leave-return; errors must stay 0.
@@ -188,6 +194,7 @@ internal object HtmlControllerHost {
             currentFile = file
             docFolder = file.parentFile
             this.overlayOpen = overlayOpen
+            overlayOpenState = overlayOpen
             currentZoom = zoom.coerceIn(HTML_ZOOM_MIN, HTML_ZOOM_MAX)
             sessionActive = true
             if (!file.isFile) {
@@ -223,6 +230,8 @@ internal object HtmlControllerHost {
             if (token != sessionToken) return@onEdt
             sessionToken++
             sessionActive = false
+            overlayOpen = false
+            overlayOpenState = false
             surfaceRect = null
             callbacks = null
             loadTimer?.stop()
@@ -240,6 +249,7 @@ internal object HtmlControllerHost {
                 return@onEdt
             }
             overlayOpen = open
+            overlayOpenState = open
             applyVisibility()
             log("overlay open=$open visible=${controllerVisible()}")
         }
@@ -636,14 +646,13 @@ internal object HtmlControllerHost {
         if (visible) syncBounds()
         view?.let { runCatching { it.setVisible(visible) } }
         val stage = stageCanvas ?: return
-        when {
-            overlayOpen && sessionActive -> {
-                stage.stageText = HTML_STAND_DOWN_LABEL
-                stage.stageBackground = Color(0x8A, 0x8A, 0x8A)
-                stage.stageForeground = Color.WHITE
-                stage.isVisible = true
-            }
-            sessionActive && !loadedPainted -> {
+        when (htmlStageKind(sessionActive, overlayOpen, loadedPainted)) {
+            // Overlay open (2.1.18): no grey "paused" stage.
+            // The surface leaves the rect (root composable) and
+            // the dialog scrim dims the page area, matching the
+            // PDF info sheet.
+            HtmlStageKind.HIDDEN -> stage.isVisible = false
+            HtmlStageKind.OPENING -> {
                 val file = currentFile
                 stage.stageText = if (file != null) {
                     "Opening ${file.name} · " +
@@ -655,7 +664,6 @@ internal object HtmlControllerHost {
                 stage.stageForeground = Color(0x44, 0x44, 0x44)
                 stage.isVisible = true
             }
-            else -> stage.isVisible = false
         }
         stage.repaint()
         if (visible && loadedPainted) {
@@ -846,7 +854,16 @@ internal class HtmlStageCanvas : Canvas() {
 @Composable
 internal fun HtmlControllerHostSurface() {
     val rect = HtmlControllerHost.surfaceRect
-    val active = HtmlControllerHost.sessionActive
+    // While a dialog/menu is open the surface sits in its 1px
+    // corner (2.1.18): a heavyweight canvas in the page rect
+    // painted over the File info sheet and clipped it. The
+    // published rect is kept, so closing the dialog restores
+    // the exact same placement.
+    val active = htmlSurfaceShowsPage(
+        sessionActive = HtmlControllerHost.sessionActive,
+        overlayOpen = HtmlControllerHost.overlayOpenState,
+        hasRect = rect != null
+    )
     val density = LocalDensity.current
     val widthDp = if (active && rect != null) {
         with(density) { rect.width.toDp() }

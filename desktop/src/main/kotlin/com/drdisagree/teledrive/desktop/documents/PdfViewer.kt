@@ -450,6 +450,13 @@ private fun PdfViewerContent(
         mutableStateOf(initialState.continuousDouble)
     }
     var chromeVisible by remember(file.id) { mutableStateOf(true) }
+    // Sibling document tabs are collapsed by default (2.1.18):
+    // the pill row ate a full chrome row on every open. The
+    // Documents toggle in the one toolbar row opens/closes it
+    // (two-way door); reading space is the default.
+    var siblingTabsOpen by remember(file.id) {
+        mutableStateOf(false)
+    }
     var invertColours by remember(file.id) { mutableStateOf(initialState.invertColours) }
     var showAnnotations by remember(file.id) { mutableStateOf(true) }
     var favorites by remember(file.id) { mutableStateOf(initialState.favorites) }
@@ -2239,7 +2246,9 @@ private fun PdfViewerContent(
             // Sibling documents: a scrollable pill row WITH a
             // visible scrollbar when it overflows, so pills running
             // off the right edge read as scrollable, not clipped.
-            if (folderDocuments.size > 1) {
+            // Collapsed until the Documents toggle asks for it
+            // (2.1.18 compact chrome).
+            if (folderDocuments.size > 1 && siblingTabsOpen) {
                 val siblingScroll = rememberScrollState()
                 Column {
                     Row(
@@ -2296,7 +2305,14 @@ private fun PdfViewerContent(
                     maxWidth.value.toInt(),
                     hasFullscreen = fullscreen != null,
                     hasSave = hasSave,
-                    measuredWidthsDp = measuredWidths.toMap()
+                    measuredWidthsDp = measuredWidths.toMap(),
+                    reservedWidthDp = if (
+                        folderDocuments.size > 1
+                    ) {
+                        PdfGear213.DOCUMENTS_TOGGLE_WIDTH_DP
+                    } else {
+                        0
+                    }
                 )
                 var moreMenuOpen by remember { mutableStateOf(false) }
                 val toolbarWidthDp = maxWidth.value
@@ -2321,13 +2337,60 @@ private fun PdfViewerContent(
                             measuredWidths[group] = dp
                         }
                     }
+                // Compact chrome (2.1.18): desktop mouse
+                // targets, no 48dp touch minimum inflating
+                // the one toolbar row.
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3
+                        .LocalMinimumInteractiveComponentSize
+                        provides androidx.compose.ui.unit.Dp
+                        .Unspecified
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (folderDocuments.size > 1) {
+                        // The one door to the sibling tabs row:
+                        // labelled, counted, two-way. Closed is
+                        // the default so the page owns the height.
+                        FilterChip(
+                            selected = siblingTabsOpen,
+                            onClick = {
+                                siblingTabsOpen = !siblingTabsOpen
+                            },
+                            label = {
+                                Text(
+                                    text = "Documents " +
+                                        "(${folderDocuments.size})",
+                                    maxLines = 1
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    if (siblingTabsOpen) {
+                                        Icons.Filled
+                                            .KeyboardArrowUp
+                                    } else {
+                                        Icons.Filled
+                                            .KeyboardArrowDown
+                                    },
+                                    contentDescription = if (
+                                        siblingTabsOpen
+                                    ) {
+                                        "Hide document tabs"
+                                    } else {
+                                        "Show document tabs"
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier.height(36.dp)
+                        )
+                    }
                     if (PdfToolbarGroup.PANELS in plan.inRow) {
                         // Segmented panel tabs: real buttons with a
                         // selected state, not orange text links.
@@ -2396,7 +2459,7 @@ private fun PdfViewerContent(
                     }
                     // Page navigation: fixed-size box, same height
                     // as every other group.
-                    TooltipIconButton(
+                    PdfToolbarIconButton(
                         tooltip = stringResource(
                             DesktopRes.string.pdf_previous_page
                         ),
@@ -2492,7 +2555,7 @@ private fun PdfViewerContent(
                             maxLines = 1
                         )
                     }
-                    TooltipIconButton(
+                    PdfToolbarIconButton(
                         tooltip = stringResource(
                             DesktopRes.string.pdf_next_page
                         ),
@@ -2565,7 +2628,7 @@ private fun PdfViewerContent(
                                 var layoutMenuOpen by remember {
                                     mutableStateOf(false)
                                 }
-                                TooltipIconButton(
+                                PdfToolbarIconButton(
                                     tooltip = "All layouts",
                                     onClick = {
                                         layoutMenuOpen = true
@@ -2680,7 +2743,7 @@ private fun PdfViewerContent(
                             .padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.image_zoom_out
                             ),
@@ -2699,7 +2762,7 @@ private fun PdfViewerContent(
                             onPreset = { zoomToPercent(it) },
                             onFit = { applyFitMode(it) }
                         )
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.image_zoom_in
                             ),
@@ -2744,7 +2807,7 @@ private fun PdfViewerContent(
                             Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = "Select tool — drag to " +
                                 "select text",
                             onClick = {
@@ -2763,7 +2826,7 @@ private fun PdfViewerContent(
                                 }
                             )
                         }
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = if (handPanMode) {
                                 "Hand tool on — drag to pan " +
                                     "(space+drag / right-drag " +
@@ -2791,7 +2854,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.SCREENSHOT in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = "Screenshot — drag a " +
                                 "rectangle, then copy or save PNG",
                             onClick = { armScreenshot() }
@@ -2813,7 +2876,7 @@ private fun PdfViewerContent(
                             var autoScrollMenuOpen by remember {
                                 mutableStateOf(false)
                             }
-                            TooltipIconButton(
+                            PdfToolbarIconButton(
                                 tooltip = if (autoScrollRunning) {
                                     "Auto Scroll on — click to stop"
                                 } else {
@@ -2881,7 +2944,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.SLIDESHOW in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = "Slide Show — present " +
                                 "from this page (Esc exits)",
                             onClick = { startSlideShow() }
@@ -2893,7 +2956,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.ROTATE in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.image_rotate_left
                             ),
@@ -2914,7 +2977,7 @@ private fun PdfViewerContent(
                                 )
                             )
                         }
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.image_rotate_right
                             ),
@@ -2937,7 +3000,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.INVERT in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.pdf_invert_colours
                             ),
@@ -2963,7 +3026,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.ANNOTATIONS in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 if (showAnnotations) {
                                     DesktopRes.string
@@ -3002,7 +3065,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.UNDO in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = "Undo (Ctrl+Z)",
                             onClick = { performUndo() },
                             enabled = undoAvailable
@@ -3014,7 +3077,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.FIND in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = stringResource(
                                 DesktopRes.string.pdf_find
                             ),
@@ -3029,7 +3092,7 @@ private fun PdfViewerContent(
                         }
                     }
                     if (PdfToolbarGroup.HIDE in plan.inRow) {
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = "Hide controls (H)",
                             onClick = { chromeVisible = false }
                         ) {
@@ -3043,7 +3106,7 @@ private fun PdfViewerContent(
                         fullscreen != null
                     ) {
                         val inFullscreen = fullscreen.isFullscreen()
-                        TooltipIconButton(
+                        PdfToolbarIconButton(
                             tooltip = if (inFullscreen) {
                                 "Exit fullscreen"
                             } else {
@@ -3078,10 +3141,14 @@ private fun PdfViewerContent(
                         ) { saveCopyConfirm = true }
                     }
                     // More: every group not in the row, fully
-                    // working — overflow, never clipping.
-                    if (plan.inOverflow.isNotEmpty()) {
+                    // working — overflow, never clipping. Always
+                    // present (2.1.18): first/last page and the
+                    // zoom slider moved here when the duplicated
+                    // bottom bar was removed, so they stay
+                    // reachable at every width.
+                    if (true) {
                         Box {
-                            TooltipIconButton(
+                            PdfToolbarIconButton(
                                 tooltip = "More tools",
                                 onClick = { moreMenuOpen = true }
                             ) {
@@ -3096,6 +3163,80 @@ private fun PdfViewerContent(
                                     moreMenuOpen = false
                                 }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("First page") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.FirstPage,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    enabled = currentPage > 0,
+                                    onClick = {
+                                        moreMenuOpen = false
+                                        goToPage(0)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Last page") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.LastPage,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    enabled = currentPage <
+                                        pageCount - 1,
+                                    onClick = {
+                                        moreMenuOpen = false
+                                        goToPage(pageCount - 1)
+                                    }
+                                )
+                                HorizontalDivider()
+                                var sliderDrag by remember {
+                                    mutableStateOf<Float?>(null)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .width(260.dp)
+                                        .padding(
+                                            horizontal = 16.dp,
+                                            vertical = 8.dp
+                                        )
+                                ) {
+                                    Text(
+                                        text = "Zoom " +
+                                            "${displayPercent ?: "—"}%",
+                                        style = MaterialTheme
+                                            .typography.bodyMedium
+                                    )
+                                    Slider(
+                                        value = sliderDrag
+                                            ?: PdfGear213
+                                                .zoomSliderFraction(
+                                                    displayPercent
+                                                        ?: 100
+                                                ),
+                                        onValueChange = { fraction ->
+                                            sliderDrag = fraction
+                                            zoomToPercent(
+                                                PdfGear213
+                                                    .zoomPercentForSlider(
+                                                        fraction
+                                                    )
+                                            )
+                                        },
+                                        onValueChangeFinished = {
+                                            sliderDrag = null
+                                        },
+                                        valueRange = 0f..1f,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                    )
+                                }
+                                if (plan.inOverflow.isNotEmpty()) {
+                                    HorizontalDivider()
+                                }
                                 if (PdfToolbarGroup.TOOLS in
                                     plan.inOverflow
                                 ) {
@@ -3537,6 +3678,7 @@ private fun PdfViewerContent(
                         }
                     }
                 }
+                }
             }
 
             // ---- find bar ----
@@ -3695,7 +3837,7 @@ private fun PdfViewerContent(
                 scrollX = continuousLayout.clampScrollX(scrollX)
                 scrollY = continuousLayout.clampScrollY(scrollY)
             }
-            // Viewport resize (bottom bar appears, panel,
+            // Viewport resize (tabs row opens, panel,
             // window) keeps the framed page edge (2.1.16).
             val previousViewport = remember(file.id) {
                 arrayOfNulls<IntSize>(1)
@@ -5364,251 +5506,11 @@ private fun PdfViewerContent(
                     }
                 }
             }
-            // ---- bottom bar (PDFGear, 2.1.13) ----
-            // first/prev, editable page x/y, next/last, zoom
-            // slider + %. Narrow windows move the slider to
-            // More; nothing overlaps or clips.
-            if (chromeVisible && !slideShow && document != null) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val bottomPlan = PdfGear213.bottomBarPlan(
-                        maxWidth.value.toInt()
-                    )
-                    var bottomMoreOpen by remember {
-                        mutableStateOf(false)
-                    }
-                    val bottomPercent = PdfGear213
-                        .displayPercent(
-                            fitMode = fitMode,
-                            zoom = zoom,
-                            scale = scaleForPage(currentPage),
-                            dpiScale = dpiScale,
-                            viewportKnown = viewport.width > 0 &&
-                                viewport.height > 0,
-                            pageSizeKnown = pageSizes.isNotEmpty()
-                        )
-                    // Slider thumb is locally owned while
-                    // dragging: the derived percent recomposing
-                    // under the thumb fought the pointer
-                    // (72/37/23/27). Applied live, thumb local.
-                    var sliderDrag by remember {
-                        mutableStateOf<Float?>(null)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement =
-                            Arrangement.spacedBy(4.dp)
-                    ) {
-                        TooltipIconButton(
-                            tooltip = "First page",
-                            onClick = { goToPage(0) },
-                            enabled = currentPage > 0
-                        ) {
-                            Icon(
-                                Icons.Filled.FirstPage,
-                                contentDescription = "First page"
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = stringResource(
-                                DesktopRes.string.pdf_previous_page
-                            ),
-                            onClick = { stepSpread(-1) },
-                            enabled = if (continuous) {
-                                currentPage > 0
-                            } else {
-                                spreadIndex > 0
-                            }
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled
-                                    .KeyboardArrowLeft,
-                                contentDescription = stringResource(
-                                    DesktopRes.string
-                                        .pdf_previous_page
-                                )
-                            )
-                        }
-                        // One page indicator truth: static
-                        // text from currentPage here, the
-                        // editable field only in the top bar.
-                        // Two editable fields sharing one
-                        // focus flag flipped/disagreed.
-                        Text(
-                            text = if (pageCount > 0) {
-                                "${currentPage + 1} / $pageCount"
-                            } else {
-                                ""
-                            },
-                            style = MaterialTheme.typography
-                                .bodyMedium,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .widthIn(min = 72.dp),
-                            textAlign = TextAlign.Center
-                        )
-                        TooltipIconButton(
-                            tooltip = stringResource(
-                                DesktopRes.string.pdf_next_page
-                            ),
-                            onClick = { stepSpread(1) },
-                            enabled = if (continuous) {
-                                currentPage < pageCount - 1
-                            } else {
-                                spreadIndex < spreads.lastIndex
-                            }
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled
-                                    .KeyboardArrowRight,
-                                contentDescription = stringResource(
-                                    DesktopRes.string.pdf_next_page
-                                )
-                            )
-                        }
-                        TooltipIconButton(
-                            tooltip = "Last page",
-                            onClick = { goToPage(pageCount - 1) },
-                            enabled = currentPage < pageCount - 1
-                        ) {
-                            Icon(
-                                Icons.Filled.LastPage,
-                                contentDescription = "Last page"
-                            )
-                        }
-                        if (PdfBottomGroup.ZOOM_SLIDER in
-                            bottomPlan.inRow
-                        ) {
-                            TooltipIconButton(
-                                tooltip = stringResource(
-                                    DesktopRes.string.image_zoom_out
-                                ),
-                                onClick = { zoomStepDirection(-1) }
-                            ) {
-                                Icon(
-                                    Icons.Filled.Remove,
-                                    contentDescription =
-                                        stringResource(
-                                            DesktopRes.string
-                                                .image_zoom_out
-                                        )
-                                )
-                            }
-                            Slider(
-                                value = sliderDrag ?: PdfGear213
-                                    .zoomSliderFraction(
-                                        bottomPercent ?: 100
-                                    ),
-                                onValueChange = { fraction ->
-                                    sliderDrag = fraction
-                                    zoomToPercent(
-                                        PdfGear213
-                                            .zoomPercentForSlider(
-                                                fraction
-                                            )
-                                    )
-                                },
-                                onValueChangeFinished = {
-                                    sliderDrag = null
-                                },
-                                valueRange = 0f..1f,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .widthIn(max = 560.dp)
-                            )
-                            TooltipIconButton(
-                                tooltip = stringResource(
-                                    DesktopRes.string.image_zoom_in
-                                ),
-                                onClick = { zoomStepDirection(1) }
-                            ) {
-                                Icon(
-                                    Icons.Filled.Add,
-                                    contentDescription =
-                                        stringResource(
-                                            DesktopRes.string
-                                                .image_zoom_in
-                                        )
-                                )
-                            }
-                        }
-                        if (PdfBottomGroup.ZOOM_SLIDER !in
-                            bottomPlan.inRow
-                        ) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                        PdfZoomPercentButton(
-                            percent = bottomPercent,
-                            fitMode = fitMode,
-                            onPreset = { zoomToPercent(it) },
-                            onFit = { applyFitMode(it) }
-                        )
-                        if (bottomPlan.inOverflow.isNotEmpty()) {
-                            Box {
-                                TooltipIconButton(
-                                    tooltip = "More zoom tools",
-                                    onClick = {
-                                        bottomMoreOpen = true
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Filled.MoreVert,
-                                        contentDescription =
-                                            "More zoom tools"
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = bottomMoreOpen,
-                                    onDismissRequest = {
-                                        bottomMoreOpen = false
-                                    }
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .width(260.dp)
-                                            .padding(
-                                                horizontal = 16.dp,
-                                                vertical = 8.dp
-                                            )
-                                    ) {
-                                        Text(
-                                            text = "Zoom " +
-                                                "${bottomPercent ?: "—"}%",
-                                            style = MaterialTheme
-                                                .typography.bodyMedium
-                                        )
-                                        Slider(
-                                            value = sliderDrag
-                                                ?: PdfGear213
-                                                    .zoomSliderFraction(
-                                                        bottomPercent
-                                                            ?: 100
-                                                    ),
-                                            onValueChange = { fraction ->
-                                                sliderDrag = fraction
-                                                zoomToPercent(
-                                                    PdfGear213
-                                                        .zoomPercentForSlider(
-                                                            fraction
-                                                        )
-                                                )
-                                            },
-                                            onValueChangeFinished = {
-                                                sliderDrag = null
-                                            },
-                                            valueRange = 0f..1f,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            // No bottom bar (2.1.18): it duplicated the top
+            // row's page and zoom controls and ate reading
+            // height. First/last page and the zoom slider live
+            // in the toolbar More menu; page/zoom stay in the
+            // one top row.
         }
         if (saveCopyConfirm) {
             AlertDialog(
@@ -6520,6 +6422,26 @@ private fun PdfZoomPercentButton(
             )
         }
     }
+}
+
+/**
+ * Toolbar icon button at the compact 36dp chrome height
+ * (2.1.18): same tooltip behaviour, no touch minimum.
+ */
+@Composable
+private fun PdfToolbarIconButton(
+    tooltip: String?,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    TooltipIconButton(
+        tooltip = tooltip,
+        onClick = onClick,
+        modifier = Modifier.size(36.dp),
+        enabled = enabled,
+        content = content
+    )
 }
 
 @Composable
