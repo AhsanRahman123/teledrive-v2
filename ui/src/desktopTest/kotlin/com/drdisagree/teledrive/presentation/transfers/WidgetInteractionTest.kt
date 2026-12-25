@@ -61,7 +61,7 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
             onNodeWithContentDescription(
                 "Transfer widget", substring = true
             ).performClick()
@@ -79,7 +79,7 @@ class WidgetInteractionTest {
             ).assertIsDisplayed().performClick()
             waitForIdle()
             assertFalse(hidden)
-            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
         }
 
     @Test
@@ -179,15 +179,15 @@ class WidgetInteractionTest {
                     }
                 }
             }
-            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
             // Viewer opens: faces gone entirely.
             suppressed = true
             waitForIdle()
-            onNodeWithText("42%", useUnmergedNode = true).assertDoesNotExist()
+            onNodeWithText("42%", useUnmergedTree = true).assertDoesNotExist()
             // Viewer closes: widget returns.
             suppressed = false
             waitForIdle()
-            onNodeWithText("42%", useUnmergedNode = true).assertIsDisplayed()
+            onNodeWithText("42%", useUnmergedTree = true).assertIsDisplayed()
             // Accessibility hide action.
             val node = onNodeWithContentDescription(
                 "Transfer widget", substring = true
