@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.drdisagree.teledrive.core.files.MimeTypes
+import com.drdisagree.teledrive.domain.model.FileCategory
 
 /**
  * One shared, persisted background-playback setting for the
@@ -74,6 +76,69 @@ internal fun viewerClaimAllowsPark(claimFileId: String?, mediaId: String): Boole
  */
 internal fun miniVideoVisible(hasParkedVideo: Boolean, claimFileId: String?): Boolean =
     hasParkedVideo && claimFileId == null
+
+/**
+ * Bug-hunt HIGH-1 (2.1.22, mirror of Android H6
+ * viewerClaimAllowed): the viewer claims the full-player
+ * surface (hiding the mini bar and its return pill) ONLY for
+ * audio/video targets. Claiming over a photo/PDF/text/HTML/
+ * archive page hid the only visible control surface while a
+ * parked video kept playing behind the viewer, with no return
+ * pill. Expanding the parked playback itself claims at once
+ * even before its category loads — it is media by definition,
+ * and the mini must hide over the Opening frame. Unknown
+ * category (still resolving, not the parked file): no claim
+ * yet; the claim lands when the target proves media.
+ *
+ * The gate covers exactly the surfaces that can play:
+ * streamed media routes by category, local media by MIME
+ * (PreviewContentResolver). A generic-MIME movie with
+ * category OTHER reaches neither player (unsupported /
+ * download-first), so its name alone must not claim and
+ * hide the parked surface over a page that cannot play.
+ */
+internal fun viewerClaimAllowed(
+    category: FileCategory?,
+    mimeType: String?,
+    isParkedOwnFile: Boolean
+): Boolean = isParkedOwnFile ||
+    category == FileCategory.AUDIO ||
+    category == FileCategory.VIDEO ||
+    mimeType?.let { MimeTypes.isAudio(it) || MimeTypes.isVideo(it) } == true
+
+/** The claim this target may stand, or null when it may not claim. */
+internal fun viewerClaimTargetId(
+    targetId: String,
+    category: FileCategory?,
+    mimeType: String?,
+    parkedMediaId: String?
+): String? = if (
+    viewerClaimAllowed(
+        category = category,
+        mimeType = mimeType,
+        isParkedOwnFile = parkedMediaId != null && parkedMediaId == targetId
+    )
+) {
+    targetId
+} else {
+    null
+}
+
+/**
+ * Whether [claimFileId] is owned by the viewer showing
+ * [ownerFileId]: the file itself, or an archive entry under
+ * it (`archive-entry:<owner>:<path>`, nested entries included
+ * because their id still starts with the outer owner's
+ * prefix). Exact prefix, never substring (M10): an entry path
+ * merely containing the owner's id, or a longer owner id
+ * sharing a prefix, is not this viewer's claim to clear.
+ */
+internal fun viewerClaimBelongsTo(
+    claimFileId: String?,
+    ownerFileId: String?
+): Boolean = claimFileId != null && ownerFileId != null &&
+    (claimFileId == ownerFileId ||
+        claimFileId.startsWith("archive-entry:$ownerFileId:"))
 
 /**
  * A video session exists while media is loaded — playing,

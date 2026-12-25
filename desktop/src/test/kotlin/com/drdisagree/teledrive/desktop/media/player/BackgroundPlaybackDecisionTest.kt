@@ -225,13 +225,12 @@ class BackgroundPlaybackDecisionTest {
         for ((category, mime, name) in nonMedia) {
             assertFalse(
                 name,
-                viewerClaimAllowed(category, mime, name, isParkedOwnFile = false)
+                viewerClaimAllowed(category, mime, isParkedOwnFile = false)
             )
             val claim = viewerClaimTargetId(
                 targetId = "target-$name",
                 category = category,
                 mimeType = mime,
-                fileName = name,
                 parkedMediaId = parked
             )
             assertNull(name, claim)
@@ -239,11 +238,20 @@ class BackgroundPlaybackDecisionTest {
             // stays composed over the non-media viewer.
             assertTrue(miniVideoVisible(hasParkedVideo = true, claimFileId = claim))
         }
+        // A generic-MIME movie with category OTHER reaches no
+        // player surface (unsupported / download-first), so its
+        // name alone must not claim over the parked video.
+        assertNull(
+            viewerClaimTargetId(
+                "generic-movie", FileCategory.OTHER,
+                "application/octet-stream", parkedMediaId = parked
+            )
+        )
         // Still resolving (category unknown, not the parked file):
         // no claim yet.
-        assertFalse(viewerClaimAllowed(null, null, null, isParkedOwnFile = false))
+        assertFalse(viewerClaimAllowed(null, null, isParkedOwnFile = false))
         assertNull(
-            viewerClaimTargetId("resolving", null, null, null, parkedMediaId = parked)
+            viewerClaimTargetId("resolving", null, null, parkedMediaId = parked)
         )
     }
 
@@ -253,23 +261,21 @@ class BackgroundPlaybackDecisionTest {
         val media = listOf(
             Triple(FileCategory.AUDIO, "audio/mpeg", "song.mp3"),
             Triple(FileCategory.VIDEO, "video/mp4", "clip.mp4"),
-            // A movie/song uploaded as a document: generic MIME,
-            // category OTHER, the name is the honest signal. It
-            // must claim or a switch to it parks the old video
-            // over its Opening page (the 2.1.19 switch bug).
-            Triple(FileCategory.OTHER, "application/octet-stream", "movie.mkv"),
-            Triple(FileCategory.OTHER, "application/octet-stream", "song.flac")
+            // Streamed media routes by category even when the
+            // stored MIME is generic; local media routes by MIME
+            // even when the category is stale. Both must claim.
+            Triple(FileCategory.VIDEO, "application/octet-stream", "movie.mkv"),
+            Triple(FileCategory.OTHER, "audio/flac", "song.flac")
         )
         for ((category, mime, name) in media) {
             assertTrue(
                 name,
-                viewerClaimAllowed(category, mime, name, isParkedOwnFile = false)
+                viewerClaimAllowed(category, mime, isParkedOwnFile = false)
             )
             val claim = viewerClaimTargetId(
                 targetId = "target-$name",
                 category = category,
                 mimeType = mime,
-                fileName = name,
                 parkedMediaId = parked
             )
             assertEquals(name, "target-$name", claim)
@@ -277,15 +283,15 @@ class BackgroundPlaybackDecisionTest {
         }
         // Expanding the parked playback itself claims at once,
         // even before its category loads.
-        assertTrue(viewerClaimAllowed(null, null, null, isParkedOwnFile = true))
+        assertTrue(viewerClaimAllowed(null, null, isParkedOwnFile = true))
         assertEquals(
             parked,
-            viewerClaimTargetId(parked, null, null, null, parkedMediaId = parked)
+            viewerClaimTargetId(parked, null, null, parkedMediaId = parked)
         )
         // Video switch stays fullscreen: B claimed, A may not
         // park, mini hidden; deliberate leave from B parks.
         val switchClaim = viewerClaimTargetId(
-            "file-b", FileCategory.VIDEO, "video/mp4", "b.mp4",
+            "file-b", FileCategory.VIDEO, "video/mp4",
             parkedMediaId = null
         )
         assertEquals("file-b", switchClaim)
@@ -303,14 +309,14 @@ class BackgroundPlaybackDecisionTest {
             "archive-entry:zip1:clip.mp4",
             viewerClaimTargetId(
                 "archive-entry:zip1:clip.mp4", FileCategory.VIDEO,
-                "video/mp4", "clip.mp4", parkedMediaId = parked
+                "video/mp4", parkedMediaId = parked
             )
         )
         assertEquals(
             "archive-entry:zip1:song.mp3",
             viewerClaimTargetId(
                 "archive-entry:zip1:song.mp3", FileCategory.AUDIO,
-                "audio/mpeg", "song.mp3", parkedMediaId = parked
+                "audio/mpeg", parkedMediaId = parked
             )
         )
         for ((category, mime, name) in listOf(
@@ -321,7 +327,7 @@ class BackgroundPlaybackDecisionTest {
             assertNull(
                 name,
                 viewerClaimTargetId(
-                    "archive-entry:zip1:$name", category, mime, name,
+                    "archive-entry:zip1:$name", category, mime,
                     parkedMediaId = parked
                 )
             )

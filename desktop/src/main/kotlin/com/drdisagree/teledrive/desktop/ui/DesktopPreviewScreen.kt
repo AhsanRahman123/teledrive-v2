@@ -190,6 +190,8 @@ import com.drdisagree.teledrive.presentation.preview.PreviewFetchPolicy
 import com.drdisagree.teledrive.presentation.preview.isResolveOnlyVideoWarmable
 import com.drdisagree.teledrive.desktop.documents.HtmlViewer
 import com.drdisagree.teledrive.desktop.media.player.BackgroundPlayback
+import com.drdisagree.teledrive.desktop.media.player.viewerClaimBelongsTo
+import com.drdisagree.teledrive.desktop.media.player.viewerClaimTargetId
 import com.drdisagree.teledrive.desktop.media.player.audio.AudioSwitchOutcome
 import com.drdisagree.teledrive.desktop.window.PreviewArrowAction
 import com.drdisagree.teledrive.desktop.window.PreviewSwitchKeys
@@ -301,30 +303,77 @@ fun DesktopPreviewScreen(
     // into the mini bar over the resolving target, and the mini
     // stays hidden while any viewer claim stands (re-expand
     // included). See BackgroundPlayback.viewerClaim.
+    //
+    // 2.1.22 HIGH-1 (Android H6 mirror): claim ONLY audio/video
+    // targets (or the parked playback being expanded). Opening
+    // a photo/PDF/text/archive over a parked video must keep
+    // the mini bar and its return pill composed as the way
+    // back, not hide both while playback continues. While an
+    // archive entry is open the pane claims the entry id under
+    // the same gate, and this screen claim must not fight it:
+    // an archive target claims nothing here, and only a target
+    // move releases a claim belonging to the previous target.
     var claimedFileId by remember { mutableStateOf<String?>(null) }
     val latestClaimedFileId =
         androidx.compose.runtime.rememberUpdatedState(claimedFileId)
     val claimTargetId = file?.id ?: viewModel.routeFileId
-    // Only claim when the screen-level target itself moves: while
-    // an archive entry is open the pane claims the entry id, and
-    // this must not fight it back to the archive file.
+    val latestClaimTargetId =
+        androidx.compose.runtime.rememberUpdatedState(claimTargetId)
+    val claimCategory = file?.category ?: targetCategory
+    val claimMimeType = file?.mimeType
     var lastScreenClaimTarget by remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.SideEffect {
-        if (lastScreenClaimTarget != claimTargetId) {
+        // Read the parked id here, not by collecting its flow:
+        // the parked state polls position twice a second and
+        // must not recompose the whole preview with it. Entry,
+        // switch and category arrival all recompose this screen,
+        // so the read is current at every claim decision.
+        val desiredClaim = viewerClaimTargetId(
+            targetId = claimTargetId,
+            category = claimCategory,
+            mimeType = claimMimeType,
+            parkedMediaId = BackgroundPlayback.state.value?.mediaId
+        )
+        val previousTarget = lastScreenClaimTarget
+        if (previousTarget != claimTargetId) {
             lastScreenClaimTarget = claimTargetId
-            claimedFileId = claimTargetId
-            BackgroundPlayback.claimViewer(claimTargetId)
+            if (desiredClaim == null) {
+                // Switching to a non-media target releases the
+                // previous target's claim (its own, or an
+                // archive entry's under it) so the parked
+                // surface returns over the new viewer. A media
+                // target simply overwrites the claim below.
+                val claim = BackgroundPlayback.viewerClaim.value
+                if (claim != null &&
+                    (claim == claimedFileId ||
+                        viewerClaimBelongsTo(claim, previousTarget))
+                ) {
+                    BackgroundPlayback.clearViewerClaim(claim)
+                }
+            }
+        }
+        if (claimedFileId != desiredClaim) {
+            if (desiredClaim != null) {
+                claimedFileId = desiredClaim
+                BackgroundPlayback.claimViewer(desiredClaim)
+            } else {
+                claimedFileId?.let(BackgroundPlayback::clearViewerClaim)
+                claimedFileId = null
+            }
         }
     }
     DisposableEffect(Unit) {
         onDispose {
             // Clear this viewer's claim, including an archive
-            // entry claim the pane made under this screen's file.
+            // entry claim the pane made under this screen's file
+            // (exact owner prefix, never substring — M10). The
+            // archive target itself claimed nothing at screen
+            // level, so ownership is judged against the target,
+            // not only against this screen's own claim.
             val claim = BackgroundPlayback.viewerClaim.value
-            val mine = latestClaimedFileId.value
-            if (claim != null && mine != null &&
-                (claim == mine ||
-                    (claim.startsWith("archive-entry:") && claim.contains(mine)))
+            if (claim != null &&
+                (claim == latestClaimedFileId.value ||
+                    viewerClaimBelongsTo(claim, latestClaimTargetId.value))
             ) {
                 BackgroundPlayback.clearViewerClaim(claim)
             }
@@ -2158,6 +2207,22 @@ private fun PreviewPane(
         if (keepPriorViewer) priorReadyViewer!!.first else effectiveFile
     val displayContent =
         if (keepPriorViewer) priorReadyViewer!!.second else effectiveContent
+    // This pane's own viewer claim (2.1.22 HIGH-1): tracked so
+    // the pane releases exactly what it claimed — entry switch
+    // to a non-media entry, back to the archive list, becoming
+    // the outgoing pane, or disposal — and never a newer claim
+    // another surface has since stood (identity-checked clear).
+    var paneClaimedFileId by remember(file.id) {
+        mutableStateOf<String?>(null)
+    }
+    val latestPaneClaimedFileId =
+        androidx.compose.runtime.rememberUpdatedState(paneClaimedFileId)
+    DisposableEffect(file.id) {
+        onDispose {
+            latestPaneClaimedFileId.value
+                ?.let(BackgroundPlayback::clearViewerClaim)
+        }
+    }
     // Header identity follows the displayed file while
     // keep-prior holds and no entry is open (2.1.12). Only the
     // current pane reports: the outgoing pane must not rename
@@ -2173,12 +2238,34 @@ private fun PreviewPane(
             )
             // 2.1.19: the pane claims the effective file (archive
             // entry included) so an entry switch supersedes the
-            // old entry's player instead of parking it. Reading
-            // the claim inside the effect keeps this out of
-            // composition, so claiming never recomposes the pane.
-            if (BackgroundPlayback.viewerClaim.value != effectiveFile.id) {
-                BackgroundPlayback.claimViewer(effectiveFile.id)
+            // old entry's player instead of parking it.
+            // 2.1.22 HIGH-1: only audio/video effective files
+            // claim; a photo/PDF/text entry (or the archive list
+            // itself) releases this pane's claim so the parked
+            // mini bar / return pill stays visible over it.
+            val desiredClaim = viewerClaimTargetId(
+                targetId = effectiveFile.id,
+                category = effectiveFile.category,
+                mimeType = effectiveFile.mimeType,
+                parkedMediaId = BackgroundPlayback.state.value?.mediaId
+            )
+            if (paneClaimedFileId != desiredClaim) {
+                if (desiredClaim != null) {
+                    paneClaimedFileId = desiredClaim
+                    BackgroundPlayback.claimViewer(desiredClaim)
+                } else {
+                    paneClaimedFileId
+                        ?.let(BackgroundPlayback::clearViewerClaim)
+                    paneClaimedFileId = null
+                }
             }
+        } else if (paneClaimedFileId != null) {
+            // Outgoing pane: release only its own claim. On a
+            // media switch the incoming claim already stands and
+            // the identity check protects it; on a switch to a
+            // non-media target this returns the parked surface.
+            paneClaimedFileId?.let(BackgroundPlayback::clearViewerClaim)
+            paneClaimedFileId = null
         }
     }
 

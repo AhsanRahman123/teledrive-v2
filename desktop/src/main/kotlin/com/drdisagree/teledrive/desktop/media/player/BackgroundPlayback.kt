@@ -123,9 +123,13 @@ internal object BackgroundPlayback {
      * player's park decision and the mini bar's visibility key off
      * it — see viewerClaimAllowsPark / miniVideoVisible. Claiming
      * never stops a parked player: re-expanding claims its own
-     * file and then adopts it; opening another file claims that
-     * file while the parked one keeps playing hidden, so Back
-     * during the resolve returns to the mini bar untouched.
+     * file and then adopts it; opening another audio/video file
+     * claims that file while the parked one keeps playing
+     * hidden, so Back during the resolve returns to the mini
+     * bar untouched. 2.1.22 HIGH-1: a non-media viewer claims
+     * nothing (viewerClaimTargetId), so the mini bar and its
+     * return pill stay visible over a photo/PDF/text instead
+     * of hiding while playback continues.
      */
     private val _viewerClaim = MutableStateFlow<String?>(null)
     val viewerClaim: StateFlow<String?> = _viewerClaim.asStateFlow()
