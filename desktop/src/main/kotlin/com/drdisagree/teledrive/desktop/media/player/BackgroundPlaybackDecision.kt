@@ -142,7 +142,7 @@ internal fun viewerClaimBelongsTo(
 ): Boolean {
     if (claimFileId == null || ownerFileId == null) return false
     if (claimFileId == ownerFileId) return true
-    var rest = claimFileId
+    var rest: String = claimFileId
     while (rest.startsWith("archive-entry:")) {
         rest = rest.removePrefix("archive-entry:")
         if (rest == ownerFileId || rest.startsWith("$ownerFileId:")) {
