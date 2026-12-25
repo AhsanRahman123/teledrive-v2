@@ -106,8 +106,13 @@ internal data class AudioPlayerTokens(
                 },
                 accent = accent,
                 onAccent = if (coverAccent) {
+                    // Pole with the higher contrast on the
+                    // cover accent, then the guard.
+                    val lum = accent.luminance()
                     guarded(
-                        if (accent.luminance() > 0.5f) {
+                        if ((lum + 0.05f) / 0.05f >
+                            1.05f / (lum + 0.05f)
+                        ) {
                             Color.Black
                         } else {
                             Color.White
@@ -119,8 +124,11 @@ internal data class AudioPlayerTokens(
                         ?: guarded(scheme.onPrimary, accent)
                 },
                 accentEdge = if (coverAccent) {
+                    val lum = accent.luminance()
                     guarded(
-                        if (accent.luminance() > 0.5f) {
+                        if ((lum + 0.05f) / 0.05f >
+                            1.05f / (lum + 0.05f)
+                        ) {
                             Color.Black
                         } else {
                             Color.White

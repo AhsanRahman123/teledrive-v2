@@ -389,10 +389,11 @@ private fun PdfViewerContent(
     val stateStore = koinInject<DocumentStateStore>()
     // Draggable side panel (2.1.19): persisted width,
     // double-click divider resets to 264dp.
-    val settingsRepository = koinInject<
-        com.drdisagree.teledrive.domain.repository
-            .SettingsRepository>()
-    val panelPrefs by settingsRepository.preferences
+    val settingsRepository = org.koin.compose.getKoin()
+        .getOrNull<com.drdisagree.teledrive.domain
+            .repository.SettingsRepository>()
+    val panelPrefs by (settingsRepository?.preferences
+        ?: kotlinx.coroutines.flow.flowOf(null))
         .collectAsState(initial = null)
     var sidePanelWidth by remember(
         panelPrefs?.viewerSidePanelWidthDp
@@ -5320,7 +5321,7 @@ private fun PdfViewerContent(
                             },
                             onWidthCommit = { width ->
                                 scope.launch {
-                                    settingsRepository.update {
+                                    settingsRepository?.update {
                                         it.copy(
                                             viewerSidePanelWidthDp =
                                                 width

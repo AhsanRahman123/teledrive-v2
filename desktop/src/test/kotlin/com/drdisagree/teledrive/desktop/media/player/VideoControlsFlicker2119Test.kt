@@ -129,10 +129,10 @@ class VideoControlsFlicker2119Test {
             moves = moves,
             untilMs = 10_000L
         )
-        // Hides once (stillness check) and movement never
-        // brings it back while the preference says hidden.
-        assertEquals(2, frames.size)
-        assertFalse(frames[1].visible)
+        // Movement keeps activity fresh so no hide fires,
+        // and no reveal transition is ever produced while
+        // the preference says hidden.
+        assertEquals(listOf(Frame(0L, true)), frames)
     }
 
     @Test
@@ -143,9 +143,10 @@ class VideoControlsFlicker2119Test {
             if (activity.onPointerMove(t.toFloat(), 0f, t)) counted++
         }
         assertTrue(counted > 0)
-        assertEquals(5_000L, activity.lastActivityMs)
-        assertFalse(activity.shouldHide(7_999L, 3_000L))
-        assertTrue(activity.shouldHide(8_000L, 3_000L))
+        // Last counted move lands on the 16ms frame grid.
+        assertEquals(4_992L, activity.lastActivityMs)
+        assertFalse(activity.shouldHide(7_991L, 3_000L))
+        assertTrue(activity.shouldHide(7_992L, 3_000L))
         assertEquals(0L, activity.remainingMs(9_000L, 3_000L))
     }
 

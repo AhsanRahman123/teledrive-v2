@@ -563,7 +563,8 @@ class Chrome2118RenderTest {
             onNodeWithText("Find").assertIsDisplayed()
                 .performClick()
             waitForIdle()
-            onNodeWithText("Find").performTextInput("সমাজ কর্ম")
+            onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0]
+                .performTextInput("সমাজ কর্ম")
             waitForIdle()
             // Never "0 of 14": total until stepped, then 1-based.
             onNodeWithText("14 matches").assertIsDisplayed()

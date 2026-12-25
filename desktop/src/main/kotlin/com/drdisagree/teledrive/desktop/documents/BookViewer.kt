@@ -106,10 +106,11 @@ fun BookViewer(
     modifier: Modifier = Modifier
 ) {
     val stateStore = koinInject<DocumentStateStore>()
-    val settingsRepository = koinInject<
-        com.drdisagree.teledrive.domain.repository
-            .SettingsRepository>()
-    val panelPrefs by settingsRepository.preferences
+    val settingsRepository = org.koin.compose.getKoin()
+        .getOrNull<com.drdisagree.teledrive.domain
+            .repository.SettingsRepository>()
+    val panelPrefs by (settingsRepository?.preferences
+        ?: kotlinx.coroutines.flow.flowOf(null))
         .collectAsState(initial = null)
     var chaptersWidth by remember(
         panelPrefs?.viewerSidePanelWidthDp
@@ -408,7 +409,7 @@ fun BookViewer(
                         onWidthChange = { chaptersWidth = it },
                         onWidthCommit = { width ->
                             scope.launch {
-                                settingsRepository.update {
+                                settingsRepository?.update {
                                     it.copy(
                                         viewerSidePanelWidthDp =
                                             width
