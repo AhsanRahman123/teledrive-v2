@@ -86,6 +86,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -1363,7 +1364,7 @@ fun DesktopPreviewScreen(
                 enter = EnterTransition.None,
                 exit = ExitTransition.None,
                 modifier = Modifier.align(Alignment.TopCenter)
-                    .androidx.compose.ui.layout.onSizeChanged {
+                    .onSizeChanged {
                         size ->
                         val heightDp = with(headerDensity) {
                             size.height.toDp().value
