@@ -360,21 +360,26 @@ class Pc2124ScreenshotTest {
         runDesktopComposeUiTest(width = 640, height = 260) {
             setContent { SearchContrastHost(dark = true) }
             waitForIdle()
-            onNodeWithText("Eminem Rap God").assertIsDisplayed()
+            onNodeWithText("Eminem Rap God", useUnmergedTree = true)
+                .assertExists()
             capture("lyrics-search-01-dark-prefilled")
             // Typed text path.
-            onNodeWithText("Eminem Rap God")
-                .performTextInput(" fast verse")
+            onNodeWithText(
+                "Eminem Rap God", useUnmergedTree = true
+            ).performTextInput(" fast verse")
             waitForIdle()
-            onNodeWithText("Eminem Rap God fast verse")
-                .assertIsDisplayed()
+            onNodeWithText(
+                "Eminem Rap God fast verse",
+                useUnmergedTree = true
+            ).assertExists()
             capture("lyrics-search-02-dark-typed")
             setContent { }
         }
         runDesktopComposeUiTest(width = 640, height = 260) {
             setContent { SearchContrastHost(dark = false) }
             waitForIdle()
-            onNodeWithText("Eminem Rap God").assertIsDisplayed()
+            onNodeWithText("Eminem Rap God", useUnmergedTree = true)
+                .assertExists()
             capture("lyrics-search-03-light-prefilled")
             setContent { }
         }

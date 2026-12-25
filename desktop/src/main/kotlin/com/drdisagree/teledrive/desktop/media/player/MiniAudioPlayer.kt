@@ -142,6 +142,16 @@ fun MiniAudioPlayer(modifier: Modifier = Modifier) {
     LaunchedEffect(session.hasSession) {
         if (!session.hasSession) sessionHidden = false
     }
+    // Point 9: expanded-from-mini never outlives its session.
+    LaunchedEffect(session.hasSession, current?.fileId) {
+        if (miniExpandedResets(
+                hasSession = session.hasSession,
+                hasCurrent = current != null
+            )
+        ) {
+            expanded = false
+        }
+    }
     // 2.1.16 mini seek: the full player's drag contract — drag
     // moves thumb/readout only, release issues one seek, Esc
     // cancels. Reset per song so a drag never carries over.

@@ -230,3 +230,15 @@ fun previewHeaderPosition(
     if (sequenceFileIds.isEmpty()) return fallbackIndex
     return fallbackIndex.coerceIn(0, sequenceFileIds.lastIndex)
 }
+
+/**
+ * Point 9 mini-return crash class: an expanded-from-mini
+ * player must not outlive its session. When the session ends
+ * or the current item vanishes, expanded state resets so the
+ * next song never resurrects a stale full player (and the
+ * mini bar/pill is the way back, every style — PC has the
+ * one mini face; Limusic/YTM-RS/Metrolist styles are absent
+ * on PC and held back, not faked).
+ */
+fun miniExpandedResets(hasSession: Boolean, hasCurrent: Boolean): Boolean =
+    !hasSession || !hasCurrent

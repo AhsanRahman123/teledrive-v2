@@ -579,13 +579,17 @@ class Pc2124FixTest {
                 Files.createTempDirectory("lyrics-cached").toFile()
             )
             val client = DelayClient(
-                LyricsSourceIds.LRCLIB, 0, "[00:01.00]synced"
+                LyricsSourceIds.LRCLIB, 0,
+                "[ti:Song]\n[ar:Artist]\n[length:03:00]\n" +
+                    "[00:01.00]synced"
             )
             val service = LyricsService(
                 store = store,
                 clients = mapOf(LyricsSourceIds.LRCLIB to client)
             )
-            val meta = TrackMetadata("Song", "Artist")
+            val meta = TrackMetadata(
+                "Song", "Artist", durationMs = 180_000
+            )
             // Prefetch (next-song warm-up) fills the cache.
             service.resolve("next1", meta)
             assertEquals(1, client.fetches)
@@ -622,5 +626,16 @@ class Pc2124FixTest {
         assertTrue(field.contains("cursorColor"))
         val dialogs = player("LyricsDialogs.kt")
         assertTrue(dialogs.contains("lyricsFieldColors"))
+    }
+
+    @Test
+    fun `mini return state resets when session ends`() {
+        // Point 9 crash class: expanded mini must not survive
+        // its session and resurrect over the next song.
+        assertTrue(miniExpandedResets(hasSession = false, hasCurrent = false))
+        assertTrue(miniExpandedResets(hasSession = true, hasCurrent = false))
+        assertFalse(miniExpandedResets(hasSession = true, hasCurrent = true))
+        val mini = player("MiniAudioPlayer.kt")
+        assertTrue(mini.contains("miniExpandedResets"))
     }
 }

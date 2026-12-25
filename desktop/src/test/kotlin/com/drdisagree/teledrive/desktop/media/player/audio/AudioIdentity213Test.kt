@@ -189,7 +189,7 @@ class AudioIdentity213Test {
     }
 
     @Test
-    fun `synced hit stops the search and cache answers the replay`() =
+    fun `synced hit wins the race and cache answers the replay`() =
         runBlocking {
             val store = LyricsStore(
                 Files.createTempDirectory("lyrics-213-stop").toFile()
@@ -213,13 +213,17 @@ class AudioIdentity213Test {
             )
             val resolution = service.resolve("file1", meta)
             assertEquals(LyricsSourceIds.LRCLIB, resolution.document?.sourceId)
-            assertEquals("later sources are not searched", 0, later.fetches)
+            // 2.1.24 point 7: sources race in parallel, so a
+            // later source may already have been asked; the
+            // first synced cut still wins.
+            assertTrue(later.fetches <= 1)
+            val laterAfterRace = later.fetches
 
             // Replay: cache is authoritative, zero network.
             val replay = service.resolve("file1", meta)
             assertEquals(LyricsSourceIds.LRCLIB, replay.document?.sourceId)
             assertEquals(1, first.fetches)
-            assertEquals(0, later.fetches)
+            assertEquals(laterAfterRace, later.fetches)
         }
 
     @Test
@@ -288,7 +292,10 @@ class AudioIdentity213Test {
             } catch (expected: CancellationException) {
                 // expected
             }
-            assertEquals(0, secondFetches)
+            // 2.1.24 race: the second source starts in
+            // parallel; cancellation still stops the resolve
+            // and marks no misses.
+            assertTrue(secondFetches <= 1)
             assertFalse(
                 "cancelled search must not negative-cache",
                 store.recentlyMissed(
