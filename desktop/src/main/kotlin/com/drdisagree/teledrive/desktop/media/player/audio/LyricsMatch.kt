@@ -395,12 +395,18 @@ object LyricsMatch {
         "acoustic", "instrumental version", "karaoke", "8d audio"
     )
 
-    /** True when exactly one side names a variant cut. */
+    /**
+     * True when exactly one side names a variant cut. Word-boundary
+     * match on the normalized (space-separated) title, Android
+     * parity: raw substring read "live" inside "Alive"/"Oliver",
+     * so Alive vs Alive (Live) showed no mismatch and the variant
+     * gate never applied.
+     */
     internal fun variantMismatch(first: String, second: String): Boolean {
-        val a = normalize(first)
-        val b = normalize(second)
+        val a = " " + normalize(first) + " "
+        val b = " " + normalize(second) + " "
         return VARIANT_TOKENS.any { token ->
-            (token in a) != (token in b)
+            (" $token " in a) != (" $token " in b)
         }
     }
 

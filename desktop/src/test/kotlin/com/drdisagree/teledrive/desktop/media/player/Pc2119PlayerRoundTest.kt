@@ -136,4 +136,72 @@ class Pc2119PlayerRoundTest {
         assertFalse(audioEndedShouldAdvance(autoplay = false, repeatOne = false))
         assertTrue(audioEndedShouldAdvance(autoplay = false, repeatOne = true))
     }
+
+    // Bug-hunt MEDs (PC): offset sign, variant substring, sleep
+    // disarm, picker gap rounding. Failing checks first.
+
+    @Test
+    fun `offset display is positive when lyrics move earlier`() {
+        // Stored nudge towards earlier is negative (added to stamps);
+        // the number shown must match Android/spec: positive=earlier.
+        assertEquals(250L, lyricsOffsetDisplayMs(storedNudgeMs = -250L))
+        assertEquals(-250L, lyricsOffsetDisplayMs(storedNudgeMs = 250L))
+        assertEquals(0L, lyricsOffsetDisplayMs(storedNudgeMs = 0L))
+    }
+
+    @Test
+    fun `variant token needs word boundary not substring`() {
+        // "live" inside "Alive"/"Oliver" is not a live cut.
+        assertTrue(LyricsMatch.variantMismatch("Alive", "Alive (Live)"))
+        assertFalse(LyricsMatch.variantMismatch("Oliver", "Oliver"))
+        assertFalse(LyricsMatch.variantMismatch("Alive", "Alive"))
+        assertFalse(LyricsMatch.variantMismatch("Song (Live)", "Song Live"))
+        assertTrue(LyricsMatch.variantMismatch("Song", "Song (Sped Up)"))
+        assertFalse(
+            LyricsMatch.variantMismatch("Song Sped Up", "Song (Sped Up)")
+        )
+    }
+
+    @Test
+    fun `autoplay off end disarms end of track sleep timer`() {
+        assertEquals(
+            SleepTimer.Off,
+            sleepTimerAfterAutoplayOffEnd(SleepTimer.EndOfTrack)
+        )
+        // A minutes timer is time-based; it keeps its deadline.
+        assertEquals(
+            SleepTimer.Minutes(30),
+            sleepTimerAfterAutoplayOffEnd(SleepTimer.Minutes(30))
+        )
+        assertEquals(
+            SleepTimer.Off,
+            sleepTimerAfterAutoplayOffEnd(SleepTimer.Off)
+        )
+    }
+
+    @Test
+    fun `picker gap warns past five seconds without understating`() {
+        // 5.9 s gap: warns and says 5.9, never "5s" with no warning.
+        assertEquals(
+            "may drift (5.9s length gap)",
+            lyricsLengthGapText(200_000L, 205_900L, synced = true)
+        )
+        // Just past the 5 s gate still warns, rounded up not down.
+        assertEquals(
+            "may drift (5.1s length gap)",
+            lyricsLengthGapText(200_000L, 205_001L, synced = true)
+        )
+        // At the gate: no drift warning, exact gap shown.
+        assertEquals(
+            "5s length gap",
+            lyricsLengthGapText(200_000L, 205_000L, synced = true)
+        )
+        // Plain lyrics never warn about drift.
+        assertEquals(
+            "9s length gap",
+            lyricsLengthGapText(200_000L, 209_000L, synced = false)
+        )
+        assertNull(lyricsLengthGapText(200_000L, 200_000L, synced = true))
+        assertNull(lyricsLengthGapText(0L, 200_000L, synced = true))
+    }
 }

@@ -285,7 +285,9 @@ fun audioFolderSequence(
     sortField: FileSortField,
     sortDirection: SortDirection,
     nameQuery: String?,
-    subtree: Boolean
+    subtree: Boolean,
+    showHidden: Boolean = false,
+    showArchived: Boolean = false
 ): PreviewSequence = PreviewSequence(
     folderId = folderId,
     filterByFolder = true,
@@ -294,8 +296,73 @@ fun audioFolderSequence(
     sortField = sortField,
     sortDirection = sortDirection,
     includeSubfolders = subtree,
-    showHidden = true,
-    showArchived = true,
+    showHidden = showHidden,
+    showArchived = showArchived,
+    queueScope = com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
+        FileKind.AUDIO
+    )
+)
+
+/** Hidden/archived visibility for one gallery listing or queue. */
+data class GalleryVisibility(
+    val showHidden: Boolean,
+    val showArchived: Boolean
+)
+
+/**
+ * H4 scope: hidden/archived material shows ONLY inside a folder the
+ * user explicitly opened that is itself hidden (flag or dot name,
+ * e.g. ".adult") or archived — the Files rule
+ * (folder.isHidden/isArchived). A normal album/audio folder, the
+ * Albums/Audio roots and global search keep hidden material out;
+ * the blanket showHidden of the first 2.1.19 cut leaked it into
+ * every folder listing and queue.
+ */
+fun galleryFolderVisibility(
+    folderScoped: Boolean,
+    folderHidden: Boolean,
+    folderArchived: Boolean,
+    title: String?,
+    globalAudioSearch: Boolean
+): GalleryVisibility {
+    if (!folderScoped || globalAudioSearch) {
+        return GalleryVisibility(showHidden = false, showArchived = false)
+    }
+    return GalleryVisibility(
+        showHidden = folderHidden || title?.startsWith(".") == true,
+        showArchived = folderArchived
+    )
+}
+
+/**
+ * H5 parity: a non-blank query in a Gallery Audio context (Audio
+ * tab in either mode, or inside an audio folder) is a Files-style
+ * global song search across every folder, not a folder-subtree
+ * search. Clearing the query returns to the folder/root listing.
+ */
+fun isGlobalAudioSearch(
+    query: String,
+    isAudioFolderView: Boolean,
+    tab: GalleryTab,
+    isAlbumView: Boolean = false
+): Boolean = query.isNotBlank() && !isAlbumView &&
+    (isAudioFolderView || tab == GalleryTab.AUDIO)
+
+/** Queue for global Gallery Audio search: exactly the results. */
+fun audioSearchSequence(
+    query: String,
+    sortField: FileSortField,
+    sortDirection: SortDirection
+): PreviewSequence = PreviewSequence(
+    folderId = null,
+    filterByFolder = false,
+    nameQuery = query.trim().takeIf { it.isNotBlank() },
+    categories = listOf(FileCategory.AUDIO),
+    sortField = sortField,
+    sortDirection = sortDirection,
+    includeSubfolders = false,
+    showHidden = false,
+    showArchived = false,
     queueScope = com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
         FileKind.AUDIO
     )

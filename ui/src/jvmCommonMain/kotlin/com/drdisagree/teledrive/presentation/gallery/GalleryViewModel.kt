@@ -265,10 +265,28 @@ class GalleryViewModel(
         savedStateHandle.toRoute<Route.GalleryAudioFolder>()
     }.getOrNull()
     private val isAudioFolderView: Boolean = audioRoute != null
-    private val audioFolderId: String? = audioRoute?.folderId
+    private val audioFolderId: String? = audioRoute?.audioFolderId
     private val scopedFolderId: String? =
         if (isAudioFolderView) audioFolderId else albumFolderId
     private val isFolderScopedView: Boolean = isAlbumView || isAudioFolderView
+    private val scopedTitle: String? = route?.title ?: audioRoute?.audioTitle
+
+    // The explicitly opened folder itself (H4): hidden/archived
+    // contents show only when THIS folder is hidden/archived, the
+    // Files rule. Null until loaded / at root; the dot-name check
+    // in galleryFolderVisibility covers the first paint.
+    private val scopedFolder = MutableStateFlow<DriveFolder?>(null)
+
+    private fun visibility(
+        folder: DriveFolder?,
+        globalAudioSearch: Boolean
+    ): GalleryVisibility = galleryFolderVisibility(
+        folderScoped = isFolderScopedView,
+        folderHidden = folder?.isHidden == true,
+        folderArchived = folder?.isArchived == true,
+        title = scopedTitle,
+        globalAudioSearch = globalAudioSearch
+    )
 
     private val tab = MutableStateFlow(
         if (isAudioFolderView) GalleryTab.AUDIO else GalleryTab.ALL
@@ -386,13 +404,21 @@ class GalleryViewModel(
         tab,
         sort,
         debouncedFilters,
-        settingsRepository.preferences
-    ) { currentTab, (field, direction), currentFilters, _ ->
+        settingsRepository.preferences,
+        scopedFolder
+    ) { currentTab, (field, direction), currentFilters, _, folder ->
+        // H5: Gallery Audio search = Files search — global songs
+        // across folders from the Audio root and inside a folder.
+        val audioSearch = isGlobalAudioSearch(
+            currentFilters.searchQuery, isAudioFolderView, currentTab,
+            isAlbumView
+        )
+        val vis = visibility(folder, audioSearch)
         // Inside an audio folder: direct songs only, filters live in All.
         val f = if (isAudioFolderView) GalleryFilters() else currentFilters
         FileQuerySpec(
-            folderId = scopedFolderId,
-            filterByFolder = isFolderScopedView,
+            folderId = if (audioSearch) null else scopedFolderId,
+            filterByFolder = isFolderScopedView && !audioSearch,
             nameQuery = currentFilters.searchQuery.trim().ifEmpty { null },
             categories = galleryCategories(
                 currentTab, isAudioFolderView, isAlbumView
@@ -409,16 +435,15 @@ class GalleryViewModel(
             maxSizeBytes = f.maxSizeMb.toSizeBytes(),
             modifiedAfter = f.modifiedAfterDate.toStartOfDayMillis(),
             modifiedBefore = f.modifiedBeforeDate.toEndOfDayMillis(),
-            // 2.1.19 false-empty fix: a folder the user opened
-            // shows its real contents — dot/hidden/archived
-            // included (Files already did this; Gallery did
-            // not, so ".adult" opened empty). Root lists keep
-            // hidden out. Search inside a folder reaches its
-            // whole subtree, like Files search.
-            includeSubfolders = isFolderScopedView &&
+            // Album search reaches the album subtree; audio search
+            // is global above, so no subtree scope for it. H4:
+            // hidden/archived only inside an explicitly opened
+            // hidden/archived folder (".adult" shows its songs;
+            // a normal folder never leaks hidden material).
+            includeSubfolders = isAlbumView &&
                 currentFilters.searchQuery.isNotBlank(),
-            showHidden = isFolderScopedView,
-            showArchived = isFolderScopedView,
+            showHidden = vis.showHidden,
+            showArchived = vis.showArchived,
             sortField = field,
             sortDirection = direction
         )
@@ -447,7 +472,9 @@ class GalleryViewModel(
                 flow<List<MediaAlbum>?> {
                     emit(null)
                     emitAll(
-                        fileRepository.observeAlbums(showHidden = true, showArchived = false)
+                        // H4: Albums root unchanged — hidden albums
+                        // never surface in the Albums list itself.
+                        fileRepository.observeAlbums(showHidden = false, showArchived = false)
                     .mapLatest { rows ->
                         val filtered = rows.asSequence()
                             .filter { album ->
@@ -492,11 +519,11 @@ class GalleryViewModel(
             flowOf(null)
         } else {
             combine(
-                // Hidden/dot folders' songs count truthfully
-                // (2.1.19): the card already showed, its count
-                // and Play/Shuffle said zero.
+                // H4: Audio root likewise — hidden folders do
+                // not surface as cards; an explicitly opened
+                // hidden folder shows its own contents via spec.
                 fileRepository.observeAlbums(
-                    showHidden = true,
+                    showHidden = false,
                     showArchived = false,
                     categories = listOf(FileCategory.AUDIO)
                 ),
@@ -514,6 +541,13 @@ class GalleryViewModel(
     }
 
     init {
+        scopedFolderId?.let { id ->
+            viewModelScope.launch {
+                fileRepository.observeFolder(id).collect { folder ->
+                    scopedFolder.value = folder
+                }
+            }
+        }
         viewModelScope.launch {
             audioTreeFlow.collect { tree ->
                 if (tree != null) {
@@ -563,15 +597,19 @@ class GalleryViewModel(
     ): Pair<String, PreviewSequence>? {
         val (field, direction) = sort.first()
         val query = filters.value.searchQuery.trim().ifEmpty { null }
+        // H5: searching plays the global results on screen; browsing
+        // plays this folder only, hidden contents only when this
+        // explicitly opened folder is itself hidden/archived (H4).
+        val vis = visibility(scopedFolder.value, query != null)
         val ids = fileRepository.fileIds(
             FileQuerySpec(
-                folderId = audioFolderId,
-                filterByFolder = true,
-                includeSubfolders = subtree,
+                folderId = if (query != null) null else audioFolderId,
+                filterByFolder = query == null,
+                includeSubfolders = subtree && query == null,
                 categories = listOf(FileCategory.AUDIO),
                 nameQuery = query,
-                showHidden = true,
-                showArchived = true,
+                showHidden = vis.showHidden,
+                showArchived = vis.showArchived,
                 sortField = field,
                 sortDirection = direction
             )
@@ -580,25 +618,32 @@ class GalleryViewModel(
         return if (shuffle) {
             val shuffled = ids.shuffled()
             shuffled.first() to PreviewSequence(
-                folderId = audioFolderId,
-                filterByFolder = true,
+                folderId = if (query != null) null else audioFolderId,
+                filterByFolder = query == null,
+                nameQuery = query,
                 categories = listOf(FileCategory.AUDIO),
                 sortField = field,
                 sortDirection = direction,
                 fileIds = shuffled,
-                includeSubfolders = subtree,
+                includeSubfolders = subtree && query == null,
+                showHidden = vis.showHidden,
+                showArchived = vis.showArchived,
                 queueScope =
                     com.drdisagree.teledrive.domain.model.QueueScope.ofKind(
                         com.drdisagree.teledrive.core.files.FileKind.AUDIO
                     )
             )
+        } else if (query != null) {
+            ids.first() to audioSearchSequence(query, field, direction)
         } else {
             ids.first() to audioFolderSequence(
                 folderId = audioFolderId,
                 sortField = field,
                 sortDirection = direction,
-                nameQuery = query,
-                subtree = subtree
+                nameQuery = null,
+                subtree = subtree,
+                showHidden = vis.showHidden,
+                showArchived = vis.showArchived
             )
         }
     }
@@ -624,19 +669,34 @@ class GalleryViewModel(
     val previewSequence: StateFlow<PreviewSequence> = combine(
         tab,
         sort,
-        filters
-    ) { current, (field, dir), currentFilters ->
+        filters,
+        scopedFolder
+    ) { current, (field, dir), currentFilters, folder ->
+        // H5: tap-song queue follows the listing — global search
+        // results while searching in any Gallery Audio context,
+        // this folder's direct songs while browsing it.
+        if (isGlobalAudioSearch(
+                currentFilters.searchQuery, isAudioFolderView, current,
+                isAlbumView
+            )
+        ) {
+            return@combine audioSearchSequence(
+                currentFilters.searchQuery, field, dir
+            )
+        }
         if (isAudioFolderView) {
+            val vis = visibility(folder, globalAudioSearch = false)
             return@combine audioFolderSequence(
                 folderId = audioFolderId,
                 sortField = field,
                 sortDirection = dir,
-                nameQuery = currentFilters.searchQuery,
-                // Searching inside the folder queues the subtree
-                // results it shows; browsing queues direct only.
-                subtree = currentFilters.searchQuery.isNotBlank()
+                nameQuery = null,
+                subtree = false,
+                showHidden = vis.showHidden,
+                showArchived = vis.showArchived
             )
         }
+        val vis = visibility(folder, globalAudioSearch = false)
         PreviewSequence(
             folderId = albumFolderId,
             filterByFolder = isAlbumView,
@@ -660,8 +720,8 @@ class GalleryViewModel(
             sortDirection = dir,
             includeSubfolders = isAlbumView &&
                 currentFilters.searchQuery.isNotBlank(),
-            showHidden = isAlbumView,
-            showArchived = isAlbumView,
+            showHidden = vis.showHidden,
+            showArchived = vis.showArchived,
             // Albums queues stay photo+video; Audio queues stay audio.
             queueScope = when {
                 isAlbumView ->
@@ -730,7 +790,7 @@ class GalleryViewModel(
             tab = currentTab,
             albums = albumList.orEmpty(),
             albumsLoaded = albumList != null,
-            albumTitle = route?.title ?: audioRoute?.title,
+            albumTitle = route?.title ?: audioRoute?.audioTitle,
             viewMode = mode,
             layoutZoom = layoutZoom,
             isAlbumView = isAlbumView,
@@ -958,6 +1018,7 @@ class GalleryViewModel(
     fun selectAll() {
         viewModelScope.launch {
             if (tab.value == GalleryTab.AUDIO && !isFolderScopedView &&
+                filters.value.searchQuery.isBlank() &&
                 audioModePref.first() == AudioGalleryMode.FOLDERS
             ) {
                 val tree = audioTreeState.value

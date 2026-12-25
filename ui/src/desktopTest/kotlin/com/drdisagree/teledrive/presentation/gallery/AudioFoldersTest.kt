@@ -204,17 +204,25 @@ class AudioFoldersTest {
         assertEquals(3, node.directCount)
         assertEquals(5, node.subtreeCount)
         assertEquals(listOf("deep"), node.childIds)
-        // Play all enabled condition + folder-only queue, hidden shown.
+        // Play all enabled condition + folder-only queue. H4: hidden
+        // shown only because this explicitly opened folder is hidden.
         assertTrue(node.directCount > 0)
+        val vis = galleryFolderVisibility(
+            folderScoped = true, folderHidden = true,
+            folderArchived = false, title = ".adult",
+            globalAudioSearch = false
+        )
         val seq = audioFolderSequence(
             folderId = "adult",
             sortField = FileSortField.NAME,
             sortDirection = SortDirection.ASCENDING,
             nameQuery = null,
-            subtree = false
+            subtree = false,
+            showHidden = vis.showHidden,
+            showArchived = vis.showArchived
         )
         assertTrue(seq.showHidden)
-        assertTrue(seq.showArchived)
+        assertFalse(seq.showArchived)
         assertEquals(listOf(FileCategory.AUDIO), seq.categories)
     }
 

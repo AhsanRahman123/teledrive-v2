@@ -6,6 +6,7 @@ import com.drdisagree.teledrive.desktop.media.player.MediaKeyHub
 import com.drdisagree.teledrive.desktop.media.player.PlaybackPositions
 import com.drdisagree.teledrive.desktop.media.player.SleepTimer
 import com.drdisagree.teledrive.desktop.media.player.audioEndedShouldAdvance
+import com.drdisagree.teledrive.desktop.media.player.sleepTimerAfterAutoplayOffEnd
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvEngine
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlayback
 import com.drdisagree.teledrive.desktop.media.player.mpv.MpvPlaybackState
@@ -2231,7 +2232,24 @@ internal class AudioPlaybackService internal constructor(
                                 state.repeatMode == RepeatMode.ONE
                         )
                     ) {
-                        _session.value = state.copy(finished = true)
+                        // Autoplay off: this song ended, so an
+                        // EndOfTrack sleep timer armed for it is
+                        // spent — disarm it or it stops the next
+                        // song started by hand (bug-hunt M7).
+                        val timer = sleepTimerAfterAutoplayOffEnd(
+                            state.sleepTimer
+                        )
+                        _session.value = state.copy(
+                            finished = true,
+                            sleepTimer = timer,
+                            sleepDeadlineMs = if (
+                                timer == SleepTimer.Off
+                            ) {
+                                null
+                            } else {
+                                state.sleepDeadlineMs
+                            }
+                        )
                         return@launch
                     }
                     val pending = pendingNextIndex

@@ -174,7 +174,7 @@ internal fun LyricsSourcePickerDialog(
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onNudge(-250) }) { Text("Earlier") }
-                Text("%+.2f s".format(nudgeMs / 1000.0))
+                Text("%+.2f s".format(lyricsOffsetDisplayMs(nudgeMs) / 1000.0))
                 TextButton(onClick = { onNudge(250) }) { Text("Later") }
             }
             Row(
@@ -207,16 +207,9 @@ private fun matchedDetail(
     if (who.isNotBlank()) parts += who
     if (document.declaredLengthMs > 0) {
         parts += Formatters.duration(document.declaredLengthMs)
-        if (trackDurationMs > 0) {
-            val gapSec = kotlin.math.abs(
-                trackDurationMs - document.declaredLengthMs
-            ) / 1000
-            if (gapSec > 5 && document.isSynced) {
-                parts += "may drift (${gapSec}s length gap)"
-            } else if (gapSec > 0) {
-                parts += "${gapSec}s length gap"
-            }
-        }
+        lyricsLengthGapText(
+            trackDurationMs, document.declaredLengthMs, document.isSynced
+        )?.let { parts += it }
     } else if (document.isSynced) {
         parts += "length unknown"
     }
@@ -643,3 +636,31 @@ private fun Modifier.background2(): Modifier = this.background(
 
 /** Rematch-dialog outcomes, rendered through resources at composition time. */
 private enum class RematchMessage { NONE_FOUND, UNUSABLE }
+
+/**
+ * Picker length-gap text, truthful at the 5 s synced gate: a
+ * 5.9 s gap warns and says 5.9 (integer seconds said "5s" with
+ * no warning until 6.0). The shown number rounds UP to a tenth
+ * so it never understates the gap. Null when there is no gap
+ * to report.
+ */
+internal fun lyricsLengthGapText(
+    trackDurationMs: Long,
+    declaredLengthMs: Long,
+    synced: Boolean
+): String? {
+    if (trackDurationMs <= 0 || declaredLengthMs <= 0) return null
+    val gapMs = kotlin.math.abs(trackDurationMs - declaredLengthMs)
+    if (gapMs == 0L) return null
+    val tenths = (gapMs + 99) / 100
+    val shown = if (tenths % 10L == 0L) {
+        "${tenths / 10}s"
+    } else {
+        "${tenths / 10}.${tenths % 10}s"
+    }
+    return if (synced && gapMs > 5_000L) {
+        "may drift ($shown length gap)"
+    } else {
+        "$shown length gap"
+    }
+}

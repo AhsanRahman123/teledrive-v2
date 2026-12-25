@@ -23,9 +23,17 @@ sealed interface Route {
     data class GalleryAlbum(val folderId: String?, val title: String) : Route
 
     /** Audio folder (subfolders + direct songs); never GalleryAlbum,
-     * whose queue is photo/video-scoped. folderId null = Drive root. */
+     * whose queue is photo/video-scoped. Arg names are deliberately
+     * NOT folderId/title (H5, Android vc265 parity): sharing
+     * GalleryAlbum's SavedStateHandle keys made each route parse as
+     * the other — album as AUDIO-only folder (photos/videos
+     * false-empty), audio folder as album ("No media" over songs).
+     * audioFolderId null = Drive root. */
     @Serializable
-    data class GalleryAudioFolder(val folderId: String?, val title: String) : Route
+    data class GalleryAudioFolder(
+        val audioFolderId: String?,
+        val audioTitle: String
+    ) : Route
 
     @Serializable
     /**

@@ -1582,17 +1582,15 @@ fun GalleryScreen(
                 }
             }
 
-            val audioChildren = if (state.isAudioFolderView) {
+            // H5 global search: results are songs across folders;
+            // subfolder cards never sit over them or mask the
+            // truthful no-results state.
+            val audioChildren = if (state.isAudioFolderView &&
+                state.filters.searchQuery.isBlank()
+            ) {
                 sortAudioFolderNodes(
                     state.audioTree?.childrenOf(state.audioFolderId)
-                        .orEmpty()
-                        .filter {
-                            state.filters.searchQuery.isBlank() ||
-                                it.name.contains(
-                                    state.filters.searchQuery,
-                                    ignoreCase = true
-                                )
-                        },
+                        .orEmpty(),
                     state.audioFolderSortField,
                     state.audioFolderSortDirection
                 )
@@ -1605,7 +1603,9 @@ fun GalleryScreen(
                 val query = state.filters.searchQuery
                 val children = audioChildren
                 val directCount = node?.directCount ?: 0
-                val subtreeOnly = directCount == 0 && children.isNotEmpty()
+                val searching = query.isNotBlank()
+                val subtreeOnly = !searching &&
+                    directCount == 0 && children.isNotEmpty()
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1669,8 +1669,9 @@ fun GalleryScreen(
                                     }
                                 }
                             },
-                            enabled = directCount > 0 || subtreeOnly || node == null ||
-                                (node.subtreeCount > 0)
+                            enabled = if (searching) totalCount > 0
+                            else directCount > 0 || subtreeOnly ||
+                                node == null || (node.subtreeCount > 0)
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
                             Text(
@@ -1694,8 +1695,9 @@ fun GalleryScreen(
                                     }
                                 }
                             },
-                            enabled = directCount > 0 || subtreeOnly || node == null ||
-                                (node.subtreeCount > 0)
+                            enabled = if (searching) totalCount > 0
+                            else directCount > 0 || subtreeOnly ||
+                                node == null || (node.subtreeCount > 0)
                         ) {
                             Icon(Icons.Filled.Shuffle, contentDescription = null)
                             Text(
@@ -1888,9 +1890,7 @@ fun GalleryScreen(
                             )
                         }
 
-                    media.itemCount == 0 -> if (state.hasActiveFilters &&
-                        !state.isAudioFolderView
-                    ) {
+                    media.itemCount == 0 -> if (state.hasActiveFilters) {
                         EmptyState(
                             icon = Icons.Outlined.Photo,
                             title = stringResource(Res.string.app_no_results),

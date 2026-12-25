@@ -111,3 +111,23 @@ internal fun neverBackwardsPosition(
     previousMs - candidateMs > 250L -> candidateMs
     else -> previousMs
 }
+
+/**
+ * Offset sign shown to the user (spec + Android parity):
+ * positive = lyrics earlier. The stored per-song nudge keeps its
+ * shipped internal sign (added to every stamp, so earlier is
+ * stored negative — existing saved nudges stay correct); only
+ * the displayed number flips, so pressing Earlier shows +0.25 s
+ * on PC exactly as on Android.
+ */
+internal fun lyricsOffsetDisplayMs(storedNudgeMs: Long): Long =
+    -storedNudgeMs
+
+/**
+ * Autoplay-off song end disarms an EndOfTrack sleep timer: the
+ * song it was armed for has ended, so it must not stop the next
+ * song the user starts by hand. A minutes timer is time-based
+ * and keeps its deadline.
+ */
+internal fun sleepTimerAfterAutoplayOffEnd(timer: SleepTimer): SleepTimer =
+    if (timer == SleepTimer.EndOfTrack) SleepTimer.Off else timer

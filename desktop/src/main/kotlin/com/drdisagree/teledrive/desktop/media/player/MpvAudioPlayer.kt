@@ -2869,7 +2869,7 @@ private fun LyricsPanel(
             ),
             onClick = onResetNudge) {
                 Text(
-                    "%+.2f s".format(nudgeMs / 1000.0),
+                    "%+.2f s".format(lyricsOffsetDisplayMs(nudgeMs) / 1000.0),
                     fontSize = 12.sp,
                     color = accent
                 )

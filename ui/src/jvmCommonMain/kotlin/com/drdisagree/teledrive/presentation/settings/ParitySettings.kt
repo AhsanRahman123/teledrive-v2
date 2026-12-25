@@ -650,12 +650,21 @@ fun PlaybackParitySection(
             )
         }
         add {
+            // Positive = lyrics earlier (spec/Android parity).
+            // Stored value keeps its shipped sign (added to every
+            // stamp); only the slider direction flips.
             SettingsSliderRow(
-                title = "Lyrics sync offset (ms)",
-                value = prefs.lyricsSyncOffsetMs.toInt().coerceIn(-5000, 5000),
+                title = "Lyrics sync offset (ms, + = earlier)",
+                value = (-prefs.lyricsSyncOffsetMs).toInt()
+                    .coerceIn(-5000, 5000),
                 range = -5000..5000,
                 onChange = { value ->
-                    update { it.copy(lyricsSyncOffsetMs = (value / 100 * 100).toLong()) }
+                    update {
+                        it.copy(
+                            lyricsSyncOffsetMs =
+                                -(value / 100 * 100).toLong()
+                        )
+                    }
                 },
                 valueLabel = { it.toString() + " ms" }
             )
