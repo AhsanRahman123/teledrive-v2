@@ -12,7 +12,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
-import coil3.SingletonImageLoader
+import coil3.compose.LocalImageLoader
+import androidx.compose.runtime.CompositionLocalProvider
 import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.FetchResult
@@ -74,8 +75,9 @@ class AudioCoverTile2119Test {
     fun audioTilePaintsCoverAndCoverlessKeepsIcon() {
         val cover = coverPng()
         runDesktopComposeUiTest(width = 480, height = 240) {
-            SingletonImageLoader.setSafe { context ->
-                ImageLoader.Builder(context)
+            val loader = ImageLoader.Builder(
+                coil3.PlatformContext.INSTANCE
+            )
                     .memoryCache {
                         MemoryCache.Builder()
                             .maxSizeBytes(8L * 1024 * 1024)
@@ -108,8 +110,10 @@ class AudioCoverTile2119Test {
                         )
                     }
                     .build()
-            }
             setContent {
+              CompositionLocalProvider(
+                LocalImageLoader provides loader
+              ) {
                 MaterialTheme(colorScheme = lightColorScheme()) {
                     Row {
                         FileThumbnail(
@@ -126,6 +130,7 @@ class AudioCoverTile2119Test {
                         )
                     }
                 }
+              }
             }
             waitForIdle()
             waitUntil(timeoutMillis = 10_000) {

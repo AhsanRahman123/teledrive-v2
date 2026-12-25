@@ -47,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.koin.compose.KoinApplication
 import org.koin.core.context.stopKoin
@@ -164,7 +165,7 @@ class ShellLayoutRenderTest {
     }
 
     @Test
-    fun wideWindowShowsSidebarPlacesCategoriesAndStatusBar() =
+    fun wideWindowShowsSidebarPlacesCategoriesNoStatusTail() =
         runDesktopComposeUiTest(width = 1280, height = 800) {
             Dispatchers.setMain(Dispatchers.Unconfined)
             setContent { Shell(splitOpen = false) }
@@ -174,25 +175,13 @@ class ShellLayoutRenderTest {
             onNodeWithText("Pictures").assertIsDisplayed()
             onNodeWithText("Downloads").assertIsDisplayed()
             onNodeWithText("annual-report.pdf").assertIsDisplayed()
-            // Status bar: 1 folder + 1 file. The count is published
-            // from the paging/folder flows, so wait for it to land.
-            try {
-                waitUntil(timeoutMillis = 5_000) {
-                    onAllNodesWithText("2 items").fetchSemanticsNodes().isNotEmpty()
-                }
-            } catch (failure: Throwable) {
-                // Show what the status bar actually said (and
-                // everything else on screen) instead of a bare
-                // timeout — this count has been stuck before and
-                // the dump is what tells stuck-at-1 from absent.
-                val dump = runCatching { onRoot().printToString() }
-                    .getOrElse { "<semantics dump failed: ${it.message}>" }
-                throw AssertionError(
-                    "status bar never showed \"2 items\"; semantics tree:\n$dump",
-                    failure
-                )
-            }
-            onNodeWithText("2 items").assertIsDisplayed()
+            // No bottom status tail row (2.1.19): the items
+            // count row is gone everywhere, height to content.
+            assertTrue(
+                "no status tail items count",
+                onAllNodesWithText("2 items")
+                    .fetchSemanticsNodes().isEmpty()
+            )
         }
 
     @Test
