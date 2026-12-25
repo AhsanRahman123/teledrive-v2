@@ -21,7 +21,6 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import java.awt.Cursor
 
 /** Width after a drag, clamped to [minDp]..[maxDp]. */
 fun draggedWidthDp(
@@ -62,13 +61,7 @@ fun DraggableDivider(
             .width(10.dp)
             .fillMaxHeight()
             .hoverable(interaction)
-            .pointerHoverIcon(
-                PointerIcon(
-                    Cursor.getPredefinedCursor(
-                        Cursor.E_RESIZE_CURSOR
-                    )
-                )
-            )
+            .pointerHoverIcon(PointerIcon.Hand)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
