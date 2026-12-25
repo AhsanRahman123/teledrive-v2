@@ -145,7 +145,7 @@ fun widgetFaceWidthDp(
         WidgetForm.HIDDEN -> 204f
         WidgetForm.IDLE_MINIMAL -> when (kind) {
             TransferWidgetKind.CLEAN_CARD -> 176f
-            TransferWidgetKind.CAPSULE -> 160f
+            TransferWidgetKind.CAPSULE -> 184f
             TransferWidgetKind.ISLAND -> 76f
         }
         WidgetForm.PAUSED, WidgetForm.FAILED, WidgetForm.DONE ->

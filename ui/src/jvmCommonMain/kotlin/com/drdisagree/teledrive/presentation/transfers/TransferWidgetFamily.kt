@@ -1375,8 +1375,9 @@ private fun WidgetFace(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
-                    .padding(start = 16.dp, end = 2.dp)
+                    .padding(start = 2.dp, end = 2.dp)
             ) {
+                Spacer(Modifier.weight(1f))
                 Box(
                     Modifier
                         .size(14.dp)

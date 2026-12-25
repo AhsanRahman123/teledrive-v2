@@ -46,7 +46,7 @@ class Widget2118Test {
             widgetFaceWidthDp(
                 TransferWidgetKind.CAPSULE,
                 WidgetForm.IDLE_MINIMAL, 1920f
-            ) <= 164f
+            ) <= 188f
         )
     }
 
