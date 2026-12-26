@@ -486,8 +486,13 @@ class Pc2125IslandTest {
                 volume = 80, mediaId = mediaId,
                 playerIdentity = System.identityHashCode(player)
             )
-            // Live frame through the real sink: gradient
-            // 320x180 so pill/card draw a picture, not icon.
+        }
+
+        /** Live frame through the real sink, after the
+         *  island composed and attached (like VLC frames
+         *  arriving during playback): gradient 320x180 so
+         *  pill/card draw a picture, not the icon. */
+        fun offerFrame() {
             val pixels = ByteArray(320 * 180 * 4)
             for (y in 0 until 180) {
                 for (x in 0 until 320) {
@@ -513,13 +518,16 @@ class Pc2125IslandTest {
         val returned = mutableListOf<String>()
         BackgroundPlayback.returnHandler.value =
             BackgroundVideoReturn { returned += it }
-        FakeVideo(
+        val fake = FakeVideo(
             "A very long video title that must ellipsize " +
                 "without squeezing the island controls.mp4",
             "video-2125"
-        ).park()
+        )
+        fake.park()
         runDesktopComposeUiTest(width = 900, height = 640) {
             setContent { Host(dark = true) }
+            waitForIdle()
+            fake.offerFrame()
             waitForIdle()
             onNodeWithContentDescription("Expand island")
                 .assertHasClickAction()
@@ -598,9 +606,12 @@ class Pc2125IslandTest {
         startFakes(root)
         BackgroundPlayback.returnHandler.value =
             BackgroundVideoReturn { }
-        FakeVideo("Narrow video.mp4", "video-narrow").park()
+        val fake = FakeVideo("Narrow video.mp4", "video-narrow")
+        fake.park()
         runDesktopComposeUiTest(width = 360, height = 640) {
             setContent { Host(dark = false) }
+            waitForIdle()
+            fake.offerFrame()
             waitForIdle()
             onNodeWithContentDescription("Expand island")
                 .performClick()

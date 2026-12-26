@@ -197,7 +197,13 @@ fun IslandTransferCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = transferHeadline(summary),
+                    // Done batch says done, not idle
+                    // (2.1.25 screenshot check).
+                    text = if (bubbleShowsTick(summary)) {
+                        "All transfers done"
+                    } else {
+                        transferHeadline(summary)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
